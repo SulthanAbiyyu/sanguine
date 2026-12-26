@@ -115,3 +115,15 @@ fn load_linnerud(mut c: Case) {
 fn load_digits(mut c: Case) {
     c.run() { sanguine.datasets.load_digits(10).x.data.clone() }
 }
+
+fn dump_svmlight_file(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env } fails { sanguine.Error, std.sys.IoError } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 20_000, cols: 50, data: r.units(1_000_000) }
+    let y: Vec<f64> = [(i % 3).to_f64() for i in 0u64..20_000]
+    let file = std.fs_ops.TempFile.create("sanguine")?
+    let path = file.path()
+    defer file.remove()
+    c.run() { sanguine.datasets.dump_svmlight_file(path, x, y, sanguine.datasets.SvmlightWriter {})?
+ let bytes = std.sys.Fs.read(path)?
+ [bytes[i * 1000].to_f64() for i in 0..bytes.len() / 1000] }?
+}

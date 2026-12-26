@@ -132,3 +132,22 @@ def load_linnerud():
 def load_digits():
     
     return lambda: datasets.load_digits().data
+
+import os
+import tempfile
+
+FOLDERS = []
+
+
+def fresh_folder():
+    # Python deletes the folder when the last reference is gone, at the end of the program.
+    FOLDERS.append(tempfile.TemporaryDirectory())
+    return FOLDERS[-1].name
+
+
+@case("20000 rows, 50 columns, written and read back", features=['datasets.dump_svmlight_file'], tolerance=0)
+def dump_svmlight_file():
+    x = np.random.RandomState(0).random_sample((20_000, 50))
+    y = np.arange(20_000) % 3
+    path = fresh_folder() + "/rows.txt"
+    return lambda: (datasets.dump_svmlight_file(x, y, path), np.fromfile(path, np.uint8))[1][:-1000:1000]

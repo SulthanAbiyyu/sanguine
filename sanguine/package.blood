@@ -1,7 +1,7 @@
-/// Machine learning in pure Blood: a rewrite of scikit-learn. No FFI, no host access.
+/// Machine learning in pure Blood: a rewrite of scikit-learn. No FFI. Only the datasets read files.
 Package {
     name: "sanguine"
     version: "0.1.0"
-    caps: []
-    test_caps: [.Scheduler]
+    caps: [.Env, .Fs]
+    test_caps: [.Env, .Fs, .Scheduler]
 }

@@ -1,0 +1,95 @@
+namespace sanguine.datasets
+
+/// How to write a file in the svmlight format.
+pub struct SvmlightWriter {
+    /// Whether the first column is written as 0.
+    pub zero_based: bool = true
+    /// Goes on top of the file, unless it is empty.
+    pub comment: str = ""
+    /// A number per row that is written after `qid:`. Empty for none.
+    pub queries: Vec<i64> = []
+}
+
+/// A number with 16 digits like `%.16g` of C.
+priv fn push_number(mut out: str, v: f64) {
+    if v == v.floor() && v.abs() < 1e15 {
+        if v == 0.0 && 1.0 / v < 0.0 { out.push("-") }
+        out.push_i64(v.to_i64())
+        return
+    }
+    if v - v != 0.0 {
+        out.push(if v != v { "nan" } else if v > 0.0 { "inf" } else { "-inf" })
+        return
+    }
+    // One digit, a point, 15 digits, `e` and the power of ten.
+    let long = std.text.fmt_f64_sci(v.abs(), 15)
+    let bytes: [u8] = long
+    let power: i64 = 0
+    for b in bytes[18..] { if b >= ZERO && b <= ZERO + 9 { power = power * 10 + (b - ZERO).to_i64() } }
+    if bytes[18] == '-' { power = -power }
+    let digits = "${long[0..1]}${long[2..17]}"
+    let used: u64 = 16
+    let raw: [u8] = digits
+    while used > 1 && raw[used - 1] == ZERO { used -= 1 }
+    if v < 0.0 { out.push("-") }
+    if power < -4 || power >= 16 {
+        out.push(digits[0..1])
+        if used > 1 {
+            out.push(".")
+            out.push(digits[1..used])
+        }
+        out.push(if power < 0 { "e-" } else { "e+" })
+        if power.abs() < 10 { out.push("0") }
+        out.push_i64(power.abs())
+    } else if power < 0 {
+        out.push("0.")
+        for _ in 1..(-power).to_u64() { out.push("0") }
+        out.push(digits[0..used])
+    } else {
+        let whole = power.to_u64() + 1
+        out.push(digits[0..whole])
+        if used > whole {
+            out.push(".")
+            out.push(digits[whole..used])
+        }
+    }
+}
+
+/// Writes rows in the svmlight format. Zeros are left out.
+/// sklearn: datasets.dump_svmlight_file
+pub fn dump_svmlight_file(path: str, x: sanguine.Matrix, y: [f64], o: SvmlightWriter) needs { std.tasks.Tasks, std.sys.Fs } fails { sanguine.Error, std.sys.IoError } {
+    if y.len() != x.rows { fail .Shape { expected: x.rows, actual: y.len() } }
+    if !o.queries.is_empty() && o.queries.len() != x.rows { fail .Shape { expected: x.rows, actual: o.queries.len() } }
+    let first: u64 = if o.zero_based { 0 } else { 1 }
+    let block = std.num.max(1, 8192 / std.num.max(x.cols, 1))
+    let parts = std.tasks.par_map([b for b in 0..(x.rows + block - 1) / block]) { b =>
+        let text: str = ""
+        for i in b * block..std.num.min((b + 1) * block, x.rows) {
+            push_number(mut text, y[i])
+            if !o.queries.is_empty() {
+                text.push(" qid:")
+                text.push_i64(o.queries[i])
+            }
+            let is_empty = true
+            let row = x.row(i)
+            for j in 0..row.len() {
+                if row[j] == 0.0 { continue }
+                is_empty = false
+                text.push(" ")
+                text.push_u64(j + first)
+                text.push(":")
+                push_number(mut text, row[j])
+            }
+            // Like scikit-learn, which puts a space before the values even if there are none.
+            text.push(if is_empty { " \n" } else { "\n" })
+        }
+        text
+    }
+    let out = std.text.Builder.new()
+    if o.comment != "" {
+        out.push_str("# Column indices are ${if o.zero_based { "zero" } else { "one" }}-based\n#\n")
+        for line in std.text.lines(o.comment) { out.push_str("# ${line}\n") }
+    }
+    for p in parts { out.push_str(p) }
+    std.sys.Fs.write(path, out.view_of().to_vec())?
+}
