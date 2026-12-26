@@ -1,0 +1,80 @@
+namespace sanguine.utils
+
+/// What a mean goes along.
+@derive(Copy, Eq)
+pub enum Axis { Rows, Columns }
+
+pub struct Spread {
+    pub means: Vec<f64>
+    pub variances: Vec<f64>
+    /// The weight of the values that are not missing.
+    pub weights: Vec<f64>
+}
+
+/// How many values one thread adds up in one go.
+const VALUES: u64 = 1 << 16
+
+priv struct Tally {
+    a: Vec<f64>
+    b: Vec<f64>
+    c: Vec<f64>
+}
+
+priv fn empty_tally(n: u64) -> Tally { Tally { a: Vec.filled(n, 0.0), b: Vec.filled(n, 0.0), c: Vec.filled(n, 0.0) } }
+
+/// Adds up over blocks of rows on many threads. Without `means` these are the sum, the weight of the values
+/// and the weight of the missing ones of every column. With them, the squared gaps and the gaps.
+priv fn tally(x: sanguine.Sparse, weights: [f64], means: [f64]) -> Tally needs { std.tasks.Tasks } {
+    // One block needs far more values than there are columns to be worth its own tally.
+    let blocks = std.num.clamp(x.values.len() / std.num.max(VALUES, 4 * x.cols), 1, 64)
+    let rows = (x.rows + blocks - 1) / blocks
+    let parts = std.tasks.par_map([b for b in 0..blocks]) { b =>
+        let t = empty_tally(x.cols)
+        for i in std.num.min(b * rows, x.rows)..std.num.min((b + 1) * rows, x.rows) {
+            let w = if weights.is_empty() { 1.0 } else { weights[i] }
+            for k in x.starts[i]..x.starts[i + 1] {
+                let (j, v) = (x.places[k], x.values[k])
+                if v != v { t.c[j] += w }
+                else if means.is_empty() {
+                    t.a[j] += v * w
+                    t.b[j] += w
+                } else {
+                    let gap = v - means[j]
+                    t.a[j] += gap * gap * w
+                    t.b[j] += gap * w
+                }
+            }
+        }
+        t
+    }
+    let sum = empty_tally(x.cols)
+    for p in parts {
+        for j in 0..x.cols {
+            sum.a[j] += p.a[j]
+            sum.b[j] += p.b[j]
+            sum.c[j] += p.c[j]
+        }
+    }
+    sum
+}
+
+/// The mean and the variance of every column (`Axis.Columns`) or every row. NaN counts as missing, and
+/// `weights` may be empty.
+/// sklearn: utils.sparsefuncs.mean_variance_axis
+pub fn mean_variance_axis(x: sanguine.Sparse, axis: Axis, weights: [f64]) -> Spread needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if axis == .Rows { return mean_variance_axis(x.transpose(), .Columns, weights)? }
+    if !weights.is_empty() && weights.len() != x.rows { fail .Shape { expected: x.rows, actual: weights.len() } }
+    let first = tally(x, weights, [])
+    let total = if weights.is_empty() { x.rows.to_f64() } else { sanguine.kernel.sum(weights) }
+    let present = [total - c for c in first.c]
+    let means = [first.a[j] / present[j] for j in 0..x.cols]
+    // The gaps would add up to zero without rounding.
+    let second = tally(x, weights, means)
+    let variances = Vec.with_capacity<f64>(x.cols)
+    for j in 0..x.cols {
+        let zeros = present[j] - first.b[j]
+        let off = second.b[j] - zeros * means[j]
+        variances.push((second.a[j] + zeros * means[j] * means[j] - off * off / present[j]) / present[j])
+    }
+    Spread { means, variances, weights: present }
+}

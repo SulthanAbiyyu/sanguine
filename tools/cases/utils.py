@@ -133,3 +133,15 @@ def is_multilabel():
 def unique_labels():
     y = labels(1_000_000)
     return lambda: multiclass.unique_labels(y)
+
+from scipy import sparse
+
+
+def scattered(rows):
+    k = np.arange(rows * 20)
+    values = np.random.RandomState(0).random_sample(rows * 20)
+    return sparse.csr_matrix((values, k % 20 * 50 + k // 20 * (k % 20) % 50, 20 * np.arange(rows + 1)), shape=(rows, 1000))
+@case("100000 rows with 20 values each, 1000 columns", features=['utils.sparsefuncs.mean_variance_axis'], tolerance=1e-10)
+def mean_variance_axis():
+    x = scattered(100_000)
+    return lambda: np.add(*sparsefuncs.mean_variance_axis(x, axis=0))

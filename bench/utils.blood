@@ -147,3 +147,21 @@ fn unique_labels(mut c: Case) fails { sanguine.Error } {
     let y = sanguine.Matrix { rows: 1_000_000, cols: 1, data: labels(1_000_000) }
     c.run() { sanguine.utils.unique_labels([y.clone()])? }?
 }
+
+/// Twenty values in each row, spread over 1000 columns.
+fn scattered(rows: u64) -> sanguine.Sparse {
+    let r = sanguine.random.State.seeded(0)
+    sanguine.Sparse {
+        rows
+        cols: 1000
+        starts: [20 * i for i in 0..rows + 1]
+        places: [k % 20 * 50 + k / 20 * (k % 20) % 50 for k in 0..rows * 20]
+        values: r.units(rows * 20)
+    }
+}
+
+fn mean_variance_axis(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let x = scattered(100_000)
+    c.run() { let s = sanguine.utils.mean_variance_axis(x, .Columns, [])?
+ [s.means[j] + s.variances[j] for j in 0u64..1000] }?
+}

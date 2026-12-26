@@ -1,0 +1,25 @@
+namespace sanguine.utils
+
+/// Has an empty row, an empty column and a missing value.
+fn holes() -> sanguine.Sparse {
+    sanguine.Sparse { rows: 4, cols: 4, starts: [0, 2, 2, 5, 6], places: [0, 2, 0, 1, 2, 1], values: [1.0, -2.0, 3.0, 0.5, std.f64.NAN, 4.0] }
+}
+
+fn alike(a: [f64], b: [f64]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if !((a[i] - b[i]).abs() <= 1e-14 * (1.0 + b[i].abs())) && !(a[i] != a[i] && b[i] != b[i]) { return false } }
+    true
+}
+
+test "mean_variance_axis matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = holes()
+        let all = mean_variance_axis(x, .Columns, [])?
+        assert alike(all.means, [1.0, 1.125, -0.6666666666666666, 0.0]) && alike(all.variances, [1.5, 2.796875, 0.888888888888889, 0.0]) && all.weights == [4.0, 4.0, 3.0, 4.0]
+        let weighted = mean_variance_axis(x, .Columns, [1.0, 2.0, 0.5, 3.0])?
+        assert alike(weighted.means, [0.38461538461538464, 1.8846153846153846, -0.3333333333333333, 0.0]) && alike(weighted.variances, [0.698224852071006, 3.8520710059171597, 0.5555555555555556, 0.0])
+        let rows = mean_variance_axis(x, .Rows, [])?
+        assert alike(rows.means, [-0.25, 0.0, 1.1666666666666667, 1.0]) && alike(rows.variances, [1.1875, 0.0, 1.7222222222222223, 3.0])
+        assert (try mean_variance_axis(x, .Columns, [1.0])).is_err()
+    }
+}
