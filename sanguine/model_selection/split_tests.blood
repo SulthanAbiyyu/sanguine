@@ -1,0 +1,28 @@
+namespace sanguine.model_selection
+
+/// Train and test rows of every division, with 99 after each part.
+fn flat(plan: Plan) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for k in 0..plan.len() {
+        let s = plan.at(k)
+        for part in [s.train, s.held] {
+            for i in part.list() { out.push(i) }
+            out.push(99)
+        }
+    }
+    out
+}
+
+const Y: [f64; 12] = [3.0, 1.0, 1.0, 3.0, 2.0, 1.0, 3.0, 2.0, 1.0, 2.0, 3.0, 1.0]
+const GROUPS: [f64; 12] = [5.0, 5.0, 7.0, 7.0, 7.0, 1.0, 1.0, 9.0, 9.0, 9.0, 9.0, 2.0]
+
+test "KFold matches scikit-learn" {
+    assert flat(KFold { splits: 3 }.split(8)?) == [3, 4, 5, 6, 7, 99, 0, 1, 2, 99, 0, 1, 2, 6, 7, 99, 3, 4, 5, 99, 0, 1, 2, 3, 4, 5, 99, 6, 7, 99]
+    assert flat(KFold { splits: 3, shuffle: .Some(0) }.split(8)?) == [0, 3, 4, 5, 7, 99, 1, 2, 6, 99, 1, 2, 4, 5, 6, 99, 0, 3, 7, 99, 0, 1, 2, 3, 6, 7, 99, 4, 5, 99]
+    let last = KFold { splits: 3 }.split(8)?.at(2)
+    let x = sanguine.Matrix { rows: 8, cols: 2, data: [i.to_f64() for i in 0u64..16] }
+    assert last.held.take(x).data == [12.0, 13.0, 14.0, 15.0] && last.train.pick(x.column(0)) == [0.0, 2.0, 4.0, 6.0, 8.0, 10.0]
+    assert Rows.Listed([3, 0]).take(x).data == [6.0, 7.0, 0.0, 1.0] && Rows.Listed([3, 0]).pick([5.0, 6.0, 7.0, 8.0]) == [8.0, 5.0]
+    assert try { KFold { splits: 9 }.split(8)? } is .Err(.InvalidParameter { .. })
+    assert try { KFold { splits: 1 }.split(8)? } is .Err(.InvalidParameter { .. })
+}

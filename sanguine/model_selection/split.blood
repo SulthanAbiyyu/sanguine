@@ -1,0 +1,213 @@
+/// Ways to divide rows into a part to learn from and a part to held on.
+namespace sanguine.model_selection
+
+/// Some rows of a table, in the order in which they are used.
+pub enum Rows {
+    /// Stretches of neighbors, each from its first row up to but not including its end.
+    Runs(Vec<(u64, u64)>)
+    Listed(Vec<u64>)
+}
+
+pub fn Rows.len(m: Rows) -> u64 {
+    match m {
+        .Runs(runs) => {
+            let out: u64 = 0
+            for run in runs { out += run.1 - run.0 }
+            out
+        }
+        .Listed(list) => list.len()
+    }
+}
+
+/// The row number at `index`. Traps past the end.
+pub fn Rows.at(m: Rows, index: u64) -> u64 {
+    match m {
+        .Runs(runs) => {
+            let left = index
+            for (from, to) in runs {
+                if left < to - from { return from + left }
+                left -= to - from
+            }
+            // Reading past the last stretch traps, like any index that is too large.
+            runs[runs.len()].0
+        }
+        .Listed(list) => list[index]
+    }
+}
+
+pub fn Rows.list(m: Rows) -> Vec<u64> { [m.at(i) for i in 0..m.len()] }
+
+/// The values at these rows.
+pub fn Rows.pick(m: Rows, values: [f64]) -> Vec<f64> { m.gather(values, 1) }
+
+/// The table with only these rows.
+pub fn Rows.take(m: Rows, x: sanguine.Matrix) -> sanguine.Matrix {
+    sanguine.Matrix { rows: m.len(), cols: x.cols, data: m.gather(x.data, x.cols) }
+}
+
+priv fn Rows.gather(m: Rows, data: [f64], cols: u64) -> Vec<f64> {
+    let out: Vec<f64> = Vec.filled(m.len() * cols, 0.0)
+    let next: u64 = 0
+    match m {
+        .Runs(runs) => {
+            for (from, to) in runs {
+                let count = (to - from) * cols
+                std.slice.copy_from(mut out[next..][..count], data[from * cols..][..count])
+                next += count
+            }
+        }
+        .Listed(list) => {
+            if cols == 1 {
+                for i in 0..list.len() { out[i] = data[list[i]] }
+                return out
+            }
+            for i in list {
+                std.slice.copy_from(mut out[next..][..cols], data[i * cols..][..cols])
+                next += cols
+            }
+        }
+    }
+    out
+}
+
+/// One division.
+pub struct Split {
+    pub train: Rows
+    pub held: Rows
+}
+
+/// The rows from `from` up to `to`, without those from `held_from` up to `held_to`, which are tested.
+priv struct Block { from: u64, to: u64, held_from: u64, held_to: u64 }
+
+/// A row in no test part.
+const NEVER: u32 = 4_294_967_295
+
+priv enum Kind {
+    /// The test part of every row, for each repetition.
+    Parts { of: Vec<Vec<u32>>, count: u64 }
+    /// Every choice of `chosen` out of `count` groups. `of` holds the group of every row.
+    Choices { of: Vec<u32>, count: u64, chosen: u64 }
+    Blocks(Vec<Block>)
+    Drawn(Vec<Draw>)
+}
+
+/// Rows drawn at random.
+priv struct Draw { train: Vec<u64>, held: Vec<u64> }
+
+/// A sequence of divisions. Each is worked out when asked for, so a plan stays small.
+pub struct Plan { priv kind: Kind }
+
+pub fn Plan.len(p: Plan) -> u64 {
+    match p.kind {
+        .Parts { of, count } => of.len() * count
+        .Choices { count, chosen, .. } => choices(count, chosen)
+        .Blocks(blocks) => blocks.len()
+        .Drawn(draws) => draws.len()
+    }
+}
+
+pub fn Plan.at(p: Plan, index: u64) -> Split requires index < p.len() {
+    match p.kind {
+        .Parts { of, count } => {
+            let part = (index % count).to_u32()
+            divide(of[index / count].len()) { i => of[index / count][i] == part }
+        }
+        .Choices { of, count, chosen } => {
+            let picked = choice(count, chosen, index)
+            divide(of.len()) { i => picked[of[i].to_u64()] }
+        }
+        .Blocks(blocks) => {
+            let b = blocks[index]
+            let train: Vec<(u64, u64)> = []
+            for (from, to) in [(b.from, std.num.min(b.to, b.held_from)), (std.num.max(b.from, b.held_to), b.to)] {
+                if from < to { train.push((from, to)) }
+            }
+            Split { train: .Runs(train), held: .Runs([(b.held_from, b.held_to)]) }
+        }
+        .Drawn(draws) => Split { train: .Listed(draws[index].train.clone()), held: .Listed(draws[index].held.clone()) }
+    }
+}
+
+/// Sends every row to one of the two sides, in order.
+@inline(always)
+priv fn divide(rows: u64, tested: (u64) -> bool) -> Split {
+    let side = [if tested(i) { 1u8 } else { 0u8 } for i in 0..rows]
+    let count: u64 = 0
+    for s in side { count += s.to_u64() }
+    // Writing to both sides and moving on in one keeps the loop free of jumps. That takes a spare place.
+    let held: Vec<u64> = Vec.filled(count + 1, 0)
+    let train: Vec<u64> = Vec.filled(rows - count + 1, 0)
+    let t: u64 = 0
+    for i in 0..rows {
+        held[t] = i
+        train[i - t] = i
+        t += side[i].to_u64()
+    }
+    held.truncate(count)
+    train.truncate(rows - count)
+    Split { train: .Listed(train), held: .Listed(held) }
+}
+
+/// How many ways there are to choose `k` out of `n`.
+priv fn choices(n: u64, k: u64) -> u64 {
+    if k > n { return 0 }
+    let out: u64 = 1
+    for i in 0..std.num.min(k, n - k) { out = out * (n - i) / (i + 1) }
+    out
+}
+
+/// The choice at `index` when all are listed in dictionary order.
+priv fn choice(n: u64, k: u64, index: u64) -> Vec<bool> {
+    let out = Vec.filled(n, false)
+    let (left, rest) = (k, index)
+    for i in 0..n {
+        if left == 0 { break }
+        let with = choices(n - i - 1, left - 1)
+        if rest < with {
+            out[i] = true
+            left -= 1
+        } else {
+            rest -= with
+        }
+    }
+    out
+}
+
+priv fn check_splits(splits: u64, limit: u64) fails { sanguine.Error } {
+    if splits < 2 || splits > limit { fail .InvalidParameter { name: "splits" } }
+}
+
+/// Equal parts, one after another. `shuffle` holds the seed for mixing the rows first.
+/// sklearn: model_selection.KFold
+pub struct KFold {
+    pub splits: u64 = 5
+    pub shuffle: Option<u64> = .None
+}
+
+pub fn KFold.split(m: KFold, rows: u64) -> Plan fails { sanguine.Error } {
+    check_splits(m.splits, rows)?
+    if m.shuffle is .Some(seed) {
+        let r = sanguine.random.State.seeded(seed)
+        return Plan { kind: .Parts { of: [even_parts(r.permutation(rows), rows, m.splits)], count: m.splits } }
+    }
+    let blocks: Vec<Block> = []
+    let start: u64 = 0
+    for part in 0..m.splits {
+        let end = start + rows / m.splits + (if part < rows % m.splits { 1 } else { 0 })
+        blocks.push(Block { from: 0, to: rows, held_from: start, held_to: end })
+        start = end
+    }
+    Plan { kind: .Blocks(blocks) }
+}
+
+/// Cuts `order` into parts whose sizes differ by at most 1, and gives the part of every row.
+priv fn even_parts(order: [u64], rows: u64, splits: u64) -> Vec<u32> {
+    let of: Vec<u32> = Vec.filled(rows, 0)
+    let start: u64 = 0
+    for part in 0..splits {
+        let end = start + rows / splits + (if part < rows % splits { 1 } else { 0 })
+        for i in start..end { of[order[i]] = part.to_u32() }
+        start = end
+    }
+    of
+}

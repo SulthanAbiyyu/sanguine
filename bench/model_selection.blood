@@ -1,0 +1,23 @@
+namespace bench
+
+fn classes_of(rows: u64, count: u64) -> Vec<f64> {
+    let r = sanguine.random.State.seeded(0)
+    [v.to_f64() for v in r.integers(count, rows)]
+}
+
+/// Works out every division and keeps the sizes and the middle rows.
+fn summary(plan: sanguine.model_selection.Plan) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for k in 0..plan.len() {
+        let s = plan.at(k)
+        for part in [s.train, s.held] {
+            out.push(part.len().to_f64())
+            out.push(part.at(part.len() / 2).to_f64())
+        }
+    }
+    out
+}
+
+fn KFold(mut c: Case) fails { sanguine.Error } {
+    c.run() { summary(sanguine.model_selection.KFold { shuffle: .Some(0) }.split(200_000)?) }?
+}

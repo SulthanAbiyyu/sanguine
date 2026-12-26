@@ -1,0 +1,17 @@
+import numpy as np
+from sklearn import model_selection
+
+from cases import case
+
+
+def classes_of(rows, count):
+    return np.random.RandomState(0).randint(count, size=rows).astype(float)
+
+
+def summary(splits):
+    return np.array([v for split in splits for part in split for v in (len(part), part[len(part) // 2])], dtype=float)
+
+@case("200000 rows, 5 shuffled splits", features=['model_selection.KFold'], tolerance=1e-12)
+def KFold():
+    y = classes_of(200_000, 5)
+    return lambda: summary(model_selection.KFold(shuffle=True, random_state=0).split(y))
