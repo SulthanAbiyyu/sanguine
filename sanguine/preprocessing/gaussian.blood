@@ -410,3 +410,10 @@ pub fn PowerTransformer.inverse_transform(m: PowerTransformer, x: sanguine.Matri
     }
     sanguine.Matrix { rows: x.rows, cols: x.cols, data }
 }
+
+/// `PowerTransformer` for one table.
+/// sklearn: preprocessing.power_transform
+pub fn power_transform(x: sanguine.Matrix, curve: Curve) -> sanguine.Matrix fails { sanguine.Error } {
+    let scaler = PowerTransformer { curve }
+    sanguine.fit_transform(mut scaler, x)?
+}

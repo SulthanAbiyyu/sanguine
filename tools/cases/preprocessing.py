@@ -140,3 +140,8 @@ def quantile_transform():
 def power_transformer():
     x = samples(20_000, 10)
     return lambda: preprocessing.PowerTransformer().fit_transform(x)
+
+@case("20000 rows, 10 columns", features=['preprocessing.power_transform'], tolerance=1e-6)
+def power_transform():
+    x = np.exp(samples(20_000, 10))
+    return lambda: preprocessing.power_transform(x, method="box-cox")

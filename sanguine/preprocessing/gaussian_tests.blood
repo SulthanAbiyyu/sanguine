@@ -56,3 +56,8 @@ test "bend is smooth where its two formulas meet" {
     let above = bend(log, std.simd.f64x4.splat(1.01e-6)).lane(0)
     assert (above - below - 0.02e-6 * 4.5).abs() < 1e-9
 }
+
+test "power_transform standardizes" {
+    let out = power_transform(sanguine.Matrix { rows: 4, cols: 1, data: [1.0, 2.0, 4.0, 50.0] }, .BoxCox)?
+    assert sanguine.kernel.sum(out.data).abs() < 1e-12
+}
