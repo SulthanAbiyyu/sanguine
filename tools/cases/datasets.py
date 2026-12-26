@@ -167,3 +167,13 @@ def load_svmlight_files():
     path = fresh_folder() + "/rows.txt"
     datasets.dump_svmlight_file(x, y, path)
     return lambda: datasets.load_svmlight_files([path, path])[2].data
+
+@case("4 folders of 100 files", features=['datasets.load_files'], tolerance=0)
+def load_files():
+    folder = fresh_folder()
+    for k in range(4):
+        os.makedirs(f"{folder}/kind{k}")
+        for i in range(100):
+            with open(f"{folder}/kind{k}/{i}.txt", "wb") as f:
+                f.write(b"A" * (100 * (i + 1)))
+    return lambda: np.array([len(d) for d in datasets.load_files(folder).data])

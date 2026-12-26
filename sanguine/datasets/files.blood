@@ -1,0 +1,62 @@
+namespace sanguine.datasets
+
+/// Which files `load_files` takes.
+pub struct FileReader {
+    /// The folders to look into. Empty for all.
+    pub categories: Vec<str> = []
+    /// Endings such as `.txt`. Empty for all.
+    pub extensions: Vec<str> = []
+    pub mix: bool = true
+    pub seed: u64 = 0
+}
+
+/// Files with a folder per class.
+pub struct Files {
+    pub data: Vec<Vec<u8>>
+    pub paths: Vec<str>
+    /// The place of each file's folder in `target_names`.
+    pub y: Vec<f64>
+    pub target_names: Vec<str>
+}
+
+/// The part of a file name from its last point on. A point up front is part of the name.
+priv fn ending(name: str) -> str {
+    let bytes: [u8] = name
+    let at = bytes.len()
+    while at > 0 && bytes[at - 1] != '.' { at -= 1 }
+    let is_plain = true
+    for k in 0..at { is_plain = is_plain && bytes[k] == '.' }
+    if is_plain { "" } else { name[at - 1..].clone() }
+}
+
+priv fn sorted_names(folder: str, only_folders: bool) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names: Vec<str> = []
+    for e in std.sys.Fs.list(folder)? { if !only_folders || e.kind == .Dir { names.push(e.name.clone()) } }
+    names.sort_by({ a, b => std.Ord.cmp(a, b) })
+    names
+}
+
+/// Reads all files in the folders of a folder. The name of a folder is the class of its files.
+/// sklearn: datasets.load_files
+pub fn load_files(folder: str, o: FileReader) -> Files needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = Files { data: [], paths: [], y: [], target_names: [] }
+    let (paths, y): (Vec<str>, Vec<f64>) = ([], [])
+    for name in sorted_names(folder, true)? {
+        if !o.categories.is_empty() && !o.categories.contains(name) { continue }
+        let inside = std.path.join(folder, name)
+        for file in sorted_names(inside, false)? {
+            if !o.extensions.is_empty() && !o.extensions.contains(ending(file)) { continue }
+            paths.push(std.path.join(inside, file))
+            y.push(out.target_names.len().to_f64())
+        }
+        out.target_names.push(name.clone())
+    }
+    let r = sanguine.random.State.seeded(o.seed)
+    let order: Vec<u64> = if o.mix { r.permutation(paths.len()) } else { [i for i in 0..paths.len()] }
+    for i in order {
+        out.data.push(std.sys.Fs.read(paths[i])?)
+        out.paths.push(paths[i].clone())
+        out.y.push(y[i])
+    }
+    out
+}
