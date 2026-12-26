@@ -21,3 +21,17 @@ test "dcg_score matches scikit-learn" {
     assert close(dcg_score(graded_relevance(), graded_scores(), [], 2, 2.0, false)?, 2.6577324383928644)
     assert close(dcg_score(graded_relevance(), graded_scores(), [], 0, 2.0, true)?, 4.176817992932515)
 }
+
+test "ndcg_score matches scikit-learn" {
+    assert close(ndcg_score(graded_relevance(), graded_scores(), [], 0, false)?, 0.8702662370284997)
+    assert close(ndcg_score(graded_relevance(), graded_scores(), [], 3, false)?, 0.6893803635887785)
+    assert ndcg_score(sanguine.Matrix.zeros(2, 4), graded_scores(), [], 0, false)? == 0.0
+    let negative = sanguine.Matrix { rows: 1, cols: 2, data: [-1.0, 1.0] }
+    assert try { ndcg_score(negative, negative, [], 0, false)? } is .Err(.InvalidTarget)
+}
+
+test "ndcg_score is 1 for the ideal ranking" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    let relevance = sanguine.Matrix { rows: 5, cols: 8, data: [v.to_f64() + 1.0 for v in r.integers(4, 40)] }
+    assert close(ndcg_score(relevance, relevance, [], 0, false)?, 1.0)
+}

@@ -66,3 +66,20 @@ pub fn dcg_score(relevance: sanguine.Matrix, scores: sanguine.Matrix, weights: [
     let discount = discounts(scores.cols, k, log_base)
     average_rankings(relevance, scores, weights) { items => discounted_gain(items, discount, ignore_ties) }
 }
+
+/// `dcg_score` over the best score any ranking could reach. A row with no relevant item scores 0.
+/// sklearn: metrics.ndcg_score
+pub fn ndcg_score(relevance: sanguine.Matrix, scores: sanguine.Matrix, weights: [f64], k: u64, ignore_ties: bool) -> f64 fails { sanguine.Error } {
+    check_ranking(relevance, scores, weights)?
+    if scores.cols < 2 { fail .InvalidParameter { name: "scores" } }
+    for v in relevance.data {
+        if v < 0.0 { fail .InvalidTarget }
+    }
+    let discount = discounts(scores.cols, k, 2.0)
+    average_rankings(relevance, scores, weights) { items =>
+        let ideal = [-item.relevance for item in items]
+        std.slice.sort_f64(mut ideal)
+        let best = -sanguine.kernel.dot(ideal, discount)
+        ratio(discounted_gain(items, discount, ignore_ties), best)
+    }
+}
