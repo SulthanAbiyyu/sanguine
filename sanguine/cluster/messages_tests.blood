@@ -1,0 +1,20 @@
+namespace sanguine.cluster
+
+test "AffinityPropagation matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, _) = lumps(61, 2, 3, 4)
+        let m = AffinityPropagation {}
+        m.fit(x)?
+        assert m.chosen == [6, 26, 46] && m.labels == [0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0] && m.rounds == 27 && m.settled
+        assert m.predict(x.select_rows([5, 6, 7]))? == [1.0, 0.0, 2.0]
+        let few = AffinityPropagation { damping: 0.8, preference: [-200.0] }
+        few.fit(x)?
+        assert few.chosen == [6, 26, 46] && few.rounds == 29
+        let short = AffinityPropagation { max_rounds: 6, preference: [-i.to_f64() for i in 0u64..61] }
+        short.fit(x)?
+        assert short.chosen == [0, 1, 2, 3, 4, 5, 8, 12] && short.labels == [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 0.0, 1.0, 6.0, 0.0, 1.0, 2.0, 7.0, 4.0, 5.0, 3.0, 4.0, 6.0, 7.0, 1.0, 6.0, 3.0, 1.0, 6.0, 0.0, 4.0, 5.0, 3.0, 1.0, 5.0, 7.0, 4.0, 5.0, 7.0, 1.0, 5.0, 7.0, 4.0, 6.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 0.0, 4.0, 5.0, 3.0, 1.0, 5.0, 0.0, 4.0, 5.0, 0.0, 4.0, 2.0, 3.0, 4.0, 5.0, 0.0] && !short.settled
+        let same = AffinityPropagation {}
+        same.fit(sanguine.Matrix.zeros(3, 2))?
+        assert same.chosen == [0] && same.labels == [0.0, 0.0, 0.0]
+    }
+}

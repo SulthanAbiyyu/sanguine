@@ -1,0 +1,228 @@
+/// Clusters around rows that stand for the others.
+namespace sanguine.cluster
+
+/// Lets rows tell each other how well one would stand for the other, until some of them stand out.
+/// sklearn: cluster.AffinityPropagation
+pub struct AffinityPropagation {
+    /// Share of the old message that is kept, from 0.5 up to but not including 1.
+    pub damping: f64 = 0.5
+    pub max_rounds: u64 = 200
+    /// Stops when the chosen rows stay the same this many rounds.
+    pub patience: u64 = 15
+    /// How much each row wants to stand for others: one value per row, one for all, or none for the median
+    /// of the similarities. More gives more clusters.
+    pub preference: Vec<f64> = []
+    pub seed: u64 = 0
+    /// Rows that stand for a cluster.
+    pub chosen: Vec<u64> = []
+    /// The cluster of each row, or -1 when there are none.
+    pub labels: Vec<f64> = []
+    pub rounds: u64 = 0
+    /// Whether the chosen rows settled.
+    pub settled: bool = false
+    pub centers: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+}
+
+/// Uses the negative squared distance as the similarity.
+pub fn AffinityPropagation.fit(mut m: AffinityPropagation, x: sanguine.Matrix) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    let s = sanguine.metrics.pairwise_distances(x, x, .SquaredEuclidean)?
+    for v in mut s.data { v = -v }
+    m.fit_similarities(s)?
+    m.centers = x.select_rows(m.chosen)
+}
+
+/// Rows of messages handled together.
+const MESSAGE_ROWS: u64 = 32
+
+/// Brings both messages of row `i` up to date and adds what it says to `heard`. `r` and `a` are the
+/// responsibilities and availabilities, `total` is what was heard from all rows in the last round.
+priv fn speak(mut r: [f64], mut a: [f64], s: [f64], total: [f64], mut heard: [f64], i: u64, damping: f64) {
+    let n = r.len()
+    let (keep, take) = (std.simd.f64x4.splat(damping), std.simd.f64x4.splat(1.0 - damping))
+    let (zero, low) = (std.simd.f64x4.splat(0.0), std.simd.f64x4.splat(-std.f64.INFINITY))
+    let full = n & ~3
+    let own = damping * a[i] + (1.0 - damping) * (total[i] - r[i])
+    let (first, second) = (low, low)
+    let j: u64 = 0
+    while j < full {
+        let left = std.simd.f64x4.load_slice(total, j) - std.simd.f64x4.max(std.simd.f64x4.load_slice(r, j), zero)
+        let v = keep * std.simd.f64x4.load_slice(a, j) + take * std.simd.f64x4.min(left, zero)
+        std.simd.f64x4.store_slice(v, mut a, j)
+        j += 4
+    }
+    for k in full..n { a[k] = damping * a[k] + (1.0 - damping) * std.f64.min(total[k] - std.f64.max(r[k], 0.0), 0.0) }
+    a[i] = own
+    j = 0
+    while j < full {
+        let v = std.simd.f64x4.load_slice(a, j) + std.simd.f64x4.load_slice(s, j)
+        second = std.simd.f64x4.max(second, std.simd.f64x4.min(v, first))
+        first = std.simd.f64x4.max(first, v)
+        j += 4
+    }
+    let (most, next) = (-std.f64.INFINITY, -std.f64.INFINITY)
+    let (firsts, seconds) = (std.simd.f64x4.to_array(first), std.simd.f64x4.to_array(second))
+    for k in 0u64..4 {
+        for v in [firsts[k], seconds[k]] {
+            if v > most {
+                next = most
+                most = v
+            } else if v > next { next = v }
+        }
+    }
+    for k in full..n {
+        let v = a[k] + s[k]
+        if v > most {
+            next = most
+            most = v
+        } else if v > next { next = v }
+    }
+    let best: u64 = 0
+    while best + 1 < n && a[best] + s[best] != most { best += 1 }
+    let (kept, mark) = (r[best], std.simd.f64x4.splat(most))
+    // Everything heard is at least 0, except from the row itself.
+    let before = heard[i]
+    j = 0
+    while j < full {
+        let v = keep * std.simd.f64x4.load_slice(r, j) + take * (std.simd.f64x4.load_slice(s, j) - mark)
+        std.simd.f64x4.store_slice(v, mut r, j)
+        std.simd.f64x4.store_slice(std.simd.f64x4.load_slice(heard, j) + std.simd.f64x4.max(v, zero), mut heard, j)
+        j += 4
+    }
+    for k in full..n {
+        r[k] = damping * r[k] + (1.0 - damping) * (s[k] - most)
+        heard[k] += std.f64.max(r[k], 0.0)
+    }
+    // Nothing competes with the best but the second best.
+    heard[best] -= std.f64.max(r[best], 0.0)
+    r[best] = damping * kept + (1.0 - damping) * (s[best] - next)
+    heard[best] += std.f64.max(r[best], 0.0)
+    heard[i] = before + r[i]
+}
+
+/// Uses how alike each row is to each column, which need not be the same the other way round.
+pub fn AffinityPropagation.fit_similarities(mut m: AffinityPropagation, similarities: sanguine.Matrix) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let n = similarities.rows
+    if n == 0 { fail .Empty }
+    if similarities.cols != n { fail .Shape { expected: n, actual: similarities.cols } }
+    if !(m.damping >= 0.5 && m.damping < 1.0) { fail .InvalidParameter { name: "damping" } }
+    if m.max_rounds == 0 || m.patience == 0 { fail .InvalidParameter { name: "max_rounds" } }
+    similarities.check_finite()?
+    let s = similarities.data.clone()
+    let preference: Vec<f64> = if m.preference.is_empty() { Vec.filled(n, sanguine.stats.median(s.clone())?) } else if m.preference.len() == 1 { Vec.filled(n, m.preference[0]) } else { m.preference.clone() }
+    sanguine.check_paired(n, preference.len())?
+    m.settled = true
+    m.rounds = 0
+    if is_flat(s, n) && preference == Vec.filled<f64>(n, preference[0]) {
+        // Any row is as good as any other.
+        let all = preference[0] > s[n - 1]
+        m.chosen = if all { [i for i in 0..n] } else { [0] }
+        m.labels = if all { [i.to_f64() for i in 0..n] } else { Vec.filled(n, 0.0) }
+        return
+    }
+    for i in 0..n { s[i * n + i] = preference[i] }
+    // A little noise breaks ties.
+    let r = sanguine.random.State.seeded(m.seed)
+    let noise = r.normals(n * n)
+    for k in 0..s.len() { s[k] += (std.f64.EPSILON * s[k] + 2.2250738585072014e-308 * 100.0) * noise[k] }
+    noise.clear()
+    // Each block holds responsibilities and availabilities of its rows, and the sums of what they say.
+    let size = MESSAGE_ROWS * 2 * n + n
+    let count = (n + MESSAGE_ROWS - 1) / MESSAGE_ROWS
+    let messages: Vec<f64> = Vec.filled(2 * n * n + count * n, 0.0)
+    let total: Vec<f64> = Vec.filled(n, 0.0)
+    let damping = m.damping
+    let (ready, streak): (Vec<bool>, Vec<u64>) = (Vec.filled(n, false), Vec.filled(n, 0))
+    m.settled = false
+    while m.rounds < m.max_rounds {
+        std.tasks.par_for_chunks_mut(mut messages, size) { index, mut block =>
+            let rows = (block.len() - n) / (2 * n)
+            let heard: Vec<f64> = Vec.filled(n, 0.0)
+            let a: Vec<f64> = Vec.filled(n, 0.0)
+            for t in 0..rows {
+                let i = index * MESSAGE_ROWS + t
+                sanguine.kernel.place(mut a, block[(2 * t + 1) * n..][..n])
+                speak(mut block[2 * t * n..][..n], mut a, s[i * n..][..n], total, mut heard, i, damping)
+                sanguine.kernel.place(mut block[(2 * t + 1) * n..][..n], a)
+            }
+            sanguine.kernel.place(mut block[rows * 2 * n..], heard)
+        }
+        for v in mut total { v = 0.0 }
+        for b in 0..count {
+            let end = std.num.min((b + 1) * size, messages.len())
+            sanguine.kernel.add_scaled(mut total, 1.0, messages[end - n..end])
+        }
+        let some = false
+        for i in 0..n {
+            // The availability of a row to itself in the next round is known already.
+            let at = i / MESSAGE_ROWS * size + (i % MESSAGE_ROWS) * 2 * n
+            let own = messages[at + i]
+            let is_ready = damping * messages[at + n + i] + (1.0 - damping) * (total[i] - own) + own > 0.0
+            streak[i] = if m.rounds > 0 && is_ready == ready[i] { streak[i] + 1 } else { 1 }
+            ready[i] = is_ready
+            some = some || is_ready
+        }
+        m.rounds += 1
+        if m.rounds > m.patience && some {
+            m.settled = true
+            for v in streak { m.settled = m.settled && v >= m.patience }
+            if m.settled { break }
+        }
+    }
+    m.choose(s, [i for i in 0..n if ready[i]])
+}
+
+/// Whether all similarities between different rows are equal.
+priv fn is_flat(s: [f64], n: u64) -> bool {
+    for i in 0..n { for j in 0..n { if i != j && s[i * n + j] != s[1] { return false } } }
+    true
+}
+
+/// The column among `chosen` that each row is most like.
+priv fn most_like(s: [f64], n: u64, chosen: [u64]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..n {
+        let best: u64 = 0
+        for c in 1..chosen.len() { if s[i * n + chosen[c]] > s[i * n + chosen[best]] { best = c } }
+        out.push(best)
+    }
+    for c in 0..chosen.len() { out[chosen[c]] = c }
+    out
+}
+
+priv fn AffinityPropagation.choose(mut m: AffinityPropagation, s: [f64], ready: Vec<u64>) {
+    let n: u64 = 0
+    while n * n < s.len() { n += 1 }
+    if ready.is_empty() {
+        m.chosen = []
+        m.labels = Vec.filled(n, -1.0)
+        return
+    }
+    let place = most_like(s, n, ready)
+    // The row that its cluster is most like takes over.
+    let better: Vec<u64> = []
+    for c in 0..ready.len() {
+        let own = [i for i in 0..n if place[i] == c]
+        let (best, most) = (own[0], -std.f64.INFINITY)
+        for j in own {
+            let sum: f64 = 0.0
+            for i in own { sum += s[i * n + j] }
+            if sum > most {
+                most = sum
+                best = j
+            }
+        }
+        better.push(best)
+    }
+    let last = most_like(s, n, better)
+    m.chosen = [i for i in 0..n if better[last[i]] == i]
+    let number: Vec<f64> = Vec.filled(n, 0.0)
+    for c in 0..m.chosen.len() { number[m.chosen[c]] = c.to_f64() }
+    m.labels = [number[better[c]] for c in last]
+}
+
+/// The cluster of the closest chosen row. Needs `fit`, because similarities say nothing about new rows.
+pub fn AffinityPropagation.predict(m: AffinityPropagation, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if !m.labels.is_empty() && m.chosen.is_empty() { return Vec.filled(x.rows, -1.0) }
+    closest(x, m.centers)?
+}

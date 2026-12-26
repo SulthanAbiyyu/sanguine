@@ -58,3 +58,8 @@ def MeanShift():
 def mean_shift():
     x = clumps(3000, 3, 8)
     return lambda: cluster.mean_shift(x, bandwidth=2.0)[1]
+
+@case("1500 rows, 3 columns", features=['cluster.AffinityPropagation'], tolerance=1e-12)
+def AffinityPropagation():
+    x = clumps(1500, 3, 8)
+    return lambda: cluster.AffinityPropagation(random_state=0).fit(x).labels_
