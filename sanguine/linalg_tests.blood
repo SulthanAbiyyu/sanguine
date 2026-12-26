@@ -172,3 +172,15 @@ test "least_squares picks the shortest solution when there are many" {
         assert (wide[0] - 3.0).abs() < 1e-14 && (wide[1] - 4.0).abs() < 1e-14
     }
 }
+
+test "orthonormal keeps the space and squares off the columns" (seed: u64) {
+    provide { std.tasks.PoolTasks, Pure } {
+        let r = sanguine.random.State.seeded(seed)
+        let x = r.normals(36)
+        assert is_orthonormal(flip(orthonormal(x, 9, 4).data, 9, 4), 9)
+        assert orthonormal(x, 4, 9).cols == 4
+        // Two nearly equal columns take the slower, safer path.
+        for i in 0u64..9 { x[i * 4 + 1] = x[i * 4] * (1.0 + 1e-13 * i.to_f64()) }
+        assert is_orthonormal(flip(orthonormal(x, 9, 4).data, 9, 4), 9)
+    }
+}

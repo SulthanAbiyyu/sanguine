@@ -1,0 +1,10 @@
+/// Matrix decompositions with scikit-learn's conventions.
+namespace sanguine.utils
+
+/// `ln(det(a))` of a square matrix, or minus infinity unless the determinant is positive.
+/// sklearn: utils.extmath.fast_logdet
+pub fn fast_logdet(a: sanguine.Matrix) -> f64 needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if a.rows != a.cols { fail .Shape { expected: a.rows, actual: a.cols } }
+    let (sign, size) = sanguine.linalg.Lu.new(a.data, a.rows).log_det()
+    if sign > 0.0 { size } else { -std.f64.INFINITY }
+}

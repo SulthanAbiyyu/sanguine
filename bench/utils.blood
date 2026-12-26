@@ -64,3 +64,10 @@ fn murmurhash3_32(mut c: Case) {
     let data: Vec<u8> = [(i % 251).to_u8() for i in 0u64..1_000_000]
     c.run() { [sanguine.utils.murmurhash3_32(data, 0).to_f64()] }
 }
+
+fn fast_logdet(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let a = sanguine.Matrix { rows: 200, cols: 200, data: r.normals(40_000) }
+    for i in 0u64..200 { a.set(i, i, a.at(i, i) + 40.0) }
+    c.run() { [sanguine.utils.fast_logdet(a)?] }?
+}

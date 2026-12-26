@@ -65,3 +65,8 @@ def weighted_mode():
 def murmurhash3_32():
     data = bytes(i % 251 for i in range(1_000_000))
     return lambda: [utils.murmurhash3_32(data, seed=0, positive=True)]
+
+@case("200 x 200", features=['utils.extmath.fast_logdet'], tolerance=1e-12)
+def fast_logdet():
+    a = np.random.RandomState(0).randn(200, 200) + 40 * np.eye(200)
+    return lambda: [utils.extmath.fast_logdet(a)]

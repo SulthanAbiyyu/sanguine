@@ -1,0 +1,10 @@
+namespace sanguine.utils
+
+test "fast_logdet needs a positive determinant" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let a = sanguine.Matrix { rows: 2, cols: 2, data: [3.0, 1.0, 1.0, 2.0] }
+        assert (fast_logdet(a)? - (5.0f64).ln()).abs() < 1e-15
+        assert fast_logdet(sanguine.Matrix { rows: 2, cols: 2, data: [0.0, 1.0, 1.0, 0.0] })? == -std.f64.INFINITY
+        assert try { fast_logdet(sanguine.Matrix.zeros(2, 3))? } is .Err(.Shape { .. })
+    }
+}

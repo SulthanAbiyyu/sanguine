@@ -507,3 +507,44 @@ priv fn Cholesky.smallest(c: Cholesky) -> f64 {
     }
     1.0 / growth.sqrt()
 }
+
+/// Turns the columns of a `rows` by `cols` matrix into ones of length 1 at right angles, spanning the
+/// same space. Gives `min(rows, cols)` columns.
+pub fn orthonormal(data: [f64], rows: u64, cols: u64) -> sanguine.Matrix needs { Products }
+    requires data.len() == rows * cols
+{
+    let kept = std.num.min(rows, cols)
+    if cols <= rows {
+        let once = try whiten(data, rows, cols)
+        if once is .Ok(first) {
+            // The first pass leaves rounding errors that a second one removes.
+            let twice = try whiten(first, rows, cols)
+            if twice is .Ok(second) { return sanguine.Matrix { rows, cols, data: second.clone() } }
+        }
+    }
+    let columns = flip(data, rows, cols)
+    columns.truncate(kept * rows)
+    sanguine.Matrix { rows, cols: kept, data: flip(qr(move columns, rows, kept).q, kept, rows) }
+}
+
+/// Multiplies the columns by the inverse Cholesky factor of their products, which squares them off.
+/// Fails when they are too close to dependent for that to be accurate.
+priv fn whiten(data: [f64], rows: u64, cols: u64) -> Vec<f64> needs { Products } fails { sanguine.Error } {
+    let gram: Vec<f64> = Vec.filled(cols * cols, 0.0)
+    Products.multiply(cols, rows, cols, data, .Flipped, data, .AsStored, mut gram)
+    let c = Cholesky.new(gram, cols)?
+    if !(c.smallest() > 1e-6 * largest(gram, cols)) { fail .Singular }
+    let inverse: Vec<f64> = Vec.filled(cols * cols, 0.0)
+    for j in 0..cols {
+        inverse[j * cols + j] = 1.0
+        // Row `j` of the inverse of the lower factor, by substitution from earlier rows.
+        for k in 0..j {
+            let ratio = -c.lower[j * cols + k]
+            for t in 0..k + 1 { inverse[j * cols + t] += ratio * inverse[k * cols + t] }
+        }
+        for t in 0..j + 1 { inverse[j * cols + t] /= c.lower[j * cols + j] }
+    }
+    let out: Vec<f64> = Vec.filled(rows * cols, 0.0)
+    Products.multiply(rows, cols, cols, data, .AsStored, inverse, .Flipped, mut out)
+    out
+}
