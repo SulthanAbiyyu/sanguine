@@ -174,3 +174,28 @@ fn MiniBatchSparsePCA(mut c: Case) needs { sanguine.linalg.Products, std.tasks.T
  m.fit(x)?
  m.components.data.clone() }?
 }
+
+/// Word counts of texts from ten topics.
+fn word_table(rows: u64) -> sanguine.Sparse {
+    let r = sanguine.random.State.seeded(0)
+    let (starts, places, values): (Vec<u64>, Vec<u64>, Vec<f64>) = ([0], [], [])
+    let u = r.units(rows * 1000)
+    for i in 0..rows {
+        for j in 0u64..1000 {
+            let often = if j / 100 == i % 10 { 0.33 } else { 0.03 }
+            if u[i * 1000 + j] < often {
+                places.push(j)
+                values.push(1.0 + std.f64.floor(3.0 * u[i * 1000 + j] / often))
+            }
+        }
+        starts.push(places.len())
+    }
+    sanguine.Sparse { rows, cols: 1000, starts, places, values }
+}
+
+fn LatentDirichletAllocation(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let x = word_table(2_000)
+    c.run() { let m = sanguine.decomposition.LatentDirichletAllocation {}
+ m.fit(x)?
+ m.components.data.clone() }?
+}

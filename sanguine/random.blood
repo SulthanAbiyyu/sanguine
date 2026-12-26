@@ -265,3 +265,19 @@ pub fn State.places(mut r: State, weights: [f64], count: u64) -> Vec<u64> fails 
     }
     out
 }
+
+/// `n` draws from the gamma distribution, the same as `gamma(shape, scale, n)`. For shapes above 1 only.
+pub fn State.gammas(mut r: State, shape: f64, scale: f64, n: u64) -> Vec<f64> requires shape > 1.0 {
+    let b = shape - 1.0 / 3.0
+    let c = 1.0 / (9.0 * b).sqrt()
+    let out = Vec.with_capacity<f64>(n)
+    while out.len() < n {
+        let x = r.normal()
+        let v = 1.0 + c * x
+        if v <= 0.0 { continue }
+        let cube = v * v * v
+        let u = r.unit()
+        if u < 1.0 - 0.0331 * (x * x) * (x * x) || u.ln() < 0.5 * x * x + b * (1.0 - cube + cube.ln()) { out.push(scale * (b * cube)) }
+    }
+    out
+}

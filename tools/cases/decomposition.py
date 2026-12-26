@@ -120,3 +120,15 @@ def SparsePCA():
 def MiniBatchSparsePCA():
     x = driven(500, 300)
     return lambda: decomposition.MiniBatchSparsePCA(5, max_iter=10, random_state=0).fit(x).components_
+
+from scipy import sparse  # noqa: E402
+
+
+def word_table(rows):
+    u = np.random.RandomState(0).random_sample((rows, 1000))
+    often = np.where(np.arange(1000) // 100 == np.arange(rows)[:, None] % 10, 0.33, 0.03)
+    return sparse.csr_matrix(np.where(u < often, 1 + np.floor(3 * u / often), 0))
+@case("2000 texts of about 60 different words out of 1000, 10 topics", features=['decomposition.LatentDirichletAllocation'], tolerance=1e-6)
+def LatentDirichletAllocation():
+    x = word_table(2_000)
+    return lambda: decomposition.LatentDirichletAllocation(random_state=0).fit(x).components_

@@ -40,3 +40,17 @@ pub fn Sparse.transpose(m: Sparse) -> Sparse {
     }
     Sparse { rows: m.cols, cols: m.rows, starts, places, values }
 }
+
+/// Leaves out the zeros.
+pub fn Sparse.from_dense(m: Matrix) -> Sparse {
+    let (starts, places, values): (Vec<u64>, Vec<u64>, Vec<f64>) = ([0], [], [])
+    for i in 0..m.rows {
+        for j in 0..m.cols {
+            if m.at(i, j) == 0.0 { continue }
+            places.push(j)
+            values.push(m.at(i, j))
+        }
+        starts.push(places.len())
+    }
+    Sparse { rows: m.rows, cols: m.cols, starts, places, values }
+}

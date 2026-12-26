@@ -63,3 +63,10 @@ test "places match numpy" {
     assert [place_on(ladder(weights), u) for u in r.units(6)] == [2, 2, 0, 2, 2, 3]
     assert try { r.places(weights, 6)? } is .Err(.InvalidParameter { .. })
 }
+
+test "gammas match numpy" {
+    let r = State.seeded(3)
+    let got = r.gammas(2.5, 0.5, 8)
+    let want: Vec<f64> = [3.004916623053463, 1.4373990798916212, 0.8917366613764544, 0.8426517420190663, 1.0514029810329482, 0.7686992573842831, 1.8700315138999724, 2.891511544806882]
+    for i in 0..want.len() { assert (got[i] - want[i]).abs() <= 1e-15 * want[i] }
+}
