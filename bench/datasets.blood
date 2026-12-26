@@ -59,3 +59,8 @@ fn made_gaussian_quantiles(mut c: Case) fails { sanguine.Error } {
     c.run() { let center: Vec<f64> = Vec.filled(10, 0.0)
  sanguine.datasets.gaussian_quantiles(100_000, center, 1.0, 3, true, 0)?.x.data.clone() }?
 }
+
+fn made_multilabel_classification(mut c: Case) fails { sanguine.Error } {
+    c.run() { let (x, _) = sanguine.datasets.multilabel_classification(sanguine.datasets.Topics { rows: 2000 })?
+ x.data.clone() }?
+}

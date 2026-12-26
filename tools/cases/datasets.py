@@ -72,3 +72,8 @@ def make_swiss_roll():
 def make_gaussian_quantiles():
     pass
     return lambda: datasets.make_gaussian_quantiles(n_samples=100_000, n_features=10, random_state=0)[0]
+
+@case("2000 rows, 20 columns, 5 classes", features=['datasets.make_multilabel_classification'], tolerance=1e-12)
+def make_multilabel_classification():
+    pass
+    return lambda: datasets.make_multilabel_classification(2000, random_state=0)[0]

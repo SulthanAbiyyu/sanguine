@@ -443,3 +443,80 @@ pub fn gaussian_quantiles(rows: u64, center: [f64], variance: f64, classes: u64,
     let s = Sample { x: x.select_rows(order), y: [std.num.min(i / step, classes - 1).to_f64() for i in 0..rows] }
     if mix { mixed(s, mut r) } else { s }
 }
+
+pub struct Topics {
+    pub rows: u64 = 100
+    /// Words to count.
+    pub cols: u64 = 20
+    pub classes: u64 = 5
+    /// Mean number of classes per row.
+    pub labels: f64 = 2.0
+    /// Mean number of words per row.
+    pub length: f64 = 50.0
+    /// Whether a row may have no class.
+    pub allow_none: bool = true
+    pub seed: u64 = 0
+}
+
+/// Word counts of made-up texts that belong to several topics at once, and a table with a one for each topic
+/// of each row.
+/// sklearn: datasets.make_multilabel_classification
+pub fn multilabel_classification(m: Topics) -> (sanguine.Matrix, sanguine.Matrix) fails { sanguine.Error } {
+    if m.cols == 0 || m.classes == 0 { fail .Empty }
+    if !(m.length > 0.0) || !(m.labels >= 0.0) || (m.labels == 0.0 && !m.allow_none) { fail .InvalidParameter { name: "labels" } }
+    let r = sanguine.random.State.seeded(m.seed)
+    let k = m.classes
+    let common = r.units(k)
+    let sum = sanguine.kernel.sum(common)
+    let total: f64 = 0.0
+    for v in mut common {
+        total += v / sum
+        v = total
+    }
+    let words = r.units(m.cols * k)
+    for c in 0..k {
+        let size: f64 = 0.0
+        for j in 0..m.cols { size += words[j * k + c] }
+        for j in 0..m.cols { words[j * k + c] = words[j * k + c] / size }
+    }
+    let (x, table) = (sanguine.Matrix.zeros(m.rows, m.cols), sanguine.Matrix.zeros(m.rows, k))
+    let sums: Vec<f64> = Vec.filled(m.cols, 0.0)
+    for i in 0..m.rows {
+        let count = k + 1
+        while count > k || (count == 0 && !m.allow_none) { count = r.poisson(m.labels) }
+        let have: u64 = 0
+        while have < count {
+            for u in r.units(count - have) {
+                let c = first_at_least(common, u)
+                // Rounding may leave the last sum just below 1.
+                if c < k && table.at(i, c) == 0.0 {
+                    table.set(i, c, 1.0)
+                    have += 1
+                }
+            }
+        }
+        let length: u64 = 0
+        while length == 0 { length = r.poisson(m.length) }
+        if count == 0 {
+            for j in r.integers(m.cols, length) { x.data[i * m.cols + j] += 1.0 }
+            continue
+        }
+        let so_far: f64 = 0.0
+        for j in 0..m.cols {
+            for c in 0..k { so_far += table.at(i, c) * words[j * k + c] }
+            sums[j] = so_far
+        }
+        for u in r.units(length) { x.data[i * m.cols + std.num.min(first_at_least(sums, u * so_far), m.cols - 1)] += 1.0 }
+    }
+    (x, table)
+}
+
+/// Place of the first of the rising `xs` that is not below `v`.
+priv fn first_at_least(xs: [f64], v: f64) -> u64 {
+    let (low, high) = (0u64, xs.len())
+    while low < high {
+        let middle = (low + high) / 2
+        if xs[middle] < v { low = middle + 1 } else { high = middle }
+    }
+    low
+}

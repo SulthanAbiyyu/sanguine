@@ -118,3 +118,12 @@ test "make_gaussian_quantiles matches scikit-learn" {
         assert try { gaussian_quantiles(2, [1.0], 1.0, 3, true, 3)? } is .Err(.InvalidParameter { .. })
     }
 }
+
+test "make_multilabel_classification matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = multilabel_classification(Topics { rows: 6, cols: 5, classes: 4, length: 20.0, seed: 3 })?
+        assert near(x.data, [11.0, 4.0, 7.0, 2.0, 1.0, 7.0, 1.0, 5.0, 2.0, 1.0, 4.0, 0.0, 5.0, 2.0, 4.0, 7.0, 1.0, 5.0, 0.0, 3.0, 0.0, 7.0, 2.0, 7.0, 1.0, 7.0, 1.0, 4.0, 2.0, 4.0]) && near(y.data, [1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0])
+        let (short, _) = multilabel_classification(Topics { rows: 6, cols: 5, length: 3.0, labels: 1.0, allow_none: false })?
+        assert near(short.data, [3.0, 0.0, 0.0, 3.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0])
+    }
+}
