@@ -24,3 +24,9 @@ def ClassicalMDS():
     r = np.random.RandomState(0); t = 4.7 * (1 + 2 * r.uniform(size=1000)); z = 21 * r.uniform(size=1000)
     x = np.c_[t * np.cos(t), z, t * np.sin(t)]
     return lambda: manifold.ClassicalMDS().fit(x).embedding_
+
+@case("1000 rows on a rolled up strip", features=['manifold.smacof'], tolerance=1e-6)
+def smacof():
+    r = np.random.RandomState(0); t = 4.7 * (1 + 2 * r.uniform(size=1000)); z = 21 * r.uniform(size=1000)
+    x = np.c_[t * np.cos(t), z, t * np.sin(t)]
+    return lambda: [manifold.smacof(metrics.euclidean_distances(x), init=x[:, :2], max_iter=50, eps=0)[1]]

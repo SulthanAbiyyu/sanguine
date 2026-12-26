@@ -36,3 +36,22 @@ test "ClassicalMDS matches scikit-learn" {
         assert (try given.fit(far)).is_err()
     }
 }
+
+test "smacof matches scikit-learn" {
+    provide { sanguine.linalg.Pure, std.tasks.PoolTasks } {
+        let (x, _) = strip()
+        let few = x.select_rows([0u64 + i for i in 0..40])
+        let far = sanguine.metrics.euclidean_distances(few, few)?
+        let r = sanguine.random.State.seeded(4)
+        let _ = r.units(300)
+        let _ = r.normals(18)
+        let start = sanguine.Matrix { rows: 40, cols: 2, data: r.units(80) }
+        let a = smacof(far, 2, .Some(start.clone()), Moves {})?
+        assert begins(a.places.data, [-2.373444888868382, -3.886827723694586, 2.278371536234449, 1.0246762351844345, -1.4188220181445004, -4.315638139262921, 1.573516492253698, -1.4969257010999408, 2.358192559331787, -1.3280949001375246, -1.0197062731041713, 2.8594079771084453, -1.4232698331373077, -4.393433807812687, -1.8870148296338192, 1.6870722656441968, -0.45405889520672615, 2.6950524013168042], 1e-07) && begins([a.stress], [139.11593147646258], 1e-07) && a.rounds == 54
+        let b = smacof(far, 2, .Some(start.clone()), Moves { ranks_only: true, max_rounds: 60 })?
+        assert begins(b.places.data, [-0.4247360120735628, -1.050957856362544, 0.4963856090753768, 0.11142221740564953, -0.6258099341110247, -0.891554282683377, 0.1223767513699971, -0.35161465454552215, 0.3431168149781382, -0.3652108891508738, -0.018393089067522912, 0.7047449605886975, -0.6122886862844068, -0.9171985786081995, -0.2949224473196769, 0.46813756123141925, 0.08341588450902025, 0.6500878693541513], 1e-06) && begins([b.stress], [0.07392684022886516], 1e-06) && b.rounds == 60
+        let c = smacof(far, 1, .None, Moves { starts: 3, seed: 3, is_relative: .Some(true), tolerance: 1e-3 })?
+        assert begins(c.places.data, [-5.073691600300039, 1.1114148857461885, -4.870582981576462, 2.5797235110749064, 2.3088051510072574, -0.7214509445184263, 4.959084024079344, -1.4781290053279221, -0.2379318580198767], 1e-07) && begins([c.stress], [0.6208108576919733], 1e-07) && c.rounds == 7
+        assert (try smacof(few, 2, .None, Moves {})).is_err() && (try smacof(far, 2, .None, Moves { starts: 0 })).is_err()
+    }
+}
