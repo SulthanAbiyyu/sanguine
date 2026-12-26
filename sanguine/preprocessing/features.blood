@@ -1,0 +1,82 @@
+/// Makes new columns out of old ones.
+namespace sanguine.preprocessing
+
+/// A run of output columns: columns `from..to` times input column `input`.
+pub struct Product {
+    pub input: u64
+    pub from: u64
+    pub to: u64
+}
+
+/// Every product of up to `degree` columns, in order of degree and then of columns.
+/// sklearn: preprocessing.PolynomialFeatures
+pub struct PolynomialFeatures {
+    pub min_degree: u64 = 0
+    pub degree: u64 = 2
+    /// Uses each column at most once per product.
+    pub interaction_only: bool = false
+    /// Adds a column of ones.
+    pub include_bias: bool = true
+    pub inputs: u64 = 0
+    pub products: Vec<Product> = []
+    /// Columns below this degree, computed only to build on: `skip..skip_end` are left out.
+    pub skip: u64 = 0
+    pub skip_end: u64 = 0
+}
+
+impl sanguine.Transformer for PolynomialFeatures {
+    fn fit(mut m: Self, x: sanguine.Matrix) fails { sanguine.Error } {
+        x.check_finite()?
+        if m.min_degree > m.degree { fail .InvalidParameter { name: "min_degree" } }
+        if m.degree == 0 && !m.include_bias { fail .InvalidParameter { name: "degree" } }
+        m.inputs = x.cols
+        m.products = []
+        let bias: u64 = if m.include_bias { 1 } else { 0 }
+        let next = bias + x.cols
+        // Where the products of the last degree that start with each input begin, then their end.
+        let index = [bias + j for j in 0..x.cols + 1]
+        m.skip = bias
+        m.skip_end = if m.min_degree > 1 { next } else { bias }
+        for degree in 2..m.degree + 1 {
+            let end = index[index.len() - 1]
+            let fresh: Vec<u64> = []
+            for input in 0..x.cols {
+                fresh.push(next)
+                if input + 1 >= index.len() { break }
+                let from = if m.interaction_only { index[input + 1] } else { index[input] }
+                if from >= end { break }
+                m.products.push(Product { input, from, to: end })
+                next += end - from
+            }
+            fresh.push(next)
+            index = fresh
+            if degree < m.min_degree { m.skip_end = next }
+        }
+    }
+
+    fn transform(m: Self, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+        if m.inputs == 0 { fail .NotFitted }
+        check_table(x, m.inputs)?
+        x.check_finite()?
+        let width = if m.include_bias { 1 } else { 0 } + if m.degree == 0 { 0 } else { x.cols }
+        for p in m.products { width += p.to - p.from }
+        let kept = width - (m.skip_end - m.skip)
+        let data = Vec.with_capacity<f64>(x.rows * kept)
+        let line: Vec<f64> = Vec.with_capacity(width)
+        for i in 0..x.rows {
+            let row = x.row(i)
+            line.clear()
+            if m.include_bias { line.push(1.0) }
+            if m.degree > 0 {
+                for v in row { line.push(v) }
+            }
+            for p in m.products {
+                let factor = row[p.input]
+                for k in p.from..p.to { line.push(line[k] * factor) }
+            }
+            for v in line[..m.skip] { data.push(v) }
+            for v in line[m.skip_end..] { data.push(v) }
+        }
+        sanguine.Matrix { rows: x.rows, cols: kept, data }
+    }
+}

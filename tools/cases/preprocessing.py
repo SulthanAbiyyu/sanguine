@@ -110,3 +110,8 @@ def ordinal_encoder():
 def one_hot_encoder():
     x = categories(20_000, 10, 8)
     return lambda: preprocessing.OneHotEncoder(sparse_output=False).fit_transform(x)
+
+@case("20000 rows, 10 columns", features=['preprocessing.PolynomialFeatures'], tolerance=1e-12)
+def polynomial_features():
+    x = samples(20_000, 10)
+    return lambda: preprocessing.PolynomialFeatures(3).fit_transform(x)

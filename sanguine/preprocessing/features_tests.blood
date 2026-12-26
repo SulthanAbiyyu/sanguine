@@ -1,0 +1,13 @@
+namespace sanguine.preprocessing
+
+test "PolynomialFeatures lists products in scikit-learn's order" {
+    let x = sanguine.Matrix { rows: 1, cols: 3, data: [2.0, 3.0, 5.0] }
+    let all = PolynomialFeatures {}
+    assert sanguine.fit_transform(mut all, x)?.data == [1.0, 2.0, 3.0, 5.0, 4.0, 6.0, 10.0, 9.0, 15.0, 25.0]
+    let apart = PolynomialFeatures { degree: 3, interaction_only: true, include_bias: false }
+    assert sanguine.fit_transform(mut apart, x)?.data == [2.0, 3.0, 5.0, 6.0, 10.0, 15.0, 30.0]
+    let high = PolynomialFeatures { min_degree: 3, degree: 3, include_bias: true }
+    assert sanguine.fit_transform(mut high, x)?.data == [1.0, 8.0, 12.0, 20.0, 18.0, 30.0, 50.0, 27.0, 45.0, 75.0, 125.0]
+    let none = PolynomialFeatures { degree: 0 }
+    assert sanguine.fit_transform(mut none, x)?.data == [1.0]
+}
