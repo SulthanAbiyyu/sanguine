@@ -176,3 +176,45 @@ pub fn cluster_optics_xi(w: Walk, least: u64, smallest: u64, steepness: f64, cor
     }
     Valleys { labels, spans }
 }
+
+/// Like `DBSCAN`, but finds clusters of different density.
+/// sklearn: cluster.OPTICS
+pub struct OPTICS {
+    /// Rows that must be around a dense one, with itself.
+    pub least: u64 = 5
+    /// Longest step of the walk.
+    pub radius: f64 = std.f64.INFINITY
+    pub metric: sanguine.distance.Metric = .Euclidean
+    pub reading: Reading = .Slopes
+    /// For `Slopes`: the share by which steps must change at the edge of a cluster.
+    pub steepness: f64 = 0.05
+    /// For `Slopes`: drops rows at the end that were reached from outside the cluster.
+    pub correct: bool = true
+    /// For `Slopes`: the fewest rows in a cluster. 0 stands for `least`.
+    pub smallest: u64 = 0
+    pub walk: Walk = Walk {}
+    /// The cluster of each row, or -1 for noise.
+    pub labels: Vec<f64> = []
+    /// For `Slopes`: clusters within clusters, as places in the order of the walk.
+    pub spans: Vec<(u64, u64)> = []
+}
+
+/// How clusters are read off the walk.
+pub enum Reading {
+    Slopes
+    /// The clusters of `DBSCAN` with this radius.
+    Radius(f64)
+}
+
+pub fn OPTICS.fit(mut m: OPTICS, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    m.walk = compute_optics_graph(x, m.least, m.radius, m.metric)?
+    m.spans = []
+    if m.reading is .Radius(radius) {
+        if !(radius <= m.radius) { fail .InvalidParameter { name: "reading" } }
+        m.labels = cluster_optics_dbscan(m.walk, radius)
+        return
+    }
+    let found = cluster_optics_xi(m.walk, m.least, if m.smallest == 0 { m.least } else { m.smallest }, m.steepness, m.correct)?
+    m.labels = found.labels.clone()
+    m.spans = found.spans.clone()
+}

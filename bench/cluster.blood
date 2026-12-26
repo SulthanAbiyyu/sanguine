@@ -141,3 +141,10 @@ fn cluster_optics_xi(mut c: Case) fails { sanguine.Error } {
     let w = made_walk(20_000)
     c.run() { sanguine.cluster.cluster_optics_xi(w, 5, 5, 0.05, false)?.labels.clone() }?
 }
+
+fn OPTICS(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = clumps(3000, 3, 8)
+    c.run() { let m = sanguine.cluster.OPTICS { metric: .Manhattan }
+ m.fit(x)?
+ m.labels.clone() }?
+}

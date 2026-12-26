@@ -111,3 +111,8 @@ def cluster_optics_xi():
     reach, core, order = made_walk(20_000)
     before = np.full(20_000, -1)
     return lambda: cluster.cluster_optics_xi(reachability=reach, predecessor=before, ordering=order, min_samples=5, predecessor_correction=False)[0]
+
+@case("3000 rows, 3 columns, Manhattan distance", features=['cluster.OPTICS'], tolerance=1e-12)
+def OPTICS():
+    x = clumps(3000, 3, 8)
+    return lambda: cluster.OPTICS(metric='manhattan').fit(x).labels_
