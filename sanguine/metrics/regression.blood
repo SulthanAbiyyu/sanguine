@@ -139,3 +139,46 @@ pub fn d2_pinball_score(y_true: [f64], y_pred: [f64], weights: [f64], alpha: f64
 pub fn d2_absolute_error_score(y_true: [f64], y_pred: [f64], weights: [f64]) -> f64 fails { sanguine.Error } {
     d2_pinball_score(y_true, y_pred, weights, 0.5)?
 }
+
+/// Tweedie deviance for each row, summed with weights. Inputs must already suit `power`.
+priv fn tweedie_sum(y_true: [f64], y_pred: [f64], weights: [f64], power: f64) -> f64 {
+    let two = std.simd.f64x4.splat(2.0)
+    let zero = std.simd.f64x4.splat(0.0)
+    if power == 0.0 {
+        return sanguine.kernel.sum_pairs(y_true, y_pred, weights) { t, p => (t - p) * (t - p) }
+    }
+    if power == 1.0 {
+        return sanguine.kernel.sum_pairs(y_true, y_pred, weights) { t, p =>
+            two * (sanguine.simd_math.xlogy(t, t / p) - t + p)
+        }
+    }
+    if power == 2.0 {
+        let one = std.simd.f64x4.splat(1.0)
+        return sanguine.kernel.sum_pairs(y_true, y_pred, weights) { t, p =>
+            two * (sanguine.simd_math.ln(p / t) + t / p - one)
+        }
+    }
+    let a = std.simd.f64x4.splat(1.0 - power)
+    let b = std.simd.f64x4.splat(2.0 - power)
+    sanguine.kernel.sum_pairs(y_true, y_pred, weights) { t, p =>
+        // p^(2 - power) is p^(1 - power) * p, which saves one power.
+        let p_a = sanguine.simd_math.pow(p, 1.0 - power)
+        let positive = std.simd.f64x4.max(t, zero)
+        let absent = positive == zero
+        let safe = std.simd.f64x4.select(absent, std.simd.f64x4.splat(1.0), positive)
+        let t_b = std.simd.f64x4.select(absent, zero, sanguine.simd_math.pow(safe, 2.0 - power))
+        two * (t_b / (a * b) - t * p_a / a + p_a * p / b)
+    }
+}
+
+/// Deviance of a Tweedie distribution: `power` 0 is squared error, 1 is Poisson and 2 is gamma. Powers between 0 and 1 do not exist.
+/// sklearn: metrics.mean_tweedie_deviance
+pub fn mean_tweedie_deviance(y_true: [f64], y_pred: [f64], weights: [f64], power: f64) -> f64 fails { sanguine.Error } {
+    check_targets(y_true, y_pred, weights)?
+    if power.is_nan() || (power > 0.0 && power < 1.0) { fail .InvalidParameter { name: "power" } }
+    if !(sanguine.kernel.all_finite(y_true) && sanguine.kernel.all_finite(y_pred)) { fail .NonFinite }
+    if power != 0.0 && !sanguine.kernel.all_positive(y_pred) { fail .InvalidTarget }
+    if power >= 1.0 && power < 2.0 && y_true.any({ t => t < 0.0 }) { fail .InvalidTarget }
+    if power >= 2.0 && !sanguine.kernel.all_positive(y_true) { fail .InvalidTarget }
+    tweedie_sum(y_true, y_pred, weights, power) / sanguine.kernel.total_weight(y_true.len(), weights)
+}

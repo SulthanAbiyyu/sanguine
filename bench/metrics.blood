@@ -74,3 +74,8 @@ fn d2_absolute_error_score(mut c: Case) fails { sanguine.Error } {
     let (y_true, y_pred) = regression_pair(100_000, false)
     c.run() { [sanguine.metrics.d2_absolute_error_score(y_true, y_pred, [])?] }?
 }
+
+fn mean_tweedie_deviance(mut c: Case) fails { sanguine.Error } {
+    let (y_true, y_pred) = regression_pair(100_000, true)
+    c.run() { [sanguine.metrics.mean_tweedie_deviance(y_true, y_pred, [], 1.5)?] }?
+}
