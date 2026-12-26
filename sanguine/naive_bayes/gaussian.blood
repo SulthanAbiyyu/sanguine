@@ -1,0 +1,176 @@
+/// Classifiers that treat every column as independent of the others within a class.
+namespace sanguine.naive_bayes
+
+/// Fails unless there is a class for every row, and a weight or none at all.
+priv fn check_rows(x: sanguine.Matrix, y: [f64], weights: [f64]) fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    sanguine.check_paired(x.rows, y.len())?
+    if weights.is_empty() { return }
+    sanguine.check_paired(x.rows, weights.len())?
+    for w in weights { if !(w >= 0.0 && w < std.f64.INFINITY) { fail .InvalidParameter { name: "weights" } } }
+}
+
+/// The place of each label among the classes. Fails at a label that is not one of them.
+priv fn places(y: [f64], classes: [f64]) -> Vec<u64> fails { sanguine.Error } {
+    let encoder = sanguine.labels.Encoder.new(classes.to_vec())
+    let out = Vec.with_capacity<u64>(y.len())
+    for v in y {
+        let place = encoder.index(v)
+        if place == sanguine.labels.MISSING { fail .InvalidTarget }
+        out.push(place.to_u64())
+    }
+    out
+}
+
+/// How common the classes are before looking at a row.
+pub enum Priors {
+    /// As common as in the training data.
+    Learned
+    Equal
+    Given(Vec<f64>)
+}
+
+/// The logarithm of the share of each class.
+priv fn prior_logs(p: Priors, mass: [f64]) -> Vec<f64> fails { sanguine.Error } {
+    let k = mass.len()
+    match p {
+        .Learned => {
+            let total = sanguine.kernel.sum(mass)
+            [m.ln() - total.ln() for m in mass]
+        }
+        .Equal => Vec.filled(k, -k.to_f64().ln())
+        .Given(shares) => {
+            if shares.len() != k { fail .InvalidParameter { name: "priors" } }
+            for s in shares { if !(s >= 0.0 && s < std.f64.INFINITY) { fail .InvalidParameter { name: "priors" } } }
+            [s.ln() for s in shares]
+        }
+    }
+}
+
+/// Weight, mean and summed squared deviation of every column within every group.
+priv struct Groups {
+    mass: Vec<f64>
+    mean: sanguine.Matrix
+    square: sanguine.Matrix
+}
+
+priv fn Groups.of(x: sanguine.Matrix, places: [u64], weights: [f64], count: u64) -> Groups {
+    let p = x.cols
+    let mass: Vec<f64> = Vec.filled(count, 0.0)
+    let (mean, square) = (sanguine.Matrix.zeros(count, p), sanguine.Matrix.zeros(count, p))
+    for i in 0..x.rows {
+        let (g, w) = (places[i], if weights.is_empty() { 1.0 } else { weights[i] })
+        mass[g] += w
+        sanguine.kernel.add_scaled(mut mean.data[g * p..][..p], w, x.row(i))
+    }
+    for g in 0..count {
+        if mass[g] > 0.0 { for j in 0..p { mean.data[g * p + j] = mean.data[g * p + j] / mass[g] } }
+    }
+    let away: Vec<f64> = Vec.filled(p, 0.0)
+    for i in 0..x.rows {
+        let g = places[i]
+        let w = std.simd.f64x4.splat(if weights.is_empty() { 1.0 } else { weights[i] })
+        sanguine.kernel.shifted(mut away, x.row(i), mean.data[g * p..][..p], 1.0)
+        sanguine.kernel.blend(mut square.data[g * p..][..p], away) { sum, d => sum + w * d * d }
+    }
+    Groups { mass, mean, square }
+}
+
+/// Fits a normal distribution to every column within every class.
+/// sklearn: naive_bayes.GaussianNB
+pub struct GaussianNB {
+    pub priors: Priors = .Learned
+    /// Share of the largest variance that is added to all variances.
+    pub smoothing: f64 = 1e-9
+    pub classes: Vec<f64> = []
+    /// Weight of the rows of each class.
+    pub mass: Vec<f64> = []
+    /// Mean of each column, with a row per class.
+    pub mean: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// Variance of each column, before `added`.
+    pub variance: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub added: f64 = 0.0
+}
+
+/// `weights` may be empty, for equal ones.
+pub fn GaussianNB.fit(mut m: GaussianNB, x: sanguine.Matrix, y: [f64], weights: [f64]) fails { sanguine.Error } {
+    m.classes = []
+    m.partial_fit(x, y, weights, y)?
+}
+
+/// Learns from more rows. The first call needs all `classes` that will ever come.
+pub fn GaussianNB.partial_fit(mut m: GaussianNB, x: sanguine.Matrix, y: [f64], weights: [f64], classes: [f64]) fails { sanguine.Error } {
+    check_rows(x, y, weights)?
+    x.check_finite()?
+    if !(m.smoothing >= 0.0) { fail .InvalidParameter { name: "smoothing" } }
+    let p = x.cols
+    if m.classes.is_empty() {
+        let found = sanguine.labels.distinct(classes)?
+        if found.is_empty() { fail .InvalidParameter { name: "classes" } }
+        m.mass = Vec.filled(found.len(), 0.0)
+        m.mean = sanguine.Matrix.zeros(found.len(), p)
+        m.variance = sanguine.Matrix.zeros(found.len(), p)
+        m.classes = found
+    }
+    if m.mean.cols != p { fail .Shape { expected: m.mean.cols, actual: p } }
+    let _ = prior_logs(m.priors, m.mass)?
+    let places = places(y, m.classes)?
+    let (all, own) = (Groups.of(x, Vec.filled<u64>(x.rows, 0), [], 1), Groups.of(x, places, weights, m.classes.len()))
+    let widest: f64 = 0.0
+    for v in all.square.data { widest = std.f64.max(widest, v / x.rows.to_f64()) }
+    // scikit-learn takes the new value off the old variances, which carry the previous one.
+    m.added = m.smoothing * widest
+    for g in 0..m.classes.len() {
+        let (old, new) = (m.mass[g], own.mass[g])
+        if new <= 0.0 { continue }
+        let total = old + new
+        for j in g * p..(g + 1) * p {
+            let gap = m.mean.data[j] - own.mean.data[j]
+            m.variance.data[j] = (old * m.variance.data[j] + own.square.data[j] + new * old / total * gap * gap) / total
+            m.mean.data[j] = (new * own.mean.data[j] + old * m.mean.data[j]) / total
+        }
+        m.mass[g] = total
+    }
+}
+
+/// Logarithm of the chance of each row together with each class.
+pub fn GaussianNB.predict_joint_log_proba(m: GaussianNB, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (k, p) = (m.classes.len(), x.cols)
+    if k == 0 { fail .NotFitted }
+    if m.mean.cols != p { fail .Shape { expected: m.mean.cols, actual: p } }
+    x.check_finite()?
+    let base = prior_logs(m.priors, m.mass)?
+    let inverse = [1.0 / (v + m.added) for v in m.variance.data]
+    for g in 0..k {
+        for j in 0..p { base[g] -= 0.5 * (6.283185307179586 / inverse[g * p + j]).ln() }
+    }
+    let out = sanguine.Matrix.zeros(x.rows, k)
+    let rows = sanguine.parallel.block_rows(k * p)
+    std.tasks.par_for_chunks_mut(mut out.data, rows * k) { index, mut block =>
+        for i in 0..block.len() / k {
+            let row = x.row(index * rows + i)
+            for g in 0..k {
+                let far = sanguine.kernel.sum_pairs(row, m.mean.data[g * p..][..p], inverse[g * p..][..p]) { a, b => (a - b) * (a - b) }
+                block[i * k + g] = base[g] - 0.5 * far
+            }
+        }
+    }
+    out
+}
+
+pub fn GaussianNB.predict(m: GaussianNB, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    sanguine.scores.leaders(m.predict_joint_log_proba(x)?, m.classes)
+}
+
+/// The chance of each class, with a row per sample.
+pub fn GaussianNB.predict_proba(m: GaussianNB, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let out = m.predict_joint_log_proba(x)?
+    sanguine.scores.to_shares(mut out)
+    out
+}
+
+pub fn GaussianNB.predict_log_proba(m: GaussianNB, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let out = m.predict_joint_log_proba(x)?
+    sanguine.scores.to_log_shares(mut out)
+    out
+}

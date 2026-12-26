@@ -1,0 +1,49 @@
+namespace sanguine.naive_bayes
+
+fn near(a: [f64], b: [f64], slack: f64) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if !((a[i] - b[i]).abs() <= slack * (1.0 + b[i].abs())) { return false } }
+    true
+}
+
+/// Whole numbers around a different level for each class, and weights from 1 to 3.
+fn counted(rows: u64, cols: u64, classes: u64) -> (sanguine.Matrix, Vec<f64>, Vec<f64>) {
+    let r = sanguine.random.State.seeded(4)
+    let data = r.units(rows * cols)
+    let y = [(i % classes).to_f64() * 2.0 for i in 0..rows]
+    for i in 0..rows {
+        for j in 0..cols { data[i * cols + j] = (data[i * cols + j] * (2 + (i % classes + j) % 3).to_f64()).floor() }
+    }
+    (sanguine.Matrix { rows, cols, data }, y, [(1 + i % 3).to_f64() for i in 0..rows])
+}
+
+test "GaussianNB matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y, w) = counted(30, 4, 3)
+        let m = GaussianNB {}
+        m.fit(x, y, w)?
+        let part = x.select_rows([0, 1, 7])
+        assert near(m.predict_joint_log_proba(part)?.data, [-5.091107548474691, -15.937895646953818, -6.2179331109270635, -10.673372471589346, -6.265719385667123, -5.481273587733622, -12.062261351792536, -5.604562361432895, -4.324248795323722], 1e-10)
+        assert near(m.predict_log_proba(part)?.data, [-0.2807177288780025, -11.12750582735713, -1.4075432913303754, -5.571858333329499, -1.164205247407276, -0.3797594494737746, -7.983610954567882, -1.525911964208241, -0.24559839809906858], 1e-10)
+        m.fit(x, y, [])?
+        assert m.predict(x)? == [0.0, 4.0, 0.0, 2.0, 2.0, 4.0, 4.0, 4.0, 4.0, 0.0, 0.0, 0.0, 0.0, 2.0, 4.0, 0.0, 2.0, 4.0, 0.0, 2.0, 4.0, 0.0, 2.0, 0.0, 0.0, 2.0, 4.0, 0.0, 4.0, 4.0]
+        let given = GaussianNB { priors: .Given([0.2, 0.5, 0.3]), smoothing: 0.1 }
+        given.fit(x, y, [])?
+        assert near(given.predict_proba(part)?.data, [0.8087670226701539, 0.0006991766269099033, 0.190533800702936, 0.03281036169953999, 0.5261037665008103, 0.44108587179965, 0.006364392480685593, 0.4274847345707861, 0.5661508729485287], 1e-10)
+    }
+}
+
+test "GaussianNB learns in parts what it learns at once" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y, w) = counted(30, 4, 3)
+        let (whole, parts) = (GaussianNB { smoothing: 0.0 }, GaussianNB { smoothing: 0.0 })
+        whole.fit(x, y, w)?
+        for start in [0u64, 10, 20] {
+            let rows = [start + i for i in 0u64..10]
+            parts.partial_fit(x.select_rows(rows), [y[i] for i in rows], [w[i] for i in rows], [0.0, 2.0, 4.0])?
+        }
+        assert near(parts.predict_joint_log_proba(x)?.data, whole.predict_joint_log_proba(x)?.data, 1e-12)
+        assert try { parts.partial_fit(x, [9.0 for _ in 0u64..30], [], [])? } is .Err(.InvalidTarget)
+        assert try { GaussianNB {}.predict(x)? } is .Err(.NotFitted)
+    }
+}

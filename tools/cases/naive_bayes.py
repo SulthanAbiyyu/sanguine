@@ -1,0 +1,16 @@
+import numpy as np
+from sklearn import naive_bayes
+
+from cases import case
+
+
+def groups(rows, cols, classes):
+    i, j = np.arange(rows)[:, None], np.arange(cols)
+    x = np.floor(np.random.RandomState(0).uniform(size=(rows, cols)) * (2 + (i % classes + j) % 5))
+    return x, (np.arange(rows) % classes).astype(float)
+
+
+@case("50000 rows, 20 columns, 5 classes", features=['naive_bayes.GaussianNB'], tolerance=1e-10)
+def GaussianNB():
+    x, y = groups(50_000, 20, 5)
+    return lambda: naive_bayes.GaussianNB().fit(x, y).predict_proba(x)

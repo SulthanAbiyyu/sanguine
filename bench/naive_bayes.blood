@@ -1,0 +1,18 @@
+namespace bench
+
+/// Whole numbers whose size depends on the class and the column.
+fn groups(rows: u64, cols: u64, classes: u64) -> (sanguine.Matrix, Vec<f64>) {
+    let r = sanguine.random.State.seeded(0)
+    let data = r.units(rows * cols)
+    for i in 0..rows {
+        for j in 0..cols { data[i * cols + j] = (data[i * cols + j] * (2 + (i % classes + j) % 5).to_f64()).floor() }
+    }
+    (sanguine.Matrix { rows, cols, data }, [(i % classes).to_f64() for i in 0..rows])
+}
+
+fn GaussianNB(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = groups(50_000, 20, 5)
+    c.run() { let m = sanguine.naive_bayes.GaussianNB {}
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}
