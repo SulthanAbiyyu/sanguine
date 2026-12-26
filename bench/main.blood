@@ -219,6 +219,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "GroupShuffleSplit" => GroupShuffleSplit(mut c)?
             "TimeSeriesSplit" => TimeSeriesSplit(mut c)?
             "check_cv" => check_cv(mut c)?
+            "train_test_split" => train_test_split(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

@@ -110,3 +110,13 @@ test "check_cv picks by the task" {
     assert flat(check_cv(3, Y, .Classification)?) == flat(StratifiedKFold { splits: 3 }.split(Y)?)
     assert flat(check_cv(3, Y, .Regression)?) == flat(KFold { splits: 3 }.split(12)?)
 }
+
+test "train_test_split matches scikit-learn" {
+    let x = sanguine.Matrix { rows: 12, cols: 1, data: [i.to_f64() for i in 0u64..12] }
+    let plain = train_test_split(x, Y, .Rest, .Rest, .Shuffled(3))?
+    assert plain.x_train.data == [2.0, 11.0, 6.0, 7.0, 0.0, 3.0, 9.0, 8.0, 10.0] && plain.x_test.data == [5.0, 4.0, 1.0] && plain.y_train == [1.0, 1.0, 3.0, 2.0, 3.0, 3.0, 2.0, 1.0, 3.0] && plain.y_test == [1.0, 2.0, 1.0]
+    let even = train_test_split(x, Y, .Count(5), .Share(0.4), .Stratified(3))?
+    assert even.x_train.data == [8.0, 0.0, 9.0, 10.0, 5.0] && even.x_test.data == [7.0, 2.0, 6.0, 3.0, 11.0]
+    let ordered = train_test_split(x, Y, .Rest, .Count(2), .InOrder)?
+    assert ordered.x_test.data == [10.0, 11.0] && ordered.x_train.rows == 10
+}

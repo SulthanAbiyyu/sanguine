@@ -92,3 +92,8 @@ def TimeSeriesSplit():
 def check_cv():
     y = classes_of(200_000, 5)
     return lambda: summary(model_selection.check_cv(5, y, classifier=True).split(y, y))
+
+@case("100000 rows, 10 columns", features=['model_selection.train_test_split'], tolerance=1e-12)
+def train_test_split():
+    x = np.random.RandomState(0).randn(100_000, 10)
+    return lambda: model_selection.train_test_split(x, x[:, 0], random_state=0)[1]

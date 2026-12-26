@@ -92,3 +92,10 @@ fn check_cv(mut c: Case) fails { sanguine.Error } {
     let y = classes_of(200_000, 5)
     c.run() { summary(sanguine.model_selection.check_cv(5, y, .Classification)?) }?
 }
+
+fn train_test_split(mut c: Case) fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 100_000, cols: 10, data: r.normals(1_000_000) }
+    c.run() { { let parts = sanguine.model_selection.train_test_split(x, x.column(0), .Rest, .Rest, .Shuffled(0))?
+ parts.x_test.data.clone() } }?
+}
