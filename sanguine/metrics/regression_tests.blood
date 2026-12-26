@@ -66,3 +66,8 @@ test "mean_squared_log_error matches scikit-learn" {
 test "mean_squared_log_error rejects values at or below -1" {
     assert try { mean_squared_log_error([-1.0], [1.0], [])? } is .Err(.InvalidTarget)
 }
+
+test "root_mean_squared_log_error matches scikit-learn" {
+    assert close(root_mean_squared_log_error(TRUE_POSITIVE, PRED_POSITIVE, [])?, 0.12167880402993889)
+    assert close(root_mean_squared_log_error(TRUE_POSITIVE, PRED_POSITIVE, WEIGHTS)?, 0.14499806770604654)
+}

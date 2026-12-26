@@ -95,3 +95,9 @@ pub fn mean_squared_log_error(y_true: [f64], y_pred: [f64], weights: [f64]) -> f
     }
     check_score(sum / sanguine.kernel.total_weight(y_true.len(), weights), y_true, y_pred)?
 }
+
+/// Square root of the mean squared log error.
+/// sklearn: metrics.root_mean_squared_log_error
+pub fn root_mean_squared_log_error(y_true: [f64], y_pred: [f64], weights: [f64]) -> f64 fails { sanguine.Error } {
+    mean_squared_log_error(y_true, y_pred, weights)?.sqrt()
+}
