@@ -498,6 +498,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "Hyperparameter" => Hyperparameter(mut c)
             "ConstantKernel" => ConstantKernel(mut c)
             "RBF" => RBF(mut c)?
+            "Kernel" => Kernel(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

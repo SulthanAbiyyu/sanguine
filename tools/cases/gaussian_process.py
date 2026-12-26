@@ -27,3 +27,8 @@ def ConstantKernel():
 def RBF():
     r = np.random.RandomState(0); x = r.standard_normal((1000, 5)); w = r.random_sample((1000, 1000))
     return lambda: kernels.RBF(1.7)(x, x)[7]
+
+@case("1000 rows, 5 columns, the kernel and its gradient summed with weights", features=['gaussian_process.kernels.Kernel'], tolerance=1e-9)
+def Kernel():
+    r = np.random.RandomState(0); x = r.standard_normal((1000, 5)); w = r.random_sample((1000, 1000))
+    return lambda: pulled(kernels.RBF([1.0, 2.0, 3.0, 4.0, 5.0]), x, w)
