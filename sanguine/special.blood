@@ -24,3 +24,57 @@ pub fn digamma(x: f64) -> f64 {
     let w = 1.0 / (at * at)
     sum + at.ln() - 0.5 / at - w * (1.0 / 12.0 - w * (1.0 / 120.0 - w * (1.0 / 252.0 - w * (1.0 / 240.0 - w * (1.0 / 132.0 - w * 691.0 / 32760.0)))))
 }
+
+/// The share of a gamma distribution with shape `a` that lies below `x`.
+pub fn gamma_share(a: f64, x: f64) -> f64 {
+    if !(x > 0.0) { return 0.0 }
+    if x == std.f64.INFINITY { return 1.0 }
+    let scale = (a * x.ln() - x - ln_gamma(a)).exp()
+    if x < a + 1.0 {
+        let (term, sum, at) = (1.0 / a, 1.0 / a, a)
+        for _ in 0..10_000 {
+            at += 1.0
+            term *= x / at
+            sum += term
+            if term < sum * 1e-17 { break }
+        }
+        return sum * scale
+    }
+    // A continued fraction for the rest.
+    let b = x + 1.0 - a
+    let (c, d) = (1e300f64, 1.0 / b)
+    let out = d
+    for i in 1u64..10_000 {
+        let v = -i.to_f64() * (i.to_f64() - a)
+        b += 2.0
+        d = 1.0 / (v * d + b)
+        c = b + v / c
+        out *= c * d
+        if (c * d - 1.0).abs() < 1e-16 { break }
+    }
+    1.0 - out * scale
+}
+
+/// The share of a chi-square distribution that lies below `x`.
+pub fn chi_square_share(x: f64, freedom: f64) -> f64 { gamma_share(freedom / 2.0, x / 2.0) }
+
+/// Where `chi_square_share` reaches `share`.
+pub fn chi_square_quantile(share: f64, freedom: f64) -> f64 {
+    if !(share > 0.0) { return 0.0 }
+    if share >= 1.0 { return std.f64.INFINITY }
+    let a = freedom / 2.0
+    let (low, high) = (0.0f64, a + 1.0)
+    while gamma_share(a, high) < share && high < 1e300 { high *= 2.0 }
+    let x = (low + high) / 2.0
+    for _ in 0..200 {
+        let miss = gamma_share(a, x) - share
+        if miss > 0.0 { high = x } else { low = x }
+        let slope = ((a - 1.0) * x.ln() - x - ln_gamma(a)).exp()
+        let next = x - miss / slope
+        if !(next > low && next < high) { next = (low + high) / 2.0 }
+        let step = (next - x).abs()
+        x = next
+        if step <= 1e-16 * x { break }
+    }
+    2.0 * x
+}
