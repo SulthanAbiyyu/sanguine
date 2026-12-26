@@ -81,3 +81,8 @@ test "median_absolute_error matches scikit-learn" {
     assert close(median_absolute_error(TRUE, PRED, [])?, 0.5)
     assert close(median_absolute_error(TRUE, PRED, WEIGHTS)?, 0.5)
 }
+
+test "d2_pinball_score matches scikit-learn" {
+    assert close(d2_pinball_score(TRUE, PRED, [], 0.1)?, 0.21621621621621623)
+    assert close(d2_pinball_score(TRUE, PRED, WEIGHTS, 0.1)?, -0.4375)
+}

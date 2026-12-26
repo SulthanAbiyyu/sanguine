@@ -61,6 +61,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "root_mean_squared_log_error" => root_mean_squared_log_error(mut c)?
             "mean_pinball_loss" => mean_pinball_loss(mut c)?
             "median_absolute_error" => median_absolute_error(mut c)?
+            "d2_pinball_score" => d2_pinball_score(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

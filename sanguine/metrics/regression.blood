@@ -124,3 +124,12 @@ pub fn median_absolute_error(y_true: [f64], y_pred: [f64], weights: [f64]) -> f6
     let gaps = [(y_true[i] - y_pred[i]).abs() for i in 0..y_true.len()]
     if weights.is_empty() { sanguine.stats.median(move gaps)? } else { sanguine.stats.quantile(gaps, weights, 0.5)? }
 }
+
+/// Like `r2_score`, with pinball loss in place of squared error and the `alpha` quantile in place of the mean.
+/// sklearn: metrics.d2_pinball_score
+pub fn d2_pinball_score(y_true: [f64], y_pred: [f64], weights: [f64], alpha: f64) -> f64 fails { sanguine.Error } {
+    let residual = mean_pinball_loss(y_true, y_pred, weights, alpha)?
+    if y_true.len() < 2 { return std.f64.NAN }
+    let baseline: Vec<f64> = Vec.filled(y_true.len(), sanguine.stats.quantile(y_true, weights, alpha)?)
+    explained_fraction(residual, mean_pinball_loss(y_true, baseline, weights, alpha)?)
+}
