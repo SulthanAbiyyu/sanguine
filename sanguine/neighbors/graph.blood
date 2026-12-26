@@ -27,3 +27,25 @@ pub fn kneighbors_graph(x: sanguine.Matrix, k: u64, metric: sanguine.distance.Me
     let found = if include_self { m.kneighbors(x, k)? } else { m.kneighbors_within(k)? }
     found.to_graph(x.rows, links)
 }
+
+/// Links each row of `x` to all rows at most `radius` away, which include itself when `include_self`.
+/// sklearn: neighbors.radius_neighbors_graph
+pub fn radius_neighbors_graph(x: sanguine.Matrix, radius: f64, metric: sanguine.distance.Metric, links: Links, include_self: bool) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let m = NearestNeighbors { metric }
+    m.fit(x)?
+    linked(m.radius_neighbors(x, radius)?, links, include_self)
+}
+
+/// Leaves out the links of rows to themselves unless `include_self`.
+priv fn linked(found: sanguine.Sparse, links: Links, include_self: bool) -> sanguine.Sparse {
+    let out = sanguine.Sparse { rows: found.rows, cols: found.cols, starts: [0], places: [], values: [] }
+    for i in 0..found.rows {
+        for k in found.starts[i]..found.starts[i + 1] {
+            if found.places[k] == i && !include_self { continue }
+            out.places.push(found.places[k])
+            out.values.push(if links is .Ones { 1.0 } else { found.values[k] })
+        }
+        out.starts.push(out.places.len())
+    }
+    out
+}

@@ -25,3 +25,10 @@ fn kneighbors_graph(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tas
     let x = sanguine.Matrix { rows: 20_000, cols: 3, data: r.normals(60_000) }
     c.run() { sanguine.neighbors.kneighbors_graph(x, 5, .Euclidean, .Distances, false)?.values.clone() }?
 }
+
+fn radius_neighbors_graph(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 20_000, cols: 3, data: r.normals(60_000) }
+    c.run() { let g = sanguine.neighbors.radius_neighbors_graph(x, 0.2, .Euclidean, .Distances, false)?
+ [g.values.len().to_f64(), sanguine.kernel.sum(g.values)] }?
+}

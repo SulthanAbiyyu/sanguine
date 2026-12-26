@@ -22,3 +22,8 @@ def NearestNeighbors():
 def kneighbors_graph():
     x = np.random.RandomState(0).standard_normal((20_000, 3))
     return lambda: neighbors.kneighbors_graph(x, 5, mode='distance').data
+
+@case("20000 rows, 3 columns, radius 0.2", features=['neighbors.radius_neighbors_graph'], tolerance=1e-10)
+def radius_neighbors_graph():
+    x = np.random.RandomState(0).standard_normal((20_000, 3))
+    return lambda: (lambda g: [g.nnz, g.sum()])(neighbors.radius_neighbors_graph(x, 0.2, mode='distance'))

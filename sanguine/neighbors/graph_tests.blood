@@ -7,3 +7,11 @@ test "kneighbors_graph matches scikit-learn" {
         assert near(kneighbors_graph(x, 2, .Manhattan, .Ones, true)?.to_dense().data, [1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0], 1e-12)
     }
 }
+
+test "radius_neighbors_graph matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, _) = clouds(6, 2, 3)
+        assert near(radius_neighbors_graph(x, 1.5, .Euclidean, .Distances, false)?.to_dense().data, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.15475744065583394, 0.0, 0.0, 0.0, 0.0, 0.15475744065583402, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 1e-12)
+        assert near(radius_neighbors_graph(x, 1.5, .Euclidean, .Ones, true)?.to_dense().data, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], 1e-12)
+    }
+}
