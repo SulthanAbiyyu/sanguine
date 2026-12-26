@@ -102,3 +102,21 @@ pub fn confusion_matrix_at_thresholds(y_true: [f64], y_score: [f64], positive: f
         thresholds: run.thresholds.clone()
     }
 }
+
+/// Area under the curve through the points `(x[i], y[i])`, by the trapezoid rule. `x` must not change direction.
+/// sklearn: metrics.auc
+pub fn auc(x: [f64], y: [f64]) -> f64 fails { sanguine.Error } {
+    if x.len() != y.len() { fail .Shape { expected: x.len(), actual: y.len() } }
+    if x.len() < 2 { fail .Empty }
+    let rises = false
+    let falls = false
+    let area = 0.0
+    for i in 1..x.len() {
+        let step = x[i] - x[i - 1]
+        if step > 0.0 { rises = true }
+        if step < 0.0 { falls = true }
+        area += step * (y[i] + y[i - 1]) / 2.0
+    }
+    if rises && falls { fail .InvalidParameter { name: "x" } }
+    if falls { -area } else { area }
+}

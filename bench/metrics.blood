@@ -260,3 +260,9 @@ fn confusion_matrix_at_thresholds(mut c: Case) fails { sanguine.Error } {
     let (y_true, score) = binary_scores(50_000)
     c.run() { sanguine.metrics.confusion_matrix_at_thresholds(y_true, score, 1.0, [])?.false_negative }?
 }
+
+fn auc(mut c: Case) fails { sanguine.Error } {
+    let (_, score) = binary_scores(50_000)
+    let x = [i.to_f64() for i in 0..score.len()]
+    c.run() { [sanguine.metrics.auc(x, score)?] }?
+}

@@ -90,6 +90,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "hinge_loss" => hinge_loss(mut c)?
             "top_k_accuracy_score" => top_k_accuracy_score(mut c)?
             "confusion_matrix_at_thresholds" => confusion_matrix_at_thresholds(mut c)?
+            "auc" => auc(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

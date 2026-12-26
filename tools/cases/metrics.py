@@ -230,3 +230,9 @@ def top_k_accuracy_score():
 def confusion_matrix_at_thresholds():
     y_true, score = binary_scores(50_000)
     return lambda: metrics.confusion_matrix_at_thresholds(y_true, score)[2]
+
+@case("A curve of 50000 points", features=['metrics.auc'], tolerance=1e-12)
+def auc():
+    _, score = binary_scores(50_000)
+    x = np.arange(50_000.0)
+    return lambda: metrics.auc(x, score)
