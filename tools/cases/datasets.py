@@ -92,3 +92,8 @@ def make_checkerboard():
 def make_sparse_coded_signal():
     pass
     return lambda: next(datasets.make_sparse_coded_signal(5000, n_components=50, n_features=20, n_nonzero_coefs=5, random_state=0))
+
+@case("200 rows, compared by trace and size", features=['datasets.make_spd_matrix'], tolerance=1e-9)
+def make_spd_matrix():
+    pass
+    return lambda: (lambda x: [np.trace(x), np.sum(x * x)])(datasets.make_spd_matrix(200, random_state=0))

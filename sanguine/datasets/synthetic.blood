@@ -621,3 +621,25 @@ pub fn sparse_coded_signal(rows: u64, parts: u64, cols: u64, used: u64, seed: u6
     sanguine.linalg.Products.multiply(rows, parts, cols, code.data, .AsStored, book.data, .AsStored, mut y.data)
     (y, book, code)
 }
+
+/// A random symmetric matrix whose eigenvalues are all positive. They are the same as in scikit-learn. The
+/// directions differ, because there they depend on the signs that LAPACK happens to choose.
+/// sklearn: datasets.make_spd_matrix
+pub fn spd_matrix(n: u64, seed: u64) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if n == 0 { fail .Empty }
+    let r = sanguine.random.State.seeded(seed)
+    // Orthonormal rows. scikit-learn gets them from an SVD, which takes longer.
+    let turn = sanguine.linalg.perpendicular_columns(r.units(n * n), n, n)
+    // `turn^T (ones + diag(sizes)) turn`
+    let sizes = r.units(n)
+    let sums: Vec<f64> = Vec.filled(n, 0.0)
+    for k in 0..n { sanguine.kernel.add_scaled(mut sums, 1.0, turn[k * n..][..n]) }
+    let scaled = turn.clone()
+    for k in 0..n {
+        for j in 0..n { scaled[k * n + j] *= sizes[k].sqrt() }
+    }
+    let out = sanguine.Matrix.zeros(n, n)
+    sanguine.linalg.Products.multiply(n, n, n, scaled, .Flipped, scaled, .AsStored, mut out.data)
+    for i in 0..n { sanguine.kernel.add_scaled(mut out.data[i * n..][..n], sums[i], sums) }
+    out
+}

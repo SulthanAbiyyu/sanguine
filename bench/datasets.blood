@@ -79,3 +79,10 @@ fn made_sparse_coded_signal(mut c: Case) needs { sanguine.linalg.Products } fail
     c.run() { let (y, _, _) = sanguine.datasets.sparse_coded_signal(5000, 50, 20, 5, 0)?
  y.data.clone() }?
 }
+
+fn made_spd_matrix(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    c.run() { let x = sanguine.datasets.spd_matrix(200, 0)?
+ let trace: f64 = 0.0
+ for i in 0u64..200 { trace += x.at(i, i) }
+ [trace, sanguine.kernel.dot(x.data, x.data)] }?
+}
