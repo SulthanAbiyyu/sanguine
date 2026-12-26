@@ -1,0 +1,28 @@
+/// Models that place a probability over smooth functions, and the kernels that say how smooth.
+namespace sanguine.gaussian_process
+
+/// Where fitting may move a number of a kernel.
+@derive(Copy, Eq)
+pub enum Range {
+    Between(f64, f64)
+    Fixed
+}
+
+/// A number of a kernel that shapes the functions it allows.
+/// sklearn: gaussian_process.kernels.Hyperparameter
+pub struct Hyperparameter {
+    pub name: str
+    pub value: f64
+    pub range: Range
+}
+
+/// Fitting works with logarithms: of the value, and of both ends of its range. `.None` when it stays as it is.
+pub fn Hyperparameter.logarithms(h: Hyperparameter) -> Option<(f64, f64, f64)> {
+    if h.range is .Between(low, high) { return .Some((h.value.ln(), low.ln(), high.ln())) }
+    .None
+}
+
+priv fn Hyperparameter.check(h: Hyperparameter) fails { sanguine.Error } {
+    if !(h.value > 0.0 && h.value < std.f64.INFINITY) { fail .InvalidParameter { name: h.name.clone() } }
+    if h.range is .Between(low, high) && !(low > 0.0 && low <= high) { fail .InvalidParameter { name: "range" } }
+}

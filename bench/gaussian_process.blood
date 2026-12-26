@@ -1,0 +1,11 @@
+namespace bench
+
+
+fn Hyperparameter(mut c: Case) {
+    c.run() { let out: Vec<f64> = []
+ for i in 1u64..1001 {
+ let h = sanguine.gaussian_process.Hyperparameter { name: "noise", value: i.to_f64(), range: .Between(1e-5, 1e5) }
+ if h.logarithms() is .Some(t) { out.push(t.0) }
+ }
+ out }
+}

@@ -1,0 +1,13 @@
+namespace sanguine.gaussian_process
+
+fn near(a: [f64], b: [f64], slack: f64) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if !((a[i] - b[i]).abs() <= slack * (1.0 + b[i].abs())) { return false } }
+    true
+}
+
+test "Hyperparameter gives logarithms unless it is fixed" {
+    let h = Hyperparameter { name: "noise", value: std.f64.E, range: .Between(1.0, std.f64.E) }
+    let fixed = Hyperparameter { name: "noise", value: 2.0, range: .Fixed }
+    assert h.logarithms() == .Some((1.0, 0.0, 1.0)) && fixed.logarithms() == .None
+}
