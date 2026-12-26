@@ -376,3 +376,10 @@ impl sanguine.Transformer for Normalizer {
         normalize(x, m.norm)?
     }
 }
+
+/// 1 for values above `threshold`, otherwise 0.
+/// sklearn: preprocessing.binarize
+pub fn binarize(x: sanguine.Matrix, threshold: f64) -> sanguine.Matrix fails { sanguine.Error } {
+    x.check_finite()?
+    sanguine.Matrix { rows: x.rows, cols: x.cols, data: [if v > threshold { 1.0 } else { 0.0 } for v in x.data] }
+}

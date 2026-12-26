@@ -60,3 +60,8 @@ fn normalizer(mut c: Case) fails { sanguine.Error } {
     c.run() { { let scaler = sanguine.preprocessing.Normalizer { norm: .L1 }
  sanguine.fit_transform(mut scaler, x)?.data } }?
 }
+
+fn binarize(mut c: Case) fails { sanguine.Error } {
+    let x = samples(20_000, 20)
+    c.run() { sanguine.preprocessing.binarize(x, 0.5)?.data }?
+}
