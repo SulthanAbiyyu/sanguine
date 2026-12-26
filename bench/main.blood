@@ -417,6 +417,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "SparsePCA" => SparsePCA(mut c)?
             "MiniBatchSparsePCA" => MiniBatchSparsePCA(mut c)?
             "LatentDirichletAllocation" => LatentDirichletAllocation(mut c)?
+            "PLSRegression" => PLSRegression(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

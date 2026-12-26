@@ -1,0 +1,308 @@
+/// Directions in two tables about the same rows that go together.
+namespace sanguine.cross_decomposition
+
+/// What one table gives up with every direction, and how the directions come about.
+@derive(Copy, Eq)
+priv enum Kind {
+    /// Directions of `x` that predict `y`.
+    Predict
+    /// Directions with the largest covariance.
+    Covary
+    /// The same, by a decomposition instead of rounds.
+    CovaryDirect
+    /// Directions with the largest correlation.
+    Correlate
+}
+
+/// Directions with a column each, in both tables.
+pub struct Directions {
+    /// What to multiply what is left of the tables by.
+    pub x_weights: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub y_weights: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// How the columns follow from the positions along the directions.
+    pub x_loadings: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub y_loadings: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// What to multiply the whole tables by.
+    pub x_rotations: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub y_rotations: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// A row per column of `x` and a column per column of `y`.
+    pub coef: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub x_mean: Vec<f64> = []
+    pub y_mean: Vec<f64> = []
+    pub x_scale: Vec<f64> = []
+    pub y_scale: Vec<f64> = []
+    /// Rounds that each direction took, if there were any.
+    pub rounds: Vec<u64> = []
+}
+
+/// A table with means of 0 and, if asked for, spreads of 1.
+priv struct Even {
+    table: sanguine.Matrix
+    mean: Vec<f64>
+    scale: Vec<f64>
+}
+
+priv fn even(x: sanguine.Matrix, scaled: bool) -> Even needs { std.tasks.Tasks } {
+    let mean = sanguine.moments.means(x)
+    let table = sanguine.moments.shifted(x, mean)
+    let scale: Vec<f64> = Vec.filled(x.cols, 1.0)
+    if scaled {
+        let (sums, squares): (Vec<f64>, Vec<f64>) = (Vec.filled(x.cols, 0.0), Vec.filled(x.cols, 0.0))
+        for i in 0..x.rows {
+            let row = table.row(i)
+            for j in 0..x.cols {
+                sums[j] += row[j]
+                squares[j] += row[j] * row[j]
+            }
+        }
+        for j in 0..x.cols {
+            let spread = ((squares[j] - sums[j] * sums[j] / x.rows.to_f64()) / (x.rows - 1).to_f64()).max(0.0).sqrt()
+            if spread > 0.0 { scale[j] = spread }
+        }
+        let by = [1.0 / s for s in scale]
+        std.tasks.par_for_chunks_mut(mut table.data, 512 * x.cols) { _, mut part =>
+            for i in 0..part.len() { part[i] *= by[i % x.cols] }
+        }
+    }
+    Even { table, mean, scale }
+}
+
+priv fn times(a: sanguine.Matrix, a_order: sanguine.linalg.Order, b: sanguine.Matrix, b_order: sanguine.linalg.Order) -> sanguine.Matrix needs { sanguine.linalg.Products } {
+    let (rows, inner) = if a_order == .Flipped { (a.cols, a.rows) } else { (a.rows, a.cols) }
+    let out = sanguine.Matrix.zeros(rows, if b_order == .Flipped { b.rows } else { b.cols })
+    sanguine.linalg.Products.multiply(rows, inner, out.cols, a.data, a_order, b.data, b_order, mut out.data)
+    out
+}
+
+priv fn across(a: sanguine.Matrix, order: sanguine.linalg.Order, v: [f64]) -> Vec<f64> needs { sanguine.linalg.Products } {
+    let out: Vec<f64> = Vec.filled(if order == .Flipped { a.cols } else { a.rows }, 0.0)
+    sanguine.linalg.Products.multiply(out.len(), v.len(), 1, a.data, order, v, .AsStored, mut out)
+    out
+}
+
+/// The inverse as far as there is one. Singular values below `least` times the largest count as 0.
+priv fn pseudo_inverse(a: sanguine.Matrix, least: f64) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let parts = sanguine.linalg.svd(a)?
+    let r = parts.s.len()
+    for t in 0..r {
+        let by = if parts.s[t] > least * parts.s[0] { 1.0 / parts.s[t] } else { 0.0 }
+        for j in 0..a.cols { parts.vt.set(t, j, parts.vt.at(t, j) * by) }
+    }
+    times(parts.vt, .Flipped, parts.u, .Flipped)
+}
+
+/// Takes the part along `scores` out of the rows.
+priv fn deflate(mut a: sanguine.Matrix, scores: [f64], loadings: [f64]) {
+    for i in 0..a.rows { sanguine.kernel.add_scaled(mut a.data[i * a.cols..][..a.cols], -scores[i], loadings) }
+}
+
+/// Scales to a length of 1.
+priv fn to_unit(mut v: [f64]) {
+    let length = sanguine.kernel.dot(v, v).sqrt() + std.f64.EPSILON
+    for x in mut v { x /= length }
+}
+
+/// The first column that is not all zeros, after removing what rounding left of the others.
+priv fn first_live(mut y: sanguine.Matrix) -> Option<u64> {
+    let first: Option<u64> = .None
+    for j in 0..y.cols {
+        let most: f64 = 0.0
+        for i in 0..y.rows { most = most.max(y.at(i, j).abs()) }
+        if most >= 10.0 * std.f64.EPSILON {
+            if first.is_none() { first = .Some(j) }
+        } else { for i in 0..y.rows { y.set(i, j, 0.0) } }
+    }
+    first
+}
+
+priv struct Limits {
+    rounds: u64
+    tolerance: f64
+}
+
+/// Weights for one direction and the rounds they took. `cross` is `x^T y`.
+priv fn direction(x: sanguine.Matrix, y: sanguine.Matrix, cross: sanguine.Matrix, first: u64, kind: Kind, limits: Limits) -> (Vec<f64>, Vec<f64>, u64) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if kind == .CovaryDirect {
+        let parts = sanguine.linalg.svd(cross)?
+        return (parts.u.column(0), parts.vt.row(0).to_vec(), 1)
+    }
+    let correlates = kind == .Correlate
+    let nothing = sanguine.Matrix.zeros(0, 0)
+    let (x_back, y_back) = if correlates { (pseudo_inverse(x, 1e6 * std.f64.EPSILON)?, pseudo_inverse(y, 1e6 * std.f64.EPSILON)?) } else { (nothing.clone(), nothing) }
+    let b: Vec<f64> = [if j == first { 1.0 } else { 0.0 } for j in 0..y.cols]
+    let before: Vec<f64> = Vec.filled(x.cols, 100.0)
+    for round in 1..limits.rounds + 1 {
+        // Only the way matters, so neither side needs the rows unless it wants correlations.
+        let a = if correlates { across(x_back, .AsStored, across(y, .AsStored, b)) } else { across(cross, .AsStored, b) }
+        to_unit(mut a)
+        b = if correlates { across(y_back, .AsStored, across(x, .AsStored, a)) } else { across(cross, .Flipped, a) }
+        let change = sanguine.kernel.sum_pairs(a, before, []) { p, q => (p - q) * (p - q) }
+        if change < limits.tolerance || y.cols == 1 || round == limits.rounds { return (a, b, round) }
+        // Keeps the numbers in range.
+        to_unit(mut b)
+        before = a
+    }
+    fail .InvalidParameter { name: "max_rounds" }
+}
+
+priv fn put_column(mut m: sanguine.Matrix, t: u64, v: [f64]) { for i in 0..v.len() { m.set(i, t, v[i]) } }
+
+priv fn find(x: sanguine.Matrix, y: sanguine.Matrix, count: u64, scaled: bool, kind: Kind, limits: Limits) -> Directions needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows != y.rows { fail .Shape { expected: x.rows, actual: y.rows } }
+    if x.rows < 2 || x.cols == 0 || y.cols == 0 { fail .Empty }
+    x.check_finite()?
+    y.check_finite()?
+    let most = std.num.min(x.rows, x.cols)
+    if count == 0 || count > (if kind == .Predict { most } else { std.num.min(most, y.cols) }) { fail .InvalidParameter { name: "count" } }
+    if limits.rounds == 0 { fail .InvalidParameter { name: "max_rounds" } }
+    let (from_x, from_y) = (even(x, scaled), even(y, scaled))
+    let (p, q) = (x.cols, y.cols)
+    let (a, b) = (from_x.table.clone(), from_y.table.clone())
+    if kind == .Correlate && x.rows > 2 * (p + q) {
+        // Turning all rows so that they fit into few keeps every length and angle.
+        let both = sanguine.Matrix { rows: x.rows, cols: p + q, data: Vec.with_capacity<f64>(x.rows * (p + q)) }
+        for i in 0..x.rows {
+            std.slice.for_each(a.row(i)) { v => both.data.push(v) }
+            std.slice.for_each(b.row(i)) { v => both.data.push(v) }
+        }
+        let basis = sanguine.linalg.orthonormal(both.data, x.rows, p + q)
+        a = times(basis, .Flipped, a, .AsStored)
+        b = times(basis, .Flipped, b, .AsStored)
+    }
+    let d = Directions {
+        x_weights: sanguine.Matrix.zeros(p, count)
+        y_weights: sanguine.Matrix.zeros(q, count)
+        x_loadings: sanguine.Matrix.zeros(p, count)
+        y_loadings: sanguine.Matrix.zeros(q, count)
+        x_mean: from_x.mean.clone()
+        y_mean: from_y.mean.clone()
+        x_scale: from_x.scale.clone()
+        y_scale: from_y.scale.clone()
+    }
+    let cross = times(a, .Flipped, b, .AsStored)
+    let scores: Vec<Vec<f64>> = []
+    for t in 0..count {
+        let first = first_live(mut b)
+        // Nothing is left to explain.
+        if first.is_none() { break }
+        let (u, v, rounds) = direction(a, b, cross, first.unwrap_or(0), kind, limits)?
+        let (along_x, along_y) = (u.clone(), v.clone())
+        if along_x[sanguine.kernel.furthest_index(along_x)] < 0.0 {
+            for w in mut along_x { w = -w }
+            for w in mut along_y { w = -w }
+        }
+        let x_scores = across(a, .AsStored, along_x)
+        if kind != .Correlate {
+            // `a` still has the parts along earlier directions.
+            for s in 0..t {
+                let known: f64 = 0.0
+                for j in 0..p { known += d.x_loadings.at(j, s) * along_x[j] }
+                sanguine.kernel.add_scaled(mut x_scores, -known, scores[s])
+            }
+        }
+        let x_square = sanguine.kernel.dot(x_scores, x_scores)
+        if kind == .Predict { along_y = [w / x_square for w in across(cross, .Flipped, along_x)] } else { to_unit(mut along_y) }
+        // At right angles to earlier scores, so the whole table will do.
+        let x_loadings = [w / x_square for w in across(a, .Flipped, x_scores)]
+        put_column(mut d.x_weights, t, along_x)
+        put_column(mut d.y_weights, t, along_y)
+        put_column(mut d.x_loadings, t, x_loadings)
+        let y_way = [w / x_square for w in across(b, .Flipped, x_scores)]
+        if kind == .Predict {
+            put_column(mut d.y_loadings, t, y_way)
+            deflate(mut b, x_scores, y_way)
+            for j in 0..p { sanguine.kernel.add_scaled(mut cross.data[j * q..][..q], -x_loadings[j] * x_square, y_way) }
+        } else {
+            let y_scores = across(b, .AsStored, along_y)
+            let y_square = sanguine.kernel.dot(y_scores, y_scores)
+            let y_loadings = [w / y_square for w in across(b, .Flipped, y_scores)]
+            put_column(mut d.y_loadings, t, y_loadings)
+            deflate(mut b, y_scores, y_loadings)
+            if kind == .Correlate { deflate(mut a, x_scores, x_loadings) } else {
+                let x_way = across(a, .Flipped, y_scores)
+                for s in 0..t {
+                    let part = sanguine.kernel.dot(scores[s], y_scores)
+                    for j in 0..p { x_way[j] -= d.x_loadings.at(j, s) * part }
+                }
+                let shared = sanguine.kernel.dot(x_scores, y_scores)
+                for j in 0..p {
+                    sanguine.kernel.add_scaled(mut cross.data[j * q..][..q], -x_loadings[j] * x_square, y_way)
+                    sanguine.kernel.add_scaled(mut cross.data[j * q..][..q], x_loadings[j] * shared - x_way[j], y_loadings)
+                }
+            }
+        }
+        scores.push(x_scores)
+        if kind != .CovaryDirect { d.rounds.push(rounds) }
+    }
+    let least = count.to_f64() * std.f64.EPSILON
+    d.x_rotations = times(d.x_weights, .AsStored, pseudo_inverse(times(d.x_loadings, .Flipped, d.x_weights, .AsStored), least)?, .AsStored)
+    d.y_rotations = times(d.y_weights, .AsStored, pseudo_inverse(times(d.y_loadings, .Flipped, d.y_weights, .AsStored), least)?, .AsStored)
+    d.coef = times(d.x_rotations, .AsStored, d.y_loadings, .Flipped)
+    for j in 0..p {
+        for t in 0..q { d.coef.set(j, t, d.coef.at(j, t) * d.y_scale[t] / d.x_scale[j]) }
+    }
+    d
+}
+
+/// The rows along the directions.
+priv fn project(x: sanguine.Matrix, mean: [f64], scale: [f64], by: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if mean.is_empty() { fail .NotFitted }
+    if x.cols != mean.len() { fail .Shape { expected: mean.len(), actual: x.cols } }
+    x.check_finite()?
+    let turn = by.clone()
+    for j in 0..turn.rows {
+        for t in 0..turn.cols { turn.set(j, t, by.at(j, t) / scale[j]) }
+    }
+    times(sanguine.moments.shifted(x, mean), .AsStored, turn, .AsStored)
+}
+
+/// The rows at these positions along the directions.
+priv fn place_back(z: sanguine.Matrix, mean: [f64], scale: [f64], loadings: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if mean.is_empty() { fail .NotFitted }
+    if z.cols != loadings.cols { fail .Shape { expected: loadings.cols, actual: z.cols } }
+    let out = times(z, .AsStored, loadings, .Flipped)
+    for i in 0..out.rows {
+        for j in 0..out.cols { out.set(i, j, out.at(i, j) * scale[j] + mean[j]) }
+    }
+    out
+}
+
+pub fn Directions.transform_x(d: Directions, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { project(x, d.x_mean, d.x_scale, d.x_rotations)? }
+
+pub fn Directions.transform_y(d: Directions, y: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { project(y, d.y_mean, d.y_scale, d.y_rotations)? }
+
+pub fn Directions.restore_x(d: Directions, z: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } { place_back(z, d.x_mean, d.x_scale, d.x_loadings)? }
+
+pub fn Directions.restore_y(d: Directions, z: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } { place_back(z, d.y_mean, d.y_scale, d.y_loadings)? }
+
+/// The `y` that goes with every row.
+pub fn Directions.predict(d: Directions, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let out = project(x, d.x_mean, [1.0 for _ in d.x_mean], d.coef)?
+    for i in 0..out.rows { sanguine.kernel.add_scaled(mut out.data[i * out.cols..][..out.cols], 1.0, d.y_mean) }
+    out
+}
+
+/// Predicts `y` from a few directions in `x`, chosen to vary with `y`. Good with many columns that overlap.
+/// sklearn: cross_decomposition.PLSRegression
+pub struct PLSRegression {
+    /// How many directions.
+    pub count: u64 = 2
+    /// Whether columns count the same whatever their spread.
+    pub scaled: bool = true
+    pub max_rounds: u64 = 500
+    pub tolerance: f64 = 1e-6
+    pub found: Directions = Directions {}
+}
+
+/// Both tables have a row per sample.
+pub fn PLSRegression.fit(mut m: PLSRegression, x: sanguine.Matrix, y: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    m.found = find(x, y, m.count, m.scaled, .Predict, Limits { rounds: m.max_rounds, tolerance: m.tolerance })?
+}
+
+/// The rows of `x` along the directions. `found.transform_y` does the same for `y`.
+pub fn PLSRegression.transform(m: PLSRegression, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { m.found.transform_x(x)? }
+
+pub fn PLSRegression.inverse_transform(m: PLSRegression, z: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } { m.found.restore_x(z)? }
+
+/// The `y` that goes with every row.
+pub fn PLSRegression.predict(m: PLSRegression, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { m.found.predict(x)? }
