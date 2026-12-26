@@ -214,3 +214,44 @@ pub fn minmax_scale(x: sanguine.Matrix, low: f64, high: f64) -> sanguine.Matrix 
     let scaler = MinMaxScaler { low, high }
     sanguine.fit_transform(mut scaler, x)?
 }
+
+/// Divides each column by its largest absolute value. Zeros stay zero.
+/// sklearn: preprocessing.MaxAbsScaler
+pub struct MaxAbsScaler {
+    /// Keeps later data between -1 and 1 too.
+    pub clip: bool = false
+    pub max_abs: Vec<f64> = []
+}
+
+/// Updates the largest values with more rows.
+pub fn MaxAbsScaler.partial_fit(mut m: MaxAbsScaler, x: sanguine.Matrix) fails { sanguine.Error } {
+    check_table(x, if m.max_abs.is_empty() { x.cols } else { m.max_abs.len() })?
+    let range = column_range(x)
+    let largest = [std.f64.max(-range.low[j], range.high[j]) for j in 0..x.cols]
+    if !m.max_abs.is_empty() {
+        for j in 0..x.cols { largest[j] = std.f64.max(largest[j], m.max_abs[j]) }
+    }
+    m.max_abs = largest
+}
+
+impl sanguine.Transformer for MaxAbsScaler {
+    fn fit(mut m: Self, x: sanguine.Matrix) fails { sanguine.Error } {
+        m.max_abs = []
+        m.partial_fit(x)?
+    }
+
+    fn transform(m: Self, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+        if m.max_abs.is_empty() { fail .NotFitted }
+        check_table(x, m.max_abs.len())?
+        let out = rescale(x, Vec.filled(x.cols, 0.0f64), [usable(v) for v in m.max_abs], true)
+        if m.clip { clip(mut out.data, -1.0, 1.0) }
+        out
+    }
+}
+
+/// Undoes `transform`, except for values it clipped.
+pub fn MaxAbsScaler.inverse_transform(m: MaxAbsScaler, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    if m.max_abs.is_empty() { fail .NotFitted }
+    check_table(x, m.max_abs.len())?
+    rescale(x, Vec.filled(x.cols, 0.0f64), [usable(v) for v in m.max_abs], false)
+}

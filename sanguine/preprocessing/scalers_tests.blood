@@ -84,3 +84,12 @@ test "MinMaxScaler learns the same from batches" (seed: u64) {
 test "minmax_scale fills the range" {
     assert minmax_scale(sanguine.Matrix { rows: 3, cols: 1, data: [1.0, 2.0, 3.0] }, 0.0, 4.0)?.data == [0.0, 2.0, 4.0]
 }
+
+test "MaxAbsScaler matches scikit-learn and skips missing values" {
+    let scaler = MaxAbsScaler {}
+    let out = sanguine.fit_transform(mut scaler, table())?
+    assert near(out.data, [0.25, -0.4, 1.0, 1.0, 0.0, 1.0, HOLE, 1.0, 1.0, -0.25, 0.2, 1.0])
+    assert near(scaler.inverse_transform(out)?.data, table().data)
+    scaler.partial_fit(sanguine.Matrix { rows: 1, cols: 3, data: [-8.0, 0.0, 0.0] })?
+    assert scaler.max_abs == [8.0, 5.0, 3.0]
+}
