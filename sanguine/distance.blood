@@ -1,0 +1,245 @@
+/// Distances between rows. `Reference` measures many rows against many. `Metric.between` measures one
+/// pair.
+namespace sanguine.distance
+
+@derive(Copy, Eq)
+pub enum Metric {
+    Euclidean
+    SquaredEuclidean
+    Manhattan
+    /// Largest difference in any column.
+    Chebyshev
+    /// `(sum |a - b|^p)^(1/p)`
+    Minkowski(f64)
+    /// 1 minus the cosine of the angle.
+    Cosine
+    /// Cosine distance after subtracting each row's mean.
+    Correlation
+    Canberra
+    BrayCurtis
+    /// Fraction of columns that differ.
+    Hamming
+    /// Euclidean distance over the columns present in both rows, scaled up for the missing ones.
+    NanEuclidean
+    /// Great-circle distance on a unit sphere. Columns are latitude and longitude in radians.
+    Haversine
+}
+
+/// The same metric in its fastest form. Fails when a parameter is out of range.
+priv fn Metric.simplified(m: Metric) -> Metric fails { sanguine.Error } {
+    if m is .Minkowski(p) {
+        if !(p > 0.0) { fail .InvalidParameter { name: "p" } }
+        if p == 1.0 { return .Manhattan }
+        if p == 2.0 { return .Euclidean }
+        if p.is_infinite() { return .Chebyshev }
+    }
+    m
+}
+
+/// Fails unless `x` suits the metric: not empty, finite apart from NaN where that means missing, and
+/// two columns for positions on a sphere.
+priv fn Metric.check(m: Metric, x: sanguine.Matrix) fails { sanguine.Error } {
+    if m == .NanEuclidean {
+        if x.rows == 0 || x.cols == 0 { fail .Empty }
+        for v in x.data {
+            if v.is_infinite() { fail .NonFinite }
+        }
+        return
+    }
+    x.check_finite()?
+    if m == .Haversine && x.cols != 2 { fail .Shape { expected: 2, actual: x.cols } }
+}
+
+/// Copies rows scaled to unit length, after subtracting each row's mean if `centered`. A zero row
+/// stays zero, but becomes NaN if `centered`, because a constant row has no correlation.
+pub fn unit_rows(data: [f64], cols: u64, centered: bool) -> Vec<f64>
+    requires cols > 0
+{
+    let out = data.to_vec()
+    for i in 0..data.len() / cols {
+        let start = i * cols
+        if centered {
+            let mean = sanguine.kernel.sum(data[start..][..cols]) / cols.to_f64()
+            for j in start..start + cols { out[j] -= mean }
+        }
+        let norm = sanguine.kernel.dot(out[start..][..cols], out[start..][..cols]).sqrt()
+        if norm == 0.0 && !centered { continue }
+        for j in start..start + cols { out[j] /= norm }
+    }
+    out
+}
+
+/// Rows prepared for measuring distances to them.
+pub struct Reference {
+    pub metric: Metric
+    pub rows: u64
+    pub cols: u64
+    priv panels: sanguine.pairs.Panels
+}
+
+pub fn Reference.new(y: sanguine.Matrix, metric: Metric) -> Reference fails { sanguine.Error } {
+    let simple = metric.simplified()?
+    simple.check(y)?
+    let panels = match simple {
+        .Cosine => sanguine.pairs.Panels.new(unit_rows(y.data, y.cols, false), y.cols)
+        .Correlation => sanguine.pairs.Panels.new(unit_rows(y.data, y.cols, true), y.cols)
+        .Haversine => sanguine.pairs.Panels.new(with_cosines(y.data), 3)
+        _ => sanguine.pairs.Panels.new(y.data, y.cols)
+    }
+    Reference { metric: simple, rows: y.rows, cols: y.cols, panels }
+}
+
+/// Fails unless `measure` can take rows of `x`.
+pub fn Reference.check(r: Reference, x: sanguine.Matrix) fails { sanguine.Error } {
+    if x.cols != r.cols { fail .Shape { expected: r.cols, actual: x.cols } }
+    r.metric.check(x)?
+}
+
+@inline(always)
+priv fn squared(sum: simd<f64, 4>, a: simd<f64, 4>, b: simd<f64, 4>) -> simd<f64, 4> {
+    let gap = a - b
+    std.simd.f64x4.fma(gap, gap, sum)
+}
+
+/// Writes the distances from rows `start..start + count` of `x` to every reference row. `x` must have
+/// passed `check`.
+pub fn Reference.measure(r: Reference, x: sanguine.Matrix, start: u64, count: u64, mut out: [f64])
+    requires start + count <= x.rows
+    requires out.len() == count * r.rows
+{
+    let zero = std.simd.f64x4.splat(0.0)
+    let one = std.simd.f64x4.splat(1.0)
+    let two = std.simd.f64x4.splat(2.0)
+    let block = x.data[start * x.cols..][..count * x.cols]
+    let columns = r.cols.to_f64()
+    match r.metric {
+        .Euclidean => sanguine.pairs.each_pair(block, r.panels, mut out, { s, a, b => squared(s, a, b) }, { s => sanguine.simd_math.sqrt(s) })
+        .SquaredEuclidean => sanguine.pairs.each_pair(block, r.panels, mut out, { s, a, b => squared(s, a, b) }, { s => s })
+        .Manhattan => sanguine.pairs.each_pair(block, r.panels, mut out, { s, a, b => s + sanguine.simd_math.abs(a - b) }, { s => s })
+        .Chebyshev => sanguine.pairs.each_pair(block, r.panels, mut out, { s, a, b =>
+            let gap = sanguine.simd_math.abs(a - b)
+            std.simd.f64x4.select(gap > s, gap, s)
+        }, { s => s })
+        .Minkowski(p) => sanguine.pairs.each_pair(block, r.panels, mut out, { s, a, b =>
+            s + sanguine.simd_math.pow(sanguine.simd_math.abs(a - b), p)
+        }, { s => sanguine.simd_math.pow(s, 1.0 / p) })
+        .Cosine | .Correlation => {
+            let units = unit_rows(block, x.cols, r.metric == .Correlation)
+            sanguine.pairs.each_pair(units, r.panels, mut out, { s, a, b => std.simd.f64x4.fma(a, b, s) }, { s =>
+                let far = std.simd.f64x4.select(s < -one, two, one - s)
+                std.simd.f64x4.select(s > one, zero, far)
+            })
+        }
+        .Canberra => sanguine.pairs.each_pair(block, r.panels, mut out, { s, a, b =>
+            let size = sanguine.simd_math.abs(a) + sanguine.simd_math.abs(b)
+            // Two zeros count as equal. Dividing by one there avoids a NaN.
+            s + sanguine.simd_math.abs(a - b) / std.simd.f64x4.select(size == zero, one, size)
+        }, { s => s })
+        .BrayCurtis => {
+            let sums: Vec<f64> = Vec.filled(out.len(), 0.0)
+            sanguine.pairs.each_pair(block, r.panels, mut out, { s, a, b => s + sanguine.simd_math.abs(a - b) }, { s => s })
+            sanguine.pairs.each_pair(block, r.panels, mut sums, { s, a, b => s + sanguine.simd_math.abs(a + b) }, { s => s })
+            for i in 0..sums.len() { out[i] /= sums[i] }
+        }
+        .Hamming => sanguine.pairs.each_pair(block, r.panels, mut out, { s, a, b =>
+            s + std.simd.f64x4.select(a == b, zero, one)
+        }, { s => s / std.simd.f64x4.splat(columns) })
+        .NanEuclidean => {
+            let present: Vec<f64> = Vec.filled(out.len(), 0.0)
+            // A gap is NaN, which differs from itself, when either value is missing.
+            sanguine.pairs.each_pair(block, r.panels, mut out, { s, a, b =>
+                let gap = a - b
+                s + std.simd.f64x4.select(gap == gap, gap * gap, zero)
+            }, { s => s })
+            sanguine.pairs.each_pair(block, r.panels, mut present, { s, a, b =>
+                let gap = a - b
+                s + std.simd.f64x4.select(gap == gap, one, zero)
+            }, { s => s })
+            for i in 0..present.len() { out[i] = (out[i] / present[i] * columns).sqrt() }
+        }
+        .Haversine => measure_sphere(with_cosines(block), r.panels, mut out)
+    }
+}
+
+/// Appends the cosine of the latitude to each position.
+priv fn with_cosines(positions: [f64]) -> Vec<f64> {
+    let out = Vec.with_capacity<f64>(positions.len() / 2 * 3)
+    for i in 0..positions.len() / 2 {
+        out.push(positions[2 * i])
+        out.push(positions[2 * i + 1])
+        out.push(positions[2 * i].cos())
+    }
+    out
+}
+
+/// `out[i * y.rows + j] = 2 asin(sqrt(sin^2(dlat / 2) + cos lat_i cos lat_j sin^2(dlon / 2)))`
+priv fn measure_sphere(x: [f64], y: sanguine.pairs.Panels, mut out: [f64]) {
+    let half = std.simd.f64x4.splat(0.5)
+    for i in 0..x.len() / 3 {
+        let latitude = std.simd.f64x4.splat(x[3 * i])
+        let longitude = std.simd.f64x4.splat(x[3 * i + 1])
+        let cosine = std.simd.f64x4.splat(x[3 * i + 2])
+        let j: u64 = 0
+        while j < y.rows {
+            let north = sanguine.simd_math.sin((latitude - y.lanes(j, 0)) * half)
+            let east = sanguine.simd_math.sin((longitude - y.lanes(j, 1)) * half)
+            let chord = north * north + cosine * y.lanes(j, 2) * east * east
+            let angle = std.simd.f64x4.splat(2.0) * sanguine.simd_math.asin(sanguine.simd_math.sqrt(chord))
+            let at = i * y.rows + j
+            if j + 4 <= y.rows {
+                std.simd.f64x4.store_slice(angle, mut out, at)
+            } else {
+                let lanes = std.simd.f64x4.to_array(angle)
+                for k in j..y.rows { out[i * y.rows + k] = lanes[k - j] }
+            }
+            j += 4
+        }
+    }
+}
+
+/// Distance between two rows of the same length.
+pub fn Metric.between(m: Metric, a: [f64], b: [f64]) -> f64
+    requires a.len() == b.len()
+{
+    let zero = std.simd.f64x4.splat(0.0)
+    let one = std.simd.f64x4.splat(1.0)
+    let columns = a.len().to_f64()
+    match m {
+        .Euclidean => Metric.SquaredEuclidean.between(a, b).sqrt()
+        .SquaredEuclidean => sanguine.kernel.sum_pairs(a, b, []) { x, y => (x - y) * (x - y) }
+        .Manhattan => sanguine.kernel.sum_pairs(a, b, []) { x, y => sanguine.kernel.magnitude(x - y) }
+        .Chebyshev => sanguine.kernel.max_pairs(a, b) { x, y => sanguine.kernel.magnitude(x - y) }
+        .Minkowski(p) => std.f64.pow(sanguine.kernel.sum_pairs_scalar(a, b, []) { x, y => std.f64.pow((x - y).abs(), p) }, 1.0 / p)
+        .Cosine | .Correlation => {
+            let centered = m == .Correlation
+            let cosine = sanguine.kernel.dot(unit_rows(a, a.len(), centered), unit_rows(b, b.len(), centered))
+            (1.0 - cosine).clamp(0.0, 2.0)
+        }
+        .Canberra => sanguine.kernel.sum_pairs(a, b, []) { x, y =>
+            let size = sanguine.kernel.magnitude(x) + sanguine.kernel.magnitude(y)
+            sanguine.kernel.magnitude(x - y) / std.simd.f64x4.select(size == zero, one, size)
+        }
+        .BrayCurtis => {
+            let gaps = sanguine.kernel.sum_pairs(a, b, []) { x, y => sanguine.kernel.magnitude(x - y) }
+            gaps / sanguine.kernel.sum_pairs(a, b, []) { x, y => sanguine.kernel.magnitude(x + y) }
+        }
+        .Hamming => sanguine.kernel.sum_pairs(a, b, []) { x, y => std.simd.f64x4.select(x == y, zero, one) } / columns
+        .NanEuclidean => {
+            let sum: f64 = 0.0
+            let present: f64 = 0.0
+            for i in 0..a.len() {
+                let gap = a[i] - b[i]
+                if !gap.is_nan() {
+                    sum += gap * gap
+                    present += 1.0
+                }
+            }
+            (sum / present * columns).sqrt()
+        }
+        .Haversine => {
+            let north = ((a[0] - b[0]) / 2.0).sin()
+            let east = ((a[1] - b[1]) / 2.0).sin()
+            2.0 * (north * north + a[0].cos() * b[0].cos() * east * east).sqrt().asin()
+        }
+    }
+}

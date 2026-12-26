@@ -100,3 +100,11 @@ pub fn each_pair(x: [f64], y: Panels, mut out: [f64], fold: (simd<f64, 4>, simd<
         i += 2
     }
 }
+
+/// Column `j` of rows `first..first + 4`. `first` must be a multiple of four.
+@inline(always)
+pub fn Panels.lanes(p: Panels, first: u64, j: u64) -> simd<f64, 4>
+    requires j < p.cols
+{
+    std.simd.f64x4.load_slice(p.data, first / LANES * LANES * p.cols + j * LANES + first % LANES)
+}
