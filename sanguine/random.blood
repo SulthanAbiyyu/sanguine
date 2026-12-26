@@ -204,3 +204,16 @@ pub fn State.permutation(mut r: State, n: u64) -> Vec<u64> {
     }
     order
 }
+
+/// The small generator that scikit-learn uses inside its loops.
+pub struct XorShift { priv word: u32 }
+
+pub fn XorShift.seeded(seed: u32) -> XorShift { XorShift { word: if seed == 0 { 1 } else { seed } } }
+
+/// A number below `n`.
+pub fn XorShift.below(mut r: XorShift, n: u32) -> u32 requires n > 0 {
+    r.word ^= r.word << 13
+    r.word ^= r.word >> 17
+    r.word ^= r.word << 5
+    (r.word & 0x7fff_ffff) % n
+}

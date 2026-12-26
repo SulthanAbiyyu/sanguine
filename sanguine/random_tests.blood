@@ -47,3 +47,11 @@ test "drawing many normals gives the same values as drawing them one by one" (se
     }
     assert many.next_u32() == one.next_u32()
 }
+
+test "XorShift draws the same numbers as scikit-learn" {
+    let r = XorShift.seeded(42)
+    assert [r.below(1000) for _ in 0u64..5] == [432, 700, 59, 368, 908]
+    let zero = XorShift.seeded(0)
+    let one = XorShift.seeded(1)
+    assert zero.below(1 << 31) == one.below(1 << 31)
+}
