@@ -48,3 +48,8 @@ impl<A: sanguine.Transformer, B: sanguine.Transformer> sanguine.Transformer for 
         sanguine.pipeline.beside(parts)?
     }
 }
+
+/// sklearn: compose.make_column_transformer
+pub fn ColumnTransformer.new<A: sanguine.Transformer, B: sanguine.Transformer>(move first: A, move first_columns: Vec<u64>, move second: B, move second_columns: Vec<u64>) -> ColumnTransformer<A, B> {
+    ColumnTransformer { first, first_columns, second, second_columns }
+}

@@ -6,3 +6,10 @@ fn ColumnTransformer(mut c: Case) fails { sanguine.Error } {
     c.run() { { let model = sanguine.compose.ColumnTransformer { first: sanguine.preprocessing.StandardScaler {}, first_columns: [0, 1, 2, 3], second: sanguine.preprocessing.MinMaxScaler {}, second_columns: [4, 5, 6], rest: .Keep }
  sanguine.fit_transform(mut model, x)?.data } }?
 }
+
+fn new_column_transformer(mut c: Case) fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 50_000, cols: 10, data: r.normals(500_000) }
+    c.run() { { let model = sanguine.compose.ColumnTransformer.new(sanguine.preprocessing.StandardScaler {}, [0, 1, 2, 3], sanguine.preprocessing.MinMaxScaler {}, [4, 5, 6])
+ sanguine.fit_transform(mut model, x)?.data } }?
+}

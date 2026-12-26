@@ -20,3 +20,8 @@ test "ColumnTransformer matches scikit-learn" {
     model.first_columns = [4]
     assert try { model.fit(table())? } is .Err(.InvalidParameter { .. })
 }
+
+test "make_column_transformer drops the rest" {
+    let model = ColumnTransformer.new(sanguine.preprocessing.StandardScaler {}, [2, 0], sanguine.preprocessing.MinMaxScaler {}, [1])
+    assert close(sanguine.fit_transform(mut model, table())?.data, [-1.224744871391589, -0.8429272304235246, 1.0, 0.0, -0.5619514869490164, 0.5, 1.224744871391589, 1.404878717372541, 0.0])
+}
