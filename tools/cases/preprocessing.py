@@ -71,3 +71,8 @@ def binarizer():
 def add_dummy_feature():
     x = samples(20_000, 20)
     return lambda: preprocessing.add_dummy_feature(x)
+
+@case("500 x 500 kernel", features=['preprocessing.KernelCenterer'], tolerance=1e-10)
+def kernel_centerer():
+    x = samples(500, 500)
+    return lambda: preprocessing.KernelCenterer().fit_transform(x)

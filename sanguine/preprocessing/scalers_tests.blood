@@ -138,3 +138,10 @@ test "add_dummy_feature puts the column first" {
     let out = add_dummy_feature(sanguine.Matrix { rows: 2, cols: 1, data: [5.0, 6.0] }, 1.0)?
     assert out.cols == 2 && out.data == [1.0, 5.0, 1.0, 6.0]
 }
+
+test "KernelCenterer matches scikit-learn" {
+    let scaler = KernelCenterer {}
+    let k = sanguine.Matrix { rows: 3, cols: 3, data: [9.0, 2.0, -2.0, 2.0, 14.0, -13.0, -2.0, -13.0, 21.0] }
+    assert near(sanguine.fit_transform(mut scaler, k)?.data, [5.0, 0.0, -5.0, 0.0, 14.0, -14.0, -5.0, -14.0, 19.0])
+    assert try { scaler.fit(sanguine.Matrix.zeros(2, 3))? } is .Err(.Shape { .. })
+}

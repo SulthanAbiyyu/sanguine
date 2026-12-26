@@ -411,3 +411,39 @@ pub fn add_dummy_feature(x: sanguine.Matrix, value: f64) -> sanguine.Matrix fail
     }
     sanguine.Matrix { rows: x.rows, cols: x.cols + 1, data }
 }
+
+/// Changes a kernel matrix as if the data behind it had been centered.
+/// sklearn: preprocessing.KernelCenterer
+pub struct KernelCenterer {
+    /// Mean of each column of the kernel seen by `fit`.
+    pub column_means: Vec<f64> = []
+    pub mean: f64 = 0.0
+}
+
+impl sanguine.Transformer for KernelCenterer {
+    fn fit(mut m: Self, x: sanguine.Matrix) fails { sanguine.Error } {
+        x.check_finite()?
+        if x.rows != x.cols { fail .Shape { expected: x.rows, actual: x.cols } }
+        let sums: Vec<f64> = Vec.filled(x.cols, 0.0)
+        for i in 0..x.rows {
+            let row = x.row(i)
+            for j in 0..row.len() { sums[j] += row[j] }
+        }
+        let n = x.rows.to_f64()
+        m.column_means = [v / n for v in sums]
+        m.mean = sanguine.kernel.sum(m.column_means) / n
+    }
+
+    fn transform(m: Self, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+        if m.column_means.is_empty() { fail .NotFitted }
+        check_table(x, m.column_means.len())?
+        x.check_finite()?
+        let data = Vec.with_capacity<f64>(x.data.len())
+        for i in 0..x.rows {
+            let row = x.row(i)
+            let row_mean = sanguine.kernel.sum(row) / x.cols.to_f64()
+            for j in 0..row.len() { data.push(row[j] - m.column_means[j] - row_mean + m.mean) }
+        }
+        sanguine.Matrix { rows: x.rows, cols: x.cols, data }
+    }
+}

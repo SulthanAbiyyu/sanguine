@@ -76,3 +76,9 @@ fn add_dummy_feature(mut c: Case) fails { sanguine.Error } {
     let x = samples(20_000, 20)
     c.run() { sanguine.preprocessing.add_dummy_feature(x, 1.0)?.data }?
 }
+
+fn kernel_centerer(mut c: Case) fails { sanguine.Error } {
+    let x = samples(500, 500)
+    c.run() { { let scaler = sanguine.preprocessing.KernelCenterer {}
+ sanguine.fit_transform(mut scaler, x)?.data } }?
+}
