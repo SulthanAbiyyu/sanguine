@@ -1,0 +1,47 @@
+/// Tables of scores with a row per sample and a column per class, as classifiers make them.
+namespace sanguine.scores
+
+/// The class with the highest score in each row. The first one wins ties.
+pub fn leaders(table: sanguine.Matrix, classes: [f64]) -> Vec<f64> requires table.cols == classes.len() && classes.len() > 0 {
+    let out = Vec.with_capacity<f64>(table.rows)
+    for i in 0..table.rows {
+        let row = table.data[i * table.cols..][..table.cols]
+        let best: u64 = 0
+        for k in 1..row.len() { if row[k] > row[best] { best = k } }
+        out.push(classes[best])
+    }
+    out
+}
+
+/// Turns logarithms of shares into shares that add up to 1 in each row. A constant added to a row does not matter.
+pub fn to_shares(mut table: sanguine.Matrix) {
+    let k = table.cols
+    if k == 0 { return }
+    for i in 0..table.rows {
+        let row = table.data[i * k..][..k].to_vec()
+        let top = -std.f64.INFINITY
+        for v in row { top = std.f64.max(top, v) }
+        for j in 0..k { table.data[i * k + j] = row[j] - top }
+    }
+    sanguine.kernel.exp_all(mut table.data)
+    for i in 0..table.rows {
+        let total: f64 = 0.0
+        for j in 0..k { total += table.data[i * k + j] }
+        for j in 0..k { table.data[i * k + j] = table.data[i * k + j] / total }
+    }
+}
+
+/// Shifts each row of logarithms so that the shares behind them add up to 1.
+pub fn to_log_shares(mut table: sanguine.Matrix) {
+    let k = table.cols
+    if k == 0 { return }
+    let shares = sanguine.Matrix { rows: table.rows, cols: k, data: table.data.clone() }
+    to_shares(mut shares)
+    for i in 0..table.rows {
+        // The logarithm is most precise where the share is largest.
+        let best: u64 = 0
+        for j in 1..k { if table.data[i * k + j] > table.data[i * k + best] { best = j } }
+        let shift = table.data[i * k + best] - shares.data[i * k + best].ln()
+        for j in 0..k { table.data[i * k + j] -= shift }
+    }
+}

@@ -1,0 +1,18 @@
+namespace sanguine.scores
+
+test "shares add up to one even from far apart" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    let data = [900.0 * v - 2000.0 for v in r.normals(15)]
+    let table = sanguine.Matrix.from_vec(3, 5, data)?
+    let logs = sanguine.Matrix.from_vec(3, 5, table.data.clone())?
+    let best = leaders(table, [0.0, 1.0, 2.0, 3.0, 4.0])
+    to_shares(mut table)
+    to_log_shares(mut logs)
+    assert leaders(table, [0.0, 1.0, 2.0, 3.0, 4.0]) == best
+    for i in 0u64..3 {
+        assert (sanguine.kernel.sum(table.row(i)) - 1.0).abs() < 1e-14
+        for j in 0u64..5 { assert (logs.at(i, j).exp() - table.at(i, j)).abs() < 1e-12 }
+    }
+}
+
+test "the first class wins ties" { assert leaders(sanguine.Matrix.from_vec(2, 3, [1.0, 2.0, 2.0, 0.0, 0.0, 0.0])?, [5.0, 6.0, 7.0]) == [6.0, 5.0] }
