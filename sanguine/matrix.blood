@@ -57,3 +57,21 @@ pub fn Matrix.check_finite(m: Matrix) fails { Error } {
     if m.rows == 0 || m.cols == 0 { fail .Empty }
     if !kernel.all_finite(m.data) { fail .NonFinite }
 }
+
+/// The columns at `indices`, in that order.
+pub fn Matrix.select_columns(m: Matrix, indices: [u64]) -> Matrix {
+    let width = indices.len()
+    let data: Vec<f64> = Vec.filled(m.rows * width, 0.0)
+    if width == 0 { return Matrix { rows: m.rows, cols: 0, data } }
+    let neighbors = true
+    for k in 1..width { neighbors = neighbors && indices[k] == indices[0] + k }
+    for i in 0..m.rows {
+        let row = m.row(i)
+        if neighbors {
+            sanguine.kernel.place(mut data[i * width..][..width], row[indices[0]..][..width])
+        } else {
+            for k in 0..width { data[i * width + k] = row[indices[k]] }
+        }
+    }
+    Matrix { rows: m.rows, cols: width, data }
+}
