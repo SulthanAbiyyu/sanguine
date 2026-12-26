@@ -1,0 +1,22 @@
+namespace sanguine.cluster
+
+test "SpectralCoclustering matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let r = sanguine.random.State.seeded(4)
+        let x = sanguine.Matrix { rows: 18, cols: 12, data: r.units(216) }
+        for i in 0..18 {
+            for j in 0..12 { if i % 3 == j % 3 { x.set(i, j, x.at(i, j) + 2.0) } }
+        }
+        let m = SpectralCoclustering {}
+        m.fit(x)?
+        assert m.row_labels == [2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0] && m.column_labels == [2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0]
+        let (rows, cols) = m.members(m.row_labels[1].to_u64())
+        assert rows == [1, 4, 7, 10, 13, 16] && cols == [1, 4, 7, 10]
+        for v in mut x.data { v -= 0.5 }
+        let four = SpectralCoclustering { count: 4 }
+        four.fit(x)?
+        assert four.row_labels == [2.0, 3.0, 1.0, 2.0, 3.0, 1.0, 2.0, 0.0, 1.0, 2.0, 3.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0] && four.column_labels == [2.0, 3.0, 1.0, 2.0, 0.0, 1.0, 2.0, 3.0, 1.0, 2.0, 3.0, 1.0]
+        let many = SpectralCoclustering { count: 19 }
+        assert (try many.fit(x)).is_err()
+    }
+}

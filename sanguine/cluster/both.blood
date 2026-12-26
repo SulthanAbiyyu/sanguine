@@ -1,0 +1,61 @@
+/// Clusters of rows and columns at once.
+namespace sanguine.cluster
+
+/// Clusters rows and columns together, so that each cluster of rows has columns with large values. `x` must
+/// not have negative values, or it is shifted.
+/// sklearn: cluster.SpectralCoclustering
+pub struct SpectralCoclustering {
+    pub count: u64 = 3
+    /// Runs of `KMeans` to pick the best from.
+    pub tries: u64 = 10
+    pub seed: u64 = 0
+    pub row_labels: Vec<f64> = []
+    pub column_labels: Vec<f64> = []
+}
+
+/// `x` divided by the roots of its row and column sums, and 1 divided by these roots.
+priv fn leveled(x: sanguine.Matrix) -> (sanguine.Matrix, Vec<f64>, Vec<f64>) {
+    let least: f64 = 0.0
+    for v in x.data { least = least.min(v) }
+    let out = x.clone()
+    if least < 0.0 { for v in mut out.data { v -= least } }
+    let below: Vec<f64> = Vec.filled(x.cols, 0.0)
+    for i in 0..x.rows { sanguine.kernel.add_scaled(mut below, 1.0, out.row(i)) }
+    let rows = [root_of(sanguine.kernel.sum(out.row(i))) for i in 0..x.rows]
+    let cols = [root_of(v) for v in below]
+    for i in 0..x.rows {
+        let own = rows[i]
+        sanguine.kernel.blend(mut out.data[i * x.cols..][..x.cols], cols) { a, b => a * b * own }
+    }
+    (out, rows, cols)
+}
+
+/// Nothing is left of a row or column that is all zeros.
+priv fn root_of(sum: f64) -> f64 { if sum > 0.0 { 1.0 / sum.sqrt() } else { 0.0 } }
+
+pub fn SpectralCoclustering.fit(mut m: SpectralCoclustering, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    x.check_finite()?
+    if m.count == 0 || m.count > x.rows { fail .InvalidParameter { name: "count" } }
+    let (even, rows, cols) = leveled(x)
+    let width: u64 = 0
+    while 1u64 << width < m.count { width += 1 }
+    let parts = sanguine.utils.randomized_svd(even, width + 1, m.seed)?
+    let both = sanguine.Matrix.zeros(x.rows + x.cols, width)
+    for t in 0..width {
+        for i in 0..x.rows { both.set(i, t, rows[i] * parts.u.at(i, t + 1)) }
+        for j in 0..x.cols { both.set(x.rows + j, t, cols[j] * parts.vt.at(t + 1, j)) }
+    }
+    if width == 0 { both = sanguine.Matrix.zeros(both.rows, 1) }
+    let means = KMeans { count: m.count, tries: m.tries, seed: m.seed }
+    means.fit(both, [])?
+    m.row_labels = means.labels[..x.rows].to_vec()
+    m.column_labels = means.labels[x.rows..].to_vec()
+}
+
+/// The rows and the columns of a cluster.
+pub fn SpectralCoclustering.members(m: SpectralCoclustering, cluster: u64) -> (Vec<u64>, Vec<u64>) {
+    (places_of(m.row_labels, cluster), places_of(m.column_labels, cluster))
+}
+
+priv fn places_of(labels: [f64], wanted: u64) -> Vec<u64> { [i for i in 0..labels.len() if labels[i] == wanted.to_f64()] }

@@ -133,3 +133,13 @@ def spectral_clustering():
     x = clumps(2000, 3, 5)
     graph = metrics.pairwise.rbf_kernel(x, gamma=0.2)
     return lambda: cluster.spectral_clustering(graph, n_clusters=5, assign_labels='cluster_qr', random_state=0)
+
+def board(rows, cols):
+    noise = np.random.RandomState(0).random_sample((rows, cols))
+    return noise + (np.arange(rows)[:, None] % 5 + 1) * (np.arange(cols) % 4 + 1)
+
+
+@case("2000 rows, 400 columns", features=['cluster.SpectralCoclustering'], tolerance=0)
+def SpectralCoclustering():
+    x = board(2000, 400)
+    return lambda: cluster.SpectralCoclustering(4, random_state=0).fit(x).row_labels_
