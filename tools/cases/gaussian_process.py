@@ -77,3 +77,8 @@ def DotProduct():
 def PairwiseKernel():
     r = np.random.RandomState(0); x = r.standard_normal((1000, 5)); w = r.random_sample((1000, 1000))
     return lambda: pulled(kernels.PairwiseKernel(0.4, metric="laplacian"), x, w)
+
+@case("1000 rows, 5 columns, two kernels", features=['gaussian_process.kernels.CompoundKernel'], tolerance=1e-9)
+def CompoundKernel():
+    r = np.random.RandomState(0); x = r.standard_normal((1000, 5)); w = r.random_sample((1000, 1000))
+    return lambda: kernels.CompoundKernel([kernels.RBF(1.7), kernels.Matern(1.7, nu=2.5)])(x)[7, :, 1]

@@ -777,3 +777,27 @@ priv fn PairwiseKernel.tilt(k: PairwiseKernel, base: [f64], values: [f64], weigh
     if k.metric is .Sigmoid { gamma: _, coef0: _ } { return sanguine.kernel.sum_pairs(base, values, weights, { d, v => g * d * (one - v * v) }) }
     sanguine.kernel.sum_pairs(base, values, weights, { d, v => g * d * v })
 }
+
+/// Several kernels side by side, such as one for each class.
+/// sklearn: gaussian_process.kernels.CompoundKernel
+pub struct CompoundKernel { pub kernels: Vec<Kernel> }
+
+/// `theta` of all kernels, one after the other.
+pub fn CompoundKernel.theta(k: CompoundKernel) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for one in k.kernels { out.append_move(one.theta()) }
+    out
+}
+
+/// One table for each kernel.
+pub fn CompoundKernel.matrices(k: CompoundKernel, x: sanguine.Matrix) -> Vec<sanguine.Matrix> needs { std.tasks.Tasks } fails { sanguine.Error } { [one.matrix(x)? for one in k.kernels] }
+
+/// One column for each kernel.
+pub fn CompoundKernel.diagonal(k: CompoundKernel, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    let out = sanguine.Matrix.zeros(x.rows, k.kernels.len())
+    for j in 0..k.kernels.len() {
+        let one = k.kernels[j].diagonal(x)?
+        for i in 0..x.rows { out.set(i, j, one[i]) }
+    }
+    out
+}
