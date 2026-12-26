@@ -560,6 +560,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "ScoringMonitorLog" => ScoringMonitorLog(mut c)
             "ScoringMonitor" => ScoringMonitor(mut c)?
             "with_callbacks" => with_callbacks(mut c)?
+            "fit_with" => fit_with(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2
