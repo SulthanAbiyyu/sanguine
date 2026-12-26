@@ -101,3 +101,16 @@ pub fn mean_squared_log_error(y_true: [f64], y_pred: [f64], weights: [f64]) -> f
 pub fn root_mean_squared_log_error(y_true: [f64], y_pred: [f64], weights: [f64]) -> f64 fails { sanguine.Error } {
     mean_squared_log_error(y_true, y_pred, weights)?.sqrt()
 }
+
+/// Quantile loss: under-predictions cost `alpha`, over-predictions `1 - alpha`.
+/// sklearn: metrics.mean_pinball_loss
+pub fn mean_pinball_loss(y_true: [f64], y_pred: [f64], weights: [f64], alpha: f64) -> f64 fails { sanguine.Error } {
+    check_targets(y_true, y_pred, weights)?
+    if !(alpha >= 0.0 && alpha <= 1.0) { fail .InvalidParameter { name: "alpha" } }
+    let above = std.simd.f64x4.splat(alpha)
+    let below = std.simd.f64x4.splat(alpha - 1.0)
+    let sum = sanguine.kernel.sum_pairs(y_true, y_pred, weights) { t, p =>
+        std.simd.f64x4.max((t - p) * above, (t - p) * below)
+    }
+    check_score(sum / sanguine.kernel.total_weight(y_true.len(), weights), y_true, y_pred)?
+}

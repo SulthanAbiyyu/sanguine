@@ -71,3 +71,8 @@ test "root_mean_squared_log_error matches scikit-learn" {
     assert close(root_mean_squared_log_error(TRUE_POSITIVE, PRED_POSITIVE, [])?, 0.12167880402993889)
     assert close(root_mean_squared_log_error(TRUE_POSITIVE, PRED_POSITIVE, WEIGHTS)?, 0.14499806770604654)
 }
+
+test "mean_pinball_loss matches scikit-learn" {
+    assert close(mean_pinball_loss(TRUE, PRED, [], 0.1)?, 0.29)
+    assert close(mean_pinball_loss(TRUE, PRED, WEIGHTS, 0.1)?, 0.46)
+}
