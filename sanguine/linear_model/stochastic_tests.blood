@@ -46,3 +46,61 @@ test "SGDRegressor learns in parts" {
         assert try { wild.fit(x, y, [])? } is .Err(.NonFinite)
     }
 }
+
+fn signs(classes: u64) -> (sanguine.Matrix, Vec<f64>) {
+    let (x, y) = trail()
+    (x, [if v < 0.0 { 3.0 } else if v < 2.0 || classes == 2 { 5.0 } else { 9.0 } for v in y])
+}
+
+fn check_classes(move m: SGDClassifier, classes: u64, weights: [f64; 3], expected: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = signs(classes)
+    let model = m
+    model.seed = 4
+    model.fit(x, y, [weights[i % 3] for i in 0..60])?
+    let found = model.coef.data.clone()
+    for v in model.intercept { found.push(v) }
+    found.push(model.rounds.to_f64())
+    assert close(found, expected, 1e-9)
+}
+
+test "SGDClassifier matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        check_classes(SGDClassifier {}, 2, [1.0, 2.0, 3.0], [36.86067614846788, -119.05354913087118, -10.901767980735235, 9.315049100758658, 22.512566663530247, 92.78643153577937, 13.0])?
+        check_classes(SGDClassifier { loss: .Logistic, class_weight: .Balanced, alpha: 0.01 }, 3, [1.0, 2.0, 3.0], [-1.8074560692180497, 4.873777476754944, 0.11406671994078516, -0.10702870058738415, -0.41084353980844407, -0.303710703825299, 0.2087899658696707, 0.19492514659639198, -0.48025994948600587, 0.17848035327486667, 2.2156709320810233, -4.0010202123033904, -0.766298935272097, 0.6926177833953558, 0.3733678538865193, -3.0452134249850777, -0.5486488790309976, -2.320407599536242, 40.0])?
+        check_classes(SGDClassifier { loss: .ModifiedHuber, penalty: .L1, alpha: 0.05 }, 3, [1.0, 2.0, 3.0], [-6.789424043776962, 19.46439465162734, 0.9486261607688966, 0.0, -1.8099901949766943, -0.18874257397705582, 0.0, 0.2010185712529155, -0.2079492035169374, 0.0, 7.51988073361244, -16.5474891608636, -0.7705109519404155, 0.0, 1.8592750027360456, -13.381961104679725, -0.06032073323533502, -7.978394826490296, 197.0])?
+        check_classes(SGDClassifier { loss: .SquaredHinge, penalty: .Mixed(0.15), alpha: 0.02, steps: Steps { pace: .Inverse(0.5), average_from: 1 } }, 2, [1.0, 2.0, 3.0], [0.19065590803190938, -0.7080236685926145, 0.022394475484879522, -0.05808908791611162, 0.06085838862515181, 0.4920272142851386, 59.0])?
+        check_classes(SGDClassifier { steps: Steps { held: 0.2 } }, 3, [1.0, 2.0, 3.0], [-32.82948387499379, 92.44896224234, 4.259949320958817, -10.519935713374212, -13.644602395057364, 8.842916949895795, -6.462330588020903, -34.842805857757256, -28.989226147324977, 35.12968522443325, 50.449910874313225, -136.59814188472944, -16.80796566759099, -11.750926732701416, -19.292768649987572, -59.00368991196332, -0.29612369696591045, -57.75081769589202, 8.0])?
+        check_classes(SGDClassifier { loss: .Hinge(1.0), penalty: .Nothing, steps: Steps { pace: .Passive, start: 1.0 } }, 2, [0.5, 1.0, 1.0], [2.4319045176098006, -5.654009976176947, -0.42742640553567385, 0.761721018476201, 0.8432063784759348, 3.7858897521439823, 18.0])?
+    }
+}
+
+test "SGDClassifier knows probabilities" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for classes in [2u64, 3] {
+            let (x, y) = signs(classes)
+            let logistic = SGDClassifier { loss: .Logistic, alpha: 0.01 }
+            logistic.fit(x, y, [])?
+            assert close(logistic.predict_proba(x)?.data[..12], if classes == 2 { [0.0028177153188961857, 0.9971822846811038, 0.0320680839914087, 0.9679319160085913, 0.09377450310594504, 0.906225496894055, 0.9051218881644693, 0.09487811183553077, 0.005642970741952635, 0.9943570292580474, 0.5669673557566293, 0.4330326442433707] } else { [0.002674034597206059, 0.44060708328258996, 0.556718882120204, 0.04747706484026021, 0.5536844599607877, 0.3988384751989519, 0.1593562378161271, 0.6723650320168324, 0.16827873016704048, 0.6463601315702969, 0.35272288851721545, 0.0009169799124875631] }, 1e-9)
+            let huber = SGDClassifier { loss: .ModifiedHuber, alpha: 0.01 }
+            huber.fit(x, y, [])?
+            assert close(huber.predict_proba(x)?.data[..12], if classes == 2 { [0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.6908955391408427, 0.3091044608591573] } else { [0.0, 0.32500840337475123, 0.6749915966252488, 0.0, 0.7270053454183242, 0.27299465458167593, 0.0, 1.0, 0.0, 0.5673039090483802, 0.43269609095161976, 0.0] }, 1e-9)
+            assert close(huber.predict(x)?[..12], if classes == 2 { [5.0, 5.0, 5.0, 3.0, 5.0, 3.0, 5.0, 5.0, 5.0, 3.0, 5.0, 3.0] } else { [9.0, 5.0, 5.0, 3.0, 9.0, 3.0, 5.0, 5.0, 9.0, 3.0, 5.0, 3.0] }, 0.0)
+        }
+        let hinge = SGDClassifier {}
+        assert try { hinge.predict_proba(sanguine.Matrix.zeros(1, 1))? } is .Err(.InvalidParameter { .. })
+    }
+}
+
+test "SGDClassifier learns in parts" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = signs(3)
+        let model = SGDClassifier { seed: 1 }
+        for k in 0u64..3 {
+            let rows = [i for i in 20 * k..20 * (k + 1)]
+            model.partial_fit(x.select_rows(rows), [y[i] for i in rows], [], [9.0, 3.0, 5.0])?
+        }
+        assert close(model.coef.data, [-3.2562749415422214, 41.62652111973204, 15.489276284099569, 8.480432561074126, -13.095984861919861, -2.8383989378791643, 10.067749666841904, -26.650697411517736, -5.800107745879228, 20.329063635897228, 27.77617008236694, -54.31468084132434, 4.64596447245521, -2.1852104179248535, 9.136836107501114], 1e-9)
+        let strange: Vec<f64> = Vec.filled(60, 4.0)
+        assert try { model.partial_fit(x, strange, [], [])? } is .Err(.InvalidTarget)
+    }
+}

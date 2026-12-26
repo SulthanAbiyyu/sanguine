@@ -222,3 +222,8 @@ def RidgeClassifierCV():
 def SGDRegressor():
     x, y = regression(20_000, 20)
     return lambda: linear_model.SGDRegressor(random_state=0).fit(x, y).coef_
+
+@case("20000 rows, 20 columns, 2 classes", features=['linear_model.SGDClassifier'], tolerance=1e-9)
+def SGDClassifier():
+    x, y = classification(20_000, 20, 2)
+    return lambda: linear_model.SGDClassifier(random_state=0).fit(x, y).coef_

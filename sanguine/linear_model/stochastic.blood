@@ -402,3 +402,140 @@ priv fn SGDRegressor.advance(mut m: SGDRegressor, x: sanguine.Matrix, y: [f64], 
 priv fn Walk.clone_walk(w: Walk) -> Walk { Walk { coef: w.coef.clone(), base: w.base, mean_coef: w.mean_coef.clone(), mean_base: w.mean_base, step: w.step, rounds: w.rounds } }
 
 pub fn SGDRegressor.predict(m: SGDRegressor, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
+
+/// A linear classifier. More than two classes give one model for each class against the others. Best with
+/// columns of similar size, see `StandardScaler`.
+/// sklearn: linear_model.SGDClassifier
+pub struct SGDClassifier {
+    pub loss: StepLoss = .Hinge(1.0)
+    pub penalty: Penalty = .L2
+    /// Weight of the penalty against the mean loss.
+    pub alpha: f64 = 1e-4
+    pub fit_intercept: bool = true
+    pub class_weight: sanguine.utils.ClassWeight = .Equal
+    pub steps: Steps = Steps {}
+    pub seed: u64 = 0
+    pub classes: Vec<f64> = []
+    /// One row per class, or a single row for the second of two classes.
+    pub coef: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub intercept: Vec<f64> = []
+    pub rounds: u64 = 0
+    pub walks: Vec<Walk> = []
+}
+
+pub fn SGDClassifier.fit(mut m: SGDClassifier, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    m.walks = []
+    m.classes = sanguine.labels.distinct(y)?
+    m.advance(x, y, weights, m.steps.max_rounds)?
+}
+
+/// Learns from more rows, once each. `classes` holds all classes there will ever be, and counts only the
+/// first time.
+pub fn SGDClassifier.partial_fit(mut m: SGDClassifier, x: sanguine.Matrix, y: [f64], weights: [f64], classes: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    // How common classes are can not be known yet.
+    if m.class_weight is .Balanced { fail .InvalidParameter { name: "class_weight" } }
+    if m.walks.is_empty() { m.classes = sanguine.labels.distinct(classes)? }
+    m.advance(x, y, weights, 1)?
+}
+
+priv fn SGDClassifier.advance(mut m: SGDClassifier, x: sanguine.Matrix, y: [f64], weights: [f64], max_rounds: u64) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    check_rows(x, y, weights)?
+    let count = m.classes.len()
+    if count < 2 { fail .InvalidTarget }
+    let encoder = sanguine.labels.Encoder.new(m.classes.clone())
+    for v in y { if encoder.index(v) == sanguine.labels.MISSING { fail .InvalidTarget } }
+    let balance = sanguine.utils.compute_class_weight(m.class_weight, m.classes, y, [])?
+    let models = if count == 2 { 1 } else { count }
+    if m.walks.is_empty() { m.walks = [Walk.new(x.cols, 0.0) for _ in 0..models] }
+    let known = m.walks[0].coef.len()
+    if known != x.cols { fail .Shape { expected: known, actual: x.cols } }
+    let course = Course { loss: m.loss, penalty: m.penalty, alpha: m.alpha, intercept: m.fit_intercept, steps: m.steps.copied(), up: 1.0, down: 1.0, pull_base: false }
+    course.check()?
+    let held = hold_back(m.steps, y, weights, m.seed, true)?
+    let rows = marked(held)
+    let (part, part_y, part_weights) = pick_rows(x, y, weights, rows)
+    let r = sanguine.random.State.seeded(m.seed)
+    let seeds: Vec<u64> = if models == 1 { [m.seed] } else { r.integers(0x7fff_ffff, models) }
+    // Each model writes its walk as plain numbers: the coefficients, their average, then the rest.
+    let (p, before) = (x.cols, m.walks[0].step)
+    let wide = 2 * p + 4
+    let found: Vec<f64> = Vec.filled(models * wide, 0.0)
+    std.tasks.par_for_chunks_mut(mut found, wide) { k, mut out =>
+        let class = if models == 1 { m.classes[1] } else { m.classes[k] }
+        let aims: Vec<f64> = [if v == class { 1.0 } else { -1.0 } for v in y]
+        let own = sanguine.random.State.seeded(seeds[k])
+        // scikit-learn draws a number here that only sparse data needs.
+        let _ = own.below(0x7fff_fffe)
+        let seed = own.below(0x7fff_ffff).to_u32()
+        let walk = m.walks[k].clone_walk()
+        walk.rounds = 0
+        let (up, down) = if models == 1 { (balance[1], balance[0]) } else { (balance[k], 1.0f64) }
+        let own_course = Course { loss: course.loss, penalty: course.penalty, alpha: course.alpha, intercept: course.intercept, steps: course.steps.copied(), up, down, pull_base: false }
+        let fine = stroll(x, aims, weights, held, { coef, base =>
+            let (right, total) = (0.0f64, 0.0f64)
+            for i in 0..part.rows {
+                let weight = if part_weights.is_empty() { 1.0 } else { part_weights[i] }
+                total += weight
+                if (sanguine.kernel.dot(part.row(i), coef) + base > 0.0) == (part_y[i] == class) { right += weight }
+            }
+            right / total
+        }, seed, own_course, max_rounds, mut walk)
+        for j in 0..p {
+            out[j] = walk.coef[j]
+            out[p + j] = walk.mean_coef[j]
+        }
+        out[2 * p] = walk.base
+        out[2 * p + 1] = walk.mean_base
+        out[2 * p + 2] = walk.rounds.to_f64()
+        out[2 * p + 3] = if fine { 1.0 } else { 0.0 }
+    }
+    m.rounds = 0
+    for k in 0..models {
+        if found[k * wide + 2 * p + 3] == 0.0 { fail .NonFinite }
+        m.rounds = std.num.max(m.rounds, found[k * wide + 2 * p + 2].to_u64())
+    }
+    m.coef = sanguine.Matrix { rows: models, cols: p, data: [] }
+    m.intercept = []
+    let walks: Vec<Walk> = []
+    for k in 0..models {
+        let own = found[k * wide..][..wide]
+        let walk = Walk { coef: own[..p].to_vec(), base: own[2 * p], mean_coef: own[p..2 * p].to_vec(), mean_base: own[2 * p + 1], step: before + (m.rounds * x.rows).to_f64(), rounds: m.rounds }
+        let (coef, intercept) = walk.result(m.steps)
+        for v in coef { m.coef.data.push(v) }
+        m.intercept.push(intercept)
+        walks.push(walk)
+    }
+    m.walks = walks
+}
+
+/// How far each row is on the side of each class. Two classes give one column, positive for the second.
+pub fn SGDClassifier.decision_function(m: SGDClassifier, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    scores(x, m.coef, m.intercept)?
+}
+
+pub fn SGDClassifier.predict(m: SGDClassifier, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    pick(m.decision_function(x)?, m.classes)
+}
+
+/// Probability of each class, for the losses that know probabilities.
+pub fn SGDClassifier.predict_proba(m: SGDClassifier, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if m.loss != .Logistic && m.loss != .ModifiedHuber { fail .InvalidParameter { name: "loss" } }
+    let found = m.decision_function(x)?
+    for v in mut found.data { v = if m.loss == .Logistic { 1.0 / (1.0 + (-v).exp()) } else { (std.f64.max(std.f64.min(v, 1.0), -1.0) + 1.0) / 2.0 } }
+    if found.cols == 1 {
+        let data = Vec.with_capacity<f64>(2 * found.rows)
+        for v in found.data {
+            data.push(1.0 - v)
+            data.push(v)
+        }
+        return sanguine.Matrix { rows: found.rows, cols: 2, data }
+    }
+    for i in 0..found.rows {
+        let row = found.row(i)
+        let sum = sanguine.kernel.sum(row)
+        // When no class claims a row, all are equally likely.
+        let next = [if sum > 0.0 { v / sum } else { 1.0 / found.cols.to_f64() } for v in row]
+        for c in 0..found.cols { found.set(i, c, next[c]) }
+    }
+    found
+}
