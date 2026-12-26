@@ -72,3 +72,284 @@ pub fn calibration_curve(y_true: [f64], chances: [f64], positive: f64, bins: u64
     }
     out
 }
+
+/// How to turn scores into chances.
+@derive(Copy, Eq)
+pub enum Method {
+    /// A logistic curve through the scores of each class.
+    Sigmoid
+    /// Any rising steps, which needs about 1000 rows or more.
+    Isotonic
+    /// One number that all scores are divided by.
+    Temperature
+}
+
+/// Whether `CalibratedClassifierCV` keeps all the models it trains.
+@derive(Copy, Eq)
+pub enum Keep {
+    /// One for each split, and averages their chances.
+    Each
+    /// One that was trained on all rows. The splits only serve to find the curve.
+    One
+}
+
+/// What turns the scores of one class into chances.
+pub enum Curved {
+    /// `1 / (1 + exp(slope s + shift))`
+    Logistic { slope: f64, shift: f64 }
+    Steps(sanguine.isotonic.Regression)
+    /// Multiplies the scores of all classes.
+    Scale(f64)
+}
+
+/// A model and the curves for its scores.
+pub struct Calibrated<M> {
+    pub model: M
+    pub curves: Vec<Curved>
+}
+
+/// Makes the chances of a classifier honest, with rows that it did not learn from.
+/// sklearn: calibration.CalibratedClassifierCV
+pub struct CalibratedClassifierCV<M> {
+    pub classes: Vec<f64>
+    pub method: Method
+    pub told: sanguine.multiclass.Told
+    pub parts: Vec<Calibrated<M>>
+}
+
+/// Options of `CalibratedClassifierCV.fit`.
+pub struct Setup {
+    pub method: Method = .Sigmoid
+    /// What the models tell. scikit-learn takes `Chances` from every model that has them.
+    pub told: sanguine.multiclass.Told = .Decisions
+    pub keep: Keep = .Each
+}
+
+/// `fit` gets rows, targets and weights, which are empty if `weights` is. `tell` gives a column of scores per
+/// class. For two classes, `Decisions` have a single one. Every split of `plan` must have all classes on
+/// both sides, as with `StratifiedKFold`.
+pub fn CalibratedClassifierCV.fit<M, E>(x: sanguine.Matrix, y: [f64], weights: [f64], plan: sanguine.model_selection.Plan, setup: Setup, fit: (sanguine.Matrix, Vec<f64>, Vec<f64>) -> M fails E, tell: (M, sanguine.Matrix) -> sanguine.Matrix fails E) -> CalibratedClassifierCV<M> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.rows, y.len())?
+    sanguine.linear_model.check_weights(x.rows, weights)?
+    let classes = sanguine.labels.distinct(y)?
+    let k = classes.len()
+    if k < 2 { fail sanguine.Error.InvalidTarget }
+    let codes = [c.to_u64() for c in sanguine.labels.Encoder.new(classes.clone()).encode(y)?]
+    let parts: Vec<Calibrated<M>> = []
+    let (all, order): (sanguine.Matrix, Vec<u64>) = (sanguine.Matrix { rows: 0, cols: 0, data: [] }, [])
+    for s in 0..plan.len() {
+        let rows = plan.at(s)
+        let picked = if weights.is_empty() { [] } else { rows.train.pick(weights) }
+        let targets = rows.train.pick(y)
+        if sanguine.labels.distinct(targets)?.len() != k { fail sanguine.Error.InvalidTarget }
+        let model = fit(rows.train.take(x), targets, picked)?
+        let scores = ready(tell(model, rows.held.take(x))?, k, setup)?
+        sanguine.check_paired(rows.held.len(), scores.rows)?
+        let held = [rows.held.at(i) for i in 0..rows.held.len()]
+        if setup.keep == .Each {
+            parts.push(Calibrated<M> { model, curves: curves_for(scores, [codes[i] for i in held], [weights[i] for i in held if !weights.is_empty()], k, setup.method)? })
+            continue
+        }
+        all.rows += scores.rows
+        all.cols = scores.cols
+        all.data.append_copy(scores.data)
+        order.append_copy(held)
+    }
+    if setup.keep == .One {
+        // In the order of the table, so that sums come out the same.
+        if order.len() != x.rows { fail sanguine.Error.InvalidParameter { name: "plan" } }
+        let back: Vec<u64> = Vec.filled(x.rows, x.rows)
+        for i in 0..order.len() { back[order[i]] = i }
+        for i in back { if i == x.rows { fail sanguine.Error.InvalidParameter { name: "plan" } } }
+        parts.push(Calibrated<M> { model: fit(x, y.to_vec(), weights.to_vec())?, curves: curves_for(all.select_rows(back), codes, weights, k, setup.method)? })
+    }
+    CalibratedClassifierCV<M> { classes, method: setup.method, told: setup.told, parts }
+}
+
+/// The scores that the curves are for: a column per class, or a single one for two classes unless the
+/// method is `Temperature`.
+priv fn ready(scores: sanguine.Matrix, k: u64, setup: Setup) -> sanguine.Matrix fails { sanguine.Error } {
+    let cols = if k == 2 && setup.told == .Decisions { 1 } else { k }
+    if scores.cols != cols { fail .Shape { expected: cols, actual: scores.cols } }
+    scores.check_finite()?
+    if setup.told == .Decisions {
+        if k > 2 || setup.method != .Temperature { return scores.clone() }
+        let both = sanguine.Matrix.zeros(scores.rows, 2)
+        for i in 0..scores.rows {
+            both.set(i, 0, -scores.data[i])
+            both.set(i, 1, scores.data[i])
+        }
+        return both
+    }
+    let out = if k == 2 && setup.method != .Temperature { scores.select_columns([1]) } else { scores.clone() }
+    if setup.method == .Isotonic { return out }
+    for v in mut out.data {
+        let share = v.max(std.f64.EPSILON).min(1.0 - std.f64.EPSILON)
+        v = if setup.method == .Sigmoid { (share / (1.0 - share)).ln() } else { share.ln() }
+    }
+    out
+}
+
+priv fn curves_for(scores: sanguine.Matrix, codes: [u64], weights: [f64], k: u64, method: Method) -> Vec<Curved> fails { sanguine.Error } {
+    if method == .Temperature { return [.Scale(best_scale(scores, codes, weights))] }
+    let out: Vec<Curved> = []
+    for c in 0..scores.cols {
+        let own = if k == 2 { 1 } else { c }
+        let marks = [if v == own { 1.0f64 } else { 0.0 } for v in codes]
+        if method == .Isotonic {
+            let steps = sanguine.isotonic.Regression { outside: .Clip }
+            steps.fit(scores.column(c), marks, weights)?
+            out.push(.Steps(steps))
+        } else {
+            let (slope, shift) = logistic(scores.column(c), marks, weights)
+            out.push(.Logistic { slope, shift })
+        }
+    }
+    out
+}
+
+/// Fits `1 / (1 + exp(slope s + shift))` to zeros and ones as Platt does, who pulls the targets in a little.
+priv fn logistic(scores: [f64], marks: [f64], weights: [f64]) -> (f64, f64) {
+    let largest: f64 = 0.0
+    for v in scores { largest = largest.max(v.abs()) }
+    let size = if largest >= 30.0 { largest } else { 1.0 }
+    let (ones, all) = (sanguine.kernel.dot(marks, if weights.is_empty() { marks } else { weights }), sanguine.kernel.total_weight(marks.len(), weights))
+    let (high, low) = ((ones + 1.0) / (ones + 2.0), 1.0 / (all - ones + 2.0))
+    // Newton's method on the two numbers, with half steps when a full one goes up.
+    let (a, b): (f64, f64) = (0.0, ((ones + 1.0) / (all - ones + 1.0)).ln())
+    let loss = measure(scores, marks, weights, size, high, low, a, b).loss
+    for _ in 0u64..100 {
+        let now = measure(scores, marks, weights, size, high, low, a, b)
+        let (aa, bb) = (now.aa + 1e-12, now.bb + 1e-12)
+        let space = aa * bb - now.ab * now.ab
+        let (da, db) = ((bb * now.a - now.ab * now.b) / space, (aa * now.b - now.ab * now.a) / space)
+        let step: f64 = 1.0
+        let next = loss
+        while step > 1e-10 {
+            next = measure(scores, marks, weights, size, high, low, a - step * da, b - step * db).loss
+            if next <= loss { break }
+            step /= 2.0
+        }
+        if !(next <= loss) { break }
+        a -= step * da
+        b -= step * db
+        let gain = loss - next
+        loss = next
+        if gain <= 1e-15 * loss.abs() { break }
+    }
+    (-a / size, -b)
+}
+
+/// The loss of a logistic curve with its slopes and how these change.
+priv struct Bend {
+    loss: f64 = 0.0
+    a: f64 = 0.0
+    b: f64 = 0.0
+    aa: f64 = 0.0
+    ab: f64 = 0.0
+    bb: f64 = 0.0
+}
+
+priv fn measure(scores: [f64], marks: [f64], weights: [f64], size: f64, high: f64, low: f64, a: f64, b: f64) -> Bend {
+    let out = Bend {}
+    let grow: [f64; 256] = [0.0; 256]
+    let start: u64 = 0
+    while start < scores.len() {
+        let count = std.num.min(scores.len() - start, 256)
+        for i in 0..count { grow[i] = -(a * scores[start + i] / size + b).abs() }
+        sanguine.kernel.exp_all(mut grow[..count])
+        for i in 0..count {
+            let s = scores[start + i] / size
+            let w = if weights.is_empty() { 1.0 } else { weights[start + i] }
+            let r = a * s + b
+            let small = grow[i] / (1.0 + grow[i])
+            let share = if r > 0.0 { 1.0 - small } else { small }
+            let target = if marks[start + i] > 0.0 { high } else { low }
+            let slope = w * (share - target)
+            let bend = w * small * (1.0 - small)
+            out.loss += w * (grow[i].log1p() + r.max(0.0) - target * r)
+            out.a += slope * s
+            out.b += slope
+            out.aa += bend * s * s
+            out.ab += bend * s
+            out.bb += bend
+        }
+        start += count
+    }
+    out
+}
+
+/// What to multiply all scores with so that their softmax fits best.
+priv fn best_scale(scores: sanguine.Matrix, codes: [u64], weights: [f64]) -> f64 {
+    // The loss only bends upwards, so its slope crosses 0 once. Newton's method inside of shrinking bounds.
+    let (low, high) = ((-10.0f64).exp(), (10.0f64).exp())
+    let at: f64 = 1.0
+    for _ in 0u64..200 {
+        let (slope, bend): (f64, f64) = (0.0, 0.0)
+        let shares = sanguine.Matrix { rows: scores.rows, cols: scores.cols, data: [at * v for v in scores.data] }
+        sanguine.scores.to_shares(mut shares)
+        for i in 0..scores.rows {
+            let (own, chance) = (scores.row(i), shares.row(i))
+            let w = if weights.is_empty() { 1.0 } else { weights[i] }
+            let mean = sanguine.kernel.dot(own, chance)
+            slope += w * (mean - own[codes[i]])
+            let spread: f64 = 0.0
+            for c in 0..own.len() { spread += chance[c] * (own[c] - mean) * (own[c] - mean) }
+            bend += w * spread
+        }
+        if slope > 0.0 { high = at } else { low = at }
+        let next = at - slope / bend
+        if !(next > low && next < high) { next = (low * high).sqrt() }
+        let is_done = (next - at).abs() <= 1e-14 * at || slope == 0.0
+        at = next
+        if is_done { break }
+    }
+    at
+}
+
+/// A column per class.
+pub fn CalibratedClassifierCV.predict_proba<M, E>(m: CalibratedClassifierCV<M>, x: sanguine.Matrix, tell: (M, sanguine.Matrix) -> sanguine.Matrix fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
+    let k = m.classes.len()
+    let out = sanguine.Matrix.zeros(x.rows, k)
+    for part in m.parts {
+        let scores = ready(tell(part.model, x)?, k, Setup { method: m.method, told: m.told })?
+        sanguine.check_paired(x.rows, scores.rows)?
+        sanguine.kernel.add_scaled(mut out.data, 1.0 / m.parts.len().to_f64(), chances_of(part.curves, scores, k)?.data)
+    }
+    out
+}
+
+priv fn chances_of(curves: [Curved], scores: sanguine.Matrix, k: u64) -> sanguine.Matrix fails { sanguine.Error } {
+    let out = sanguine.Matrix.zeros(scores.rows, k)
+    for c in 0..curves.len() {
+        let raw = scores.column(c)
+        let own: Vec<f64> = match curves[c] {
+            .Logistic { slope, shift } => {
+                let grow = [-(slope * v + shift).abs() for v in raw]
+                sanguine.kernel.exp_all(mut grow)
+                [if slope * raw[i] + shift < 0.0 { 1.0 / (1.0 + grow[i]) } else { grow[i] / (1.0 + grow[i]) } for i in 0..raw.len()]
+            }
+            .Steps(steps) => steps.predict(raw)?
+            .Scale(by) => {
+                let shares = sanguine.Matrix { rows: scores.rows, cols: k, data: [by * v for v in scores.data] }
+                sanguine.scores.to_shares(mut shares)
+                return shares
+            }
+        }
+        for i in 0..own.len() { out.set(i, if k == 2 { 1 } else { c }, own[i]) }
+    }
+    for i in 0..out.rows {
+        if k == 2 {
+            out.set(i, 0, 1.0 - out.at(i, 1))
+            continue
+        }
+        let sum = sanguine.kernel.sum(out.row(i))
+        for c in 0..k { out.set(i, c, if sum == 0.0 { 1.0 / k.to_f64() } else { out.at(i, c) / sum }) }
+    }
+    out
+}
+
+pub fn CalibratedClassifierCV.predict<M, E>(m: CalibratedClassifierCV<M>, x: sanguine.Matrix, tell: (M, sanguine.Matrix) -> sanguine.Matrix fails E) -> Vec<f64> fails { sanguine.Error, E } {
+    let chances = m.predict_proba<M, E>(x, tell)?
+    sanguine.scores.leaders(chances, m.classes)
+}
