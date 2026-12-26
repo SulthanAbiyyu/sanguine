@@ -60,3 +60,44 @@ test "ridge_regression matches scikit-learn on tall and wide inputs" {
         assert try { ridge_regression(points(), Y, -1.0, [])? } is .Err(.InvalidParameter { .. })
     }
 }
+
+test "Ridge matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let model = Ridge { alpha: 2.0 }
+        model.fit(points(), Y, [])?
+        assert close(model.coef, [0.3689655172413791, 0.7741379310344828], 1e-12) && close([model.intercept], [0.31436781609195386], 1e-12)
+        model.fit(points(), Y, W)?
+        assert close(model.predict(points())?, [1.248474764281752, 3.0884636716583467, 2.801996672212978, 5.350804215196894, 5.064337215751525, 9.030782029950082], 1e-12)
+    }
+}
+
+test "Ridge refuses values that are not finite" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = points()
+        x.set(3, 1, std.f64.NAN)
+        let model = Ridge {}
+        assert try { model.fit(x, Y, [])? } is .Err(.NonFinite)
+        assert try { model.fit(x, Y, W)? } is .Err(.NonFinite)
+    }
+}
+
+test "Ridge gives the same fit in one part or many" (seed: u64) {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let r = sanguine.random.State.seeded(seed)
+        let x = sanguine.Matrix { rows: 1100, cols: 3, data: r.normals(3300) }
+        let y = r.normals(1100)
+        let model = Ridge {}
+        model.fit(x, y, [])?
+        let ready = prepare(x, [y.clone()], [], true)?
+        assert close(model.coef, ridge_regression(ready.x, ready.y[0], 1.0, [])?, 1e-12)
+    }
+}
+
+test "Ridge without a penalty copes with equal columns" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = sanguine.Matrix { rows: 3, cols: 2, data: [1.0, 1.0, 2.0, 2.0, 3.0, 3.0] }
+        let model = Ridge { alpha: 0.0 }
+        model.fit(x, [2.0, 4.0, 6.0], [])?
+        assert close(model.predict(x)?, [2.0, 4.0, 6.0], 1e-6)
+    }
+}

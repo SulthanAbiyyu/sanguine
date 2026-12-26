@@ -191,3 +191,20 @@ pub fn ridge_regression(x: sanguine.Matrix, y: [f64], alpha: f64, weights: [f64]
     let (coefs, _) = shrink(x, [y.to_vec()], weights, alpha, false)?
     coefs[0].clone()
 }
+
+/// Least squares with a penalty of `alpha |coef|^2`, which steadies the fit when columns are alike.
+/// sklearn: linear_model.Ridge
+pub struct Ridge {
+    pub alpha: f64 = 1.0
+    pub fit_intercept: bool = true
+    pub coef: Vec<f64> = []
+    pub intercept: f64 = 0.0
+}
+
+pub fn Ridge.fit(mut m: Ridge, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (coefs, intercepts) = shrink(x, [y.to_vec()], weights, m.alpha, m.fit_intercept)?
+    m.coef = coefs[0].clone()
+    m.intercept = intercepts[0]
+}
+
+pub fn Ridge.predict(m: Ridge, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
