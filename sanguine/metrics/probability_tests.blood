@@ -24,3 +24,9 @@ test "log_loss stays finite for a confident mistake and rejects bad input" {
     assert try { log_loss([0.0, 1.0], outside, [], [])? } is .Err(.InvalidParameter { .. })
     assert try { log_loss([0.0, 0.0], wrong, [], [])? } is .Err(.Shape { .. })
 }
+
+test "brier_score_loss matches scikit-learn" {
+    assert close(brier_score_loss(OUTCOMES, outcome_probabilities(), [], [])?, 0.36375)
+    assert close(brier_score_loss(BINARY, binary_probabilities(), [], [])?, 0.145)
+    assert close(brier_score_loss(BINARY, binary_probabilities(), [], BINARY_WEIGHTS)?, 0.16611111111111113)
+}

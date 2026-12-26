@@ -200,3 +200,8 @@ def binary_scores(n):
 def log_loss():
     y_true, proba = class_probabilities(20_000, 5)
     return lambda: metrics.log_loss(y_true, proba)
+
+@case("20000 samples, 5 classes", features=['metrics.brier_score_loss'], tolerance=1e-12)
+def brier_score_loss():
+    y_true, proba = class_probabilities(20_000, 5)
+    return lambda: metrics.brier_score_loss(y_true, proba)

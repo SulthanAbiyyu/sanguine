@@ -53,3 +53,32 @@ pub fn log_loss(y_true: [f64], proba: sanguine.Matrix, labels: [f64], weights: [
     let chosen = true_class_probability(encoder.encode(y_true)?, proba)
     log_loss_sum(chosen, weights) / sanguine.kernel.total_weight(y_true.len(), weights)
 }
+
+/// Weighted sum over samples of the squared distance between `row(i)` and the true class.
+priv fn brier_sum(codes: [u32], proba: sanguine.Matrix, weights: [f64]) -> f64 {
+    let sum = 0.0
+    for i in 0..codes.len() {
+        let square = 0.0
+        if proba.cols == 1 {
+            let gap = proba.data[i] - codes[i].to_f64()
+            square = 2.0 * gap * gap
+        } else {
+            let row = proba.row(i)
+            for j in 0..row.len() {
+                let gap = if codes[i].to_u64() == j { 1.0 - row[j] } else { row[j] }
+                square += gap * gap
+            }
+        }
+        sum += if weights.is_empty() { square } else { square * weights[i] }
+    }
+    sum
+}
+
+/// Mean squared distance between the probabilities and the true class. Halved for two classes, so that it lies between 0 and 1.
+/// sklearn: metrics.brier_score_loss
+pub fn brier_score_loss(y_true: [f64], proba: sanguine.Matrix, labels: [f64], weights: [f64]) -> f64 fails { sanguine.Error } {
+    let encoder = column_classes(y_true, proba, labels, weights)?
+    check_probabilities(proba)?
+    let mean = brier_sum(encoder.encode(y_true)?, proba, weights) / sanguine.kernel.total_weight(y_true.len(), weights)
+    if proba.cols < 3 { mean / 2.0 } else { mean }
+}
