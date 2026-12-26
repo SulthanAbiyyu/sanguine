@@ -31,3 +31,9 @@ def NuSVR():
 def OneClassSVM():
     r = np.random.RandomState(0); x = r.standard_normal((4000, 10))
     return lambda: svm.OneClassSVM(nu=0.1).fit(x).score_samples(x)
+
+@case("20000 rows, 50 columns, three classes", features=['svm.LinearSVC'], tolerance=1e-5)
+def LinearSVC():
+    r = np.random.RandomState(0); x = r.standard_normal((20000, 50)); e = r.standard_normal(20000)
+    y = np.where(x[:, 0] + x[:, 1] + 0.5 * e > 0.7, 2.0, np.where(x[:, 3] + 0.5 * e > 0, 1.0, 0.0))
+    return lambda: svm.LinearSVC().fit(x, y).coef_

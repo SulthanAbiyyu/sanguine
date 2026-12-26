@@ -1,0 +1,636 @@
+namespace sanguine.svm
+
+/// What large slopes cost.
+@derive(Copy, Eq)
+pub enum Penalty {
+    /// The sum of their sizes, which sets some to exactly zero.
+    L1
+    /// The sum of their squares.
+    L2
+}
+
+/// What a row inside the margin costs.
+@derive(Copy, Eq)
+pub enum Loss {
+    /// Its distance to the margin.
+    Hinge
+    /// The square of that.
+    SquaredHinge
+}
+
+/// How to part more than two classes.
+@derive(Copy, Eq)
+pub enum Rounds {
+    /// One line for each class against all others.
+    OneAgainstRest
+    /// All lines together (Crammer and Singer).
+    CrammerSinger
+}
+
+/// Rows with a last column for the intercept, the side of each row, and the price of a mistake on it.
+priv struct Lines { x: sanguine.Matrix, sides: Vec<f64>, prices: Vec<f64> }
+
+priv struct Found { line: Vec<f64>, rounds: u64 }
+
+priv fn shuffle(mut xs: [u64], mut r: sanguine.random.State) {
+    let size = xs.len()
+    for i in 0..size {
+        let j = i + r.scaled((size - i).to_u32()).to_u64()
+        let kept = xs[i]
+        xs[i] = xs[j]
+        xs[j] = kept
+    }
+}
+
+priv fn clamp(v: f64, low: f64, high: f64) -> f64 { std.num.min(std.num.max(v, low), high) }
+
+/// Coordinate descent on the pull of each row (Hsieh and others), for classes.
+priv fn descend_classes(t: Lines, loss: Loss, tolerance: f64, max_rounds: u64, mut r: sanguine.random.State) -> Found {
+    let size = t.x.rows
+    let line: Vec<f64> = Vec.filled(t.x.cols, 0.0)
+    let pull: Vec<f64> = Vec.filled(size, 0.0)
+    let ease = [if loss == .Hinge { 0.0 } else { 0.5 / v } for v in t.prices]
+    let bends = [ease[i] + sanguine.kernel.dot(t.x.row(i), t.x.row(i)) for i in 0..size]
+    let order = [0u64 + i for i in 0..size]
+    let live = size
+    let (top, low) = (std.f64.INFINITY, -std.f64.INFINITY)
+    let rounds: u64 = 0
+    while rounds < max_rounds {
+        let (most, least) = (-std.f64.INFINITY, std.f64.INFINITY)
+        shuffle(mut order[..live], mut r)
+        let s: u64 = 0
+        while s < live {
+            let i = order[s]
+            let row = t.x.row(i)
+            let slope = sanguine.kernel.dot(line, row) * t.sides[i] - 1.0 + pull[i] * ease[i]
+            let limit = if loss == .Hinge { t.prices[i] } else { std.f64.INFINITY }
+            let is_idle = pull[i] == 0.0 && slope > top || pull[i] != 0.0 && pull[i] == limit && slope < low
+            if is_idle {
+                live -= 1
+                order[s] = order[live]
+                order[live] = i
+                continue
+            }
+            s += 1
+            let push = if pull[i] == 0.0 { std.num.min(slope, 0.0) } else if pull[i] == limit { std.num.max(slope, 0.0) } else { slope }
+            most = std.num.max(most, push)
+            least = std.num.min(least, push)
+            if push.abs() > 1e-12 {
+                let before = pull[i]
+                pull[i] = clamp(before - slope / bends[i], 0.0, limit)
+                sanguine.kernel.add_scaled(mut line, (pull[i] - before) * t.sides[i], row)
+            }
+        }
+        rounds += 1
+        if most - least <= tolerance {
+            if live == size { break }
+            live = size
+            top = std.f64.INFINITY
+            low = -std.f64.INFINITY
+            continue
+        }
+        top = if most <= 0.0 { std.f64.INFINITY } else { most }
+        low = if least >= 0.0 { -std.f64.INFINITY } else { least }
+    }
+    Found { line, rounds }
+}
+
+/// The step to the lowest point of `bend / 2 d^2 + slope d + width |at + d|`.
+priv fn soft_step(slope: f64, bend: f64, at: f64, width: f64) -> f64 {
+    if slope + width < bend * at { return -(slope + width) / bend }
+    if slope - width > bend * at { return -(slope - width) / bend }
+    -at
+}
+
+/// Coordinate descent on the pull of each row (Ho and Lin), for a tube around the targets.
+priv fn descend_tube(t: Lines, epsilon: f64, is_squared: bool, tolerance: f64, max_rounds: u64, mut r: sanguine.random.State) -> Found {
+    let size = t.x.rows
+    let line: Vec<f64> = Vec.filled(t.x.cols, 0.0)
+    let pull: Vec<f64> = Vec.filled(size, 0.0)
+    let ease = [if is_squared { 0.5 / v } else { 0.0 } for v in t.prices]
+    let bends = [ease[i] + sanguine.kernel.dot(t.x.row(i), t.x.row(i)) for i in 0..size]
+    let order = [0u64 + i for i in 0..size]
+    let live = size
+    let top = std.f64.INFINITY
+    let first: f64 = -1.0
+    let rounds: u64 = 0
+    while rounds < max_rounds {
+        let (most, total): (f64, f64) = (0.0, 0.0)
+        shuffle(mut order[..live], mut r)
+        let s: u64 = 0
+        while s < live {
+            let i = order[s]
+            let row = t.x.row(i)
+            let slope = sanguine.kernel.dot(line, row) - t.sides[i] + ease[i] * pull[i]
+            let (up, down) = (slope + epsilon, slope - epsilon)
+            let limit = if is_squared { std.f64.INFINITY } else { t.prices[i] }
+            let at = pull[i]
+            let is_idle = if at == 0.0 { up > top && down < -top } else if at >= limit { up <= 0.0 && up < -top } else if at <= -limit { down >= 0.0 && down > top } else { false }
+            if is_idle {
+                live -= 1
+                order[s] = order[live]
+                order[live] = i
+                continue
+            }
+            s += 1
+            let off = if at == 0.0 { std.num.max(std.num.max(-up, down), 0.0) } else if at >= limit { std.num.max(up, 0.0) } else if at <= -limit { std.num.max(-down, 0.0) } else if at > 0.0 { up.abs() } else { down.abs() }
+            most = std.num.max(most, off)
+            total += off
+            let step = soft_step(slope, bends[i], at, epsilon)
+            if step.abs() < 1e-12 { continue }
+            pull[i] = clamp(at + step, -limit, limit)
+            if pull[i] != at { sanguine.kernel.add_scaled(mut line, pull[i] - at, row) }
+        }
+        if rounds == 0 { first = total }
+        rounds += 1
+        if total <= tolerance * first {
+            if live == size { break }
+            live = size
+            top = std.f64.INFINITY
+            continue
+        }
+        top = most
+    }
+    Found { line, rounds }
+}
+
+/// The squared hinge of the margins `b`, over all rows.
+priv fn hinge_sum(b: [f64], prices: [f64]) -> f64 {
+    let zero = std.simd.f64x4.splat(0.0)
+    sanguine.kernel.sum_pairs(b, prices, []) { v, c =>
+        let short = std.simd.f64x4.max(v, zero)
+        c * short * short
+    }
+}
+
+/// Coordinate descent on the slopes (Yuan and others), for the squared hinge and slopes that cost their size.
+/// `columns` is the table on its side.
+priv fn descend_slopes(columns: sanguine.Matrix, t: Lines, tolerance: f64, max_rounds: u64, mut r: sanguine.random.State) -> Found {
+    let (size, wide) = (columns.cols, columns.rows)
+    let own = columns.clone()
+    for j in 0..wide { for i in 0..size { own.data[j * size + i] *= t.sides[i] } }
+    let line: Vec<f64> = Vec.filled(wide, 0.0)
+    // How far each row falls short of the margin.
+    let short: Vec<f64> = Vec.filled(size, 1.0)
+    let squares = [sanguine.kernel.sum_pairs(own.row(j), own.row(j), t.prices) { a, b => a * b } for j in 0..wide]
+    let order = [0u64 + j for j in 0..wide]
+    let live = wide
+    let top = std.f64.INFINITY
+    let first: f64 = -1.0
+    let zero = std.simd.f64x4.splat(0.0)
+    let rounds: u64 = 0
+    while rounds < max_rounds {
+        let (most, total): (f64, f64) = (0.0, 0.0)
+        shuffle(mut order[..live], mut r)
+        let s: u64 = 0
+        while s < live {
+            let j = order[s]
+            let column = own.row(j)
+            let slope = -2.0 * sanguine.kernel.sum_pairs(column, short, t.prices) { v, b => v * std.simd.f64x4.max(b, zero) }
+            let bend = std.num.max(2.0 * sanguine.kernel.sum_pairs(column, short, t.prices) { v, b => std.simd.f64x4.select(b > zero, v * v, zero) }, 1e-12)
+            let (up, down) = (slope + 1.0, slope - 1.0)
+            let at = line[j]
+            if at == 0.0 && up > top / size.to_f64() && down < -top / size.to_f64() {
+                live -= 1
+                order[s] = order[live]
+                order[live] = j
+                continue
+            }
+            s += 1
+            let off = if at == 0.0 { std.num.max(std.num.max(-up, down), 0.0) } else if at > 0.0 { up.abs() } else { down.abs() }
+            most = std.num.max(most, off)
+            total += off
+            let step = soft_step(slope, bend, at, 1.0)
+            if step.abs() < 1e-12 { continue }
+            let goal = (at + step).abs() - at.abs() + slope * step
+            let done: f64 = 0.0
+            let before: f64 = -1.0
+            let tries: u64 = 0
+            while tries < 20 {
+                let gain = (at + step).abs() - at.abs() - 0.01 * goal
+                if squares[j] * step * step + slope * step + gain <= 0.0 {
+                    sanguine.kernel.add_scaled(mut short, done - step, column)
+                    break
+                }
+                if tries == 0 { before = hinge_sum(short, t.prices) }
+                sanguine.kernel.add_scaled(mut short, done - step, column)
+                if gain + hinge_sum(short, t.prices) - before <= 0.0 { break }
+                done = step
+                step *= 0.5
+                goal *= 0.5
+                tries += 1
+            }
+            line[j] += step
+            if tries == 20 {
+                // Too many small steps: start the margins over.
+                for v in mut short { v = 1.0 }
+                for k in 0..wide { if line[k] != 0.0 { sanguine.kernel.add_scaled(mut short, -line[k], own.row(k)) } }
+            }
+        }
+        if rounds == 0 { first = total }
+        rounds += 1
+        if total <= tolerance * first {
+            if live == wide { break }
+            live = wide
+            top = std.f64.INFINITY
+            continue
+        }
+        top = most
+    }
+    Found { line, rounds }
+}
+
+/// Best pulls of one row on the lines of all classes in play.
+priv fn share_out(drift: [f64], bend: f64, own: Option<u64>, price: f64, mut out: [f64]) {
+    let count = drift.len()
+    let sorted = drift.to_vec()
+    if own is .Some(c) { sorted[c] += bend * price }
+    std.slice.sort_unstable_by(mut sorted) { a, b => b.cmp(a) }
+    let level = sorted[0] - bend * price
+    let r: u64 = 1
+    while r < count && level < r.to_f64() * sorted[r] {
+        level += sorted[r]
+        r += 1
+    }
+    level /= r.to_f64()
+    for c in 0..count { out[c] = std.num.min(if own == .Some(c) { price } else { 0.0 }, (level - drift[c]) / bend) }
+}
+
+/// All lines together, by coordinate descent on the pulls of each row (Keerthi and others). `t.sides` holds the
+/// number of the class of each row.
+priv fn descend_together(t: Lines, count: u64, tolerance: f64, mut r: sanguine.random.State) -> (sanguine.Matrix, u64) {
+    let size = t.x.rows
+    let lines = sanguine.Matrix.zeros(count, t.x.cols)
+    let pull: Vec<f64> = Vec.filled(size * count, 0.0)
+    let bends = [sanguine.kernel.dot(t.x.row(i), t.x.row(i)) for i in 0..size]
+    // The classes of each row that may still change come first, and where its own class is among them.
+    let places = [k % count for k in 0..size * count]
+    let live_of: Vec<u64> = Vec.filled(size, count)
+    let own_at = [v.to_u64() for v in t.sides]
+    let order = [0u64 + i for i in 0..size]
+    let live = size
+    let ease = std.num.max(10.0 * tolerance, 1.0)
+    let is_whole = true
+    let (slopes, next, drift): (Vec<f64>, Vec<f64>, Vec<f64>) = (Vec.filled(count, 0.0), Vec.filled(count, 0.0), Vec.filled(count, 0.0))
+    let rounds: u64 = 0
+    while rounds < 100_000 {
+        let worst = -std.f64.INFINITY
+        shuffle(mut order[..live], mut r)
+        let s: u64 = 0
+        while s < live {
+            let i = order[s]
+            let bend = bends[i]
+            if !(bend > 0.0) {
+                s += 1
+                continue
+            }
+            let row = t.x.row(i)
+            let mine = t.sides[i].to_u64()
+            let base = i * count
+            for m in 0..live_of[i] { slopes[m] = (if m == own_at[i] { 0.0 } else { 1.0 }) + sanguine.kernel.dot(lines.row(places[base + m]), row) }
+            let (low, high) = (std.f64.INFINITY, -std.f64.INFINITY)
+            for m in 0..live_of[i] {
+                if pull[base + places[base + m]] < 0.0 { low = std.num.min(low, slopes[m]) }
+                high = std.num.max(high, slopes[m])
+            }
+            if own_at[i] < live_of[i] && pull[base + mine] < t.prices[i] { low = std.num.min(low, slopes[own_at[i]]) }
+            let m: u64 = 0
+            while m < live_of[i] {
+                let limit = if m == own_at[i] { t.prices[i] } else { 0.0 }
+                if pull[base + places[base + m]] == limit && slopes[m] < low {
+                    live_of[i] -= 1
+                    while live_of[i] > m {
+                        let last = live_of[i]
+                        let end = if last == own_at[i] { t.prices[i] } else { 0.0 }
+                        if !(pull[base + places[base + last]] == end && slopes[last] < low) {
+                            let (kept, slope) = (places[base + m], slopes[m])
+                            places[base + m] = places[base + last]
+                            places[base + last] = kept
+                            slopes[m] = slopes[last]
+                            slopes[last] = slope
+                            if own_at[i] == last { own_at[i] = m } else if own_at[i] == m { own_at[i] = last }
+                            break
+                        }
+                        live_of[i] -= 1
+                    }
+                }
+                m += 1
+            }
+            if live_of[i] <= 1 {
+                live -= 1
+                order[s] = order[live]
+                order[live] = i
+                continue
+            }
+            s += 1
+            if high - low <= 1e-12 { continue }
+            worst = std.num.max(worst, high - low)
+            let k = live_of[i]
+            for c in 0..k { drift[c] = slopes[c] - bend * pull[base + places[base + c]] }
+            let own: Option<u64> = if own_at[i] < k { .Some(own_at[i]) } else { .None }
+            share_out(drift[..k], bend, own, t.prices[i], mut next[..k])
+            for c in 0..k {
+                let place = places[base + c]
+                let step = next[c] - pull[base + place]
+                pull[base + place] = next[c]
+                if step.abs() >= 1e-12 { sanguine.kernel.add_scaled(mut lines.data[place * lines.cols..][..lines.cols], step, row) }
+            }
+        }
+        rounds += 1
+        if worst < ease {
+            if worst < tolerance && is_whole { break }
+            live = size
+            for v in mut live_of { v = count }
+            ease = std.num.max(ease / 2.0, tolerance)
+            is_whole = true
+        } else { is_whole = false }
+    }
+    (lines, rounds)
+}
+
+/// The rows a smooth loss still charges, with their prices.
+priv struct Charged { x: sanguine.Matrix, prices: Vec<f64> }
+
+/// The loss at `line`. `epsilon` of `.None` means classes, otherwise the width of the tube. `values` gets the
+/// value of the line for each row.
+priv fn smooth_loss(t: Lines, epsilon: Option<f64>, line: [f64], mut values: [f64]) -> f64 {
+    for v in mut values { v = 0.0 }
+    sanguine.kernel.add_lines(mut values, t.x.data, line)
+    let zero = std.simd.f64x4.splat(0.0)
+    let half = sanguine.kernel.dot(line, line) / 2.0
+    if epsilon is .Some(width) {
+        let wide = std.simd.f64x4.splat(width)
+        return half + sanguine.kernel.sum_pairs(values, t.sides, t.prices) { v, y =>
+            let off = std.simd.f64x4.max(sanguine.simd_math.abs(v - y) - wide, zero)
+            off * off
+        }
+    }
+    let one = std.simd.f64x4.splat(1.0)
+    half + sanguine.kernel.sum_pairs(values, t.sides, t.prices) { v, y =>
+        let short = std.simd.f64x4.max(one - v * y, zero)
+        short * short
+    }
+}
+
+/// The slopes of `smooth_loss` where it gave `values`, and the rows that decide how they change.
+priv fn smooth_slopes(t: Lines, epsilon: Option<f64>, line: [f64], values: [f64]) -> (Vec<f64>, Charged) {
+    let rows: Vec<u64> = []
+    let pulls: Vec<f64> = []
+    for i in 0..values.len() {
+        let off = values[i] - t.sides[i]
+        let gap = if epsilon is .Some(width) { if off > width { off - width } else if off < -width { off + width } else { 0.0 } }
+            else if values[i] * t.sides[i] < 1.0 { off } else { 0.0 }
+        if gap != 0.0 {
+            rows.push(i)
+            pulls.push(t.prices[i] * gap)
+        }
+    }
+    let charged = Charged { x: t.x.select_rows(rows), prices: [t.prices[r] for r in rows] }
+    let out: Vec<f64> = Vec.filled(line.len(), 0.0)
+    sanguine.kernel.add_rows(mut out, charged.x.data, pulls)
+    for j in 0..line.len() { out[j] = line[j] + 2.0 * out[j] }
+    (out, charged)
+}
+
+/// The curvature times `at`.
+priv fn Charged.bent(c: Charged, at: [f64], mut out: [f64]) {
+    let cols = at.len()
+    for v in mut out { v = 0.0 }
+    let part: [f64; 64] = [0.0; 64]
+    let start: u64 = 0
+    while start < c.x.rows {
+        let size = std.num.min(c.x.rows - start, 64)
+        let block = c.x.data[start * cols..][..size * cols]
+        for v in mut part { v = 0.0 }
+        sanguine.kernel.dot_rows(mut part[..size], block, cols, at)
+        for i in 0..size { part[i] *= c.prices[start + i] }
+        sanguine.kernel.add_rows(mut out, block, part[..size])
+        start += size
+    }
+    for j in 0..cols { out[j] = at[j] + 2.0 * out[j] }
+}
+
+/// Conjugate gradients inside a ball: the step, and what is left of the slopes.
+priv fn ball_step(c: Charged, slopes: [f64], radius: f64) -> (Vec<f64>, Vec<f64>) {
+    let size = slopes.len()
+    let step: Vec<f64> = Vec.filled(size, 0.0)
+    let rest = [-v for v in slopes]
+    let way = rest.clone()
+    let bent: Vec<f64> = Vec.filled(size, 0.0)
+    let goal = 0.1 * sanguine.kernel.dot(slopes, slopes).sqrt()
+    let square: f64 = sanguine.kernel.dot(rest, rest)
+    while square.sqrt() > goal {
+        c.bent(way, mut bent)
+        let by = square / sanguine.kernel.dot(way, bent)
+        sanguine.kernel.add_scaled(mut step, by, way)
+        if sanguine.kernel.dot(step, step).sqrt() > radius {
+            sanguine.kernel.add_scaled(mut step, -by, way)
+            let (along, own, whole) = (sanguine.kernel.dot(step, way), sanguine.kernel.dot(step, step), sanguine.kernel.dot(way, way))
+            let room = radius * radius - own
+            let root = (along * along + whole * room).sqrt()
+            by = if along >= 0.0 { room / (along + root) } else { (root - along) / whole }
+            sanguine.kernel.add_scaled(mut step, by, way)
+            sanguine.kernel.add_scaled(mut rest, -by, bent)
+            break
+        }
+        sanguine.kernel.add_scaled(mut rest, -by, bent)
+        let next: f64 = sanguine.kernel.dot(rest, rest)
+        for j in 0..size { way[j] = way[j] * (next / square) + rest[j] }
+        square = next
+    }
+    (step, rest)
+}
+
+/// Newton steps inside a ball that grows and shrinks with how well they work (Lin, Weng and Keerthi).
+priv fn trust_steps(t: Lines, epsilon: Option<f64>, tolerance: f64, max_rounds: u64) -> Found {
+    let line: Vec<f64> = Vec.filled(t.x.cols, 0.0)
+    let values: Vec<f64> = Vec.filled(t.x.rows, 0.0)
+    let loss: f64 = smooth_loss(t, epsilon, line, mut values)
+    let (slopes, charged) = smooth_slopes(t, epsilon, line, values)
+    let first: f64 = sanguine.kernel.dot(slopes, slopes).sqrt()
+    let radius = first
+    let rounds: u64 = 1
+    while rounds <= max_rounds && first > tolerance * first {
+        let (step, rest) = ball_step(charged, slopes, radius)
+        let next = line.clone()
+        sanguine.kernel.add_scaled(mut next, 1.0, step)
+        let along: f64 = sanguine.kernel.dot(slopes, step)
+        let hoped = -0.5 * (along - sanguine.kernel.dot(step, rest))
+        let new_loss: f64 = smooth_loss(t, epsilon, next, mut values)
+        let gain = loss - new_loss
+        let length: f64 = sanguine.kernel.dot(step, step).sqrt()
+        if rounds == 1 { radius = std.num.min(radius, length) }
+        let over = new_loss - loss - along
+        let by = if over <= 0.0 { 4.0 } else { std.num.max(0.25, -0.5 * (along / over)) }
+        radius = if gain < 1e-4 * hoped { std.num.min(std.num.max(by, 0.25) * length, 0.5 * radius) }
+            else if gain < 0.25 * hoped { std.num.max(0.25 * radius, std.num.min(by * length, 0.5 * radius)) }
+            else if gain < 0.75 * hoped { std.num.max(0.25 * radius, std.num.min(by * length, 4.0 * radius)) }
+            else { std.num.max(radius, std.num.min(by * length, 4.0 * radius)) }
+        if gain > 1e-4 * hoped {
+            rounds += 1
+            line = next
+            loss = new_loss
+            let fresh = smooth_slopes(t, epsilon, line, values)
+            slopes = fresh.0.clone()
+            charged = Charged { x: fresh.1.x.clone(), prices: fresh.1.prices.clone() }
+            if sanguine.kernel.dot(slopes, slopes).sqrt() <= tolerance * first { break }
+        }
+        if gain.abs() <= 0.0 && hoped <= 0.0 || gain.abs() <= 1e-12 * loss.abs() && hoped.abs() <= 1e-12 * loss.abs() { break }
+    }
+    Found { line, rounds: rounds - 1 }
+}
+
+/// The table with a last column of `scaling`, unless there is no intercept.
+priv fn widened(x: sanguine.Matrix, rows: [u64], scaling: Option<f64>) -> sanguine.Matrix {
+    if scaling is .Some(v) {
+        let wide = x.cols + 1
+        let data = Vec.with_capacity<f64>(rows.len() * wide)
+        for r in rows {
+            data.append_copy(x.row(r).to_vec())
+            data.push(v)
+        }
+        return sanguine.Matrix { rows: rows.len(), cols: wide, data }
+    }
+    x.select_rows(rows)
+}
+
+/// Checks what the linear models share, and gives the rows that count.
+priv fn check_linear(x: sanguine.Matrix, y: [f64], weights: [f64], c: f64, tolerance: f64, scaling: f64) -> Vec<u64> fails { sanguine.Error } {
+    sanguine.check_paired(x.rows, y.len())?
+    check_effort(tolerance)?
+    if !(c > 0.0) { fail .InvalidParameter { name: "c" } }
+    if !(scaling > 0.0) { fail .InvalidParameter { name: "intercept_scaling" } }
+    if !sanguine.kernel.all_finite(y) { fail .NonFinite }
+    counted(x, weights, .Linear)?
+}
+
+/// Parts classes with the widest margin between them, with straight lines only. Fast for many rows.
+/// sklearn: svm.LinearSVC
+pub struct LinearSVC {
+    /// The price of a mistake.
+    pub c: f64 = 1.0
+    pub penalty: Penalty = .L2
+    pub loss: Loss = .SquaredHinge
+    /// Whether to look for the pull of each row instead of the slopes. `.None` does so when there are fewer
+    /// rows than columns, if possible.
+    pub is_dual: Option<bool> = .None
+    pub tolerance: f64 = 1e-4
+    pub max_rounds: u64 = 1000
+    pub rounds: Rounds = .OneAgainstRest
+    pub fit_intercept: bool = true
+    /// Value of the extra column that carries the intercept. A larger one shrinks the intercept less.
+    pub intercept_scaling: f64 = 1.0
+    pub class_weight: sanguine.utils.ClassWeight = .Equal
+    /// Decides the order of the steps.
+    pub seed: u64 = 0
+    pub classes: Vec<f64> = []
+    /// One row per class, or a single row for the second of two classes.
+    pub coef: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub intercept: Vec<f64> = []
+    /// Rounds of the slowest line.
+    pub rounds_taken: u64 = 0
+}
+
+/// How to find a line.
+@derive(Copy, Eq)
+priv enum Way { Pulls, Slopes, Newton }
+
+/// The way for the settings, if there is one.
+priv fn way_of(m: LinearSVC, x: sanguine.Matrix) -> Way fails { sanguine.Error } {
+    let has_dual = m.penalty == .L2
+    let has_primal = m.loss == .SquaredHinge
+    if !has_dual && !has_primal { fail .InvalidParameter { name: "penalty" } }
+    let is_dual = if m.is_dual is .Some(v) { v } else if x.rows < x.cols { has_dual } else { !has_primal }
+    if is_dual && !has_dual || !is_dual && !has_primal { fail .InvalidParameter { name: "is_dual" } }
+    if is_dual { .Pulls } else if m.penalty == .L1 { .Slopes } else { .Newton }
+}
+
+pub fn LinearSVC.fit(mut m: LinearSVC, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let live = check_linear(x, y, weights, m.c, m.tolerance, m.intercept_scaling)?
+    let classes = sanguine.labels.distinct(y)?
+    let count = classes.len()
+    if count < 2 { fail .InvalidTarget }
+    let codes = sanguine.labels.Encoder.new(classes.clone()).encode(y)?
+    let worth = sanguine.utils.compute_class_weight(m.class_weight, classes, y, weights)?
+    // Rows of the same class stay together.
+    let rows: Vec<u64> = []
+    for c in 0..count { for r in live { if codes[r].to_u64() == c { rows.push(r) } } }
+    if rows.is_empty() { fail .Empty }
+    let owners = [codes[r].to_u64() for r in rows]
+    let own = [if weights.is_empty() { 1.0 } else { weights[r] } for r in rows]
+    let table = widened(x, rows, if m.fit_intercept { .Some(m.intercept_scaling) } else { .None })
+    let source = sanguine.random.State.seeded(m.seed)
+    let r = sanguine.random.State.seeded(source.below(0x7fff_ffff))
+    let lines = sanguine.Matrix.zeros(if count == 2 { 1 } else { count }, table.cols)
+    if m.rounds == .CrammerSinger {
+        let t = Lines { x: table, sides: [c.to_f64() for c in owners], prices: [own[i] * m.c * worth[owners[i]] for i in 0..rows.len()] }
+        let (found, taken) = descend_together(t, count, m.tolerance, mut r)
+        m.rounds_taken = taken
+        lines = if count > 2 { found } else { sanguine.Matrix { rows: 1, cols: found.cols, data: [found.at(1, j) - found.at(0, j) for j in 0..found.cols] } }
+    } else {
+        let way = way_of(m, x)?
+        let columns = if way == .Slopes { table.transpose() } else { sanguine.Matrix.zeros(0, 0) }
+        let tasks: Vec<Lines> = []
+        for k in 0..lines.rows {
+            let c = if count == 2 { 1 } else { k }
+            let sides: Vec<f64> = [if o == c { 1.0 } else { -1.0 } for o in owners]
+            // The classes against which a line is drawn only have their own weight when there is a single one.
+            let prices = [own[i] * m.c * (if owners[i] == c || count == 2 { worth[owners[i]] } else { 1.0 }) for i in 0..rows.len()]
+            tasks.push(Lines { x: if way == .Newton { table.clone() } else { sanguine.Matrix.zeros(0, 0) }, sides, prices })
+        }
+        let ease = [m.tolerance * std.num.max(std.num.min(sided(t.sides, 1.0), sided(t.sides, -1.0)), 1.0) / rows.len().to_f64() for t in tasks]
+        let found: Vec<Found> = []
+        if way == .Newton {
+            let places = [0u64 + k for k in 0..tasks.len()]
+            found = std.tasks.par_map(places) { k => trust_steps(tasks[k], .None, ease[k], m.max_rounds) }
+        } else {
+            for k in 0..tasks.len() {
+                let t = Lines { x: if way == .Pulls { table.clone() } else { sanguine.Matrix.zeros(0, 0) }, sides: tasks[k].sides.clone(), prices: tasks[k].prices.clone() }
+                found.push(if way == .Pulls { descend_classes(t, m.loss, m.tolerance, m.max_rounds, mut r) } else { descend_slopes(columns, t, ease[k], m.max_rounds, mut r) })
+            }
+        }
+        m.rounds_taken = 0
+        for k in 0..found.len() {
+            m.rounds_taken = std.num.max(m.rounds_taken, found[k].rounds)
+            for j in 0..lines.cols { lines.set(k, j, found[k].line[j]) }
+        }
+    }
+    if !sanguine.kernel.all_finite(lines.data) { fail .NonFinite }
+    m.coef = lines.select_columns([0u64 + j for j in 0..x.cols])
+    m.intercept = [if m.fit_intercept { m.intercept_scaling * lines.at(k, x.cols) } else { 0.0 } for k in 0..lines.rows]
+    m.classes = classes
+}
+
+priv fn sided(sides: [f64], side: f64) -> f64 {
+    let count: f64 = 0.0
+    for v in sides { if v == side { count += 1.0 } }
+    count
+}
+
+/// How far each row is on the side of each class. Two classes give one column, positive for the second.
+pub fn LinearSVC.decision_function(m: LinearSVC, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if m.classes.is_empty() { fail .NotFitted }
+    line_scores(x, m.coef, m.intercept)?
+}
+
+pub fn LinearSVC.predict(m: LinearSVC, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let scores = m.decision_function(x)?
+    if m.classes.len() == 2 { return [m.classes[if v > 0.0 { 1u64 } else { 0 }] for v in scores.data] }
+    [m.classes[largest_place(scores.row(i))] for i in 0..x.rows]
+}
+
+/// The value of each line for each row.
+priv fn line_scores(x: sanguine.Matrix, coef: sanguine.Matrix, intercept: [f64]) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if x.cols != coef.cols { fail .Shape { expected: coef.cols, actual: x.cols } }
+    x.check_finite()?
+    let wide = coef.rows
+    let out = sanguine.Matrix.zeros(x.rows, wide)
+    let rows = sanguine.parallel.block_rows(x.cols * wide)
+    std.tasks.par_for_chunks_mut(mut out.data, rows * wide) { index, mut block =>
+        for i in 0..block.len() / wide {
+            for c in 0..wide { block[i * wide + c] = intercept[c] }
+            sanguine.kernel.dot_rows(mut block[i * wide..][..wide], coef.data, x.cols, x.row(index * rows + i))
+        }
+    }
+    out
+}
