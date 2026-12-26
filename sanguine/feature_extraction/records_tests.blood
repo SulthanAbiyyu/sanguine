@@ -1,0 +1,21 @@
+namespace sanguine.feature_extraction
+
+fn field(name: str, move value: Value) -> Field { Field { name: name.clone(), value } }
+
+test "DictVectorizer finds the same columns as scikit-learn" {
+    provide { std.tasks.PoolTasks } {
+    let records: Vec<Vec<Field>> = [[field("b", .Number(2.5)), field("city", .Text("Paris")), field("tag", .Texts(["x", "y"]))], [field("a", .Number(0.0)), field("city", .Text("Oslo"))], [field("tag", .Texts(["y"])), field("b", .Number(-1.0)), field("zz", .Number(3.0))]]
+    let m = DictVectorizer {}
+    assert (try m.transform(records)).is_err()
+    let x = m.fit_transform(records)?
+    assert listed(m.names()) == "a|b|city=Oslo|city=Paris|tag=x|tag=y|zz" && holds(x, [1, 3, 4, 5, 0, 2, 1, 5, 6], [0, 4, 6, 9], [2.5, 1.0, 1.0, 1.0, 0.0, 1.0, -1.0, 1.0, 3.0])
+    assert holds(m.transform([[field("city", .Text("Rome")), field("b", .Number(4.0))], [field("tag", .Texts(["x"]))]])?, [1, 4], [0, 1, 2], [4.0, 1.0])
+    let back = m.inverse_transform(x)?
+    assert back[0].len() == 4 && back[0][1].name == "city=Paris" && back[1].len() == 1
+    m.restrict([4, 1])?
+    assert listed(m.names()) == "tag=x|b" && (try m.inverse_transform(x)).is_err() && (try m.restrict([9])).is_err()
+    let other = DictVectorizer { sorts: false, separator: ":" }
+    let z = other.fit_transform(records)?
+    assert listed(other.names()) == "b|city:Paris|tag:x|tag:y|a|city:Oslo|zz" && holds(z, [0, 1, 2, 3, 4, 5, 0, 3, 6], [0, 4, 6, 9], [2.5, 1.0, 1.0, 1.0, 0.0, 1.0, -1.0, 1.0, 3.0])
+    }
+}
