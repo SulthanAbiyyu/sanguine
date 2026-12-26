@@ -165,6 +165,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "kernel_centerer" => kernel_centerer(mut c)?
             "label_encoder" => label_encoder(mut c)?
             "label_binarize" => label_binarize(mut c)?
+            "label_binarizer" => label_binarizer(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

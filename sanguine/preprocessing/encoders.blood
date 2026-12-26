@@ -48,3 +48,42 @@ pub fn label_binarize(y: [f64], classes: [f64], negative: f64, positive: f64) ->
     }
     sanguine.Matrix { rows: y.len(), cols, data }
 }
+
+/// `label_binarize` that finds the classes itself.
+/// sklearn: preprocessing.LabelBinarizer
+pub struct LabelBinarizer {
+    pub negative: f64 = 0.0
+    pub positive: f64 = 1.0
+    pub classes: Vec<f64> = []
+}
+
+pub fn LabelBinarizer.fit(mut m: LabelBinarizer, y: [f64]) fails { sanguine.Error } {
+    if y.is_empty() { fail .Empty }
+    if !(m.negative < m.positive) { fail .InvalidParameter { name: "negative" } }
+    m.classes = sanguine.labels.distinct(y)?
+}
+
+pub fn LabelBinarizer.transform(m: LabelBinarizer, y: [f64]) -> sanguine.Matrix fails { sanguine.Error } {
+    if m.classes.is_empty() { fail .NotFitted }
+    label_binarize(y, m.classes, m.negative, m.positive)?
+}
+
+/// The class with the largest value in each row. With one column, the second class where the value
+/// is above the middle.
+pub fn LabelBinarizer.inverse_transform(m: LabelBinarizer, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } {
+    if m.classes.is_empty() { fail .NotFitted }
+    check_table(x, if m.classes.len() <= 2 { 1 } else { m.classes.len() })?
+    if x.cols > 1 { return [m.classes[largest(x.row(i))] for i in 0..x.rows] }
+    let middle = (m.negative + m.positive) / 2.0
+    let last = m.classes.len() - 1
+    [if v > middle { m.classes[last] } else { m.classes[0] } for v in x.data]
+}
+
+/// Index of the first largest value.
+priv fn largest(xs: [f64]) -> u64 {
+    let best: u64 = 0
+    for i in 1..xs.len() {
+        if xs[i] > xs[best] { best = i }
+    }
+    best
+}

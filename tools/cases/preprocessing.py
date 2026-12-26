@@ -90,3 +90,8 @@ def label_encoder():
 def label_binarize():
     y = categories(100_000, 1, 10).ravel()
     return lambda: preprocessing.label_binarize(y, classes=np.arange(10.0))
+
+@case("100000 labels, 10 classes", features=['preprocessing.LabelBinarizer'], tolerance=1e-12)
+def label_binarizer():
+    y = categories(100_000, 1, 10).ravel()
+    return lambda: preprocessing.LabelBinarizer().fit_transform(y)

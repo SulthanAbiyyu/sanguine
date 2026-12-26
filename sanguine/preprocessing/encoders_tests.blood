@@ -17,3 +17,13 @@ test "label_binarize gives a column per class, or one for two classes" {
     assert two.cols == 1 && two.data == [1.0, -1.0]
     assert try { label_binarize([1.0], [1.0], 1.0, 0.0)? } is .Err(.InvalidParameter { .. })
 }
+
+test "LabelBinarizer undoes itself for one, two and more classes" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    for bound in [1u64, 2, 5] {
+        let y = [v.to_f64() for v in r.integers(bound, 30)]
+        let encoder = LabelBinarizer { negative: -1.0, positive: 2.0 }
+        encoder.fit(y)?
+        assert encoder.inverse_transform(encoder.transform(y)?)? == y
+    }
+}
