@@ -159,3 +159,11 @@ def load_svmlight_file():
     path = fresh_folder() + "/rows.txt"
     datasets.dump_svmlight_file(x, y, path)
     return lambda: datasets.load_svmlight_file(path)[0].data
+
+@case("two files of 20000 rows, 50 columns", features=['datasets.load_svmlight_files'], tolerance=0)
+def load_svmlight_files():
+    x = np.random.RandomState(0).random_sample((20_000, 50))
+    y = np.arange(20_000) % 3
+    path = fresh_folder() + "/rows.txt"
+    datasets.dump_svmlight_file(x, y, path)
+    return lambda: datasets.load_svmlight_files([path, path])[2].data

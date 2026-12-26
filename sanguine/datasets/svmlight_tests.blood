@@ -69,3 +69,14 @@ test "load_svmlight_file joins the work of many threads" {
         for i in 0u64..60_000 { assert (back.x.values[i] - x.data[i]).abs() <= 1e-15 * x.data[i].abs() && back.x.places[i] == i % 20 }
     }
 }
+
+test "load_svmlight_files gives all files the same columns" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        wrote("/a", "1 1:1\n")?
+        wrote("/b", "2 5:1\n3 2:4\n")?
+        let both = load_svmlight_files(["/a", "/b"], SvmlightReader {})?
+        assert both.len() == 2 && both[0].x.cols == 5 && both[1].x.cols == 5 && both[1].x.places == [4, 1] && both[1].y == [2.0, 3.0]
+        wrote("/b", "2 0:1\n")?
+        assert load_svmlight_files(["/a", "/b"], SvmlightReader {})?[0].x.places == [1]
+    }
+}

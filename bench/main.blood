@@ -381,6 +381,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "load_digits" => load_digits(mut c)
             "dump_svmlight_file" => dump_svmlight_file(mut c)?
             "load_svmlight_file" => load_svmlight_file(mut c)?
+            "load_svmlight_files" => load_svmlight_files(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

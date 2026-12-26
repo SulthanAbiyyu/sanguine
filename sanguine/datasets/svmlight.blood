@@ -279,3 +279,12 @@ pub fn load_svmlight_file(path: str, o: SvmlightReader) -> Svmlight needs { std.
     let (first, cols) = columns_of(files, o)?
     joined(files[0], first, cols)
 }
+
+/// Reads files that belong together, such as a training and a test set. All get the same columns.
+/// sklearn: datasets.load_svmlight_files
+pub fn load_svmlight_files(paths: [str], o: SvmlightReader) -> Vec<Svmlight> needs { std.tasks.Tasks, std.sys.Fs } fails { sanguine.Error, std.Malformed, std.sys.IoError } {
+    let files: Vec<Vec<Lines>> = []
+    for p in paths { files.push(read_parts(std.sys.Fs.read(p)?, o)?) }
+    let (first, cols) = columns_of(files, o)?
+    [joined(f, first, cols) for f in files]
+}
