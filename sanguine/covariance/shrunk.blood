@@ -134,3 +134,11 @@ pub fn LedoitWolf.fit(mut m: LedoitWolf, x: sanguine.Matrix) needs { sanguine.li
     m.amount = best_amount(x, m.gauss)
     m.gauss.covariance = shrunk_covariance(m.gauss.covariance, m.amount)?
 }
+
+/// `LedoitWolf` in one call: the covariance and how much it was shrunk.
+/// sklearn: covariance.ledoit_wolf
+pub fn ledoit_wolf(x: sanguine.Matrix, centered: bool) -> (sanguine.Matrix, f64) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let m = LedoitWolf { centered }
+    m.fit(x)?
+    (m.gauss.covariance.clone(), m.amount)
+}

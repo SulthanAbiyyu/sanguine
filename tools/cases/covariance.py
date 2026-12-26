@@ -40,3 +40,8 @@ def ledoit_wolf_shrinkage():
 def LedoitWolf():
     x = mixed(20_000, 60)
     return lambda: covariance.LedoitWolf().fit(x).precision_
+
+@case("20000 rows, 60 columns", features=['covariance.ledoit_wolf'], tolerance=1e-9)
+def ledoit_wolf():
+    x = mixed(20_000, 60)
+    return lambda: covariance.ledoit_wolf(x)[0]

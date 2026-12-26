@@ -46,3 +46,8 @@ fn LedoitWolf(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } f
  m.fit(x)?
  m.gauss.precision()?.data.clone() }?
 }
+
+fn ledoit_wolf(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = mixed(20_000, 60)
+    c.run() { sanguine.covariance.ledoit_wolf(x, true)?.0.data.clone() }?
+}

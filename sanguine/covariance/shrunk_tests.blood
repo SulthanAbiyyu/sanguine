@@ -65,3 +65,12 @@ test "LedoitWolf matches scikit-learn" {
         assert near(m.gauss.covariance.data, [1.6711493145107583, 1.1312488387029833, -0.06947620448099943, -0.05635783257640476, 1.1312488387029833, 6.511915541118314, -0.31316807095358656, -0.23917915186955854, -0.06947620448099943, -0.31316807095358656, 1.5810731185898086, 0.12485644107813336, -0.05635783257640476, -0.23917915186955854, 0.12485644107813336, 1.9923598841739742], 1e-11)
     }
 }
+
+test "ledoit_wolf is LedoitWolf in one call" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let m = LedoitWolf {}
+        m.fit(sample())?
+        let (c, amount) = ledoit_wolf(sample(), true)?
+        assert c.data == m.gauss.covariance.data && amount == m.amount
+    }
+}
