@@ -1,0 +1,433 @@
+namespace sanguine.decomposition
+
+/// Numbers below this count as this in quotients.
+const TINY: f64 = 1.1920928955078125e-7
+
+/// Smaller parts than this become zero when the loss is steep there.
+const DUST: f64 = 2.220446049250313e-16
+
+/// Values that one thread takes at once.
+const PARTS: u64 = 1 << 14
+
+pub enum NmfSolver {
+    /// One part at a time. Only for squared differences.
+    Descent
+    /// Multiplies all parts by a quotient, for every loss.
+    Multiplicative
+}
+
+/// Where the parts start.
+@derive(Copy, Eq)
+pub enum NmfStart {
+    /// `SvdMean`, or `Random` when there are more parts than rows or columns.
+    Auto
+    Random
+    /// Singular vectors with zeros, which `Multiplicative` cannot change.
+    Svd
+    /// Singular vectors with the mean of the table instead of zeros.
+    SvdMean
+    /// Singular vectors with small random numbers instead of zeros.
+    SvdRandom
+}
+
+/// How much big parts cost: plain and squared, for `w` and `h`.
+@derive(Copy)
+priv struct Pull {
+    plain_w: f64
+    plain_h: f64
+    squared_w: f64
+    squared_h: f64
+}
+
+priv fn pull_of(x: sanguine.Matrix, alpha_w: f64, alpha_h: Option<f64>, l1_ratio: f64) -> Pull {
+    let (for_w, for_h) = (x.cols.to_f64() * alpha_w, x.rows.to_f64() * alpha_h.unwrap_or(alpha_w))
+    Pull { plain_w: for_w * l1_ratio, plain_h: for_h * l1_ratio, squared_w: for_w * (1.0 - l1_ratio), squared_h: for_h * (1.0 - l1_ratio) }
+}
+
+/// The parts of a table: `w` has one row per row, and `h` one row per column, so both are alike.
+priv struct Halves {
+    w: sanguine.Matrix
+    h: sanguine.Matrix
+}
+
+priv fn starting_parts(x: sanguine.Matrix, count: u64, start: NmfStart, seed: u64) -> Halves needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let fits = count <= std.num.min(x.rows, x.cols)
+    if start == .Random || (start == .Auto && !fits) {
+        let size = (sanguine.kernel.mean(x.data, []) / count.to_f64()).sqrt()
+        let r = sanguine.random.State.seeded(seed)
+        let h = sanguine.Matrix { rows: count, cols: x.cols, data: [(size * v).abs() for v in r.normals(count * x.cols)] }
+        let w = sanguine.Matrix { rows: x.rows, cols: count, data: [(size * v).abs() for v in r.normals(x.rows * count)] }
+        return Halves { w, h: h.transpose() }
+    }
+    if !fits { fail .InvalidParameter { name: "count" } }
+    let parts = sanguine.utils.randomized_svd(x, count, seed)?
+    let (w, h) = (sanguine.Matrix.zeros(count, x.rows), sanguine.Matrix.zeros(count, x.cols))
+    for k in 0..count {
+        let (left, right) = (parts.u.column(k), parts.vt.row(k))
+        // The bigger one of the positive and the negative halves.
+        let sign = if k == 0 { 0.0f64 } else {
+            let (up, down) = (half_length(left, 1.0) * half_length(right, 1.0), half_length(left, -1.0) * half_length(right, -1.0))
+            if up > down { 1.0 } else { -1.0 }
+        }
+        let (a, b) = if k == 0 { (1.0f64, 1.0f64) } else { (half_length(left, sign), half_length(right, sign)) }
+        if a * b == 0.0 { continue }
+        let size = (parts.s[k] * (a * b)).sqrt()
+        for i in 0..x.rows { w.data[k * x.rows + i] = size * (if k == 0 { left[i].abs() } else { (sign * left[i]).max(0.0) / a }) }
+        for j in 0..x.cols { h.data[k * x.cols + j] = size * (if k == 0 { right[j].abs() } else { (sign * right[j]).max(0.0) / b }) }
+    }
+    let out = Halves { w: w.transpose(), h }
+    let mean = sanguine.kernel.mean(x.data, [])
+    let r = sanguine.random.State.seeded(seed)
+    fill_gaps(mut out.w.data, start, mean, mut r)
+    fill_gaps(mut out.h.data, start, mean, mut r)
+    out.h = out.h.transpose()
+    out
+}
+
+priv fn half_length(xs: [f64], sign: f64) -> f64 {
+    let sum: f64 = 0.0
+    for x in xs { if x * sign > 0.0 { sum += x * x } }
+    sum.sqrt()
+}
+
+/// Replaces numbers that are nearly zero.
+priv fn fill_gaps(mut xs: [f64], start: NmfStart, mean: f64, mut r: sanguine.random.State) {
+    for x in mut xs {
+        if x < 1e-6 { x = match start {
+            .Svd => 0.0
+            .SvdRandom => (mean * r.normal() / 100.0).abs()
+            _ => mean
+        } }
+    }
+}
+
+/// Rows that `descend` takes at once.
+const LANES: u64 = 16
+
+/// Lowers every number of `a` in turn to where the squared difference is least. Returns how far off they were.
+priv fn descend(mut a: sanguine.Matrix, gram: [f64], cross: [f64], order: [u64]) -> f64 needs { std.tasks.Tasks } {
+    let k = a.cols
+    let rows = a.rows
+    let block = LANES * std.num.max(1, sanguine.parallel.block_rows(k * k) / LANES)
+    let old = a.data.view_of()
+    let parts = std.tasks.par_map([b for b in 0..(rows + block - 1) / block]) { b =>
+        let (from, to) = (b * block, std.num.min((b + 1) * block, rows))
+        let mine = Vec.with_capacity<f64>((to - from) * k)
+        // Columns of `LANES` rows, with rows of zeros at the end of the table.
+        let (now, goal): (Vec<f64>, Vec<f64>) = (Vec.filled(k * LANES, 0.0), Vec.filled(k * LANES, 0.0))
+        let off: f64 = 0.0
+        let i = from
+        while i < to {
+            let count = std.num.min(LANES, to - i)
+            for t in 0..k {
+                for r in 0..LANES {
+                    now[t * LANES + r] = if r < count { old[(i + r) * k + t] } else { 0.0 }
+                    goal[t * LANES + r] = if r < count { cross[(i + r) * k + t] } else { 0.0 }
+                }
+            }
+            for t in order { off += lower(mut now, goal[t * LANES..][..LANES], gram[t * k..][..k], t) }
+            for r in 0..count {
+                for t in 0..k { mine.push(now[t * LANES + r]) }
+            }
+            i += count
+        }
+        (mine, off)
+    }
+    let sum: f64 = 0.0
+    a.data.clear()
+    for p in parts {
+        a.data.append_copy(p.0)
+        sum += p.1
+    }
+    sum
+}
+
+/// One number of `LANES` rows.
+priv fn lower(mut now: [f64], goal: [f64], line: [f64], t: u64) -> f64 {
+    let zero = std.simd.f64x4.splat(0.0)
+    let (s0, s1, s2, s3) = (zero, zero, zero, zero)
+    for q in 0..line.len() {
+        let by = std.simd.f64x4.splat(line[q])
+        s0 = std.simd.f64x4.fma(by, std.simd.f64x4.load_slice(now, q * LANES), s0)
+        s1 = std.simd.f64x4.fma(by, std.simd.f64x4.load_slice(now, q * LANES + 4), s1)
+        s2 = std.simd.f64x4.fma(by, std.simd.f64x4.load_slice(now, q * LANES + 8), s2)
+        s3 = std.simd.f64x4.fma(by, std.simd.f64x4.load_slice(now, q * LANES + 12), s3)
+    }
+    let slopes = [s0, s1, s2, s3]
+    let sum = zero
+    for g in 0u64..4 {
+        let at = t * LANES + 4 * g
+        let here = std.simd.f64x4.load_slice(now, at)
+        let slope = slopes[g] - std.simd.f64x4.load_slice(goal, 4 * g)
+        sum = sum + sanguine.kernel.magnitude(std.simd.f64x4.select(here == zero, std.simd.f64x4.min(slope, zero), slope))
+        if line[t] != 0.0 { std.simd.f64x4.store_slice(std.simd.f64x4.max(here - slope / std.simd.f64x4.splat(line[t]), zero), mut now, at) }
+    }
+    std.simd.f64x4.reduce_add(sum)
+}
+
+/// `b^T b` and `x b`, or `x^T b` for a flipped `x`, with the costs of big parts mixed in.
+priv fn sides(x: sanguine.Matrix, order: sanguine.linalg.Order, b: sanguine.Matrix, plain: f64, squared: f64) -> (Vec<f64>, Vec<f64>) needs { sanguine.linalg.Products } {
+    let k = b.cols
+    let rows = if order == .Flipped { x.cols } else { x.rows }
+    let (gram, cross): (Vec<f64>, Vec<f64>) = (Vec.filled(k * k, 0.0), Vec.filled(rows * k, 0.0))
+    sanguine.linalg.Products.multiply(k, b.rows, k, b.data, .Flipped, b.data, .AsStored, mut gram)
+    sanguine.linalg.Products.multiply(rows, b.rows, k, x.data, order, b.data, .AsStored, mut cross)
+    for t in 0..k { gram[t * k + t] += squared }
+    if plain != 0.0 { for v in mut cross { v -= plain } }
+    (gram, cross)
+}
+
+/// `v^power` where 0 stays 0.
+@inline(always) priv fn raised(v: simd<f64, 4>, power: f64) -> simd<f64, 4> {
+    let zero = std.simd.f64x4.splat(0.0)
+    std.simd.f64x4.select(v > zero, sanguine.simd_math.pow(std.simd.f64x4.max(v, std.simd.f64x4.splat(1e-300)), power), zero)
+}
+
+@inline(always) priv fn not_tiny(v: simd<f64, 4>) -> simd<f64, 4> { std.simd.f64x4.max(v, std.simd.f64x4.splat(TINY)) }
+
+/// `x (wh)^(beta - 2)`, in place of `wh`.
+priv fn into_ratios(mut wh: [f64], x: [f64], beta: f64) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut wh, PARTS) { b, mut part =>
+        let mine = x[b * PARTS..][..part.len()]
+        if beta == 1.0 { sanguine.kernel.blend(mut part, mine) { p, v => v / not_tiny(p) } }
+        else if beta == 0.0 { sanguine.kernel.blend(mut part, mine) { p, v => v / (not_tiny(p) * not_tiny(p)) } }
+        else if beta < 2.0 { sanguine.kernel.blend(mut part, mine) { p, v => v * sanguine.simd_math.pow(not_tiny(p), beta - 2.0) } }
+        else { sanguine.kernel.blend(mut part, mine) { p, v => v * raised(p, beta - 2.0) } }
+    }
+}
+
+/// `(wh)^(beta - 1)`.
+priv fn powers(wh: [f64], beta: f64) -> Vec<f64> needs { std.tasks.Tasks } {
+    let out: Vec<f64> = Vec.filled(wh.len(), 0.0)
+    std.tasks.par_for_chunks_mut(mut out, PARTS) { b, mut part =>
+        let mine = wh[b * PARTS..][..part.len()]
+        if beta == 0.0 { sanguine.kernel.blend(mut part, mine) { _, p => std.simd.f64x4.splat(1.0) / not_tiny(p) } }
+        else if beta < 1.0 { sanguine.kernel.blend(mut part, mine) { _, p => sanguine.simd_math.pow(not_tiny(p), beta - 1.0) } }
+        else { sanguine.kernel.blend(mut part, mine) { _, p => raised(p, beta - 1.0) } }
+    }
+    out
+}
+
+/// The table that the parts stand for.
+priv fn joined(w: sanguine.Matrix, h: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } {
+    let out: Vec<f64> = Vec.filled(w.rows * h.rows, 0.0)
+    sanguine.linalg.Products.multiply(w.rows, w.cols, h.rows, w.data, .AsStored, h.data, .Flipped, mut out)
+    out
+}
+
+/// The lower side of the quotient for squared differences.
+priv fn under_squares(a: sanguine.Matrix, gram: [f64], pulls: (f64, f64)) -> Vec<f64> needs { sanguine.linalg.Products } {
+    let out: Vec<f64> = Vec.filled(a.data.len(), 0.0)
+    sanguine.linalg.Products.multiply(a.rows, a.cols, a.cols, a.data, .AsStored, gram, .AsStored, mut out)
+    finish_under(mut out, a.data, pulls)
+    out
+}
+
+/// The two sides of the quotient that makes one half better. `pulls` are the plain and the squared cost.
+priv fn quotient(x: sanguine.Matrix, order: sanguine.linalg.Order, a: sanguine.Matrix, b: sanguine.Matrix, beta: f64, pulls: (f64, f64)) -> (Vec<f64>, Vec<f64>) needs { sanguine.linalg.Products, std.tasks.Tasks } {
+    let k = a.cols
+    let under: Vec<f64> = Vec.filled(a.rows * k, 0.0)
+    let over: Vec<f64> = if beta == 2.0 {
+        let (gram, cross) = sides(x, order, b, 0.0, 0.0)
+        return (cross.clone(), under_squares(a, gram, pulls))
+    } else {
+        let wh = if order == .Flipped { joined(b, a) } else { joined(a, b) }
+        if beta == 1.0 {
+            let sums: Vec<f64> = Vec.filled(k, 0.0)
+            for i in 0..b.rows { sanguine.kernel.add_scaled(mut sums, 1.0, b.row(i)) }
+            for i in 0..a.rows { sanguine.kernel.place(mut under[i * k..][..k], sums) }
+        } else { sanguine.linalg.Products.multiply(a.rows, b.rows, k, powers(wh, beta), order, b.data, .AsStored, mut under) }
+        into_ratios(mut wh, x.data, beta)
+        let sums: Vec<f64> = Vec.filled(a.rows * k, 0.0)
+        sanguine.linalg.Products.multiply(a.rows, b.rows, k, wh, order, b.data, .AsStored, mut sums)
+        sums
+    }
+    finish_under(mut under, a.data, pulls)
+    (over, under)
+}
+
+priv fn finish_under(mut under: [f64], a: [f64], pulls: (f64, f64)) {
+    let (plain, squared) = pulls
+    for i in 0..under.len() {
+        let v = under[i] + plain + squared * a[i]
+        under[i] = if v == 0.0 { TINY } else { v }
+    }
+}
+
+/// The power that keeps `Multiplicative` from getting worse.
+priv fn damping(beta: f64) -> f64 { if beta < 1.0 { 1.0 / (2.0 - beta) } else if beta > 2.0 { 1.0 / (beta - 1.0) } else { 1.0 } }
+
+priv fn improve(mut a: [f64], over: [f64], under: [f64], beta: f64) {
+    let power = damping(beta)
+    for i in 0..a.len() {
+        let by = over[i] / under[i]
+        a[i] *= if power == 1.0 { by } else { std.f64.pow(by, power) }
+    }
+}
+
+priv fn drop_dust(mut xs: [f64]) { for x in mut xs { if x < DUST { x = 0.0 } } }
+
+/// How far `w h^T` is from the table. It is half the sum of the squared differences for a `beta` of 2.
+priv fn divergence(x: sanguine.Matrix, w: sanguine.Matrix, h: sanguine.Matrix, beta: f64) -> f64 needs { sanguine.linalg.Products, std.tasks.Tasks } {
+    let wh = joined(w, h)
+    let total = sanguine.kernel.sum(std.tasks.par_map([b for b in 0..(wh.len() + PARTS - 1) / PARTS]) { b =>
+        let to = std.num.min((b + 1) * PARTS, wh.len())
+        let (v, p) = (x.data[b * PARTS..to], wh[b * PARTS..to])
+        let tiny = std.simd.f64x4.splat(TINY)
+        let zero = std.simd.f64x4.splat(0.0)
+        let one = std.simd.f64x4.splat(1.0)
+        if beta == 2.0 { sanguine.kernel.sum_pairs(v, p, []) { a, q => (a - q) * (a - q) } }
+        else if beta == 1.0 { sanguine.kernel.sum_pairs(v, p, []) { a, q =>
+            let share = std.simd.f64x4.select(a > tiny, a / not_tiny(q), one)
+            q + std.simd.f64x4.select(a > tiny, a * sanguine.simd_math.ln(share) - a, zero)
+        } }
+        else if beta == 0.0 { sanguine.kernel.sum_pairs(v, p, []) { a, q =>
+            let share = std.simd.f64x4.select(a > tiny, a / not_tiny(q), one)
+            std.simd.f64x4.select(a > tiny, share - sanguine.simd_math.ln(share), zero) - one
+        } }
+        else {
+            let (less, whole) = (std.simd.f64x4.splat(beta - 1.0), std.simd.f64x4.splat(beta))
+            sanguine.kernel.sum_pairs(v, p, []) { a, q =>
+                raised(q, beta) * less + std.simd.f64x4.select(a > tiny, raised(a, beta) - whole * a * sanguine.simd_math.pow(not_tiny(q), beta - 1.0), zero)
+            }
+        }
+    })
+    if beta == 2.0 { total / 2.0 } else if beta == 1.0 || beta == 0.0 { total } else { total / (beta * (beta - 1.0)) }
+}
+
+/// The divergence as a distance.
+priv fn distance_from(x: sanguine.Matrix, w: sanguine.Matrix, h: sanguine.Matrix, beta: f64) -> f64 needs { sanguine.linalg.Products, std.tasks.Tasks } {
+    (2.0 * divergence(x, w, h, beta).max(0.0)).sqrt()
+}
+
+/// Splits a table without negative numbers into a few parts without negative numbers, such as topics.
+/// Takes dense tables only. `transform` with a `beta` of 1 and a plain cost differs from scikit-learn 1.10,
+/// which adds that cost once more in every round.
+/// sklearn: decomposition.NMF
+pub struct NMF {
+    /// How many parts, or `None` for as many as there are columns.
+    pub count: Option<u64> = .None
+    pub start: NmfStart = .Auto
+    pub solver: NmfSolver = .Descent
+    /// What the parts minimize: 2 for squared differences, 1 for Kullback-Leibler, 0 for Itakura-Saito, or
+    /// any number between and beyond.
+    pub beta: f64 = 2.0
+    pub tolerance: f64 = 1e-4
+    pub max_rounds: u64 = 200
+    /// Cost of big numbers in the result of `transform` and in `components`, which is the same for `None`.
+    pub alpha_w: f64 = 0.0
+    pub alpha_h: Option<f64> = .None
+    /// How much of the cost is plain instead of squared.
+    pub l1_ratio: f64 = 0.0
+    /// Whether `Descent` takes the parts in random order.
+    pub shuffle: bool = false
+    pub seed: u64 = 0
+    /// One part per row.
+    pub components: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// Distance between the table and its parts.
+    pub error: f64 = 0.0
+    pub rounds: u64 = 0
+}
+
+priv fn check_parts(x: sanguine.Matrix, beta: f64, l1_ratio: f64) fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    x.check_finite()?
+    let least = x.data[sanguine.kernel.min_index(x.data)]
+    if least < 0.0 { fail .InvalidParameter { name: "x" } }
+    // Itakura-Saito has no bottom at zero.
+    if beta <= 0.0 && least == 0.0 { fail .InvalidParameter { name: "beta" } }
+    if !(l1_ratio >= 0.0 && l1_ratio <= 1.0) { fail .InvalidParameter { name: "l1_ratio" } }
+}
+
+/// `known` has the parts when only `w` is unknown.
+priv fn factorize(m: NMF, x: sanguine.Matrix, known: Option<sanguine.Matrix>) -> (Halves, u64) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let descends = m.solver is .Descent
+    if descends && m.beta != 2.0 { fail .InvalidParameter { name: "beta" } }
+    check_parts(x, m.beta, m.l1_ratio)?
+    let count = m.count.unwrap_or(x.cols)
+    if count == 0 { fail .InvalidParameter { name: "count" } }
+    let learns = known.is_none()
+    let halves = match known {
+        .None => starting_parts(x, count, m.start, m.seed)?
+        .Some(h) => {
+            if h.cols != x.cols { fail .Shape { expected: h.cols, actual: x.cols } }
+            let level = if descends { 0.0 } else { (sanguine.kernel.mean(x.data, []) / h.rows.to_f64()).sqrt() }
+            Halves { w: sanguine.Matrix { rows: x.rows, cols: h.rows, data: Vec.filled(x.rows * h.rows, level) }, h: h.transpose() }
+        }
+    }
+    let pull = pull_of(x, m.alpha_w, m.alpha_h, m.l1_ratio)
+    let rounds = if descends { by_descent(m, x, mut halves, pull, learns) } else { by_quotients(m, x, mut halves, pull, learns) }
+    (halves, rounds)
+}
+
+priv fn by_descent(m: NMF, x: sanguine.Matrix, mut halves: Halves, pull: Pull, learns: bool) -> u64 needs { sanguine.linalg.Products, std.tasks.Tasks } {
+    let k = halves.w.cols
+    let r = sanguine.random.State.seeded(m.seed)
+    let order: Vec<u64> = [t for t in 0..k]
+    let first: f64 = 0.0
+    let (gram, cross) = sides(x, .AsStored, halves.h, pull.plain_w, pull.squared_w)
+    for round in 1..m.max_rounds + 1 {
+        if m.shuffle { order = r.permutation(k) }
+        let off = descend(mut halves.w, gram, cross, order)
+        if learns {
+            let (gram_w, cross_w) = sides(x, .Flipped, halves.w, pull.plain_h, pull.squared_h)
+            if m.shuffle { order = r.permutation(k) }
+            off += descend(mut halves.h, gram_w, cross_w, order)
+        }
+        if round == 1 { first = off }
+        if first == 0.0 || off / first <= m.tolerance { return round }
+        if learns {
+            let next = sides(x, .AsStored, halves.h, pull.plain_w, pull.squared_w)
+            gram = next.0.clone()
+            cross = next.1.clone()
+        }
+    }
+    m.max_rounds
+}
+
+priv fn by_quotients(m: NMF, x: sanguine.Matrix, mut halves: Halves, pull: Pull, learns: bool) -> u64 needs { sanguine.linalg.Products, std.tasks.Tasks } {
+    let first = distance_from(x, halves.w, halves.h, m.beta)
+    let before = first
+    for round in 1..m.max_rounds + 1 {
+        let (over, under) = quotient(x, .AsStored, halves.w, halves.h, m.beta, (pull.plain_w, pull.squared_w))
+        improve(mut halves.w.data, over, under, m.beta)
+        if m.beta < 1.0 { drop_dust(mut halves.w.data) }
+        if learns {
+            let (over_h, under_h) = quotient(x, .Flipped, halves.h, halves.w, m.beta, (pull.plain_h, pull.squared_h))
+            improve(mut halves.h.data, over_h, under_h, m.beta)
+            if m.beta <= 1.0 { drop_dust(mut halves.h.data) }
+        }
+        if m.tolerance > 0.0 && round % 10 == 0 {
+            let now = distance_from(x, halves.w, halves.h, m.beta)
+            if (before - now) / first < m.tolerance { return round }
+            before = now
+        }
+    }
+    m.max_rounds
+}
+
+/// Learns the parts and returns how much of each is in every row.
+pub fn NMF.fit_transform(mut m: NMF, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (halves, rounds) = factorize(m, x, .None)?
+    m.error = distance_from(x, halves.w, halves.h, m.beta)
+    m.components = halves.h.transpose()
+    m.rounds = rounds
+    halves.w.clone()
+}
+
+pub fn NMF.transform(m: NMF, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if m.components.rows == 0 { fail .NotFitted }
+    let (halves, _) = factorize(m, x, .Some(m.components.clone()))?
+    halves.w.clone()
+}
+
+/// The table that `w` and the parts stand for.
+priv fn rebuilt(w: sanguine.Matrix, components: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if components.rows == 0 { fail .NotFitted }
+    if w.cols != components.rows { fail .Shape { expected: components.rows, actual: w.cols } }
+    let out = sanguine.Matrix.zeros(w.rows, components.cols)
+    sanguine.linalg.Products.multiply(w.rows, w.cols, out.cols, w.data, .AsStored, components.data, .AsStored, mut out.data)
+    out
+}
+
+pub fn NMF.inverse_transform(m: NMF, w: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } { rebuilt(w, m.components)? }

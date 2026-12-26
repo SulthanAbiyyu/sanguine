@@ -73,3 +73,24 @@ fn fastica(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fail
     c.run() { let (_, _, signals) = sanguine.decomposition.fastica(x, .None, 0)?
  signals.data.clone() }?
 }
+
+/// Ten hidden parts with noise, without negative numbers.
+fn topics(rows: u64, cols: u64) -> sanguine.Matrix {
+    let r = sanguine.random.State.seeded(0)
+    let (w, h, noise) = (r.units(rows * 10), r.units(10 * cols), r.units(rows * cols))
+    let x = sanguine.Matrix { rows, cols, data: [0.5 * v for v in noise] }
+    for i in 0..rows {
+        for k in 0u64..10 {
+            let size = w[i * 10 + k] * w[i * 10 + k]
+            for j in 0..cols { x.data[i * cols + j] += size * h[k * cols + j] }
+        }
+    }
+    x
+}
+
+fn NMF(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = topics(5_000, 200)
+    c.run() { let m = sanguine.decomposition.NMF { count: .Some(10), max_rounds: 50 }
+ let w = m.fit_transform(x)?
+ [m.error, sanguine.kernel.sum(w.data)] }?
+}

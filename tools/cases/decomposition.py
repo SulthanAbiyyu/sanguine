@@ -54,3 +54,12 @@ def FastICA_model():
 def fastica():
     x = signals(20_000, 10)
     return lambda: decomposition.fastica(x, random_state=0)[2]
+
+def topics(rows, cols):
+    r = np.random.RandomState(0)
+    w, h, noise = r.random_sample((rows, 10)), r.random_sample((10, cols)), r.random_sample((rows, cols))
+    return (w * w) @ h + 0.5 * noise
+@case("5000 rows, 200 columns, 10 parts, up to 50 rounds", features=['decomposition.NMF'], tolerance=1e-6)
+def NMF():
+    x = topics(5_000, 200)
+    return lambda: (lambda m: (lambda w: [m.reconstruction_err_, w.sum()])(m.fit_transform(x)))(decomposition.NMF(10, max_iter=50, random_state=0))
