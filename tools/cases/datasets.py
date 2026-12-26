@@ -32,3 +32,8 @@ def make_low_rank_matrix():
 def make_classification():
     pass
     return lambda: datasets.make_classification(100_000, random_state=0)[0]
+
+@case("1000000 rows, 10 columns, noise", features=['datasets.make_friedman1'], tolerance=1e-9)
+def make_friedman1():
+    pass
+    return lambda: datasets.make_friedman1(1_000_000, noise=1.0, random_state=0)[1]

@@ -302,3 +302,21 @@ priv fn corners(count: u64, dims: u64, mut r: sanguine.random.State) -> Vec<f64>
     }
     out
 }
+
+/// Targets that bend: `10 sin(pi x0 x1) + 20 (x2 - 0.5)^2 + 10 x3 + 5 x4`. Other columns do not matter.
+/// sklearn: datasets.make_friedman1
+pub fn friedman1(rows: u64, cols: u64, noise: f64, seed: u64) -> Sample fails { sanguine.Error } {
+    if cols < 5 { fail .InvalidParameter { name: "cols" } }
+    let r = sanguine.random.State.seeded(seed)
+    let x = sanguine.Matrix { rows, cols, data: r.units(rows * cols) }
+    let y = Vec.with_capacity<f64>(rows)
+    let turns = [3.141592653589793 * x.data[i * cols] * x.data[i * cols + 1] for i in 0..rows]
+    let waves = turns.clone()
+    sanguine.kernel.blend(mut waves, turns) { a, _ => sanguine.simd_math.sin(a) }
+    for i in 0..rows {
+        let row = x.data[i * cols..][..5]
+        y.push(10.0 * waves[i] + 20.0 * (row[2] - 0.5) * (row[2] - 0.5) + 10.0 * row[3] + 5.0 * row[4])
+    }
+    if noise != 0.0 { blur(mut y, noise, mut r) }
+    Sample { x, y }
+}

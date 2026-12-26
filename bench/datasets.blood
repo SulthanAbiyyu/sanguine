@@ -26,3 +26,7 @@ fn made_classification(mut c: Case) needs { sanguine.linalg.Products } fails { s
     c.run() { let s = sanguine.datasets.classification(sanguine.datasets.Clusters { rows: 100_000 })?
  s.x.data.clone() }?
 }
+
+fn made_friedman1(mut c: Case) fails { sanguine.Error } {
+    c.run() { sanguine.datasets.friedman1(1_000_000, 10, 1.0, 0)?.y.clone() }?
+}
