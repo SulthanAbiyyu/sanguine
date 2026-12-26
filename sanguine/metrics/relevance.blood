@@ -83,3 +83,27 @@ pub fn ndcg_score(relevance: sanguine.Matrix, scores: sanguine.Matrix, weights: 
         ratio(discounted_gain(items, discount, ignore_ties), best)
     }
 }
+
+priv fn check_indicators(relevant: sanguine.Matrix, scores: sanguine.Matrix, weights: [f64]) fails { sanguine.Error } {
+    check_ranking(relevant, scores, weights)?
+    for v in relevant.data {
+        if v != 0.0 && v != 1.0 { fail .InvalidTarget }
+    }
+}
+
+/// How far down the ranking you must go, on average, to cover every relevant label. `relevant` holds 0 or 1 for each label.
+/// sklearn: metrics.coverage_error
+pub fn coverage_error(relevant: sanguine.Matrix, scores: sanguine.Matrix, weights: [f64]) -> f64 fails { sanguine.Error } {
+    check_indicators(relevant, scores, weights)?
+    let sum = 0.0
+    for i in 0..scores.rows {
+        let truth = relevant.row(i)
+        let row = scores.row(i)
+        let lowest = std.f64.INFINITY
+        for j in 0..row.len() { lowest = std.f64.min(lowest, if truth[j] == 1.0 { row[j] } else { std.f64.INFINITY }) }
+        let covered: u64 = 0
+        for v in row { covered += if v >= lowest { 1 } else { 0 } }
+        sum += covered.to_f64() * (if weights.is_empty() { 1.0 } else { weights[i] })
+    }
+    sum / sanguine.kernel.total_weight(scores.rows, weights)
+}

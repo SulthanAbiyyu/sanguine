@@ -35,3 +35,8 @@ test "ndcg_score is 1 for the ideal ranking" (seed: u64) {
     let relevance = sanguine.Matrix { rows: 5, cols: 8, data: [v.to_f64() + 1.0 for v in r.integers(4, 40)] }
     assert close(ndcg_score(relevance, relevance, [], 0, false)?, 1.0)
 }
+
+test "coverage_error matches scikit-learn" {
+    assert coverage_error(relevant_labels(), label_scores(), [])? == 2.0
+    assert try { coverage_error(graded_relevance(), graded_scores(), [])? } is .Err(.InvalidTarget)
+}

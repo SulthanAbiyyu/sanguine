@@ -371,3 +371,8 @@ fn ndcg_score(mut c: Case) fails { sanguine.Error } {
     let (relevance, scores) = relevance_pair(5_000, 20, 5)
     c.run() { [sanguine.metrics.ndcg_score(relevance, scores, [], 10, false)?] }?
 }
+
+fn coverage_error(mut c: Case) fails { sanguine.Error } {
+    let (relevant, scores) = relevance_pair(5_000, 20, 2)
+    c.run() { [sanguine.metrics.coverage_error(relevant, scores, [])?] }?
+}

@@ -336,3 +336,8 @@ def dcg_score():
 def ndcg_score():
     relevance, scores = relevance_pair(5_000, 20, 5)
     return lambda: metrics.ndcg_score(relevance, scores, k=10)
+
+@case("5000 samples with 20 labels", features=['metrics.coverage_error'], tolerance=1e-12)
+def coverage_error():
+    relevant, scores = relevance_pair(5_000, 20, 2)
+    return lambda: metrics.coverage_error(relevant, scores)
