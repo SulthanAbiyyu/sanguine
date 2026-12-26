@@ -14,3 +14,11 @@ test "compute_optics_graph matches scikit-learn" {
         assert try { compute_optics_graph(x, 51, 1.0, .Euclidean)? } is .Err(.InvalidParameter { .. })
     }
 }
+
+test "cluster_optics_dbscan matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, _) = lumps(50, 2, 3, 4)
+        let w = compute_optics_graph(x, 4, std.f64.INFINITY, .Manhattan)?
+        assert cluster_optics_dbscan(w, 0.8) == [0.0, 2.0, -1.0, 0.0, -1.0, 1.0, 0.0, 2.0, -1.0, 0.0, 2.0, -1.0, -1.0, -1.0, -1.0, 0.0, -1.0, -1.0, -1.0, -1.0, -1.0, 0.0, -1.0, -1.0, 0.0, -1.0, -1.0, 0.0, 2.0, 1.0, -1.0, -1.0, -1.0, 0.0, -1.0, 1.0, 0.0, -1.0, -1.0, 0.0, -1.0, -1.0, -1.0, -1.0, 1.0, 0.0, -1.0, 1.0, 0.0, 2.0]
+    }
+}

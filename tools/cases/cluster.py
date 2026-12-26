@@ -94,3 +94,14 @@ def Birch():
 def compute_optics_graph():
     x = clumps(3000, 3, 8)
     return lambda: cluster.compute_optics_graph(x, min_samples=5, max_eps=np.inf, metric='manhattan', p=2, metric_params=None, algorithm='auto', leaf_size=30, n_jobs=None)[0]
+
+def made_walk(rows):
+    r = np.random.RandomState(0)
+    reach, core = r.random_sample(rows), r.random_sample(rows)
+    return np.minimum(reach + np.arange(rows) % 1000 * 0.01, 9.0), core, r.permutation(rows)
+
+
+@case("1000000 rows", features=['cluster.cluster_optics_dbscan'], tolerance=1e-12)
+def cluster_optics_dbscan():
+    reach, core, order = made_walk(1_000_000)
+    return lambda: cluster.cluster_optics_dbscan(reachability=reach, core_distances=core, ordering=order, eps=0.5)

@@ -61,3 +61,16 @@ pub fn compute_optics_graph(x: sanguine.Matrix, least: u64, radius: f64, metric:
     }
     out
 }
+
+/// The clusters that `DBSCAN` would find with this radius, up to some rows at the edges.
+/// sklearn: cluster.cluster_optics_dbscan
+pub fn cluster_optics_dbscan(w: Walk, radius: f64) -> Vec<f64> {
+    let out: Vec<f64> = Vec.filled(w.order.len(), 0.0)
+    let label: f64 = -1.0
+    for i in w.order {
+        let (is_far, is_dense) = (w.reach[i] > radius, w.core[i] <= radius)
+        if is_far && is_dense { label += 1.0 }
+        out[i] = if is_far && !is_dense { -1.0 } else { label }
+    }
+    out
+}

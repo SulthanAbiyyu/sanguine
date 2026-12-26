@@ -123,3 +123,16 @@ fn compute_optics_graph(mut c: Case) needs { sanguine.linalg.Products, std.tasks
     c.run() { let w = sanguine.cluster.compute_optics_graph(x, 5, std.f64.INFINITY, .Manhattan)?
  [v.to_f64() for v in w.order] }?
 }
+
+/// A walk with waves of different depth.
+fn made_walk(rows: u64) -> sanguine.cluster.Walk {
+    let r = sanguine.random.State.seeded(0)
+    let (reach, core) = (r.units(rows), r.units(rows))
+    for i in 0..rows { reach[i] = (reach[i] + (i % 1000).to_f64() * 0.01).min(9.0) }
+    sanguine.cluster.Walk { order: r.permutation(rows), reach, core, before: Vec.filled(rows, .None) }
+}
+
+fn cluster_optics_dbscan(mut c: Case) {
+    let w = made_walk(1_000_000)
+    c.run() { sanguine.cluster.cluster_optics_dbscan(w, 0.5) }
+}
