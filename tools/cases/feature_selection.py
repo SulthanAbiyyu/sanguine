@@ -90,3 +90,8 @@ def SelectFpr():
 def SelectFdr():
     x, y = kinds(20_000, 100)
     return lambda: feature_selection.SelectFdr().fit(x, y).get_support(indices=True)
+
+@case("20000 rows, 100 columns, 4 classes", features=['feature_selection.SelectFwe'], tolerance=0)
+def SelectFwe():
+    x, y = kinds(20_000, 100)
+    return lambda: feature_selection.SelectFwe().fit(x, y).get_support(indices=True)

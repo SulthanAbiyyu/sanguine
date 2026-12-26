@@ -250,3 +250,19 @@ pub fn SelectFdr.fit(mut m: SelectFdr, x: sanguine.Matrix, y: [f64]) needs { std
 }
 
 pub fn SelectFdr.transform(m: SelectFdr, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } { m.selection.transform(x)? }
+
+/// Keeps columns such that the chance of any useless one among them is at most `alpha`.
+/// sklearn: feature_selection.SelectFwe
+pub struct SelectFwe {
+    pub rating: Rating = .Classes
+    pub alpha: f64 = 0.05
+    pub rated: Rated = Rated {}
+    pub selection: SelectorMixin = SelectorMixin {}
+}
+
+pub fn SelectFwe.fit(mut m: SelectFwe, x: sanguine.Matrix, y: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    m.rated = m.rating.rate(x, y)?
+    m.selection = Rule.AnyError(m.alpha).apply(m.rated)?
+}
+
+pub fn SelectFwe.transform(m: SelectFwe, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } { m.selection.transform(x)? }
