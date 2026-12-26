@@ -1,0 +1,510 @@
+namespace sanguine.tree
+
+/// How mixed the targets of a node are. Trees look for the split that lowers it the most.
+@derive(Copy, Eq)
+pub enum Criterion {
+    /// Classes: how often two draws from the node differ.
+    Gini
+    /// Classes: the bits needed to name the class of a draw. The same as scikit-learn's `log_loss`.
+    Entropy
+    /// Numbers: the variance.
+    SquaredError
+    /// Numbers: the mean distance from the median, which is also what the tree predicts.
+    AbsoluteError
+    /// Counts: half the Poisson deviance from the mean.
+    Poisson
+}
+
+const EPSILON: f64 = 2.220446049250313e-16
+const LN_2: f64 = 0.6931471805599453
+/// Splits rated in one go.
+const BLOCK: u64 = 64
+
+/// What a tree learns to predict. Many threads can grow trees towards the same one.
+pub struct Goal {
+    pub criterion: Criterion
+    /// How many classes there are, or 0 when the target is a number.
+    pub classes: u64
+    /// The class of every row.
+    pub codes: Vec<u32>
+    /// The number of every row.
+    pub y: Vec<f64>
+}
+
+/// What is known about the targets of a node.
+priv struct Sums {
+    weight: f64
+    /// The weight of each class, or the weighted sum of the targets.
+    parts: Vec<f64>
+    /// The weighted sum of the squared targets, or of the distances from the median.
+    square: f64
+    median: f64
+}
+
+priv fn empty_sums(g: Goal) -> Sums { Sums { weight: 0.0, parts: Vec.filled(std.num.max(g.classes, 1), 0.0), square: 0.0, median: 0.0 } }
+
+@inline(always)
+priv fn weight_of(weights: [f64], row: u64) -> f64 { if weights.is_empty() { 1.0 } else { weights[row] } }
+
+/// Adds up the targets of `rows` in that order, which matters for rounding.
+priv fn add_up(g: Goal, weights: [f64], rows: [u32], mut into: Sums) {
+    let (total, square) = (0.0f64, 0.0f64)
+    if g.classes > 0 {
+        for v in mut into.parts { v = 0.0 }
+        for r in rows {
+            let w = weight_of(weights, r.to_u64())
+            into.parts[g.codes[r.to_u64()].to_u64()] += w
+            total += w
+        }
+        into.weight = total
+        return
+    }
+    let sum: f64 = 0.0
+    for r in rows {
+        let (w, y) = (weight_of(weights, r.to_u64()), g.y[r.to_u64()])
+        let scaled = w * y
+        sum += scaled
+        square = std.f64.fma(scaled, y, square)
+        total += w
+    }
+    into.weight = total
+    into.parts[0] = sum
+    into.square = square
+}
+
+/// Puts the median of the targets and the distances from it into `into`. `ranking` lists the rows by target.
+priv fn add_distances(g: Goal, weights: [f64], ranking: [u64], mut into: Sums) {
+    let half = 0.5 * into.weight
+    let (reached, k) = (0.0f64, 0u64)
+    while k + 1 < ranking.len() {
+        reached += weight_of(weights, row_of(ranking[k]))
+        if reached >= half { break }
+        k += 1
+    }
+    let median = g.y[row_of(ranking[k])]
+    if reached == half && k + 1 < ranking.len() { median = (median + g.y[row_of(ranking[k + 1])]) / 2.0 }
+    let sum: f64 = 0.0
+    for e in ranking { sum += weight_of(weights, row_of(e)) * (g.y[row_of(e)] - median).abs() }
+    into.median = median
+    into.square = sum
+}
+
+@inline
+priv fn log2(x: f64) -> f64 { sanguine.simd_math.ln(std.simd.f64x4.splat(x)).lane(0) / LN_2 }
+
+/// How mixed a node with these sums is. `rows` are its rows.
+priv fn impurity_of(g: Goal, weights: [f64], rows: [u32], s: Sums) -> f64 {
+    let w = s.weight
+    match g.criterion {
+        .Gini => {
+            let square: f64 = 0.0
+            for c in s.parts { square = std.f64.fma(c, c, square) }
+            1.0 - square / (w * w)
+        }
+        .Entropy => {
+            let sum: f64 = 0.0
+            for c in s.parts {
+                if c > 0.0 {
+                    let share = c / w
+                    sum = std.f64.fma(-share, log2(share), sum)
+                }
+            }
+            sum
+        }
+        .SquaredError => {
+            let mean = s.parts[0] / w
+            s.square / w - mean * mean
+        }
+        .AbsoluteError => s.square / w
+        .Poisson => {
+            if s.parts[0] <= EPSILON { return std.f64.INFINITY }
+            let mean = s.parts[0] / w
+            let loss: f64 = 0.0
+            for r in rows {
+                let y = g.y[r.to_u64()]
+                if y > 0.0 {
+                    let term = y * sanguine.simd_math.ln(std.simd.f64x4.splat(y / mean)).lane(0)
+                    loss = std.f64.fma(weight_of(weights, r.to_u64()), term, loss)
+                }
+            }
+            loss / w
+        }
+    }
+}
+
+/// What a node with these sums predicts: a share per class, or a number.
+priv fn push_value(g: Goal, s: Sums, mut out: Vec<f64>) {
+    if g.criterion is .AbsoluteError { out.push(s.median) } else { for v in s.parts { out.push(v / s.weight) } }
+}
+
+/// The part of the parent that is not in `left`.
+priv fn rest(total: Sums, left: Sums, mut right: Sums) {
+    right.weight = total.weight - left.weight
+    for c in 0..total.parts.len() { right.parts[c] = total.parts[c] - left.parts[c] }
+    right.square = total.square - left.square
+}
+
+/// The sums on both sides when the first `count` of `rows` go left, added up the way scikit-learn does.
+priv fn divide(g: Goal, weights: [f64], rows: [u32], count: u64, total: Sums, mut left: Sums, mut right: Sums) requires count <= rows.len() {
+    let is_short = count <= rows.len() - count
+    left.weight = if is_short { 0.0 } else { total.weight }
+    for c in 0..left.parts.len() { left.parts[c] = if is_short { 0.0 } else { total.parts[c] } }
+    let square: f64 = 0.0
+    if g.classes == 0 {
+        for r in rows[..count] {
+            let y = g.y[r.to_u64()]
+            square = std.f64.fma(weight_of(weights, r.to_u64()) * y, y, square)
+        }
+    }
+    left.square = square
+    for k in 0..(if is_short { count } else { rows.len() - count }) {
+        let row = rows[if is_short { k } else { rows.len() - 1 - k }].to_u64()
+        let w = if is_short { weight_of(weights, row) } else { -weight_of(weights, row) }
+        left.weight += w
+        if g.classes > 0 { left.parts[g.codes[row].to_u64()] += w } else { left.parts[0] = std.f64.fma(w, g.y[row], left.parts[0]) }
+    }
+    rest(total, left, mut right)
+}
+
+/// The score that `rate` gives to a split.
+priv fn score_of(g: Goal, total: Sums, left: Sums, right: Sums, errors: (f64, f64)) -> f64 {
+    let (wl, wr) = (left.weight, right.weight)
+    match g.criterion {
+        .SquaredError => left.parts[0] * left.parts[0] / wl + right.parts[0] * right.parts[0] / wr
+        .Poisson => {
+            let (a, b) = (left.parts[0], right.parts[0])
+            if std.f64.min(a, b) <= EPSILON { -std.f64.INFINITY } else { a * log2(a / wl) + b * log2(b / wr) }
+        }
+        .AbsoluteError => std.f64.fma(-wl, errors.0 / wl, -(wr * (errors.1 / wr)))
+        .Gini | .Entropy => std.f64.fma(-wl, impurity_of(g, [], [], left), -(wr * impurity_of(g, [], [], right)))
+    }
+}
+
+priv fn copy_sums(s: Sums) -> Sums { Sums { weight: s.weight, parts: s.parts.clone(), square: s.square, median: s.median } }
+
+/// Working space for rating splits, reused so that small nodes do not pay for it.
+priv struct Bench {
+    /// Weight on the left of each split in the block.
+    weight: Vec<f64>
+    /// The sum on the left, or the squared weights of the classes there.
+    a: Vec<f64>
+    /// The squared weights of the classes on the right.
+    b: Vec<f64>
+    score: Vec<f64>
+    /// Weight per class on the left so far.
+    left: Vec<f64>
+    /// `left` at each split in the block, one class after another.
+    history: Vec<f64>
+    distances: Distances
+}
+
+priv fn new_bench(g: Goal) -> Bench {
+    let lanes: Vec<f64> = Vec.filled(BLOCK, 0.0)
+    let classes = g.classes
+    Bench {
+        weight: lanes.clone(),
+        a: lanes.clone(),
+        b: lanes.clone(),
+        score: lanes,
+        left: Vec.filled(classes, 0.0),
+        history: Vec.filled(classes * BLOCK, 0.0),
+        distances: Distances { from_left: [], from_right: [], left_median: [], right_median: [], heap: Prefix { weight: [], product: [], sum: 0.0, total: 0.0 } },
+    }
+}
+
+/// Which way the running sums of a scan go.
+@derive(Copy, Eq)
+priv enum Way {
+    /// The sum of the targets.
+    Total
+    /// Two classes: the weight of the second.
+    Pair
+    /// More classes: the sums of the squared class weights. Exact when the weights are whole numbers.
+    Squares
+    /// All class weights.
+    Spread
+    Median
+}
+
+priv fn way_of(g: Goal, whole: bool) -> Way {
+    match g.criterion {
+        .Gini => if whole && g.classes == 2 { .Pair } else if whole { .Squares } else { .Spread }
+        .Entropy => .Spread
+        .SquaredError | .Poisson => .Total
+        .AbsoluteError => .Median
+    }
+}
+
+/// Moves one row after another to the left and notes the sums after each.
+priv fn advance(g: Goal, way: Way, weights: [f64], entries: [u64], total: Sums, mut b: Bench, mut running: (f64, f64, f64))
+    requires entries.len() <= BLOCK
+{
+    let (w, x, y) = running
+    let n = entries.len()
+    let even = weights.is_empty()
+    let (out_w, out_a, out_b) = (b.weight.slice_mut(0, n), b.a.slice_mut(0, n), b.b.slice_mut(0, n))
+    match way {
+        .Total => if even {
+            for k in 0..n {
+                x += g.y[row_of(entries[k])]
+                w += 1.0
+                out_a[k] = x
+                out_w[k] = w
+            }
+        } else {
+            for k in 0..n {
+                let row = row_of(entries[k])
+                x = std.f64.fma(weights[row], g.y[row], x)
+                w += weights[row]
+                out_a[k] = x
+                out_w[k] = w
+            }
+        }
+        .Pair => if even {
+            let count: u64 = x.to_u64()
+            for k in 0..n {
+                count += g.codes[row_of(entries[k])].to_u64()
+                w += 1.0
+                out_a[k] = count.to_f64()
+                out_w[k] = w
+            }
+            x = count.to_f64()
+        } else {
+            for k in 0..n {
+                let row = row_of(entries[k])
+                x += weights[row] * g.codes[row].to_f64()
+                w += weights[row]
+                out_a[k] = x
+                out_w[k] = w
+            }
+        }
+        .Squares => {
+            for k in 0..n {
+                let row = row_of(entries[k])
+                let code = g.codes[row].to_u64()
+                let step = weight_of(weights, row)
+                let before = b.left[code]
+                let after = before + step
+                b.left[code] = after
+                x += step * (before + after)
+                y -= step * (2.0 * total.parts[code] - before - after)
+                w += step
+                out_a[k] = x
+                out_b[k] = y
+                out_w[k] = w
+            }
+        }
+        .Spread => {
+            let classes = g.classes
+            for k in 0..n {
+                let row = row_of(entries[k])
+                let step = weight_of(weights, row)
+                b.left[g.codes[row].to_u64()] += step
+                w += step
+                out_w[k] = w
+                for c in 0..classes { b.history[c * BLOCK + k] = b.left[c] }
+            }
+        }
+        .Median => {
+            for k in 0..n {
+                w += weight_of(weights, row_of(entries[k]))
+                out_w[k] = w
+            }
+        }
+    }
+    running = (w, x, y)
+}
+
+@inline(always)
+priv fn lanes_of(xs: [f64], k: u64) -> simd<f64, 4> { std.simd.f64x4.load_slice(xs, k) }
+
+/// Minus the impurities of both sides, each times its weight. scikit-learn's ARM builds fuse the
+/// second product with the sum, which decides between splits that are equally good.
+@inline(always)
+priv fn weigh(wl: simd<f64, 4>, left: simd<f64, 4>, wr: simd<f64, 4>, right: simd<f64, 4>) -> simd<f64, 4> {
+    std.simd.f64x4.fma(-wl, left, -(wr * right))
+}
+
+/// Rates the first `n` splits of the block. A higher score is a better split.
+priv fn rate(g: Goal, way: Way, total: Sums, first: u64, n: u64, mut b: Bench) requires n <= BLOCK {
+    let whole_weight = std.simd.f64x4.splat(total.weight)
+    let (one, zero) = (std.simd.f64x4.splat(1.0), std.simd.f64x4.splat(0.0))
+    let k: u64 = 0
+    match way {
+        .Total => {
+            let sum = std.simd.f64x4.splat(total.parts[0])
+            let is_poisson = g.criterion is .Poisson
+            let (tiny, unit) = (std.simd.f64x4.splat(EPSILON), std.simd.f64x4.splat(LN_2))
+            while k < n {
+                let (wl, sl) = (lanes_of(b.weight, k), lanes_of(b.a, k))
+                let (wr, sr) = (whole_weight - wl, sum - sl)
+                let score = if is_poisson {
+                    let rated = sl * (sanguine.simd_math.ln(sl / wl) / unit) + sr * (sanguine.simd_math.ln(sr / wr) / unit)
+                    std.simd.f64x4.select(std.simd.f64x4.min(sl, sr) <= tiny, std.simd.f64x4.splat(-std.f64.INFINITY), rated)
+                } else {
+                    sl * sl / wl + sr * sr / wr
+                }
+                std.simd.f64x4.store_slice(score, mut b.score, k)
+                k += 4
+            }
+        }
+        .Pair => {
+            let (ones, zeros) = (std.simd.f64x4.splat(total.parts[1]), std.simd.f64x4.splat(total.parts[0]))
+            while k < n {
+                let (wl, l1) = (lanes_of(b.weight, k), lanes_of(b.a, k))
+                let wr = whole_weight - wl
+                let l0 = wl - l1
+                let (r0, r1) = (zeros - l0, ones - l1)
+                let left = one - (l0 * l0 + l1 * l1) / (wl * wl)
+                let right = one - (r0 * r0 + r1 * r1) / (wr * wr)
+                std.simd.f64x4.store_slice(weigh(wl, left, wr, right), mut b.score, k)
+                k += 4
+            }
+        }
+        .Squares => {
+            while k < n {
+                let wl = lanes_of(b.weight, k)
+                let wr = whole_weight - wl
+                let left = one - lanes_of(b.a, k) / (wl * wl)
+                let right = one - lanes_of(b.b, k) / (wr * wr)
+                std.simd.f64x4.store_slice(weigh(wl, left, wr, right), mut b.score, k)
+                k += 4
+            }
+        }
+        .Spread => {
+            let is_gini = g.criterion is .Gini
+            let unit = std.simd.f64x4.splat(LN_2)
+            while k < n {
+                let wl = lanes_of(b.weight, k)
+                let wr = whole_weight - wl
+                let (left, right) = (zero, zero)
+                for c in 0..g.classes {
+                    let l = lanes_of(b.history, c * BLOCK + k)
+                    let r = std.simd.f64x4.splat(total.parts[c]) - l
+                    if is_gini {
+                        left = std.simd.f64x4.fma(l, l, left)
+                        right = std.simd.f64x4.fma(r, r, right)
+                    } else {
+                        // A class that is absent adds nothing. Its share becomes 1, whose logarithm is 0.
+                        let share_l = std.simd.f64x4.select(l > zero, l / wl, one)
+                        let share_r = std.simd.f64x4.select(r > zero, r / wr, one)
+                        left = std.simd.f64x4.fma(-share_l, sanguine.simd_math.ln(share_l) / unit, left)
+                        right = std.simd.f64x4.fma(-share_r, sanguine.simd_math.ln(share_r) / unit, right)
+                    }
+                }
+                if is_gini {
+                    left = one - left / (wl * wl)
+                    right = one - right / (wr * wr)
+                }
+                std.simd.f64x4.store_slice(weigh(wl, left, wr, right), mut b.score, k)
+                k += 4
+            }
+        }
+        .Median => {
+            for i in 0..n {
+                let at = first + i
+                let wl = b.weight[i]
+                let wr = total.weight - wl
+                let (left, right) = (b.distances.from_left[at - 1] / wl, b.distances.from_right[at] / wr)
+                b.score[i] = std.f64.fma(-wl, left, -(wr * right))
+            }
+        }
+    }
+}
+
+/// Weights by rank, so that adding one and finding the middle take few steps (a Fenwick tree).
+priv struct Prefix {
+    weight: Vec<f64>
+    product: Vec<f64>
+    sum: f64
+    total: f64
+}
+
+priv fn Prefix.reset(mut p: Prefix, n: u64) {
+    while p.weight.len() < n + 1 {
+        p.weight.push(0.0)
+        p.product.push(0.0)
+    }
+    let (weight, product) = (p.weight.slice_mut(0, n + 1), p.product.slice_mut(0, n + 1))
+    for v in mut weight { v = 0.0 }
+    for v in mut product { v = 0.0 }
+    p.sum = 0.0
+    p.total = 0.0
+}
+
+priv fn Prefix.add(mut p: Prefix, n: u64, rank: u64, y: f64, w: f64) {
+    let k = rank + 1
+    let product = w * y
+    while k <= n {
+        p.weight[k] += w
+        p.product[k] += product
+        k += k & (~k + 1)
+    }
+    p.total += w
+    p.sum += product
+}
+
+/// The ranks on both sides of the middle, and the weight and the sum below it.
+priv fn Prefix.middle(p: Prefix, n: u64) -> (u64, u64, f64, f64) {
+    let step: u64 = 1
+    while step * 2 <= n { step *= 2 }
+    let half = 0.5 * p.total
+    // `low` stops before the middle, and `high` may stop right on it.
+    let (low, high) = (0u64, 0u64)
+    let (left_low, left_high) = (half, half)
+    let (weight, product) = (0.0f64, 0.0f64)
+    while step > 0 {
+        if low + step <= n && left_low > p.weight[low + step] {
+            low += step
+            left_low -= p.weight[low]
+        }
+        if high + step <= n && left_high >= p.weight[high + step] {
+            high += step
+            left_high -= p.weight[high]
+            weight += p.weight[high]
+            product += p.product[high]
+        }
+        step /= 2
+    }
+    (low, high, weight, product)
+}
+
+/// For every split, how far the targets on each side are from their median in total.
+priv struct Distances {
+    from_left: Vec<f64>
+    from_right: Vec<f64>
+    left_median: Vec<f64>
+    right_median: Vec<f64>
+    heap: Prefix
+}
+
+/// `rank` holds the place of every row among the targets of the node, and `ranking` the rows by target.
+priv fn measure(mut d: Distances, g: Goal, weights: [f64], entries: [u64], rank: [u32], ranking: [u64]) {
+    let n = entries.len()
+    while d.from_left.len() < n {
+        d.from_left.push(0.0)
+        d.from_right.push(0.0)
+        d.left_median.push(0.0)
+        d.right_median.push(0.0)
+    }
+    for pass in 0u64..2 {
+        d.heap.reset(n)
+        for step in 0..n {
+            let at = if pass == 0 { step } else { n - 1 - step }
+            let row = row_of(entries[at])
+            d.heap.add(n, rank[row].to_u64(), g.y[row], weight_of(weights, row))
+            let (low, high, weight, product) = d.heap.middle(n)
+            let median = g.y[row_of(ranking[std.num.min(high, n - 1)])]
+            if low != high { median = (g.y[row_of(ranking[low])] + median) / 2.0 }
+            let above = std.f64.fma(-median, d.heap.total - weight, d.heap.sum - product)
+            let below = std.f64.fma(median, weight, -product)
+            if pass == 0 {
+                d.from_left[at] = above + below
+                d.left_median[at] = median
+            } else {
+                d.from_right[at] = above + below
+                d.right_median[at] = median
+            }
+        }
+    }
+}

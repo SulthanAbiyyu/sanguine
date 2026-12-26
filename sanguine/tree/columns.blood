@@ -1,0 +1,127 @@
+/// Decision trees: they ask one question about one column at a time.
+namespace sanguine.tree
+
+/// Values closer together than this count as equal, as in scikit-learn.
+const GAP: f32 = 1e-7
+/// Columns up to this long are sorted by comparing, which beats counting digits there.
+const SHORT: u64 = 4096
+
+/// One value of a column: the bits of the value above the number of its row.
+@inline(always)
+priv fn pack(value: f32, row: u64) -> u64 { (value.to_bits().to_u64() << 32) | row }
+
+@inline(always)
+priv fn value_of(entry: u64) -> f32 { std.f32.from_bits((entry >> 32).to_u32()) }
+
+@inline(always)
+priv fn row_of(entry: u64) -> u64 { entry & 0xffff_ffff }
+
+/// Rows turned into columns of `f32`, which is what scikit-learn's trees compare. Trees only read it,
+/// so many threads can grow trees from the same one.
+pub struct Columns {
+    pub rows: u64
+    pub cols: u64
+    /// One column after another.
+    pub values: Vec<f32>
+    /// Whether a column has missing values, which are NaN.
+    pub has_missing: Vec<bool>
+    /// Every column from its lowest to its highest value, missing ones last. May be empty.
+    priv sorted: Vec<u64>
+}
+
+/// Fails when a value is infinite, or too large for an `f32`.
+pub fn Columns.new(x: sanguine.Matrix) -> Columns needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    if x.rows >= 0xffff_ffff { fail .InvalidParameter { name: "rows" } }
+    let (rows, cols) = (x.rows, x.cols)
+    let values: Vec<f32> = Vec.filled(rows * cols, 0.0)
+    std.tasks.par_for_chunks_mut(mut values, rows) { j, mut column =>
+        // Adding zero turns -0.0 into 0.0, so that the two have the same bits.
+        for i in 0..column.len() { column[i] = x.data[i * cols + j].to_f32() + 0.0 }
+    }
+    let kinds = std.tasks.par_map([j for j in 0..cols]) { j => survey(values[j * rows..][..rows]) }
+    let has_missing = Vec.with_capacity<bool>(cols)
+    for (missing, infinite) in kinds {
+        if infinite { fail .NonFinite }
+        has_missing.push(missing)
+    }
+    Columns { rows, cols, values, has_missing, sorted: [] }
+}
+
+/// Whether NaN and whether infinity occurs.
+priv fn survey(column: [f32]) -> (bool, bool) {
+    // Zero times a number is zero unless the number is NaN or infinite.
+    let sum: f32 = 0.0
+    for v in column { sum += v * 0.0 }
+    if sum == 0.0 { return (false, false) }
+    let (missing, infinite) = (false, false)
+    for v in column {
+        missing = missing || v != v
+        infinite = infinite || v.abs() == std.f32.INFINITY
+    }
+    (missing, infinite)
+}
+
+/// Sorts every column, so that growing trees from it need not sort anything.
+pub fn Columns.sort(mut c: Columns) needs { std.tasks.Tasks } {
+    if !c.sorted.is_empty() { return }
+    let rows = c.rows
+    let sorted: Vec<u64> = Vec.filled(rows * c.cols, 0)
+    let values = c.values.view_of()
+    std.tasks.par_for_chunks_mut(mut sorted, rows) { j, mut out => sort_column(values[j * rows..][..rows], mut out) }
+    c.sorted = sorted
+}
+
+/// Bits that sort like the values they come from.
+@inline(always)
+priv fn to_key(value: f32) -> u32 {
+    if value != value { return 0xffff_ffff }
+    let bits = value.to_bits()
+    if bits >> 31 == 1 { ~bits } else { bits | 0x8000_0000 }
+}
+
+@inline(always)
+priv fn from_key(key: u32) -> u32 {
+    if key == 0xffff_ffff { 0x7fc0_0000 } else if key >> 31 == 1 { key & 0x7fff_ffff } else { ~key }
+}
+
+/// Fills `out` with the entries of `column` in order. Equal values keep the order of their rows.
+priv fn sort_column(column: [f32], mut out: [u64]) requires out.len() == column.len() {
+    let n = column.len()
+    for i in 0..n { out[i] = (to_key(column[i]).to_u64() << 32) | i }
+    if n <= SHORT { std.slice.sort_u64(mut out) } else { sort_digits(mut out) }
+    for v in mut out { v = (from_key((v >> 32).to_u32()).to_u64() << 32) | (v & 0xffff_ffff) }
+}
+
+/// Sorts by the upper half, in three passes of eleven, eleven and ten bits.
+priv fn sort_digits(mut xs: [u64]) {
+    let n = xs.len()
+    let counts: Vec<u32> = Vec.filled(3 * 2048, 0)
+    for x in xs {
+        counts[(x >> 32) & 2047] += 1
+        counts[2048 + ((x >> 43) & 2047)] += 1
+        counts[4096 + (x >> 54)] += 1
+    }
+    let other: Vec<u64> = Vec.filled(n, 0)
+    for pass in 0u64..3 {
+        let shift = 32 + 11 * pass
+        let starts = counts.slice_mut(2048 * pass, 2048 * (pass + 1))
+        let total: u32 = 0
+        for c in mut starts {
+            let next = total + c
+            c = total
+            total = next
+        }
+        if pass % 2 == 0 { scatter(xs, mut other, mut starts, shift) } else { scatter(other, mut xs, mut starts, shift) }
+    }
+    for i in 0..n { xs[i] = other[i] }
+}
+
+priv fn scatter(from: [u64], mut to: [u64], mut starts: [u32], shift: u64) requires starts.len() == 2048 && to.len() == from.len() {
+    for x in from {
+        let digit = (x >> shift) & 2047
+        let at = starts[digit]
+        starts[digit] = at + 1
+        to[at.to_u64()] = x
+    }
+}
