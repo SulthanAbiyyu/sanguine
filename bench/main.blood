@@ -471,6 +471,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "MultiOutputRegressor" => MultiOutputRegressor(mut c)?
             "MultiOutputClassifier" => MultiOutputClassifier(mut c)?
             "RegressorChain" => RegressorChain(mut c)?
+            "ClassifierChain" => ClassifierChain(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

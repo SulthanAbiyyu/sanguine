@@ -148,3 +148,34 @@ pub fn RegressorChain.predict<M, E>(m: RegressorChain<M>, x: sanguine.Matrix, gu
     }
     out
 }
+
+/// Goes through a chain, and gives what `tell` says of each model.
+priv fn followed<M, E>(models: [M], order: [u64], x: sanguine.Matrix, pass: (M, sanguine.Matrix) -> Vec<f64> fails E, tell: (M, sanguine.Matrix) -> Vec<f64> fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
+    let (wide, out) = (widened(x, models.len()), sanguine.Matrix.zeros(x.rows, models.len()))
+    for t in 0..models.len() {
+        let table = first_columns(wide, x.cols + t)
+        put(mut out, order[t], tell(models[t], table)?)?
+        if t + 1 < models.len() { put(mut wide, x.cols + t, pass(models[t], table)?)? }
+    }
+    out
+}
+
+/// One classifier per target, which also sees the targets before it.
+/// sklearn: multioutput.ClassifierChain
+pub struct ClassifierChain<M> {
+    pub models: Vec<M>
+    /// The target of each model.
+    pub order: Vec<u64>
+}
+
+/// `pass` gives what a model tells the next ones: a class, a chance or a score. With a `plan`, models learn
+/// from this for rows left out instead of from the true targets before them.
+pub fn ClassifierChain.fit<M, E>(x: sanguine.Matrix, y: sanguine.Matrix, order: Order, plan: Option<sanguine.model_selection.Plan>, fit: (sanguine.Matrix, Vec<f64>) -> M fails E, pass: (M, sanguine.Matrix) -> Vec<f64> fails E) -> ClassifierChain<M> fails { sanguine.Error, E } {
+    check_targets(x, y)?
+    let places = order.places_for(y.cols)?
+    ClassifierChain<M> { models: linked<M, E>(x, y, places, plan, fit, pass)?, order: places }
+}
+
+/// What `tell` gives for each target: classes, chances of the second class, or scores. `pass` must be the
+/// one from `fit`.
+pub fn ClassifierChain.predict<M, E>(m: ClassifierChain<M>, x: sanguine.Matrix, pass: (M, sanguine.Matrix) -> Vec<f64> fails E, tell: (M, sanguine.Matrix) -> Vec<f64> fails E) -> sanguine.Matrix fails { sanguine.Error, E } { followed<M, E>(m.models, m.order, x, pass, tell)? }

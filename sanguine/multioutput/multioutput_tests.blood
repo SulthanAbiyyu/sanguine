@@ -87,3 +87,17 @@ test "RegressorChain matches scikit-learn" {
         assert random.places_for(3)? == [1, 0, 2] && (try twice.places_for(3)).is_err() && (try short.places_for(3)).is_err()
     }
 }
+
+test "ClassifierChain matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let t = told4()
+        let marks = flags(t.many)
+        let m = ClassifierChain.fit<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.x, marks, .AsGiven, .None, { a, b => logit(a, b)? }, { m, a => m.predict(a)? })?
+        assert m.predict<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.q, { m, a => m.predict(a)? }, { m, a => m.predict(a)? })?.data == [0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        assert near(m.predict<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.q, { m, a => m.predict(a)? }, { m, a => m.predict_proba(a)?.column(1) })?.data, [0.2765485191353507, 0.9139709244941506, 0.3598923348492133, 0.8613296747179339, 0.0019915156345156324, 0.4966967426146266, 0.9424196283866487, 0.830758548391187, 0.9597016733097544, 0.9520598894422405, 0.0007515014538524272, 0.7598068956871538, 0.08554474635362272, 0.2556149620160557, 0.03724138836211232, 0.8408160149158538, 0.4871486021358791, 0.65072364912241, 0.5043404285112001, 0.2591023711579619, 0.3084272897916211, 0.40112608016636786, 0.013459042637526368, 0.17330867394348465, 0.0506803849280877, 0.11879755624937836, 0.022066982789471234], 1e-6)
+        let plan = sanguine.model_selection.KFold { splits: 4 }.split(60)?
+        let n = ClassifierChain.fit<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.x, marks, .These([1, 2, 0]), .Some(plan), { a, b => logit(a, b)? }, { m, a => m.predict_proba(a)?.column(1) })?
+        assert n.predict<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.q, { m, a => m.predict_proba(a)?.column(1) }, { m, a => m.predict(a)? })?.data == [0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        assert near(n.predict<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.q, { m, a => m.predict_proba(a)?.column(1) }, { m, a => m.decision_function(a)?.data.clone() })?.data, [-1.0190882881183412, 2.4209471651423247, -0.732803290519415, 1.8175627675074804, -6.255519834852063, -0.09228427866357769, 2.864287986919871, 1.587534040248114, 2.821421287841182, 3.0535583828587436, -7.197157180626196, 0.8999139675216528, -2.4157326721439647, -1.0331545912844917, -2.736698092215523, 1.7832421928781685, -0.09537296058833122, 1.1716584455574794, 0.0032777381535714634, -1.1089193108704598, -0.34810450351368216, -0.49598386266285, -4.205509658443572, -1.4712955310205755, -2.9348609190178117, -1.971275715951291, -3.3694363832653833], 1e-5)
+    }
+}
