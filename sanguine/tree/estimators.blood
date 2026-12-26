@@ -4,9 +4,8 @@ namespace sanguine.tree
 priv fn check_like(x: sanguine.Matrix, nodes: Nodes) fails { sanguine.Error } {
     if nodes.left.is_empty() { fail .NotFitted }
     if x.cols != nodes.cols { fail .Shape { expected: nodes.cols, actual: x.cols } }
-    let sum: f64 = 0.0
-    for v in x.data { sum += v * 0.0 }
-    if sum != 0.0 { for v in x.data { if v.abs() == std.f64.INFINITY { fail .NonFinite } } }
+    // Missing values are fine, so what is not finite gets a closer look.
+    if !sanguine.kernel.all_finite(x.data) { for v in x.data { if v.abs() == std.f64.INFINITY { fail .NonFinite } } }
 }
 
 /// What the leaf of each row predicts.
