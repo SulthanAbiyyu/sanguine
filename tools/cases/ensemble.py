@@ -100,3 +100,9 @@ def StackingRegressor():
     x, y = hills(20_000, 20)
     y = stepped(y)
     return lambda: ensemble.StackingRegressor(numbers(), Ridge()).fit(x, y).predict(x)
+
+@case("20000 rows, 20 columns, 100 trees, fit and predict", features=['ensemble.GradientBoostingRegressor'], tolerance=1e-6)
+def GradientBoostingRegressor():
+    x, y = hills(20_000, 20)
+    y = stepped(y)
+    return lambda: ensemble.GradientBoostingRegressor(random_state=0).fit(x, y).predict(x)

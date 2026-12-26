@@ -1,0 +1,75 @@
+namespace sanguine.ensemble
+
+struct Hills { x: sanguine.Matrix, y: Vec<f64>, z: Vec<f64>, b: Vec<f64>, q: sanguine.Matrix, w: Vec<f64> }
+
+/// 400 rows in three groups, and a number for each.
+fn hilly() -> Hills {
+    let r = sanguine.random.State.seeded(8)
+    let x = sanguine.Matrix { rows: 400, cols: 4, data: r.normals(1600) }
+    let e = r.normals(800)
+    let y = [(i % 3).to_f64() for i in 0u64..400]
+    for i in 0u64..400 {
+        if y[i] == 1.0 { x.data[i * 4] += 2.0 }
+        if y[i] == 2.0 { x.data[i * 4 + 1] += 2.0 }
+    }
+    let z = [((x.at(i, 0) * 2.0 + x.at(i, 1) * x.at(i, 2) + e[2 * i]) * 64.0).floor() / 64.0 for i in 0u64..400]
+    let q = sanguine.Matrix { rows: 9, cols: 4, data: [v * 0.8 + 0.1 for v in x.data[..36]] }
+    Hills { x, z, b: [v.min(1.0) for v in y], q, w: [(i % 3).to_f64() + 0.5 for i in 0u64..400], y }
+}
+
+test "GradientBoostingRegressor matches scikit-learn" {
+    provide { std.tasks.PoolTasks } {
+        let t = hilly()
+        {
+            let m = GradientBoostingRegressor { loss: .Squared, boost: Boost { count: 20, limits: sanguine.tree.Limits { max_depth: .Some(3), min_leaf: 12 }, seed: 7 } }
+            m.fit(t.x, t.z, [])?
+            assert m.stages.trees.len() == 20
+            assert near(m.stages.losses, [8.718365030738717, 7.639354245968361, 6.714875564481174, 5.9415762667257805, 5.316140808374332, 4.819871403499021, 4.342623926361632, 3.948120697947654, 3.6469750568736004, 3.3514586307823873, 3.146366901660225, 2.955832946758118, 2.7947164319136477, 2.6322045405743393, 2.4873372766332253, 2.3468572632026206, 2.2602746482310794, 2.185191906750709, 2.122142976114869, 2.06620584489694], 1e-9) && near(m.stages.gains, [], 1e-9)
+            assert near(m.predict(t.q)?, [-1.390344878049266, 1.9089483695995388, 0.13098704587171925, -1.4534890693490894, 4.375593977464834, 2.8953952123240385, -1.5396037296305367, 3.5092072273933654, 0.011657522980630247], 1e-9) && near(m.stages.importances(), [0.7909329039922802, 0.07311886644925, 0.13594822955846975, 0.0], 1e-9)
+        }
+        {
+            let m = GradientBoostingRegressor { loss: .Absolute, boost: Boost { count: 8, limits: sanguine.tree.Limits { max_depth: .Some(3), min_leaf: 12 }, seed: 7 } }
+            m.fit(t.x, t.z, t.w)?
+            assert m.stages.trees.len() == 8
+            assert near(m.stages.losses, [2.470402493739566, 2.303757303839733, 2.163662340880635, 2.028229431865609, 1.9141687497391484, 1.8195672418353506, 1.7216407581150879, 1.647839438837646], 1e-9) && near(m.stages.gains, [], 1e-9)
+            assert near(m.predict(t.q)?, [0.11670974890625002, 1.8284053989062503, 0.5317091798437499, -0.26591445906250016, 3.65681853484375, 1.83269399109375, -0.4631969762500001, 2.6525655535937505, -0.2022060464062501], 1e-9) && near(m.stages.importances(), [0.6807835479136503, 0.10419730415699206, 0.21501914792935764, 0.0], 1e-9)
+        }
+        {
+            let m = GradientBoostingRegressor { loss: .Huber(0.8), boost: Boost { count: 8, limits: sanguine.tree.Limits { max_depth: .Some(3), min_leaf: 12 }, seed: 7 } }
+            m.fit(t.x, t.z, [])?
+            assert m.stages.trees.len() == 8
+            assert near(m.stages.losses, [4.069053445623275, 3.550298145442879, 3.1150622815815665, 2.7439818349521956, 2.453481620013635, 2.2046830578155836, 1.993713802072777, 1.8092288009019795], 1e-9) && near(m.stages.gains, [], 1e-9)
+            assert near(m.predict(t.q)?, [-0.36782872826026125, 0.9044871582235307, 0.7725829639267919, -0.5953354545848919, 3.2612035603972265, 2.2034154690159027, -0.46028407430773827, 2.6562974265242367, 0.3871094747273139], 1e-9) && near(m.stages.importances(), [0.8604950076187513, 0.0446453048848917, 0.09485968749635706, 0.0], 1e-9)
+        }
+        {
+            let m = GradientBoostingRegressor { loss: .Quantile(0.3), boost: Boost { count: 8, share: 0.6, limits: sanguine.tree.Limits { max_depth: .Some(3), min_leaf: 12 }, seed: 7 } }
+            m.fit(t.x, t.z, t.w)?
+            assert m.stages.trees.len() == 8
+            assert near(m.stages.losses, [1.16114798553719, 1.057309233757062, 1.0307826139141063, 0.8363239325892857, 0.8897593470950703, 0.7768180306237261, 0.7725215708644508, 0.7659657875098486], 1e-9) && near(m.stages.gains, [0.0484547139830509, 0.007439994271013495, 0.11169704145143544, -0.15158310742451142, 0.19423959404279512, -0.07752173276301688, 0.09465363468500687, 0.08685515916814646], 1e-9)
+            assert near(m.predict(t.q)?, [-1.9357873909375, -0.29131330859375004, -1.3957221925000003, -1.4276348940624999, 1.16264441484375, 1.16264441484375, -1.7003965815625002, 1.16264441484375, -0.58840705859375], 1e-9) && near(m.stages.importances(), [0.682465017709272, 0.08956874458451616, 0.22571900236117184, 0.0022472353450399673], 1e-9)
+        }
+        {
+            let m = GradientBoostingRegressor { loss: .Quantile(0.7), boost: Boost { count: 8, limits: sanguine.tree.Limits { max_depth: .Some(3), min_leaf: 12 }, seed: 7 } }
+            m.fit(t.x, t.z, [])?
+            assert m.stages.trees.len() == 8
+            assert near(m.stages.losses, [1.0264550781250001, 0.9641117187500001, 0.91339058203125, 0.862269296484375, 0.8190952967578125, 0.7870789940624999, 0.7520074081628906, 0.7191813499920312], 1e-9) && near(m.stages.gains, [], 1e-9)
+            assert near(m.predict(t.q)?, [1.2972558860156234, 2.965835384453123, 2.0245909139843734, 1.2972558860156234, 4.387218767109373, 3.0818384921093736, 1.3847558860156235, 3.7158437671093734, 1.2972558860156234], 1e-9) && near(m.stages.importances(), [0.8515758581096934, 0.029114673501090052, 0.10700221760481905, 0.01230725078439742], 1e-9)
+        }
+        {
+            let m = GradientBoostingRegressor { loss: .Squared, boost: Boost { count: 200, patience: .Some(3), learning_rate: 0.3, limits: sanguine.tree.Limits { max_depth: .Some(3), min_leaf: 12 }, seed: 7 } }
+            m.fit(t.x, t.z, [])?
+            assert m.stages.trees.len() == 15
+            assert near(m.stages.losses, [6.681121365885042, 4.774423098565429, 3.583637707403404, 2.904177285626751, 2.3070539605130103, 2.0820899752110256, 1.849303334989106, 1.6442955081707231, 1.5294003739980169, 1.4667158675601295, 1.3483820428896414, 1.2809418284453409, 1.1959910400359086, 1.182688647635871, 1.151989802329673], 1e-9) && near(m.stages.gains, [], 1e-9)
+            assert near(m.predict(t.q)?, [-1.917493659938411, 3.778591142537658, -1.1889225182588279, -1.518639760675631, 4.793153800500446, 1.8009619582884948, -2.375391443655078, 3.598943961610779, 0.30635707055808464], 1e-9) && near(m.stages.importances(), [0.7102579163355999, 0.11176270511228245, 0.16945670933180804, 0.008522669220309562], 1e-9)
+        }
+        {
+            let m = GradientBoostingRegressor { loss: .Huber(0.9), boost: Boost { count: 8, share: 0.5, breadth: .Share(0.5), limits: sanguine.tree.Limits { max_depth: .Some(3), min_leaf: 12 }, seed: 7 } }
+            m.fit(t.x, t.z, t.w)?
+            assert m.stages.trees.len() == 8
+            assert near(m.stages.losses, [5.257038087957567, 4.742603288473835, 4.34910885680893, 2.7029203652188567, 3.1535362708221935, 2.747143132844445, 2.6098749304963844, 2.8415231381052592], 1e-9) && near(m.stages.gains, [-3.405021182064041, 0.5924050390255546, 0.4128461309022313, -0.9143881336659625, 1.0350956329233698, 0.08326433035496317, 0.25407980058757573, 0.5947500725908963], 1e-9)
+            assert near(m.predict(t.q)?, [-0.19545277472508485, 2.14364929965759, 0.3533975115722693, 0.7734169688643581, 3.125696146062298, 2.038844194890138, 0.4016165160817776, 2.4448528360393573, 0.20418288278348226], 1e-9) && near(m.stages.importances(), [0.5991642806125247, 0.17643168976973814, 0.21012724124760981, 0.014276788370127512], 1e-9)
+        }
+        let m = GradientBoostingRegressor { loss: .Quantile(1.0) }
+        assert (try m.fit(t.x, t.z, [])).is_err() && (try m.predict(t.x)).is_err()
+    }
+}

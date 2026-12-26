@@ -184,3 +184,11 @@ fn StackingRegressor(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Ta
  let got = m.train<Counter, sanguine.linear_model.Ridge, sanguine.Error>(x, y, [], 2, plan, { k, a, b, w => counter(k, a, b, w)? }, { m, a => sanguine.Matrix { rows: a.rows, cols: 1, data: m.numbers(a)? } }, { a, b, _ => fitted(1.0, a, b)? })?
  got.predict<Counter, sanguine.linear_model.Ridge, sanguine.Error>(x, { m, a => sanguine.Matrix { rows: a.rows, cols: 1, data: m.numbers(a)? } }, { m, a => m.predict(a)? })? }?
 }
+
+fn GradientBoostingRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, raw) = hills(20_000, 20)
+    let y = stepped(raw)
+    c.run() { let m = sanguine.ensemble.GradientBoostingRegressor {}
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}

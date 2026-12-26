@@ -199,3 +199,13 @@ pub fn Isolation.grow(how: Isolation, x: sanguine.Matrix, weights: [f64]) -> Vec
 pub fn usual_depth(n: f64) -> f64 {
     if n <= 1.0 { 0.0 } else if n == 2.0 { 1.0 } else { 2.0 * ((n - 1.0).ln() + 0.5772156649015329) - 2.0 * (n - 1.0) / n }
 }
+
+/// Grows one tree. The columns must be sorted, and `weights` may be empty. Growing many trees from the same
+/// columns sorts them only once.
+pub fn Columns.tree(c: Columns, goal: Goal, weights: [f64], limits: Limits, seed: u32) -> Nodes needs { std.tasks.Tasks } { grow(c, goal, weights, limits, .Best, seed) }
+
+/// Fails when no tree can grow from these weights and limits.
+pub fn Limits.check(l: Limits, rows: u64, weights: [f64]) fails { sanguine.Error } {
+    check_weights(rows, weights)?
+    check_limits(l)?
+}

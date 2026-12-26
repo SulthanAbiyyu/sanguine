@@ -1,0 +1,458 @@
+namespace sanguine.ensemble
+
+/// What boosted trees for numbers try to make small.
+@derive(Copy, Eq)
+pub enum Loss {
+    /// The squared distance.
+    Squared
+    /// The distance.
+    Absolute
+    /// The squared distance, but only the distance for the rows that are furthest off. The number is the part
+    /// of the rows that counts as near.
+    Huber(f64)
+    /// The distance, where being too low costs the given part and being too high costs the rest. The model then
+    /// predicts this quantile.
+    Quantile(f64)
+}
+
+/// What boosted trees for classes try to make small.
+@derive(Copy, Eq)
+pub enum ClassLoss {
+    /// The surprise at the right class.
+    Log
+    /// The loss that AdaBoost makes small. Only for two classes.
+    Exponential
+}
+
+@derive(Copy, Eq)
+priv enum Shape { Squared, Absolute, Huber, Quantile, Binomial, Multinomial, Exponential }
+
+/// A loss over a table of raw predictions with one column per tree of a stage.
+priv struct Slope {
+    shape: Shape
+    /// The part of the rows that `Huber` and `Quantile` ask for.
+    level: f64 = 0.0
+    /// From which distance on `Huber` is a straight line. Each stage sets it anew.
+    bend: f64 = 0.5
+}
+
+priv fn Loss.slope(l: Loss) -> Slope fails { sanguine.Error } {
+    match l {
+        .Squared => Slope { shape: .Squared }
+        .Absolute => Slope { shape: .Absolute }
+        .Huber(level) => {
+            if !(level > 0.0 && level < 1.0) { fail .InvalidParameter { name: "loss" } }
+            Slope { shape: .Huber, level }
+        }
+        .Quantile(level) => {
+            if !(level > 0.0 && level < 1.0) { fail .InvalidParameter { name: "loss" } }
+            Slope { shape: .Quantile, level }
+        }
+    }
+}
+
+/// `ln(1 + e^x)` without losing digits.
+priv fn soft_plus(x: f64) -> f64 {
+    if x <= -37.0 { x.exp() } else if x <= -2.0 { x.exp().log1p() } else if x <= 18.0 { (1.0 + x.exp()).ln() } else if x <= 33.3 { x + (-x).exp() } else { x }
+}
+
+/// The loss of one row.
+priv fn Slope.of(s: Slope, y: f64, raw: [f64]) -> f64 requires raw.len() > 0 {
+    let p = raw[0]
+    match s.shape {
+        .Squared => (p - y) * (p - y)
+        .Absolute => (p - y).abs()
+        .Huber => {
+            let far = (y - p).abs()
+            if far <= s.bend { 0.5 * far * far } else { s.bend * (far - 0.5 * s.bend) }
+        }
+        .Quantile => if y >= p { s.level * (y - p) } else { (1.0 - s.level) * (p - y) }
+        .Binomial => 2.0 * (soft_plus(p) - y * p)
+        .Exponential => {
+            let e = p.exp()
+            y / e + (1.0 - y) * e
+        }
+        .Multinomial => {
+            let top = -std.f64.INFINITY
+            for v in raw { top = top.max(v) }
+            let sum: f64 = 0.0
+            for v in raw { sum += (v - top).exp() }
+            sum.ln() + top - raw[y.to_u64()]
+        }
+    }
+}
+
+/// The weighted mean of the loss over some rows.
+priv fn Slope.mean(s: Slope, y: [f64], raw: sanguine.Matrix, weights: [f64], rows: [u64]) -> f64 {
+    let (sum, all): (f64, f64) = (0.0, 0.0)
+    for i in rows {
+        let w = if weights.is_empty() { 1.0 } else { weights[i] }
+        sum += w * s.of(y[i], raw.row(i))
+        all += w
+    }
+    sum / all
+}
+
+/// The raw predictions that suit all rows best when they all get the same.
+priv fn Slope.first(s: Slope, y: [f64], weights: [f64], outputs: u64) -> Vec<f64> fails { sanguine.Error } {
+    if s.shape == .Absolute || s.shape == .Huber || s.shape == .Quantile {
+        let level = if s.shape == .Quantile { s.level } else { 0.5 }
+        return [if weights.is_empty() { sanguine.stats.interpolated(y, level)? } else { sanguine.stats.quantile(y, weights, level)? }]
+    }
+    let sums: Vec<f64> = Vec.filled(outputs, 0.0)
+    let all: f64 = 0.0
+    for i in 0..y.len() {
+        let w = if weights.is_empty() { 1.0 } else { weights[i] }
+        if outputs == 1 { sums[0] += w * y[i] } else { sums[y[i].to_u64()] += w }
+        all += w
+    }
+    if s.shape == .Squared { return [sums[0] / all] }
+    let shares = [(v / all).max(std.f64.EPSILON).min(1.0 - std.f64.EPSILON) for v in sums]
+    if outputs == 1 {
+        let odds = (shares[0] / (1.0 - shares[0])).ln()
+        return [if s.shape == .Exponential { 0.5 * odds } else { odds }]
+    }
+    let mean: f64 = 0.0
+    for v in shares { mean += v.ln() }
+    mean = (mean / outputs.to_f64()).exp()
+    [(v / mean).ln() for v in shares]
+}
+
+/// Which way each raw prediction should go, one column after the other.
+priv fn Slope.downhill(s: Slope, y: [f64], raw: sanguine.Matrix) -> Vec<Vec<f64>> {
+    if s.shape == .Multinomial {
+        let out: Vec<Vec<f64>> = [Vec.with_capacity<f64>(raw.rows) for _ in 0..raw.cols]
+        let shares: Vec<f64> = Vec.filled(raw.cols, 0.0)
+        for i in 0..raw.rows {
+            let row = raw.row(i)
+            let top = -std.f64.INFINITY
+            for v in row { top = top.max(v) }
+            let sum: f64 = 0.0
+            for k in 0..row.len() {
+                shares[k] = (row[k] - top).exp()
+                sum += shares[k]
+            }
+            for k in 0..row.len() { out[k].push(-(shares[k] / sum - (if y[i].to_u64() == k { 1.0 } else { 0.0 }))) }
+        }
+        return out
+    }
+    [[s.step(y[i], raw.data[i]) for i in 0..raw.rows]]
+}
+
+/// The same for one row of a loss with one column.
+priv fn Slope.step(s: Slope, y: f64, p: f64) -> f64 {
+    match s.shape {
+        .Squared => y - p
+        .Absolute => if p > y { -1.0 } else { 1.0 }
+        .Huber => if (p - y).abs() <= s.bend { y - p } else if p >= y { -s.bend } else { s.bend }
+        .Quantile => if y >= p { s.level } else { s.level - 1.0 }
+        .Exponential => {
+            let e = p.exp()
+            y / e - (1.0 - y) * e
+        }
+        _ => {
+            if p > -37.0 {
+                let e = (-p).exp()
+                -(((1.0 - y) - y * e) / (1.0 + e))
+            } else { y - p.exp() }
+        }
+    }
+}
+
+/// The first value at which the running weight reaches a part of the total. NaN without any weight.
+priv fn reaching(xs: [f64], weights: [f64], level: f64) -> f64 {
+    let share = 100.0 * level / 100.0
+    if weights.is_empty() {
+        let n = xs.len()
+        let own = xs.to_vec()
+        let at = std.num.max((share * n.to_f64()).ceil().to_u64(), 1) - 1
+        return sanguine.stats.select(mut own, std.num.min(at, n - 1))
+    }
+    let order = sanguine.stats.argsort(xs)
+    let total: f64 = 0.0
+    for i in order { total += weights[i] }
+    if total == 0.0 { return std.f64.NAN }
+    let goal = share * total
+    let running: f64 = 0.0
+    for i in order {
+        running += weights[i]
+        if running >= goal && running > 0.0 { return xs[i] }
+    }
+    xs[order[order.len() - 1]]
+}
+
+/// The number that suits the rows of a leaf best, for the losses that a mean does not suit.
+priv fn Slope.best(s: Slope, gaps: [f64], weights: [f64]) -> f64 {
+    let middle = reaching(gaps, weights, if s.shape == .Quantile { s.level } else { 0.5 })
+    if s.shape != .Huber { return middle }
+    let (sum, all): (f64, f64) = (0.0, 0.0)
+    for i in 0..gaps.len() {
+        let w = if weights.is_empty() { 1.0 } else { weights[i] }
+        sum += w * (gaps[i] - middle).max(-s.bend).min(s.bend)
+        all += w
+    }
+    middle + sum / all
+}
+
+/// Writes into the leaves of a tree how far its rows should go. `leaves` holds the leaf of each row, and
+/// `weights` may be empty.
+priv fn Slope.settle(s: Slope, mut tree: sanguine.tree.Nodes, leaves: [u32], down: [f64], y: [f64], before: [f64], weights: [f64], in_bag: [bool], outputs: u64) {
+    if s.shape == .Squared { return }
+    let n = tree.len()
+    if s.shape == .Binomial || s.shape == .Multinomial || s.shape == .Exponential {
+        let (tops, bottoms): (Vec<f64>, Vec<f64>) = (Vec.filled(n, 0.0), Vec.filled(n, 0.0))
+        let factor = if s.shape == .Multinomial { (outputs - 1).to_f64() / outputs.to_f64() } else { 1.0 }
+        for i in 0..leaves.len() {
+            if !in_bag.is_empty() && !in_bag[i] { continue }
+            let w = if weights.is_empty() { 1.0 } else { weights[i] }
+            let leaf = leaves[i].to_u64()
+            tops[leaf] += down[i] * w
+            if s.shape == .Exponential { bottoms[leaf] += if y[i] == 0.0 { -(down[i] * w) } else { down[i] * w } } else {
+                let share = y[i] - down[i]
+                bottoms[leaf] += share * (1.0 - share) * w
+            }
+        }
+        for t in 0..n { tree.values.data[t] = if bottoms[t].abs() > 1e-150 { tops[t] * factor / bottoms[t] } else { 0.0 } }
+        return
+    }
+    let gaps: Vec<Vec<f64>> = [[] for _ in 0..n]
+    let shares: Vec<Vec<f64>> = [[] for _ in 0..n]
+    for i in 0..leaves.len() {
+        if !in_bag.is_empty() && !in_bag[i] { continue }
+        gaps[leaves[i].to_u64()].push(y[i] - before[i])
+        if !weights.is_empty() { shares[leaves[i].to_u64()].push(weights[i]) }
+    }
+    for t in 0..n { if !gaps[t].is_empty() { tree.values.data[t] = s.best(gaps[t], shares[t]) } }
+}
+
+/// What boosted trees predict before the first tree.
+@derive(Copy, Eq)
+pub enum Start {
+    /// The best guess that is the same for all rows.
+    BestGuess
+    Zero
+}
+
+/// How to grow trees one after the other, each for what the ones before it got wrong.
+pub struct Boost {
+    /// How many stages to grow. Each has one tree, or one per class when there are more than two.
+    pub count: u64 = 100
+    /// Which part of its answer each tree adds.
+    pub learning_rate: f64 = 0.1
+    pub limits: sanguine.tree.Limits = sanguine.tree.Limits { max_depth: .Some(3) }
+    pub breadth: Breadth = .AsLimited
+    /// The part of the rows that each stage draws.
+    pub share: f64 = 1.0
+    pub start: Start = .BestGuess
+    /// After this many stages without progress on rows that were set aside, no more are grown.
+    pub patience: Option<u64> = .None
+    /// The part of the rows to set aside for that.
+    pub held: f64 = 0.1
+    /// How much lower the loss has to get to count as progress.
+    pub tolerance: f64 = 1e-4
+    pub seed: u64 = 0
+}
+
+/// Trees whose answers add up.
+pub struct Stages {
+    /// The trees, stage by stage.
+    pub trees: Vec<sanguine.tree.Nodes> = []
+    /// Trees per stage.
+    pub outputs: u64 = 1
+    /// The raw prediction before the first stage, for each output.
+    pub start: Vec<f64> = []
+    pub learning_rate: f64 = 0.0
+    /// The mean loss on the rows of each stage.
+    pub losses: Vec<f64> = []
+    /// The mean loss on the rows that a stage did not draw, when it drew only a part.
+    pub unseen_losses: Vec<f64> = []
+    /// How much each stage lowered the loss on the rows it did not draw.
+    pub gains: Vec<f64> = []
+}
+
+priv fn Boost.check(b: Boost) fails { sanguine.Error } {
+    if b.count == 0 { fail .InvalidParameter { name: "count" } }
+    if !(b.learning_rate >= 0.0) { fail .InvalidParameter { name: "learning_rate" } }
+    if !(b.share > 0.0 && b.share <= 1.0) { fail .InvalidParameter { name: "share" } }
+    if !(b.held > 0.0 && b.held < 1.0) { fail .InvalidParameter { name: "held" } }
+    if !(b.tolerance >= 0.0) { fail .InvalidParameter { name: "tolerance" } }
+    if b.patience is .Some(v) { if v == 0 { fail .InvalidParameter { name: "patience" } } }
+}
+
+/// Rows to learn from, and rows to watch the progress on.
+priv fn Boost.parted(b: Boost, y: [f64], is_classes: bool) -> (Vec<u64>, Vec<u64>) fails { sanguine.Error } {
+    let plan = if is_classes {
+        sanguine.model_selection.StratifiedShuffleSplit { splits: 1, held: .Share(b.held), seed: b.seed }.split(y)?
+    } else { sanguine.model_selection.ShuffleSplit { splits: 1, held: .Share(b.held), seed: b.seed }.split(y.len())? }
+    let one = plan.at(0)
+    (one.train.list(), one.held.list())
+}
+
+/// Grows the stages. `y` holds class numbers when the loss is about classes.
+priv fn Boost.grow(b: Boost, x: sanguine.Matrix, y: [f64], weights: [f64], shape: Slope, outputs: u64) -> Stages needs { std.tasks.Tasks } fails { sanguine.Error } {
+    b.check()?
+    sanguine.check_paired(x.rows, y.len())?
+    b.limits.check(x.rows, weights)?
+    if !sanguine.kernel.all_finite(y) { fail .NonFinite }
+    let is_classes = shape.shape == .Binomial || shape.shape == .Multinomial || shape.shape == .Exponential
+    if b.patience is .Some(_) {
+        let (learn, watch) = b.parted(y, is_classes)?
+        if is_classes {
+            if sanguine.labels.distinct([y[i] for i in learn])?.len() != sanguine.labels.distinct(y)?.len() { fail .InvalidTarget }
+        }
+        return b.climb(x.select_rows(learn), [y[i] for i in learn], picked(weights, learn), shape, outputs, x.select_rows(watch), [y[i] for i in watch], picked(weights, watch))?
+    }
+    b.climb(x, y, weights, shape, outputs, sanguine.Matrix {}, [], [])?
+}
+
+/// The weights of some rows, or nothing when there are none.
+priv fn picked(weights: [f64], rows: [u64]) -> Vec<f64> { if weights.is_empty() { [] } else { [weights[i] for i in rows] } }
+
+priv fn Boost.climb(b: Boost, x: sanguine.Matrix, y: [f64], weights: [f64], how: Slope, outputs: u64, x_watch: sanguine.Matrix, y_watch: [f64], w_watch: [f64]) -> Stages needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let n = x.rows
+    let slope = Slope { shape: how.shape, level: how.level }
+    let limits = limits_for(b.limits, b.breadth, x.cols)?
+    let out = Stages { outputs, start: if b.start == .Zero { Vec.filled(outputs, 0.0) } else { slope.first(y, weights, outputs)? }, learning_rate: b.learning_rate }
+    let columns = sanguine.tree.Columns.new(x)?
+    columns.sort()
+    let raw = out.begin(n)
+    let watched = out.begin(x_watch.rows)
+    let r = sanguine.random.State.seeded(b.seed)
+    let count = std.num.max((b.share * n.to_f64()).to_u64(), 1)
+    let everyone: Vec<u64> = [i for i in 0..n]
+    let watchers: Vec<u64> = [i for i in 0..x_watch.rows]
+    let history: Vec<f64> = Vec.filled(b.patience ?? 0, std.f64.INFINITY)
+    for stage in 0..b.count {
+        let in_bag: Vec<bool> = []
+        let (seen, unseen): (Vec<u64>, Vec<u64>) = ([], [])
+        let own = weights.to_vec()
+        if b.share < 1.0 {
+            in_bag = Vec.filled(n, false)
+            own = Vec.filled(n, 0.0)
+            let u = r.units(n)
+            for i in 0..n {
+                if u[i] * (n - i).to_f64() < (count - seen.len()).to_f64() {
+                    in_bag[i] = true
+                    own[i] = if weights.is_empty() { 1.0 } else { weights[i] }
+                    seen.push(i)
+                } else { unseen.push(i) }
+            }
+            if stage == 0 { out.gains.push(slope.mean(y, raw, weights, unseen)) }
+        }
+        if slope.shape == .Huber { slope.bend = reaching([(y[i] - raw.data[i]).abs() for i in 0..n], weights, slope.level) }
+        let down = slope.downhill(y, raw)
+        let seeds = [r.below(2147483647).to_u32() for _ in 0..outputs]
+        let steps = std.tasks.par_map([i for i in 0..outputs]) { k =>
+            let goal = sanguine.tree.Goal { criterion: .SquaredError, classes: 0, codes: [], y: down[k].clone() }
+            let tree = columns.tree(goal, own, limits, seeds[k])
+            let leaves = tree.apply(x)
+            let one_class = outputs > 1
+            let target = if one_class { [if v == k.to_f64() { 1.0f64 } else { 0.0 } for v in y] } else { y.to_vec() }
+            slope.settle(mut tree, leaves, down[k], target, raw.data, weights, in_bag, outputs)
+            (tree, leaves)
+        }
+        for k in 0..outputs {
+            let leaves = steps[k].1.view_of()
+            for i in 0..n { raw.data[i * outputs + k] += b.learning_rate * steps[k].0.values.data[leaves[i].to_u64()] }
+        }
+        if b.share < 1.0 {
+            out.losses.push(slope.mean(y, raw, weights, seen))
+            let loss = slope.mean(y, raw, weights, unseen)
+            let before = if stage == 0 { out.gains[0] } else { out.unseen_losses[stage - 1] }
+            if stage == 0 { out.gains[0] = before - loss } else { out.gains.push(before - loss) }
+            out.unseen_losses.push(loss)
+        } else { out.losses.push(slope.mean(y, raw, weights, everyone)) }
+        for step in steps { out.trees.push(step.0.clone()) }
+        if b.patience is .Some(patience) {
+            out.add(x_watch, stage, mut watched)
+            let loss = slope.mean(y_watch, watched, w_watch, watchers)
+            let is_progress = false
+            for v in history { if loss + b.tolerance < v { is_progress = true } }
+            if !is_progress { break }
+            history[stage % patience] = loss
+        }
+    }
+    out
+}
+
+/// A table with the start for each row.
+priv fn Stages.begin(s: Stages, rows: u64) -> sanguine.Matrix {
+    let out = sanguine.Matrix.zeros(rows, s.outputs)
+    for i in 0..rows { for k in 0..s.outputs { out.data[i * s.outputs + k] = s.start[k] } }
+    out
+}
+
+/// Adds the answers of one stage.
+priv fn Stages.add(s: Stages, x: sanguine.Matrix, stage: u64, mut raw: sanguine.Matrix) needs { std.tasks.Tasks } {
+    for k in 0..s.outputs {
+        let t = stage * s.outputs + k
+        let leaves = s.trees[t].apply(x)
+        for i in 0..x.rows { raw.data[i * s.outputs + k] += s.learning_rate * s.trees[t].values.data[leaves[i].to_u64()] }
+    }
+}
+
+/// The sum of the answers of the first `stages` stages, or of all.
+pub fn Stages.raw(s: Stages, x: sanguine.Matrix, stages: Option<u64>) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if s.trees.is_empty() { fail .NotFitted }
+    s.trees[0].check(x)?
+    let count = std.num.min(stages ?? s.trees.len(), s.trees.len() / s.outputs) * s.outputs
+    let out = s.begin(x.rows)
+    let walkers = std.tasks.par_map([i for i in 0..count]) { t => s.trees[t].walker() }
+    let wide = s.outputs
+    let block = std.num.max(sanguine.parallel.block_rows(4 * (count + 1) * (s.trees[0].depth + 1)), 64)
+    std.tasks.par_for_chunks_mut(mut out.data, block * wide) { index, mut part =>
+        let rows = part.len() / wide
+        let leaves: Vec<u32> = Vec.filled(rows, 0)
+        for t in 0..count {
+            walkers[t].walk(x.data[index * block * x.cols..], mut leaves)
+            let values = s.trees[t].values.data.view_of()
+            for i in 0..rows { part[i * wide + t % wide] += s.learning_rate * values[leaves[i].to_u64()] }
+        }
+    }
+    out
+}
+
+/// How much each column helped, as parts of 1.
+pub fn Stages.importances(s: Stages) -> Vec<f64> {
+    if s.trees.is_empty() { return [] }
+    let out: Vec<f64> = Vec.filled(s.trees[0].cols, 0.0)
+    for tree in s.trees {
+        if tree.len() < 2 { continue }
+        let one = tree.importances(false)
+        for j in 0..out.len() { out[j] += one[j] }
+    }
+    let sum: f64 = 0.0
+    for v in out { sum += v }
+    if sum > 0.0 { for v in mut out { v = v / sum } }
+    out
+}
+
+/// The leaf that each row reaches in each tree.
+pub fn Stages.apply(s: Stages, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if s.trees.is_empty() { fail .NotFitted }
+    s.trees[0].check(x)?
+    let out = sanguine.Matrix.zeros(x.rows, s.trees.len())
+    for t in 0..s.trees.len() {
+        let leaves = s.trees[t].apply(x)
+        for i in 0..x.rows { out.set(i, t, leaves[i].to_f64()) }
+    }
+    out
+}
+
+/// Predicts numbers with trees that each correct the ones before.
+/// sklearn: ensemble.GradientBoostingRegressor
+pub struct GradientBoostingRegressor {
+    pub loss: Loss = .Squared
+    pub boost: Boost = Boost {}
+    pub stages: Stages = Stages {}
+}
+
+/// `weights` may be empty.
+pub fn GradientBoostingRegressor.fit(mut m: GradientBoostingRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    m.stages = m.boost.grow(x, y, weights, m.loss.slope()?, 1)?
+}
+
+pub fn GradientBoostingRegressor.predict(m: GradientBoostingRegressor, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { m.stages.raw(x, .None)?.data.clone() }
+
+/// The part of the variance that the trees explain.
+pub fn GradientBoostingRegressor.score(m: GradientBoostingRegressor, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.r2_score(y, m.predict(x)?, [])? }
