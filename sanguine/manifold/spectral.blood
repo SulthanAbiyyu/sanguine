@@ -158,3 +158,17 @@ priv fn weights_of(mass: [f64]) -> (Vec<f64>, f64) {
     for v in mass { most = most.max(v) }
     ([if v == 0.0 { 1.0 } else { v.sqrt() } for v in mass], 2.0 * most)
 }
+
+/// Coordinates in which rows that are alike are close, also along a bent surface.
+/// sklearn: manifold.SpectralEmbedding
+pub struct SpectralEmbedding {
+    pub count: u64 = 2
+    pub affinity: Affinity = .Neighbors(0)
+    /// The coordinates of the training rows.
+    pub embedding: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+}
+
+pub fn SpectralEmbedding.fit(mut m: SpectralEmbedding, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    x.check_finite()?
+    m.embedding = spectral_embedding(m.affinity.graph(x)?, m.count, Outline {})?
+}
