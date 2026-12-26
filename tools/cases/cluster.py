@@ -1,0 +1,15 @@
+import numpy as np
+from sklearn import cluster
+
+from cases import case
+
+
+def clumps(rows, cols, count):
+    i, j = np.arange(rows)[:, None], np.arange(cols)
+    return np.random.RandomState(0).standard_normal((rows, cols)) + 3.0 * ((i % count) * (j + 1) % count)
+
+
+@case("100000 rows, 20 columns, 20 centres", features=['cluster.kmeans_plusplus'], tolerance=1e-12)
+def kmeans_plusplus():
+    x = clumps(100_000, 20, 8)
+    return lambda: cluster.kmeans_plusplus(x, 20, random_state=0)[1]

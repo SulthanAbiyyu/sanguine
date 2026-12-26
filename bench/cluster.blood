@@ -1,0 +1,16 @@
+namespace bench
+
+/// Round clouds of rows whose middles lie on a grid.
+fn clumps(rows: u64, cols: u64, count: u64) -> sanguine.Matrix {
+    let r = sanguine.random.State.seeded(0)
+    let data = r.normals(rows * cols)
+    for i in 0..rows {
+        for j in 0..cols { data[i * cols + j] += 3.0 * ((i % count) * (j + 1) % count).to_f64() }
+    }
+    sanguine.Matrix { rows, cols, data }
+}
+
+fn kmeans_plusplus(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = clumps(100_000, 20, 8)
+    c.run() { [v.to_f64() for v in sanguine.cluster.kmeans_plusplus(x, [], 20, 0)?] }?
+}

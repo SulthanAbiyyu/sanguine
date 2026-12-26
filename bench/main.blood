@@ -321,6 +321,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "NearestCentroid" => NearestCentroid(mut c)?
             "LocalOutlierFactor" => LocalOutlierFactor(mut c)?
             "KernelDensity" => KernelDensity(mut c)?
+            "kmeans_plusplus" => kmeans_plusplus(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2
