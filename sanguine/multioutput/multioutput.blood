@@ -68,3 +68,83 @@ pub fn Classifier.score<M, E>(m: Classifier<M>, x: sanguine.Matrix, y: sanguine.
     for i in 0..x.rows { if got.row(i) == y.row(i) { right += 1 } }
     right.to_f64() / x.rows.to_f64()
 }
+
+/// The order in which a chain goes through the targets.
+pub enum Order {
+    AsGiven
+    /// With a seed.
+    Random(u64)
+    These(Vec<u64>)
+}
+
+/// The targets in this order.
+pub fn Order.places_for(o: Order, count: u64) -> Vec<u64> fails { sanguine.Error } {
+    match o {
+        .AsGiven => [t for t in 0..count]
+        .Random(seed) => {
+            let r = sanguine.random.State.seeded(seed)
+            r.permutation(count)
+        }
+        .These(places) => {
+            let seen: Vec<bool> = Vec.filled(count, false)
+            if places.len() != count { fail .Shape { expected: count, actual: places.len() } }
+            for t in places {
+                if t >= count || seen[t] { fail .InvalidParameter { name: "order" } }
+                seen[t] = true
+            }
+            places.clone()
+        }
+    }
+}
+
+/// `x` with room for `more` columns on its right.
+priv fn widened(x: sanguine.Matrix, more: u64) -> sanguine.Matrix {
+    let out = sanguine.Matrix { rows: x.rows, cols: x.cols + more, data: Vec.with_capacity<f64>(x.rows * (x.cols + more)) }
+    for i in 0..x.rows {
+        for v in x.row(i) { out.data.push(v) }
+        for _ in 0..more { out.data.push(0.0) }
+    }
+    out
+}
+
+priv fn first_columns(x: sanguine.Matrix, count: u64) -> sanguine.Matrix { x.select_columns([j for j in 0..count]) }
+
+/// Trains the models of a chain. `pass` gives what a model tells the next ones.
+priv fn linked<M, E>(x: sanguine.Matrix, y: sanguine.Matrix, order: [u64], plan: Option<sanguine.model_selection.Plan>, fit: (sanguine.Matrix, Vec<f64>) -> M fails E, pass: (M, sanguine.Matrix) -> Vec<f64> fails E) -> Vec<M> fails { sanguine.Error, E } {
+    let wide = widened(x, y.cols)
+    let out: Vec<M> = []
+    for t in 0..order.len() {
+        let (table, target) = (first_columns(wide, x.cols + t), y.column(order[t]))
+        out.push(fit(table, target)?)
+        if t + 1 == order.len() { break }
+        let next = if plan is .Some(p) { sanguine.model_selection.cross_val_predict<M, E>(table, target, p, fit, pass)? } else { target }
+        put(mut wide, x.cols + t, next)?
+    }
+    out
+}
+
+/// One model per target, which also sees the targets before it.
+/// sklearn: multioutput.RegressorChain
+pub struct RegressorChain<M> {
+    pub models: Vec<M>
+    /// The target of each model.
+    pub order: Vec<u64>
+}
+
+/// With a `plan`, models learn from guesses for rows left out instead of from the true targets before them.
+pub fn RegressorChain.fit<M, E>(x: sanguine.Matrix, y: sanguine.Matrix, order: Order, plan: Option<sanguine.model_selection.Plan>, fit: (sanguine.Matrix, Vec<f64>) -> M fails E, guess: (M, sanguine.Matrix) -> Vec<f64> fails E) -> RegressorChain<M> fails { sanguine.Error, E } {
+    check_targets(x, y)?
+    let places = order.places_for(y.cols)?
+    RegressorChain<M> { models: linked<M, E>(x, y, places, plan, fit, guess)?, order: places }
+}
+
+/// A column per target.
+pub fn RegressorChain.predict<M, E>(m: RegressorChain<M>, x: sanguine.Matrix, guess: (M, sanguine.Matrix) -> Vec<f64> fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
+    let (wide, out) = (widened(x, m.models.len()), sanguine.Matrix.zeros(x.rows, m.models.len()))
+    for t in 0..m.models.len() {
+        let own = guess(m.models[t], first_columns(wide, x.cols + t))?
+        put(mut out, m.order[t], own)?
+        put(mut wide, x.cols + t, own)?
+    }
+    out
+}

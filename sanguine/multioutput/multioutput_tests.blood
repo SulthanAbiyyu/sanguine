@@ -66,3 +66,24 @@ test "MultiOutputClassifier matches scikit-learn" {
         assert (try m.score<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.x, t.x.select_columns([0]), { m, a => m.predict(a)? })).is_err()
     }
 }
+
+test "RegressorChain matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let t = told4()
+        let plan = sanguine.model_selection.KFold { splits: 4 }.split(60)?
+        {
+            let m = RegressorChain.fit<sanguine.linear_model.Ridge, sanguine.Error>(t.x, t.many, .AsGiven, .None, { a, b => ridge(a, b)? }, { m, a => m.predict(a)? })?
+            assert near(m.predict<sanguine.linear_model.Ridge, sanguine.Error>(t.q, { m, a => m.predict(a)? })?.data, [-0.15501961401940384, 2.2266081972922884, -0.010885227862515279, 1.2376595137984898, -3.7253835480525255, 0.5994193414725817, 3.111763139431832, 2.842389614732322, 1.6014703010106561, 2.116264783956303, -3.883246985186165, 1.0394742917865305, -2.006987983359687, -0.35946962332616694, -0.9185548054588095, 1.9538899119346853, 0.7978940449880765, 0.9902262377342619, 0.11535789827003301, 0.4409493008050331, 0.1364966511408841, -0.701250942689007, -1.9679020907365639, -0.2840459031713107, -2.728910414613166, -0.8654646979773888, -1.256476094637972], 1e-10)
+        }
+        {
+            let m = RegressorChain.fit<sanguine.linear_model.Ridge, sanguine.Error>(t.x, t.many, .These([2, 0, 1]), .Some(plan), { a, b => ridge(a, b)? }, { m, a => m.predict(a)? })?
+            assert near(m.predict<sanguine.linear_model.Ridge, sanguine.Error>(t.q, { m, a => m.predict(a)? })?.data, [-0.13813354011872006, 2.1992679730841185, -0.01088522786251489, 1.2308789824470265, -3.7163703713647624, 0.5994193414725815, 3.1124629046280328, 2.8455370541708875, 1.6014703010106572, 2.0947441989621964, -3.847680346637736, 1.0394742917865296, -2.018119475505829, -0.33955892271322624, -0.9185548054588093, 1.9710252626564666, 0.7689520243168904, 0.9902262377342619, 0.09243533052829739, 0.4834052320441728, 0.13649665114088397, -0.7357666261917355, -1.9073794353952085, -0.28404590317131095, -2.7584406877453196, -0.8131129206352796, -1.2564760946379723], 1e-10)
+        }
+        {
+            let m = RegressorChain.fit<sanguine.linear_model.Ridge, sanguine.Error>(t.x, t.many, .Random(3), .None, { a, b => ridge(a, b)? }, { m, a => m.predict(a)? })?
+            assert near(m.predict<sanguine.linear_model.Ridge, sanguine.Error>(t.q, { m, a => m.predict(a)? })?.data, [-0.1550196140194039, 2.226608197292289, -0.010885227862514724, 1.2376595137984898, -3.725383548052526, 0.5994193414725812, 3.1117631394318312, 2.8423896147323227, 1.6014703010106577, 2.116264783956303, -3.883246985186166, 1.0394742917865292, -2.006987983359687, -0.3594696233261665, -0.9185548054588091, 1.9538899119346853, 0.7978940449880767, 0.9902262377342623, 0.1153578982700329, 0.4409493008050327, 0.13649665114088377, -0.701250942689007, -1.9679020907365645, -0.284045903171311, -2.7289104146131664, -0.8654646979773887, -1.2564760946379723], 1e-10)
+        }
+        let (random, twice, short): (Order, Order, Order) = (.Random(3), .These([0, 0, 1]), .These([0]))
+        assert random.places_for(3)? == [1, 0, 2] && (try twice.places_for(3)).is_err() && (try short.places_for(3)).is_err()
+    }
+}
