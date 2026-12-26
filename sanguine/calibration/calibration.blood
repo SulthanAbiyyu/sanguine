@@ -353,3 +353,39 @@ pub fn CalibratedClassifierCV.predict<M, E>(m: CalibratedClassifierCV<M>, x: san
     let chances = m.predict_proba<M, E>(x, tell)?
     sanguine.scores.leaders(chances, m.classes)
 }
+
+/// How often a class came up against how likely it was said to be, as a chart.
+/// sklearn: calibration.CalibrationDisplay
+pub struct Display {
+    pub curves: Vec<Curve> = []
+    pub names: Vec<str> = []
+    /// Whether to show where chances that are right would lie.
+    pub shows_perfect: bool = true
+}
+
+pub fn Display.from_predictions(y_true: [f64], chances: [f64], positive: f64, bins: u64, cuts: Cuts, name: str) -> Display fails { sanguine.Error } {
+    let d = Display {}
+    d.add(y_true, chances, positive, bins, cuts, name)?
+    d
+}
+
+/// Puts another curve in the same chart.
+pub fn Display.add(mut d: Display, y_true: [f64], chances: [f64], positive: f64, bins: u64, cuts: Cuts, name: str) fails { sanguine.Error } {
+    d.curves.push(calibration_curve(y_true, chances, positive, bins, cuts)?)
+    d.names.push(name.clone())
+}
+
+pub fn Display.chart(d: Display) -> sanguine.plot.Chart {
+    let marks: Vec<sanguine.plot.Mark> = []
+    if d.shows_perfect { marks.push(.Line { x: [0.0, 1.0], y: [0.0, 1.0], color: "black", dashed: true, name: "Perfectly calibrated" }) }
+    for k in 0..d.curves.len() {
+        let c = d.curves[k]
+        marks.push(.Line { x: c.chances.clone(), y: c.shares.clone(), color: sanguine.plot.color(k), dashed: false, name: d.names[k].clone() })
+        marks.push(.Dots { x: c.chances.clone(), y: c.shares.clone(), color: sanguine.plot.color(k), size: 3.0 })
+    }
+    sanguine.plot.Chart {
+        x: sanguine.plot.Axis { title: "Mean predicted probability", low: -0.05, high: 1.05 }
+        y: sanguine.plot.Axis { title: "Fraction of positives", low: -0.05, high: 1.05 }
+        marks
+    }
+}
