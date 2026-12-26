@@ -1,0 +1,17 @@
+import numpy as np
+from sklearn import covariance
+
+from cases import case
+
+
+def mixed(rows, cols):
+    x = np.random.RandomState(0).standard_normal((rows, cols))
+    for j in range(cols - 1):
+        x[:, j] = x[:, j] * (1.0 + j % 7) + x[:, j + 1]
+    return x
+
+
+@case("20000 rows, 60 columns", features=['covariance.empirical_covariance'], tolerance=1e-9)
+def empirical_covariance():
+    x = mixed(20_000, 60)
+    return lambda: covariance.empirical_covariance(x)

@@ -341,6 +341,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "cluster_optics_dbscan" => cluster_optics_dbscan(mut c)
             "cluster_optics_xi" => cluster_optics_xi(mut c)?
             "OPTICS" => OPTICS(mut c)?
+            "empirical_covariance" => empirical_covariance(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

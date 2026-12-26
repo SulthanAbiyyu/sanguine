@@ -1,0 +1,60 @@
+/// How columns vary together.
+namespace sanguine.covariance
+
+/// The mean product of every two columns, around their means or, unless `centered`, around 0.
+/// sklearn: covariance.empirical_covariance
+pub fn empirical_covariance(x: sanguine.Matrix, centered: bool) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { estimate(x, centered)?.covariance }
+
+/// A normal distribution.
+pub struct Gauss {
+    pub mean: Vec<f64> = []
+    pub covariance: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+}
+
+priv fn estimate(x: sanguine.Matrix, centered: bool) -> Gauss needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    let t = sanguine.moments.measure(x, centered)?
+    let n = x.rows.to_f64()
+    Gauss { mean: t.mean.clone(), covariance: sanguine.Matrix { rows: x.cols, cols: x.cols, data: [v / n for v in t.products.data] } }
+}
+
+/// The inverse of the covariance. Directions without any spread count as 0.
+pub fn Gauss.precision(g: Gauss) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let p = g.covariance.rows
+    if p == 0 { fail .NotFitted }
+    let parts = sanguine.linalg.symmetric(g.covariance.data, p)?
+    let most: f64 = 0.0
+    for v in parts.values { most = std.f64.max(most, v.abs()) }
+    let scaled = parts.vectors.clone()
+    for i in 0..p {
+        let scale = if parts.values[i].abs() > most * p.to_f64() * std.f64.EPSILON { 1.0 / parts.values[i] } else { 0.0 }
+        for j in 0..p { scaled.data[i * p + j] *= scale }
+    }
+    let out = sanguine.Matrix.zeros(p, p)
+    sanguine.linalg.Products.multiply(p, p, p, scaled.data, .Flipped, parts.vectors.data, .AsStored, mut out.data)
+    out
+}
+
+/// The squared distance of each row to the mean, in units of the spread in that direction.
+pub fn Gauss.mahalanobis(g: Gauss, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.cols != g.mean.len() { fail .Shape { expected: g.mean.len(), actual: x.cols } }
+    x.check_finite()?
+    let precision = g.precision()?
+    let moved = sanguine.moments.shifted(x, g.mean)
+    let turned = sanguine.Matrix.zeros(x.rows, x.cols)
+    sanguine.linalg.Products.multiply(x.rows, x.cols, x.cols, moved.data, .AsStored, precision.data, .AsStored, mut turned.data)
+    [sanguine.kernel.dot(moved.row(i), turned.row(i)) for i in 0..x.rows]
+}
+
+/// The mean log likelihood of the rows.
+pub fn Gauss.score(g: Gauss, x: sanguine.Matrix) -> f64 needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let far = g.mahalanobis(x)?
+    let p = g.mean.len()
+    -0.5 * (sanguine.kernel.sum(far) / x.rows.to_f64() + p.to_f64() * (2.0 * std.f64.PI).ln() + sanguine.linalg.Cholesky.new(g.covariance.data, p)?.log_det())
+}
+
+/// The mean over all columns of the squared differences from another covariance.
+pub fn Gauss.error_norm(g: Gauss, other: sanguine.Matrix) -> f64 fails { sanguine.Error } {
+    if other.rows != g.covariance.rows || other.cols != g.covariance.cols { fail .Shape { expected: g.covariance.rows, actual: other.rows } }
+    sanguine.kernel.sum_pairs(g.covariance.data, other.data, []) { a, b => (a - b) * (a - b) } / g.covariance.rows.to_f64()
+}

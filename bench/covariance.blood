@@ -1,0 +1,16 @@
+namespace bench
+
+/// Columns that go up and down together.
+fn mixed(rows: u64, cols: u64) -> sanguine.Matrix {
+    let r = sanguine.random.State.seeded(0)
+    let data = r.normals(rows * cols)
+    for i in 0..rows {
+        for j in 0..cols - 1 { data[i * cols + j] = data[i * cols + j] * (1.0 + (j % 7).to_f64()) + data[i * cols + j + 1] }
+    }
+    sanguine.Matrix { rows, cols, data }
+}
+
+fn empirical_covariance(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = mixed(20_000, 60)
+    c.run() { sanguine.covariance.empirical_covariance(x, true)?.data.clone() }?
+}
