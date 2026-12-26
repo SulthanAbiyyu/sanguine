@@ -227,3 +227,8 @@ def SGDRegressor():
 def SGDClassifier():
     x, y = classification(20_000, 20, 2)
     return lambda: linear_model.SGDClassifier(random_state=0).fit(x, y).coef_
+
+@case("20000 rows, 20 columns, 6 classes, logistic loss", features=['linear_model.SGDClassifier'], tolerance=1e-9)
+def sgd_many():
+    x, y = classification(20_000, 20, 6)
+    return lambda: linear_model.SGDClassifier(loss='log_loss', alpha=1e-3, random_state=0).fit(x, y).coef_

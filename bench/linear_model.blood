@@ -322,3 +322,10 @@ fn SGDClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error }
  model.fit(x, y, [])?
  model.coef.data.clone() } }?
 }
+
+fn sgd_many(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = classification(20_000, 20, 6)
+    c.run() { { let model = sanguine.linear_model.SGDClassifier { loss: .Logistic, alpha: 1e-3 }
+ model.fit(x, y, [])?
+ model.coef.data.clone() } }?
+}
