@@ -20,3 +20,8 @@ def KFold():
 def StratifiedKFold():
     y = classes_of(200_000, 5)
     return lambda: summary(model_selection.StratifiedKFold().split(y, y))
+
+@case("200000 rows, 1000 groups, 5 splits", features=['model_selection.GroupKFold'], tolerance=1e-12)
+def GroupKFold():
+    groups = classes_of(200_000, 1_000)
+    return lambda: summary(model_selection.GroupKFold().split(groups, groups=groups))

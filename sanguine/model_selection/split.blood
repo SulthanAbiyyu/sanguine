@@ -277,3 +277,32 @@ priv fn stratified_parts(y: [f64], splits: u64, shuffle: bool, mut r: sanguine.r
     }
     of
 }
+
+/// Parts that never tear a group apart, balanced by the number of rows.
+/// sklearn: model_selection.GroupKFold
+pub struct GroupKFold {
+    pub splits: u64 = 5
+    pub shuffle: Option<u64> = .None
+}
+
+pub fn GroupKFold.split(m: GroupKFold, groups: [f64]) -> Plan fails { sanguine.Error } {
+    let (codes, count) = coded(groups)?
+    check_splits(m.splits, count)?
+    let part_of: Vec<u32> = Vec.filled(count, 0)
+    if m.shuffle is .Some(seed) {
+        let r = sanguine.random.State.seeded(seed)
+        part_of = even_parts(r.permutation(count), count, m.splits)
+    } else {
+        // The largest group goes first, always to the part with the fewest rows so far.
+        let sizes = [v.to_f64() for v in tally(codes, count)]
+        let order = sanguine.stats.argsort(sizes)
+        let filled: Vec<f64> = Vec.filled(m.splits, 0.0)
+        for back in 0..count {
+            let group = order[count - 1 - back]
+            let lightest = sanguine.kernel.min_index(filled)
+            filled[lightest] += sizes[group]
+            part_of[group] = lightest.to_u32()
+        }
+    }
+    Plan { kind: .Parts { of: [[part_of[c.to_u64()] for c in codes]], count: m.splits } }
+}
