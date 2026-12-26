@@ -47,3 +47,20 @@ fn FitCallback(mut c: Case) {
  }
  [heard.ends.to_f64()] }
 }
+
+fn AutoPropagatedCallbackMixin(mut c: Case) {
+    let steps: u64 = 100
+    c.run() { let root = sanguine.callback.Task { model: "Model", name: "fit", steps: .Some(steps) }
+ let heard = sanguine.callback.Nested { inner: Listener {} }
+ for i in 0..steps {
+     let outer = root.part("outer", i, .Some(steps))
+     heard.begin(outer)
+     for j in 0..steps {
+         let inner = outer.part("inner", j, .Some(0))
+         heard.begin(inner)
+         heard.end(inner)
+     }
+     heard.end(outer)
+ }
+ [heard.inner.ends.to_f64()] }
+}

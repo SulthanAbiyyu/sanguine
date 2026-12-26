@@ -40,3 +40,23 @@ test "FitCallback is told of everything, also in pairs" {
     let c = both.second.first
     assert both.first.setups == 1 && both.first.begins == 1 && both.first.ends == 2 && c.ends == 2 && c.teardowns == 1 && both.second.second.teardowns == 1
 }
+
+test "AutoPropagatedCallbackMixin becomes a limit on the depth" {
+    let root = Task { model: "Grid", name: "fit", steps: .Some(1) }
+    let inner = root.part("candidate", 0, .None).handed_to("Pipeline", .None)
+    let deep = inner.part("step", 0, .None).handed_to("Ridge", .Some(0))
+    let counts: Vec<u64> = []
+    let limits: Vec<Option<u64>> = [.Some(0), .Some(1), .Some(2), .None]
+    for most in limits {
+        let c = Nested { inner: Counter { limit: 1 }, max_depth: most }
+        c.setup(root)?
+        for t in [root.clone(), inner.clone(), deep.clone()] {
+            c.begin(t)
+            c.end(t)
+        }
+        c.teardown(root)?
+        assert c.inner.begins == c.inner.ends && c.inner.teardowns == 1
+        counts.push(c.inner.ends)
+    }
+    assert counts == [1, 2, 3, 3]
+}

@@ -68,3 +68,23 @@ impl<A: FitCallback, B: FitCallback> FitCallback for Both<A, B> {
         first?
     }
 }
+
+/// Lets a callback hear about models inside models, down to a depth.
+/// sklearn: callback.AutoPropagatedCallbackMixin
+pub struct Nested<C> {
+    pub inner: C
+    /// 0 is only the outermost model. `.None` is all.
+    pub max_depth: Option<u64> = .Some(1)
+}
+
+priv fn Nested.hears<C>(c: Nested<C>, t: Task) -> bool { if c.max_depth is .Some(most) { t.depth <= most } else { true } }
+
+impl<C: FitCallback> FitCallback for Nested<C> {
+    fn setup(mut c: Self, root: Task) fails { sanguine.Error } { c.inner.setup(root)? }
+
+    fn begin(mut c: Self, t: Task) { if c.hears(t) { c.inner.begin(t) } }
+
+    fn end(mut c: Self, t: Task) -> bool { c.hears(t) && c.inner.end(t) }
+
+    fn teardown(mut c: Self, root: Task) fails { sanguine.Error } { c.inner.teardown(root)? }
+}

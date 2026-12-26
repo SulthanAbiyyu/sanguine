@@ -52,3 +52,13 @@ def walk(callback):
 def FitCallback():
     steps = 100
     return lambda: walk(Counter()).ends
+
+class Nested(callback.AutoPropagatedCallbackMixin, Counter):
+    def __init__(self):
+        super().__init__()
+        self.max_propagation_depth = 1
+
+@case("100 tasks with 100 tasks inside each", features=['callback.AutoPropagatedCallbackMixin'], tolerance=1e-12)
+def AutoPropagatedCallbackMixin():
+    steps = 100
+    return lambda: walk(Nested()).ends
