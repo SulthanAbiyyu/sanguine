@@ -18,3 +18,9 @@ test "weighted_mode weighs votes and breaks ties downwards" {
     assert weighted_mode([4.0, 1.0, 4.0, 2.0], [1.0, 3.0, 1.0, 0.0])? == (1.0, 3.0)
     assert weighted_mode([4.0, 1.0], [2.0, 2.0])? == (1.0, 2.0)
 }
+
+test "murmurhash3_32 matches scikit-learn at every tail length" {
+    let text = "blood code"
+    let want: Vec<u32> = [415870660, 2394099595, 4272937066, 2605960967, 3470771251, 3108974985, 4060818458, 1193440836, 4016646575, 3147868621, 763917090]
+    for n in 0u64..want.len() { assert murmurhash3_32(std.bytes.of_str(text)[..n], 7) == want[n] }
+}

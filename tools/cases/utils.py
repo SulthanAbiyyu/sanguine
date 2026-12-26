@@ -60,3 +60,8 @@ def weighted_mode():
     y = labels(100_000)
     w = np.random.RandomState(1).random_sample(100_000)
     return lambda: np.ravel(utils.extmath.weighted_mode(y, w))
+
+@case("1000000 bytes", features=['utils.murmurhash3_32'], tolerance=1e-12)
+def murmurhash3_32():
+    data = bytes(i % 251 for i in range(1_000_000))
+    return lambda: [utils.murmurhash3_32(data, seed=0, positive=True)]
