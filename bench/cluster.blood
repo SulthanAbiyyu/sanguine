@@ -77,3 +77,10 @@ fn AffinityPropagation(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.E
  m.fit(x)?
  m.labels.clone() }?
 }
+
+fn affinity_propagation(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let x = clumps(1500, 3, 8)
+    let s = sanguine.metrics.pairwise_distances(x, x, .Manhattan)?
+    for v in mut s.data { v = -v }
+    c.run() { sanguine.cluster.affinity_propagation(s, [], 0.5, 0)?.labels.clone() }?
+}

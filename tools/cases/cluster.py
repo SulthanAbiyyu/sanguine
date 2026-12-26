@@ -63,3 +63,9 @@ def mean_shift():
 def AffinityPropagation():
     x = clumps(1500, 3, 8)
     return lambda: cluster.AffinityPropagation(random_state=0).fit(x).labels_
+
+@case("1500 rows, Manhattan distance", features=['cluster.affinity_propagation'], tolerance=1e-12)
+def affinity_propagation():
+    x = clumps(1500, 3, 8)
+    s = -np.abs(x[:, None] - x[None]).sum(axis=2)
+    return lambda: cluster.affinity_propagation(s, random_state=0)[1]

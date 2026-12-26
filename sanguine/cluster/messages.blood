@@ -226,3 +226,11 @@ pub fn AffinityPropagation.predict(m: AffinityPropagation, x: sanguine.Matrix) -
     if !m.labels.is_empty() && m.chosen.is_empty() { return Vec.filled(x.rows, -1.0) }
     closest(x, m.centers)?
 }
+
+/// `AffinityPropagation` of known similarities in one call.
+/// sklearn: cluster.affinity_propagation
+pub fn affinity_propagation(similarities: sanguine.Matrix, preference: [f64], damping: f64, seed: u64) -> AffinityPropagation needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let m = AffinityPropagation { preference: preference.to_vec(), damping, seed }
+    m.fit_similarities(similarities)?
+    m
+}

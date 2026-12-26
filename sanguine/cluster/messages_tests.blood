@@ -18,3 +18,13 @@ test "AffinityPropagation matches scikit-learn" {
         assert same.chosen == [0] && same.labels == [0.0, 0.0, 0.0]
     }
 }
+
+test "affinity_propagation matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, _) = lumps(61, 2, 3, 4)
+        // Not the same in both directions.
+        let s = sanguine.Matrix { rows: 61, cols: 61, data: [-(x.row(k / 61)[0] - x.row(k % 61)[1]).abs() for k in 0u64..61 * 61] }
+        let m = affinity_propagation(s, [], 0.6, 0)?
+        assert m.chosen == [13, 28, 30, 32, 33, 35] && m.labels == [2.0, 3.0, 0.0, 4.0, 5.0, 1.0, 2.0, 3.0, 0.0, 2.0, 3.0, 1.0, 3.0, 0.0, 1.0, 4.0, 5.0, 0.0, 2.0, 5.0, 0.0, 4.0, 5.0, 0.0, 4.0, 5.0, 1.0, 4.0, 1.0, 1.0, 2.0, 5.0, 3.0, 4.0, 5.0, 5.0, 2.0, 5.0, 0.0, 2.0, 3.0, 0.0, 4.0, 3.0, 1.0, 2.0, 5.0, 1.0, 4.0, 3.0, 1.0, 2.0, 5.0, 1.0, 2.0, 5.0, 0.0, 4.0, 5.0, 1.0, 2.0]
+    }
+}
