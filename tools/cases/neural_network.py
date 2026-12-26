@@ -18,3 +18,8 @@ def MLPRegressor():
     r = np.random.RandomState(0); x = r.standard_normal((4000, 20)); e = r.standard_normal(4000)
     y = np.floor((x[:, 0] * x[:, 1] + x[:, 2] + 0.2 * e) * 1024) / 1024
     return lambda: neural_network.MLPRegressor(max_iter=20, random_state=0).fit(x, y).predict(x)
+
+@case("2000 rows, 64 columns, 5 rounds", features=['neural_network.BernoulliRBM'], tolerance=1e-9)
+def BernoulliRBM():
+    r = np.random.RandomState(0); x = (r.uniform(size=(2000, 64)) < 0.3) * 1.0
+    return lambda: neural_network.BernoulliRBM(64, n_iter=5, random_state=0).fit(x).components_

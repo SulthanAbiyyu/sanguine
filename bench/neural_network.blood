@@ -20,3 +20,11 @@ fn MLPRegressor(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine
  m.fit(x, y, [])?
  m.predict(x)? }?
 }
+
+fn BernoulliRBM(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 2000, cols: 64, data: [if u < 0.3 { 1.0 } else { 0.0 } for u in r.units(128_000)] }
+    c.run() { let m = sanguine.neural_network.BernoulliRBM { count: 64, rounds: 5 }
+ m.fit(x)?
+ m.components.data.clone() }?
+}
