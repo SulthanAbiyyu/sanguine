@@ -74,3 +74,8 @@ def affinity_propagation():
 def ward_tree():
     x = clumps(3000, 10, 8)
     return lambda: cluster.ward_tree(x, return_distance=True)[4]
+
+@case("3000 rows, 10 columns, average linkage", features=['cluster.AgglomerativeClustering'], tolerance=1e-12)
+def AgglomerativeClustering():
+    x = clumps(3000, 10, 8)
+    return lambda: cluster.AgglomerativeClustering(8, linkage='average').fit(x).labels_

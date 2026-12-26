@@ -90,3 +90,10 @@ fn ward_tree(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
     c.run() { let m = sanguine.cluster.ward_tree(x, .None)?
  m.heights.clone() }?
 }
+
+fn AgglomerativeClustering(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let x = clumps(3000, 10, 8)
+    c.run() { let m = sanguine.cluster.AgglomerativeClustering { count: 8, linkage: .Average }
+ m.fit(x)?
+ m.labels.clone() }?
+}

@@ -385,3 +385,122 @@ priv fn merge_all(x: sanguine.Matrix, links: Option<sanguine.Sparse>, linkage: L
     let d = sanguine.metrics.pairwise_distances(x, x, if linkage == .Ward { .SquaredEuclidean } else { metric })?
     name_links(follow(mut d.data, x.rows, linkage), x.rows, true)
 }
+
+/// Merges the closest clusters until there are few enough.
+/// sklearn: cluster.AgglomerativeClustering
+pub struct AgglomerativeClustering {
+    pub count: u64 = 2
+    pub linkage: Linkage = .Ward
+    /// `Ward` needs the Euclidean one.
+    pub metric: sanguine.distance.Metric = .Euclidean
+    /// Merges everything closer than this instead of stopping at `count`.
+    pub height: Option<f64> = .None
+    /// Merges only clusters with a nonzero entry between their rows.
+    pub links: Option<sanguine.Sparse> = .None
+    pub labels: Vec<f64> = []
+    /// How many clusters there are.
+    pub found: u64 = 0
+    pub merges: Merges = Merges { pairs: [], heights: [], parts: 0, leaves: 0 }
+}
+
+pub fn AgglomerativeClustering.fit(mut m: AgglomerativeClustering, x: sanguine.Matrix) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if m.linkage == .Ward && m.metric != .Euclidean { fail .InvalidParameter { name: "metric" } }
+    if m.count == 0 || m.count > x.rows { fail .InvalidParameter { name: "count" } }
+    // Merging everything is only worth it when few clusters are asked for.
+    let whole = m.links is .None || m.height is .Some(_) || m.count < std.num.max(100, x.rows / 50)
+    m.merges = merge_all(x, m.links, m.linkage, m.metric, if whole { 1 } else { m.count })?
+    m.finish()?
+}
+
+/// Uses known distances between all rows.
+pub fn AgglomerativeClustering.fit_distances(mut m: AgglomerativeClustering, distances: sanguine.Matrix) fails { sanguine.Error } {
+    let n = distances.rows
+    if n == 0 { fail .Empty }
+    if distances.cols != n { fail .Shape { expected: n, actual: distances.cols } }
+    if m.linkage == .Ward { fail .InvalidParameter { name: "linkage" } }
+    if m.count == 0 || m.count > n { fail .InvalidParameter { name: "count" } }
+    distances.check_finite()?
+    let d = distances.data.clone()
+    m.merges = name_links(follow(mut d, n, m.linkage), n, true)
+    m.finish()?
+}
+
+priv fn AgglomerativeClustering.finish(mut m: AgglomerativeClustering) fails { sanguine.Error } {
+    m.found = m.count
+    if m.height is .Some(limit) {
+        if !(limit >= 0.0) { fail .InvalidParameter { name: "height" } }
+        m.found = 1
+        for h in m.merges.heights { if h >= limit { m.found += 1 } }
+    }
+    m.labels = if m.merges.pairs.len() + 1 == m.merges.leaves { m.merges.cut(m.found) } else { m.merges.tops() }
+}
+
+/// Numbers the clusters of merges that stopped early, oldest first.
+priv fn Merges.tops(m: Merges) -> Vec<f64> {
+    let total = m.leaves + m.pairs.len()
+    let above: Vec<u64> = [i for i in 0..total]
+    for t in 0..m.pairs.len() {
+        above[m.pairs[t].0] = m.leaves + t
+        above[m.pairs[t].1] = m.leaves + t
+    }
+    // Clusters come after what they were made of, so one pass from the top is enough.
+    for back in 1..=total { above[total - back] = above[above[total - back]] }
+    let (number, next) = (Vec.filled(total, 0.0f64), 0.0f64)
+    let used: Vec<bool> = Vec.filled(total, false)
+    for i in 0..m.leaves { used[above[i]] = true }
+    for i in 0..total {
+        number[i] = next
+        if used[i] { next += 1.0 }
+    }
+    [number[above[i]] for i in 0..m.leaves]
+}
+
+/// Undoes the last merges until there are `count` clusters.
+priv fn Merges.cut(m: Merges, count: u64) -> Vec<f64> {
+    // A heap laid out as Python's, because the places in it number the clusters.
+    let tops: Vec<u64> = [m.leaves + m.pairs.len() - 1]
+    for _ in 1..count {
+        let (a, b) = m.pairs[tops[0] - m.leaves]
+        tops.push(a)
+        let last = tops.len() - 1
+        lift(mut tops, last)
+        if tops[0] > b {
+            tops[0] = b
+            sink(mut tops)
+        }
+    }
+    let out: Vec<f64> = Vec.filled(m.leaves, 0.0)
+    for c in 0..tops.len() {
+        let todo: Vec<u64> = [tops[c]]
+        while !todo.is_empty() {
+            let own = todo[todo.len() - 1]
+            todo.truncate(todo.len() - 1)
+            if own < m.leaves { out[own] = c.to_f64() } else {
+                todo.push(m.pairs[own - m.leaves].0)
+                todo.push(m.pairs[own - m.leaves].1)
+            }
+        }
+    }
+    out
+}
+
+/// Moves an entry up until none below it is larger.
+priv fn lift(mut heap: [u64], place: u64) {
+    let at = place
+    while at > 0 && heap[at] > heap[(at - 1) / 2] {
+        heap.swap(at, (at - 1) / 2)
+        at = (at - 1) / 2
+    }
+}
+
+/// Moves the front down to the last row along the larger entries, and then up to where it belongs.
+priv fn sink(mut heap: [u64]) {
+    let at: u64 = 0
+    while 2 * at + 1 < heap.len() {
+        let child = 2 * at + 1
+        if child + 1 < heap.len() && !(heap[child] > heap[child + 1]) { child += 1 }
+        heap.swap(at, child)
+        at = child
+    }
+    lift(mut heap, at)
+}
