@@ -386,6 +386,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "get_data_home" => get_data_home(mut c)?
             "clear_data_home" => clear_data_home(mut c)?
             "fetch_file" => fetch_file(mut c)?
+            "fetch_california_housing" => fetch_california_housing(mut c)?
             "assert_all_finite" => assert_all_finite(mut c)?
             "check_consistent_length" => check_consistent_length(mut c)?
             "check_array" => check_array(mut c)?

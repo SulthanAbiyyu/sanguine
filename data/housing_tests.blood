@@ -1,0 +1,18 @@
+namespace data
+
+test "fetch_california_housing counts rooms and people per household" {
+    provide { std.tasks.PoolTasks } {
+        let d = housing("-122.25,37.5,41,880,120,320,160,8.5,452600\n", "x")?
+        assert d.x.data == [8.5, 41.0, 5.5, 0.75, 320.0, 2.0, 37.5, -122.25]
+        assert d.y == [4.526]
+        assert d.feature_names.len() == d.x.cols
+    }
+}
+
+test "fetch_california_housing refuses another file" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.tasks.PoolTasks, http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/files/5976036", 200, "something else")
+        let got = try { fetch_california_housing(Source { home: "/home" })?.y.len() } catch { Error.Checksum { .. } => 99u64, _ => ? }
+        assert got == 99
+    }
+}

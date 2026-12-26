@@ -1,0 +1,63 @@
+namespace data
+
+fn number(text: str) -> (Option<f64>, u64) {
+    let at: u64 = 0
+    let v = next_number(text, mut at)
+    (v, at)
+}
+
+test "next_number reads what a table may hold" {
+    assert number("12,") == (.Some(12.0), 2)
+    assert number("-0.05 x") == (.Some(-0.05), 5)
+    assert number("37.880000") == (.Some(37.88), 9)
+    assert number("1.5e-3,2") == (.Some(0.0015), 6)
+    assert number("0.12345678901234567890,") == (.Some(0.12345678901234567890), 22)
+    assert number(",") == (.None, 0)
+    assert number("") == (.None, 0)
+    assert number("abc").0 == .None
+}
+
+test "line_starts finds the same lines as a plain search" {
+    provide { std.tasks.PoolTasks } {
+        let r = sanguine.random.State.seeded(3)
+        let text = ""
+        let starts: Vec<u64> = []
+        while text.len() < 3 * BLOCK {
+            starts.push(text.len())
+            for _ in 0..r.below(40) { text.push("7") }
+            text.push("\n")
+        }
+        for each in [1u64, 7, 1000, 1_000_000] {
+            let (found, lines) = line_starts(text, each)
+            assert lines == starts.len()
+            assert found == [starts[i] for i in 0..starts.len() if i % each == 0]
+        }
+        assert line_starts("a\nb", 1) == ([0, 2], 2)
+    }
+}
+
+test "read_table wants every line complete" {
+    provide { std.tasks.PoolTasks } {
+        assert read_table("1,2,3\n4,5,6", 3, 2, "x")?.data == [1.0, 2.0, 4.0, 5.0]
+        assert read_table("1,2\r\n3,4\r\n", 2, 2, "x")?.data == [1.0, 2.0, 3.0, 4.0]
+        for bad in ["1,2\n3\n", "1,2,3\n", "1,x\n", "1,2\n\n"] {
+            let got = try { read_table(bad, 2, 2, "x")?.rows } catch { Error.Damaged { path } => if path == "x" { 99u64 } else { 0 }, _ => ? }
+            assert got == 99
+        }
+    }
+}
+
+test "a file comes out of its archive" {
+    provide { std.sys.MemFs } {
+        let raw: Vec<u8> = []
+        let w = tar.Writer.new()
+        w.write_entry(tar.Header.file("a", 3), b"one", mut raw)?
+        w.write_entry(tar.Header.file("b", 5), b"three", mut raw)?
+        w.finish(mut raw)?
+        std.sys.Fs.write("/x.tgz", std.compress.gzip.compress(raw))?
+        assert member("/x.tgz", "b")? == b"three"
+        assert (try member("/x.tgz", "c")).ok() is .None
+        std.sys.Fs.write("/x.tgz", std.bytes.of_str("no"))?
+        assert (try member("/x.tgz", "b")).ok() is .None
+    }
+}

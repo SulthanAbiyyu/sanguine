@@ -242,6 +242,8 @@ def run(names, parity_only):
             ("sklearn", python, {}),
             ("sklearn_1t", python, SINGLE_THREAD),
         ]
+        if case.downloads:
+            execute([*python, "0"], {})  # Fills scikit-learn's cache, which two programs cannot do at once.
         # Setup runs report no wall time, so they can share the machine. Timed runs never do.
         with ThreadPoolExecutor(len(programs)) as pool:
             setups = list(pool.map(lambda p: execute([*p[1], "0"], p[2]), programs))

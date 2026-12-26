@@ -3,7 +3,7 @@ from sklearn import datasets
 
 from cases import case
 from cases.datasets import fresh_folder
-from downloads import give
+from downloads import data_home
 
 ZEROS = "dbcb3a959f7dba70347a2e6f528f421c67701b8ed5dbed575ff22f6eb4fb94b7"
 
@@ -13,3 +13,12 @@ def fetch_file():
     with open(folder + "/zeros", "wb") as f:
         f.write(bytes(64_000_000))
     return lambda: np.array([len(str(datasets.fetch_file("https://example.com/zeros", folder, "zeros", ZEROS))) - len(folder)])
+
+@case("20640 rows, 8 columns, downloaded before; scikit-learn reads its own cache", features=['datasets.fetch_california_housing'], tolerance=0, downloads=["cal_housing.tgz"])
+def fetch_california_housing():
+    home = data_home()
+    datasets.fetch_california_housing(data_home=home)
+    def work():
+        x, y = datasets.fetch_california_housing(data_home=home, return_X_y=True)
+        return np.concatenate([x.ravel(), y])
+    return work

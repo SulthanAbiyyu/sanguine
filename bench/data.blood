@@ -18,3 +18,11 @@ fn fetch_file(mut c: Case) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fail
         c.run() { [data.fetch_file("https://example.com/zeros", o, data.Source {})?.len().to_f64() - folder.len().to_f64()] }?
     }
 }
+
+fn fetch_california_housing(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { let d = data.fetch_california_housing(data.Source { home: DOWNLOADS.clone() })?
+ d.x.data.append_copy(d.y)
+ d.x.data }?
+    }
+}

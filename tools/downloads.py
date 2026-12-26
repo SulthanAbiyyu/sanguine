@@ -29,10 +29,13 @@ def ensure(names):
         _base._fetch_remote(FILES[name], dirname=folder)
 
 
-def give(name, place):
-    """Puts a copy where scikit-learn looks before it downloads. Returns scikit-learn's own data folder."""
-    home = BUILD / "sklearn_data"
-    target = home / place
-    target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy(FOLDER / name, target)
-    return home
+def data_home():
+    """scikit-learn's data folder. It is filled from .build/downloads instead of the network."""
+    names = {Path(name).name: name for name in FILES}
+
+    def copy(remote, dirname, **_):
+        return shutil.copy(FOLDER / names[remote.filename], dirname)
+
+    for module in (_california_housing, _covtype, _kddcup99, _lfw, _olivetti_faces, _rcv1, _species_distributions, _twenty_newsgroups):
+        module._fetch_remote = copy
+    return BUILD / "sklearn_data"
