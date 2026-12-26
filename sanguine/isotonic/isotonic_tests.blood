@@ -33,3 +33,26 @@ test "isotonic_regression rises and keeps the total" (seed: u64) {
     let flipped = isotonic_regression([-v for v in y], [], false)?
     for i in 0u64..200 { assert (fit[i] + flipped[i]).abs() < 1e-12 }
 }
+
+test "IsotonicRegression matches scikit-learn" {
+    let x = [3.0f64, 1.0, 2.0, 2.0, 5.0, 4.0, 7.0, 6.0]
+    let y = [4.0f64, 1.0, 3.0, 2.0, 5.0, 6.0, 5.0, 9.0]
+    let asked = [0.0f64, 1.0, 1.5, 2.0, 3.3, 4.5, 6.5, 8.0]
+    let model = Regression {}
+    assert try { model.predict(asked)? } is .Err(.NotFitted)
+    model.fit(x, y, [])?
+    assert close(model.predict(asked)?, [std.f64.NAN, 1.0, 1.75, 2.5, 4.449999999999999, 5.5, 7.0, std.f64.NAN])
+    let clipped = Regression { outside: .Clip, least: .Some(2.5), most: .Some(5.5) }
+    clipped.fit(x, y, [1.0, 1.0, 2.0, 1.0, 0.0, 1.0, 1.0, 3.0])?
+    assert close(clipped.predict(asked)?, [2.5, 2.5, 2.583333333333333, 2.6666666666666665, 4.449999999999999, 5.5, 5.5, 5.5])
+    let auto = Regression { direction: .Auto, outside: .Fail }
+    auto.fit(x, [-v for v in y], [])?
+    assert close(auto.predict([2.5])?, [-3.25])
+    assert try { auto.predict(asked)? } is .Err(.InvalidParameter { .. })
+}
+
+test "IsotonicRegression of one place is constant" {
+    let model = Regression {}
+    model.fit([2.0, 2.0], [1.0, 3.0], [])?
+    assert model.predict([0.0, 9.0])? == [2.0, 2.0]
+}

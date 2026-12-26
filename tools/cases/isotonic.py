@@ -18,3 +18,8 @@ def check_increasing():
 def isotonic_regression():
     x, y = noisy_rise(100_000)
     return lambda: isotonic.isotonic_regression(y)
+
+@case("100000 rows", features=['isotonic.IsotonicRegression'], tolerance=1e-12)
+def IsotonicRegression():
+    x, y = noisy_rise(100_000)
+    return lambda: isotonic.IsotonicRegression().fit(x, y).predict(x)

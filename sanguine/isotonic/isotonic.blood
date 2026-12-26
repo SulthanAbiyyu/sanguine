@@ -96,3 +96,103 @@ pub fn isotonic_regression(y: [f64], weights: [f64], increasing: bool) -> Vec<f6
     if !increasing { out.reverse() }
     out
 }
+
+@derive(Copy, Eq)
+pub enum Direction {
+    Rising
+    Falling
+    /// Whichever `check_increasing` finds.
+    Auto
+}
+
+/// What to predict outside the range that was seen.
+@derive(Copy, Eq)
+pub enum Outside {
+    Nan
+    /// The value at the nearest end.
+    Clip
+    Fail
+}
+
+/// A line through the merged points that only rises or only falls.
+/// sklearn: isotonic.IsotonicRegression
+pub struct Regression {
+    pub direction: Direction = .Rising
+    pub outside: Outside = .Nan
+    pub least: Option<f64> = .None
+    pub most: Option<f64> = .None
+    /// Corners of the line.
+    pub x: Vec<f64> = []
+    pub y: Vec<f64> = []
+}
+
+/// Rows without weight are ignored.
+pub fn Regression.fit(mut m: Regression, x: [f64], y: [f64], weights: [f64]) fails { sanguine.Error } {
+    sanguine.check_paired(x.len(), y.len())?
+    if !sanguine.kernel.all_finite(x) || !sanguine.kernel.all_finite(y) { fail .NonFinite }
+    sanguine.linear_model.check_weights(x.len(), weights)?
+    let rising = match m.direction {
+        .Rising => true
+        .Falling => false
+        .Auto => check_increasing(x, y)?
+    }
+    // Rows at the same place count as one, at their weighted mean.
+    let places: Vec<f64> = []
+    let sums: Vec<f64> = []
+    let sizes: Vec<f64> = []
+    for i in sanguine.stats.argsort(x) {
+        let weight = if weights.is_empty() { 1.0 } else { weights[i] }
+        if weight == 0.0 { continue }
+        let last = places.len()
+        if last > 0 && x[i] - places[last - 1] < 1e-15 {
+            sums[last - 1] += y[i] * weight
+            sizes[last - 1] += weight
+        } else {
+            places.push(x[i])
+            sums.push(y[i] * weight)
+            sizes.push(weight)
+        }
+    }
+    let means = [sums[i] / sizes[i] for i in 0..sums.len()]
+    let (least, most) = (m.least ?? -std.f64.INFINITY, m.most ?? std.f64.INFINITY)
+    let fit = [std.f64.max(least, std.f64.min(most, v)) for v in isotonic_regression(means, sizes, rising)?]
+    m.x = []
+    m.y = []
+    for i in 0..fit.len() {
+        // The middle of a flat stretch adds nothing.
+        if i > 0 && i + 1 < fit.len() && fit[i] == fit[i - 1] && fit[i] == fit[i + 1] { continue }
+        m.x.push(places[i])
+        m.y.push(fit[i])
+    }
+}
+
+pub fn Regression.predict(m: Regression, x: [f64]) -> Vec<f64> fails { sanguine.Error } {
+    if m.x.is_empty() { fail .NotFitted }
+    if !sanguine.kernel.all_finite(x) { fail .NonFinite }
+    let end = m.x.len() - 1
+    if end == 0 { return Vec.filled(x.len(), m.y[0]) }
+    let out = Vec.with_capacity<f64>(x.len())
+    for raw in x {
+        let v = raw
+        if raw < m.x[0] || raw > m.x[end] {
+            match m.outside {
+                .Nan => {
+                    out.push(std.f64.NAN)
+                    continue
+                }
+                .Clip => { v = std.f64.max(m.x[0], std.f64.min(m.x[end], raw)) }
+                .Fail => { fail .InvalidParameter { name: "x" } }
+            }
+        }
+        // First corner at or after v, but never the very first.
+        let low: u64 = 1
+        let high = end
+        while low < high {
+            let middle = (low + high) / 2
+            if m.x[middle] < v { low = middle + 1 } else { high = middle }
+        }
+        let slope = (m.y[low] - m.y[low - 1]) / (m.x[low] - m.x[low - 1])
+        out.push(slope * (v - m.x[low - 1]) + m.y[low - 1])
+    }
+    out
+}

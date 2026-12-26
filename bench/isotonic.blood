@@ -17,3 +17,10 @@ fn isotonic_regression(mut c: Case) fails { sanguine.Error } {
     let (x, y) = noisy_rise(100_000)
     c.run() { sanguine.isotonic.isotonic_regression(y, [], true)? }?
 }
+
+fn IsotonicRegression(mut c: Case) fails { sanguine.Error } {
+    let (x, y) = noisy_rise(100_000)
+    c.run() { { let model = sanguine.isotonic.Regression {}
+ model.fit(x, y, [])?
+ model.predict(x)? } }?
+}
