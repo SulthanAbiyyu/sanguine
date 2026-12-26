@@ -126,3 +126,9 @@ fn column_or_1d(mut c: Case) fails { sanguine.Error } {
 fn check_scalar(mut c: Case) fails { sanguine.Error } {
     c.run() { [sanguine.utils.check_scalar((i.to_f64() / 1000.0).black_box(), "alpha", .At(0.0), .Beyond(1.0))? for i in 0u64..1000] }?
 }
+
+fn check_symmetric(mut c: Case) fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 1000, cols: 1000, data: r.units(1_000_000) }
+    c.run() { sanguine.utils.check_symmetric(x, 1e-10)?.data.clone() }?
+}

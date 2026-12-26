@@ -113,3 +113,8 @@ def column_or_1d():
 def check_scalar():
     pass
     return lambda: [utils.check_scalar(i / 1000.0, "alpha", float, min_val=0.0, max_val=1.0, include_boundaries="left") for i in range(1000)]
+
+@case("1000 x 1000, not symmetric", features=['utils.validation.check_symmetric'], tolerance=0)
+def check_symmetric():
+    x = np.random.RandomState(0).random_sample((1000, 1000))
+    return lambda: validation.check_symmetric(x, raise_warning=False)

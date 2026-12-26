@@ -83,3 +83,40 @@ pub fn check_scalar(value: f64, name: str, least: Edge, most: Edge) -> f64 fails
     if !is_above || !is_below { fail .InvalidParameter { name: name.clone() } }
     value
 }
+
+/// The matrix itself when it is symmetric up to `tolerance`, or else the average with its transpose.
+/// sklearn: utils.validation.check_symmetric
+pub fn check_symmetric(a: sanguine.Matrix, tolerance: f64) -> sanguine.Matrix fails { sanguine.Error } {
+    if a.rows != a.cols { fail .Shape { expected: a.rows, actual: a.cols } }
+    let n = a.rows
+    if is_symmetric(a, tolerance) { return a.clone() }
+    let out = sanguine.Matrix.zeros(n, n)
+    // Small squares, so that both sides of the diagonal stay in the cache.
+    for top in 0..(n + TILE - 1) / TILE {
+        for left in 0..(n + TILE - 1) / TILE {
+            for i in top * TILE..std.num.min((top + 1) * TILE, n) {
+                let (row, to) = (a.row(i), i * n)
+                for j in left * TILE..std.num.min((left + 1) * TILE, n) { out.data[to + j] = 0.5 * (row[j] + a.data[j * n + i]) }
+            }
+        }
+    }
+    out
+}
+
+const TILE: u64 = 32
+
+/// Whether both sides of the diagonal agree up to `tolerance` and a relative 1e-5, like `numpy.allclose`.
+priv fn is_symmetric(a: sanguine.Matrix, tolerance: f64) -> bool {
+    let n = a.rows
+    for top in 0..(n + TILE - 1) / TILE {
+        for left in 0..top + 1 {
+            for i in top * TILE..std.num.min((top + 1) * TILE, n) {
+                for j in left * TILE..std.num.min((left + 1) * TILE, n) {
+                    let (p, q) = (a.at(i, j), a.at(j, i))
+                    if p != q && !((p - q).abs() <= tolerance + 1e-5 * p.abs().min(q.abs())) { return false }
+                }
+            }
+        }
+    }
+    true
+}

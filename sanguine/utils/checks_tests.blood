@@ -63,3 +63,17 @@ test "check_scalar knows open and closed ranges" {
         for edge in [Edge.None, Edge.At(0.0), Edge.Beyond(0.0)] { assert (try check_scalar(std.f64.NAN, "alpha", edge, .None)).is_err() }
     }
 }
+
+test "check_symmetric averages both sides only when needed" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let a = sanguine.Matrix { rows: 2, cols: 2, data: [1.0, 2.0, 4.0, 3.0] }
+        assert check_symmetric(a, 1e-10)?.data == [1.0, 3.0, 3.0, 3.0]
+        a.data[2] = 2.0 + 1e-12
+        assert check_symmetric(a, 1e-10)?.data == a.data
+        assert (try check_symmetric(sanguine.Matrix.zeros(2, 3), 0.0)) == .Err(.Shape { expected: 2, actual: 3 })
+        let r = sanguine.random.State.seeded(3)
+        let big = sanguine.Matrix { rows: 70, cols: 70, data: r.normals(4900) }
+        let even = check_symmetric(big, 0.0)?
+        assert even.data == even.transpose().data && even.at(69, 1) == 0.5 * (big.at(69, 1) + big.at(1, 69))
+    }
+}
