@@ -285,42 +285,48 @@ pub fn place(mut to: [f64], from: [f64]) requires to.len() == from.len() {
 }
 
 /// Adds the dot product of every row of a table with `coef` to `out`.
-pub fn add_lines(mut out: [f64], data: [f64], coef: [f64]) requires data.len() == out.len() * coef.len() {
-    let cols = coef.len()
-    let wide = cols & ~3
+pub fn add_lines(mut out: [f64], data: [f64], coef: [f64]) requires data.len() == out.len() * coef.len() { dot_rows(mut out, data, coef.len(), coef) }
+
+/// Adds the dot product of `x` with the start of every row of a table to `out`. Rows start `stride` apart.
+/// Four rows at a time share the loads of `x`.
+pub fn dot_rows(mut out: [f64], data: [f64], stride: u64, x: [f64]) {
+    let cols = x.len()
+    let wide = cols & ~7
     let i: u64 = 0
-    // Four rows at a time share the loads of `coef`.
     while i + 4 <= out.len() {
-        let (a, b) = (data[i * cols..][..cols], data[(i + 1) * cols..][..cols])
-        let (c, d) = (data[(i + 2) * cols..][..cols], data[(i + 3) * cols..][..cols])
+        let (a, b) = (data[i * stride..][..cols], data[(i + 1) * stride..][..cols])
+        let (c, d) = (data[(i + 2) * stride..][..cols], data[(i + 3) * stride..][..cols])
         let zero = std.simd.f64x4.splat(0.0)
-        let (s0, s1, s2, s3) = (zero, zero, zero, zero)
+        let (a0, a1, b0, b1, c0, c1, d0, d1) = (zero, zero, zero, zero, zero, zero, zero, zero)
         let j: u64 = 0
         while j < wide {
-            let w = std.simd.f64x4.load_slice(coef, j)
-            s0 = std.simd.f64x4.fma(w, std.simd.f64x4.load_slice(a, j), s0)
-            s1 = std.simd.f64x4.fma(w, std.simd.f64x4.load_slice(b, j), s1)
-            s2 = std.simd.f64x4.fma(w, std.simd.f64x4.load_slice(c, j), s2)
-            s3 = std.simd.f64x4.fma(w, std.simd.f64x4.load_slice(d, j), s3)
-            j += 4
+            let (x0, x1) = (std.simd.f64x4.load_slice(x, j), std.simd.f64x4.load_slice(x, j + 4))
+            a0 = std.simd.f64x4.fma(std.simd.f64x4.load_slice(a, j), x0, a0)
+            a1 = std.simd.f64x4.fma(std.simd.f64x4.load_slice(a, j + 4), x1, a1)
+            b0 = std.simd.f64x4.fma(std.simd.f64x4.load_slice(b, j), x0, b0)
+            b1 = std.simd.f64x4.fma(std.simd.f64x4.load_slice(b, j + 4), x1, b1)
+            c0 = std.simd.f64x4.fma(std.simd.f64x4.load_slice(c, j), x0, c0)
+            c1 = std.simd.f64x4.fma(std.simd.f64x4.load_slice(c, j + 4), x1, c1)
+            d0 = std.simd.f64x4.fma(std.simd.f64x4.load_slice(d, j), x0, d0)
+            d1 = std.simd.f64x4.fma(std.simd.f64x4.load_slice(d, j + 4), x1, d1)
+            j += 8
         }
-        let (r0, r1) = (std.simd.f64x4.reduce_add(s0), std.simd.f64x4.reduce_add(s1))
-        let (r2, r3) = (std.simd.f64x4.reduce_add(s2), std.simd.f64x4.reduce_add(s3))
-        while j < cols {
-            r0 += coef[j] * a[j]
-            r1 += coef[j] * b[j]
-            r2 += coef[j] * c[j]
-            r3 += coef[j] * d[j]
-            j += 1
+        let (sa, sb) = (std.simd.f64x4.reduce_add(a0 + a1), std.simd.f64x4.reduce_add(b0 + b1))
+        let (sc, sd) = (std.simd.f64x4.reduce_add(c0 + c1), std.simd.f64x4.reduce_add(d0 + d1))
+        for t in wide..cols {
+            sa += a[t] * x[t]
+            sb += b[t] * x[t]
+            sc += c[t] * x[t]
+            sd += d[t] * x[t]
         }
-        out[i] += r0
-        out[i + 1] += r1
-        out[i + 2] += r2
-        out[i + 3] += r3
+        out[i] += sa
+        out[i + 1] += sb
+        out[i + 2] += sc
+        out[i + 3] += sd
         i += 4
     }
     while i < out.len() {
-        out[i] += dot(data[i * cols..][..cols], coef)
+        out[i] += dot(data[i * stride..][..cols], x)
         i += 1
     }
 }
