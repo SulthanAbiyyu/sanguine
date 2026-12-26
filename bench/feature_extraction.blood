@@ -66,3 +66,9 @@ fn HashingVectorizer(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Err
     let x = made_texts(2000, 200)
     c.run() { sanguine.feature_extraction.HashingVectorizer {}.transform(x)?.values }?
 }
+
+fn extract_patches_2d(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.feature_extraction.Image { rows: 200, cols: 200, values: r.units(40_000) }
+    c.run() { sanguine.feature_extraction.extract_patches_2d(x, 8, 8, .None, 0)?.values }?
+}

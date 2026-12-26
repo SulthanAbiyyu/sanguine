@@ -48,3 +48,8 @@ def FeatureHasher():
 def HashingVectorizer():
     x = texts(2000, 200)
     return lambda: feature_extraction.text.HashingVectorizer().transform(x).data
+
+@case("Patches of 8 by 8 out of 200 by 200 pixels", features=['feature_extraction.image.extract_patches_2d'], tolerance=1e-12)
+def extract_patches_2d():
+    x = np.random.RandomState(0).uniform(size=(200, 200))
+    return lambda: feature_extraction.image.extract_patches_2d(x, (8, 8))
