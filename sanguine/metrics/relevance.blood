@@ -86,9 +86,41 @@ pub fn ndcg_score(relevance: sanguine.Matrix, scores: sanguine.Matrix, weights: 
 
 priv fn check_indicators(relevant: sanguine.Matrix, scores: sanguine.Matrix, weights: [f64]) fails { sanguine.Error } {
     check_ranking(relevant, scores, weights)?
-    for v in relevant.data {
-        if v != 0.0 && v != 1.0 { fail .InvalidTarget }
+    // `v * (v - 1)` is 0 only for 0 and 1.
+    let other = sanguine.kernel.sum_pairs(relevant.data, relevant.data, []) { v, _ =>
+        sanguine.kernel.magnitude(v * (v - std.simd.f64x4.splat(1.0)))
     }
+    if other != 0.0 { fail .InvalidTarget }
+}
+
+/// How many scores are at or above the lowest relevant one. SIMD selects, because which labels are
+/// relevant is hard for the CPU to predict.
+priv fn covering_depth(relevant: [f64], scores: [f64]) -> f64 requires relevant.len() == scores.len() {
+    let one = std.simd.f64x4.splat(1.0)
+    let zero = std.simd.f64x4.splat(0.0)
+    let lowest = std.simd.f64x4.splat(std.f64.INFINITY)
+    let full = scores.len() & ~3
+    let i: u64 = 0
+    while i < full {
+        let score = std.simd.f64x4.load_slice(scores, i)
+        let lower = (std.simd.f64x4.load_slice(relevant, i) == one) & (score < lowest)
+        lowest = std.simd.f64x4.select(lower, score, lowest)
+        i += 4
+    }
+    let least = std.simd.f64x4.reduce_min(lowest)
+    for j in full..scores.len() {
+        if relevant[j] == 1.0 && scores[j] < least { least = scores[j] }
+    }
+    let threshold = std.simd.f64x4.splat(least)
+    let count = zero
+    i = 0
+    while i < full {
+        count += std.simd.f64x4.select(std.simd.f64x4.load_slice(scores, i) >= threshold, one, zero)
+        i += 4
+    }
+    let covered = std.simd.f64x4.reduce_add(count)
+    for j in full..scores.len() { covered += if scores[j] >= least { 1.0 } else { 0.0 } }
+    covered
 }
 
 /// How far down the ranking you must go, on average, to cover every relevant label. `relevant` holds 0 or 1 for each label.
@@ -97,13 +129,8 @@ pub fn coverage_error(relevant: sanguine.Matrix, scores: sanguine.Matrix, weight
     check_indicators(relevant, scores, weights)?
     let sum = 0.0
     for i in 0..scores.rows {
-        let truth = relevant.row(i)
-        let row = scores.row(i)
-        let lowest = std.f64.INFINITY
-        for j in 0..row.len() { lowest = std.f64.min(lowest, if truth[j] == 1.0 { row[j] } else { std.f64.INFINITY }) }
-        let covered: u64 = 0
-        for v in row { covered += if v >= lowest { 1 } else { 0 } }
-        sum += covered.to_f64() * (if weights.is_empty() { 1.0 } else { weights[i] })
+        let covered = covering_depth(relevant.row(i), scores.row(i))
+        sum += if weights.is_empty() { covered } else { covered * weights[i] }
     }
     sum / sanguine.kernel.total_weight(scores.rows, weights)
 }
