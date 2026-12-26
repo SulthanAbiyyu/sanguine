@@ -31,3 +31,8 @@ test "root_mean_squared_error matches scikit-learn" {
     assert close(root_mean_squared_error(TRUE, PRED, [])?, 0.5916079783099616)
     assert close(root_mean_squared_error(TRUE, PRED, WEIGHTS)?, 0.6708203932499369)
 }
+
+test "mean_absolute_percentage_error matches scikit-learn" {
+    assert close(mean_absolute_percentage_error(TRUE, PRED, [])?, 0.2841269841269841)
+    assert close(mean_absolute_percentage_error(TRUE, PRED, WEIGHTS)?, 0.47619047619047616)
+}
