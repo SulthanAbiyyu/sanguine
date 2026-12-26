@@ -167,3 +167,11 @@ fn VotingRegressor(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Task
  let got = m.train<Counter, sanguine.Error>(x, y, [], 2, { k, a, b, w => counter(k, a, b, w)? })?
  got.mean<Counter, sanguine.Error>(x, { m, a => m.numbers(a)? })? }?
 }
+
+fn StackingClassifier(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = valleys(20_000, 20)
+    let plan = sanguine.model_selection.StratifiedKFold {}.split(y)?
+    c.run() { let m = sanguine.ensemble.StackingClassifier {}
+ let got = m.train<Sorter, Sorter, sanguine.Error>(x, y, [], 3, plan, { k, a, b, w => sorter(k, a, b, w)? }, { m, a => m.chances(a)? }, { a, b, w => sorter(0, a, b, w)? })?
+ got.predict<Sorter, Sorter, sanguine.Error>(x, { m, a => m.chances(a)? }, { m, a => m.classes(a)?.data.clone() })? }?
+}

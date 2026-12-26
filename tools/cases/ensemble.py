@@ -87,3 +87,9 @@ def VotingRegressor():
     x, y = hills(20_000, 20)
     y = stepped(y)
     return lambda: ensemble.VotingRegressor(numbers()).fit(x, y).predict(x)
+
+@case("20000 rows, 20 columns, 3 classes, logistic regression, naive Bayes and a tree, 5 splits", features=['ensemble.StackingClassifier'], tolerance=0)
+def StackingClassifier():
+    from sklearn.linear_model import LogisticRegression
+    x, y = valleys(20_000, 20)
+    return lambda: ensemble.StackingClassifier(kinds(), LogisticRegression(tol=1e-10, max_iter=1000)).fit(x, y).predict(x)
