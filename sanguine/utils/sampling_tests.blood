@@ -1,0 +1,8 @@
+namespace sanguine.utils
+
+test "resample draws the same rows as scikit-learn" {
+    let x = sanguine.Matrix { rows: 6, cols: 1, data: [0.0, 1.0, 2.0, 3.0, 4.0, 5.0] }
+    assert resample(x, 5, true, 0)?.data == [4.0, 5.0, 0.0, 3.0, 3.0]
+    assert resample(x, 4, false, 0)?.data == [5.0, 2.0, 1.0, 3.0]
+    assert try { resample(x, 7, false, 0)? } is .Err(.InvalidParameter { .. })
+}

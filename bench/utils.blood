@@ -9,3 +9,9 @@ fn compute_sample_weight(mut c: Case) fails { sanguine.Error } {
     let y = labels(100_000)
     c.run() { sanguine.utils.compute_sample_weight(.Balanced, y)? }?
 }
+
+fn resample(mut c: Case) fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 20_000, cols: 10, data: r.normals(200_000) }
+    c.run() { sanguine.utils.resample(x, 20_000, true, 0)?.data }?
+}

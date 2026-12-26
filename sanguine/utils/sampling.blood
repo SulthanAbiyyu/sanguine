@@ -1,0 +1,20 @@
+/// Picks rows at random and cuts ranges into pieces.
+namespace sanguine.utils
+
+/// Row numbers for `resample`: `count` of `0..rows`, with or without repeats.
+pub fn resample_indices(rows: u64, count: u64, replace: bool, seed: u64) -> Vec<u64> fails { sanguine.Error } {
+    if rows == 0 { fail .Empty }
+    if !replace && count > rows { fail .InvalidParameter { name: "count" } }
+    let r = sanguine.random.State.seeded(seed)
+    if replace { return r.integers(rows, count) }
+    let order = r.permutation(rows)
+    order.truncate(count)
+    order
+}
+
+/// `count` random rows of `x`, the same ones as in scikit-learn. Use `resample_indices` to pick the
+/// matching targets.
+/// sklearn: utils.resample
+pub fn resample(x: sanguine.Matrix, count: u64, replace: bool, seed: u64) -> sanguine.Matrix fails { sanguine.Error } {
+    x.select_rows(resample_indices(x.rows, count, replace, seed)?)
+}

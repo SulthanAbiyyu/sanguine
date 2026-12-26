@@ -14,3 +14,8 @@ def compute_class_weight():
 def compute_sample_weight():
     y = labels(100_000)
     return lambda: utils.class_weight.compute_sample_weight("balanced", y)
+
+@case("20000 rows, 10 columns", features=['utils.resample'], tolerance=1e-12)
+def resample():
+    x = np.random.RandomState(0).randn(20_000, 10)
+    return lambda: utils.resample(x, random_state=0)
