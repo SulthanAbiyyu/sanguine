@@ -88,6 +88,45 @@ priv fn cut(a: [f64], stride: u64, top: u64, left: u64, height: u64, width: u64)
     out
 }
 
+/// Writes back what `cut` takes out.
+priv fn paste(mut a: [f64], stride: u64, top: u64, left: u64, width: u64, from: [f64]) {
+    for i in 0..from.len() / width { std.slice.copy_from(mut a[(top + i) * stride + left..][..width], from[i * width..][..width]) }
+}
+
+/// Factors a small matrix in place. Does not look above the diagonal, and clears it.
+priv fn factor_small(mut a: [f64], n: u64) fails { sanguine.Error } requires a.len() == n * n {
+    for i in 0..n {
+        for j in 0..i + 1 {
+            let rest = a[i * n + j] - sanguine.kernel.dot(a[i * n..][..j], a[j * n..][..j])
+            if i != j {
+                a[i * n + j] = rest / a[j * n + j]
+                continue
+            }
+            if !(rest > 0.0 && rest < std.f64.INFINITY) { fail .Singular }
+            a[i * n + i] = rest.sqrt()
+        }
+        for j in i + 1..n { a[i * n + j] = 0.0 }
+    }
+}
+
+/// The largest size of a value.
+priv fn farthest(xs: [f64]) -> f64 { sanguine.kernel.max_pairs(xs, xs, { x, _ => sanguine.simd_math.abs(x) }) }
+
+/// The inverse of a lower triangle, one row after the other.
+priv fn invert_small(a: [f64], n: u64) -> Vec<f64> requires a.len() == n * n {
+    let out: Vec<f64> = Vec.filled(n * n, 0.0)
+    let row: Vec<f64> = Vec.filled(n, 0.0)
+    for i in 0..n {
+        for j in 0..i { add_scaled_front(mut row, j + 1, -a[i * n + j], out[j * n..][..j + 1]) }
+        row[i] = 1.0
+        for j in 0..i + 1 {
+            out[i * n + j] = row[j] / a[i * n + i]
+            row[j] = 0.0
+        }
+    }
+    out
+}
+
 /// Reads the lower triangle of `a`, which is `n` by `n`. Fails unless it is positive definite.
 pub fn Cholesky.new(a: [f64], n: u64) -> Cholesky needs { Products } fails { sanguine.Error }
     requires a.len() == n * n
@@ -96,21 +135,24 @@ pub fn Cholesky.new(a: [f64], n: u64) -> Cholesky needs { Products } fails { san
     let start: u64 = 0
     while start < n {
         let end = std.num.min(start + BLOCK, n)
-        for i in start..n {
-            for j in start..std.num.min(i + 1, end) {
-                let before = sanguine.kernel.dot(lower[i * n + start..][..j - start], lower[j * n + start..][..j - start])
-                let rest = lower[i * n + j] - before
-                if i != j {
-                    lower[i * n + j] = rest / lower[j * n + j]
-                    continue
-                }
-                if !(rest > 0.0 && rest < std.f64.INFINITY) { fail .Singular }
-                lower[i * n + i] = rest.sqrt()
-            }
-        }
+        let size = end - start
+        let corner = cut(lower, n, start, start, size, size)
+        factor_small(mut corner, size)?
+        paste(mut lower, n, start, start, size, corner)
         if end < n {
-            let panel = cut(lower, n, end, start, n - end, end - start)
-            Products.subtract(n - end, end - start, n - end, panel, panel, .Flipped, mut lower[end * n + end..], n)
+            let below = cut(lower, n, end, start, n - end, size)
+            let panel: Vec<f64> = Vec.filled(below.len(), 0.0)
+            let undo = invert_small(corner, size)
+            Products.multiply(n - end, size, size, below, .AsStored, undo, .Flipped, mut panel)
+            // An inverse loses digits when rows are nearly alike. Solving for what is left brings them back.
+            if farthest(corner) * farthest(undo) > 100.0 {
+                Products.subtract(n - end, size, size, panel, corner, .Flipped, mut below, size)
+                let more: Vec<f64> = Vec.filled(below.len(), 0.0)
+                Products.multiply(n - end, size, size, below, .AsStored, undo, .Flipped, mut more)
+                sanguine.kernel.add_scaled(mut panel, 1.0, more)
+            }
+            paste(mut lower, n, end, start, size, panel)
+            Products.subtract(n - end, size, n - end, panel, panel, .Flipped, mut lower[end * n + end..], n)
         }
         start = end
     }
@@ -550,23 +592,7 @@ priv fn whiten(data: [f64], rows: u64, cols: u64) -> Vec<f64> needs { Products }
 }
 
 /// The inverse of `lower`. The inverse of the whole matrix is its transpose times itself.
-pub fn Cholesky.inverse_factor(c: Cholesky) -> Vec<f64> {
-    let n = c.n
-    let out: Vec<f64> = Vec.filled(n * n, 0.0)
-    let row: Vec<f64> = Vec.filled(n, 0.0)
-    for i in 0..n {
-        for j in 0..i {
-            let factor = -c.lower[i * n + j]
-            add_scaled_front(mut row, j + 1, factor, out[j * n..][..j + 1])
-        }
-        row[i] = 1.0
-        for j in 0..i + 1 {
-            out[i * n + j] = row[j] / c.lower[i * n + i]
-            row[j] = 0.0
-        }
-    }
-    out
-}
+pub fn Cholesky.inverse_factor(c: Cholesky) -> Vec<f64> { invert_small(c.lower, c.n) }
 
 /// The `q` of `x = q r` with the signs that LAPACK gives it, for `x` with at least as many rows as columns.
 pub fn perpendicular_columns(data: [f64], rows: u64, cols: u64) -> Vec<f64> needs { Products }
@@ -608,4 +634,46 @@ priv fn mirror_signs(q: [f64], n: u64, square: bool) -> Vec<f64> requires q.len(
         }
     }
     signs
+}
+
+/// Rows of a triangular system that are solved in one go. The rest goes to `Products`.
+const STRIP: u64 = 48
+
+/// Replaces the `cols` columns of `b` with the solution of `lower x = b`.
+pub fn Cholesky.forward(c: Cholesky, mut b: [f64], cols: u64) needs { Products } requires b.len() == c.n * cols {
+    let n = c.n
+    let top: u64 = 0
+    while top < n {
+        let end = std.num.min(top + STRIP, n)
+        let size = end - top
+        if top > 0 { Products.subtract(size, top, cols, cut(c.lower, n, top, 0, size, top), b[..top * cols].to_vec(), .AsStored, mut b[top * cols..], cols) }
+        let right = b[top * cols..end * cols].to_vec()
+        Products.multiply(size, size, cols, invert_small(cut(c.lower, n, top, top, size, size), size), .AsStored, right, .AsStored, mut b[top * cols..end * cols])
+        top = end
+    }
+}
+
+/// The inverse of a lower triangle, from the inverses of two halves.
+priv fn invert_lower(a: [f64], n: u64) -> Vec<f64> needs { Products } requires a.len() == n * n {
+    if n <= STRIP { return invert_small(a, n) }
+    let half = n / 2
+    let rest = n - half
+    let (first, last) = (invert_lower(cut(a, n, 0, 0, half, half), half), invert_lower(cut(a, n, half, half, rest, rest), rest))
+    let (once, twice): (Vec<f64>, Vec<f64>) = (Vec.filled(rest * half, 0.0), Vec.filled(rest * half, 0.0))
+    Products.multiply(rest, half, half, cut(a, n, half, 0, rest, half), .AsStored, first, .AsStored, mut once)
+    Products.multiply(rest, rest, half, last, .AsStored, once, .AsStored, mut twice)
+    for v in mut twice { v = -v }
+    let out: Vec<f64> = Vec.filled(n * n, 0.0)
+    paste(mut out, n, 0, 0, half, first)
+    paste(mut out, n, half, 0, half, twice)
+    paste(mut out, n, half, half, rest, last)
+    out
+}
+
+/// The inverse of the whole matrix.
+pub fn Cholesky.inverse(c: Cholesky) -> Vec<f64> needs { Products } {
+    let half = invert_lower(c.lower, c.n)
+    let out: Vec<f64> = Vec.filled(c.n * c.n, 0.0)
+    Products.multiply(c.n, c.n, c.n, half, .Flipped, half, .AsStored, mut out)
+    out
 }

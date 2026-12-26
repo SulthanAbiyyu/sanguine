@@ -495,6 +495,22 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "GradientBoostingClassifier" => GradientBoostingClassifier(mut c)?
             "HistGradientBoostingRegressor" => HistGradientBoostingRegressor(mut c)?
             "HistGradientBoostingClassifier" => HistGradientBoostingClassifier(mut c)?
+            "Hyperparameter" => Hyperparameter(mut c)
+            "ConstantKernel" => ConstantKernel(mut c)
+            "RBF" => RBF(mut c)?
+            "Kernel" => Kernel(mut c)?
+            "WhiteKernel" => WhiteKernel(mut c)?
+            "Sum" => Sum(mut c)?
+            "Product" => Product(mut c)?
+            "Exponentiation" => Exponentiation(mut c)?
+            "Matern" => Matern(mut c)?
+            "RationalQuadratic" => RationalQuadratic(mut c)?
+            "ExpSineSquared" => ExpSineSquared(mut c)?
+            "DotProduct" => DotProduct(mut c)?
+            "PairwiseKernel" => PairwiseKernel(mut c)?
+            "CompoundKernel" => CompoundKernel(mut c)?
+            "GaussianProcessRegressor" => GaussianProcessRegressor(mut c)?
+            "GaussianProcessClassifier" => GaussianProcessClassifier(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

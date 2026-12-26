@@ -1,0 +1,262 @@
+namespace sanguine.gaussian_process
+
+/// How to tell more than two classes apart with models for two.
+@derive(Copy, Eq)
+pub enum Rounds { OneAgainstRest, OneAgainstOne }
+
+/// Classification with a smooth function behind the chances of the classes.
+/// sklearn: gaussian_process.GaussianProcessClassifier
+pub struct GaussianProcessClassifier {
+    pub kernel: Kernel = .Product(Product { parts: [.Constant(ConstantKernel { range: .Fixed }), .Rbf(RBF { range: .Fixed })] })
+    /// Whether to fit the numbers of the kernel.
+    pub is_tuned: bool = true
+    /// Other places to fit them from.
+    pub restarts: u64 = 0
+    /// Steps of Newton's method to find the function.
+    pub max_steps: u64 = 100
+    pub rounds: Rounds = .OneAgainstRest
+    pub seed: u64 = 0
+    pub classes: Vec<f64> = []
+    /// How well the kernels explain the classes, on average.
+    pub log_likelihood: f64 = 0.0
+    pub parts: Vec<Laplace> = []
+}
+
+/// A model for two classes.
+pub struct Laplace {
+    kernel: Kernel
+    rows: sanguine.Matrix
+    log_likelihood: f64
+    /// What the chances of the training rows are off by.
+    gaps: Vec<f64>
+    /// How much less is unknown for each pair of training rows.
+    known: Vec<f64>
+}
+
+/// Where the function is most likely, for one kernel.
+priv struct Mode {
+    value: f64
+    chances: Vec<f64>
+    /// Square roots of the variances of the chances.
+    widths: Vec<f64>
+    factor: sanguine.linalg.Cholesky
+    pull: Vec<f64>
+    /// The function at the training rows.
+    f: Vec<f64>
+}
+
+priv fn times(table: [f64], x: [f64]) -> Vec<f64> needs { sanguine.linalg.Products } {
+    let out: Vec<f64> = Vec.filled(x.len(), 0.0)
+    sanguine.linalg.Products.multiply(x.len(), x.len(), 1, table, .AsStored, x, .AsStored, mut out)
+    out
+}
+
+/// `start` is a guess of the function, and a close one saves steps.
+priv fn Mode.new(k: [f64], y: [f64], start: [f64], max_steps: u64) -> Mode needs { sanguine.linalg.Products } fails { sanguine.Error } requires max_steps > 0 {
+    let n = y.len()
+    let f = start.to_vec()
+    let is_guess = true
+    let best = -std.f64.INFINITY
+    let step: u64 = 0
+    while true {
+        step += 1
+        let chances = [1.0 / (1.0 + (-v).exp()) for v in f]
+        let widths = [(p * (1.0 - p)).sqrt() for p in chances]
+        let bowl = k.to_vec()
+        for i in 0..n {
+            for j in 0..n { bowl[i * n + j] *= widths[i] * widths[j] }
+            bowl[i * n + i] += 1.0
+        }
+        let factor = sanguine.linalg.Cholesky.new(bowl, n)?
+        let right = [widths[i] * widths[i] * f[i] + (y[i] - chances[i]) for i in 0..n]
+        let less = times(k, right)
+        for i in 0..n { less[i] *= widths[i] }
+        factor.solve(mut less)
+        let pull = [right[i] - widths[i] * less[i] for i in 0..n]
+        f = times(k, pull)
+        let value = -0.5 * sanguine.kernel.dot(pull, f) - factor.log_det() / 2.0
+        for i in 0..n { value -= (-(y[i] * 2.0 - 1.0) * f[i]).exp().log1p() }
+        if value < best - 1e-9 * best.abs() && is_guess {
+            // Too far off, so start over from nothing.
+            is_guess = false
+            f = Vec.filled(n, 0.0)
+            best = -std.f64.INFINITY
+            continue
+        }
+        let is_done = value - best < 1e-10
+        if !is_done { best = value }
+        if is_done || step == max_steps { return Mode { value: best, chances, widths, factor, pull, f } }
+    }
+    fail .NotFitted
+}
+
+/// How much less is unknown for each pair of rows, once their classes are known.
+priv fn Mode.known(m: Mode) -> Vec<f64> needs { sanguine.linalg.Products } {
+    let n = m.widths.len()
+    let out = m.factor.inverse()
+    for i in 0..n { for j in 0..n { out[i * n + j] *= m.widths[i] * m.widths[j] } }
+    out
+}
+
+/// How well a kernel explains the classes `y`, 0 or 1, and the slopes of that for its `theta`.
+priv fn class_evidence(k: Kernel, table: Table, y: [f64], mut f: Vec<f64>, max_steps: u64) -> (f64, Vec<f64>) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let n = y.len()
+    let grown = grow_on(k, table)?
+    let all = filled(table, grown.form.clone()).data
+    let mode = Mode.new(all, y, f, max_steps)?
+    f = mode.f.clone()
+    let known = mode.known()
+    let half: Vec<f64> = Vec.filled(n * n, 0.0)
+    sanguine.linalg.Products.multiply(n, n, n, all, .AsStored, known, .AsStored, mut half)
+    let turn: Vec<f64> = Vec.with_capacity<f64>(n)
+    for i in 0..n {
+        let p = mode.chances[i]
+        let left = all[i * n + i] - sanguine.kernel.dot(half[i * n..][..n], all[i * n..][..n])
+        turn.push(-0.5 * left * (p * (1.0 - p) * (1.0 - 2.0 * p)))
+    }
+    let back = times(known, times(all, turn))
+    let weights = known
+    std.tasks.par_for_chunks_mut(mut weights, n) { i, mut row =>
+        for j in 0..n { row[j] = 0.5 * (mode.pull[i] * mode.pull[j] - row[j]) + (turn[i] - back[i]) * (y[j] - mode.chances[j]) }
+    }
+    (mode.value, pulled_by(k, table, grown, weights)?)
+}
+
+priv fn GaussianProcessClassifier.part(m: GaussianProcessClassifier, x: sanguine.Matrix, y: [f64]) -> Laplace needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let table = table_of(m.kernel, x, .None)?
+    let kernel = m.kernel.clone()
+    let log_likelihood: f64 = 0.0
+    let f: Vec<f64> = Vec.filled(y.len(), 0.0)
+    let is_tuned = m.is_tuned && !m.kernel.theta().is_empty()
+    if is_tuned {
+        let found = tuned<sanguine.Error>(m.kernel, m.restarts, m.seed, { k => class_evidence(k, table, y, mut f, m.max_steps)? })?
+        kernel = found.0.clone()
+        log_likelihood = found.1
+    }
+    let mode = Mode.new(filled(table, grow_on(kernel, table)?.form.clone()).data, y, f, m.max_steps)?
+    if !is_tuned { log_likelihood = mode.value }
+    Laplace { kernel, rows: x.clone(), log_likelihood, gaps: [y[i] - mode.chances[i] for i in 0..y.len()], known: mode.known() }
+}
+
+pub fn GaussianProcessClassifier.fit(mut m: GaussianProcessClassifier, x: sanguine.Matrix, y: [f64]) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    sanguine.check_paired(x.rows, y.len())?
+    check_kernel(m.kernel, x)?
+    if !sanguine.kernel.all_finite(y) { fail .NonFinite }
+    if m.max_steps == 0 { fail .InvalidParameter { name: "max_steps" } }
+    m.classes = sanguine.labels.distinct(y)?
+    let count = m.classes.len()
+    if count < 2 { fail .InvalidParameter { name: "y" } }
+    // The rows of each model, and which of them belong to its second class.
+    let sides: Vec<(Vec<u64>, Vec<f64>)> = []
+    if count == 2 { sides.push(([r for r in 0..x.rows], [if v == m.classes[1] { 1.0 } else { 0.0 } for v in y])) }
+    else if m.rounds == .OneAgainstRest { for c in m.classes { sides.push(([r for r in 0..x.rows], [if v == c { 1.0 } else { 0.0 } for v in y])) } }
+    else {
+        for i in 0..count {
+            for j in i + 1..count {
+                let rows = [r for r in 0..x.rows if y[r] == m.classes[i] || y[r] == m.classes[j]]
+                let own: Vec<f64> = [if y[r] == m.classes[j] { 1.0 } else { 0.0 } for r in rows]
+                sides.push((rows, own))
+            }
+        }
+    }
+    let parts = [m.part(x.select_rows(side.0), side.1)? for side in sides]
+    m.log_likelihood = sanguine.kernel.mean([part.log_likelihood for part in parts], [])
+    m.parts = parts
+}
+
+/// The kernels after fitting, one for each model of two classes.
+pub fn GaussianProcessClassifier.fitted(m: GaussianProcessClassifier) -> CompoundKernel { CompoundKernel { kernels: [part.kernel.clone() for part in m.parts] } }
+
+/// The most likely function values, and those with their variances.
+priv fn Laplace.middle(p: Laplace, close: sanguine.Matrix) -> Vec<f64> { [sanguine.kernel.dot(close.row(i), p.gaps) for i in 0..close.rows] }
+
+priv fn Laplace.spread(p: Laplace, x: sanguine.Matrix) -> (Vec<f64>, Vec<f64>) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let close = p.kernel.between(x, p.rows)?
+    let n = p.rows.rows
+    let half: Vec<f64> = Vec.filled(x.rows * n, 0.0)
+    sanguine.linalg.Products.multiply(x.rows, n, n, close.data, .AsStored, p.known, .AsStored, mut half)
+    let all = p.kernel.diagonal(x)?
+    (p.middle(close), [all[i] - sanguine.kernel.dot(half[i * n..][..n], close.row(i)) for i in 0..x.rows])
+}
+
+/// The chance of the second class. Five error functions stand in for the logistic curve, so that the mean over
+/// the possible functions has a closed form (Williams and Barber).
+priv fn Laplace.chances(p: Laplace, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let slopes: [f64; 5] = [0.41, 0.4, 0.37, 0.44, 0.39]
+    let shares: [f64; 5] = [-1854.8214151, 3516.89893646, 221.29346712, 128.12323805, -2010.49422654]
+    let (mean, spread) = p.spread(x)?
+    let out = Vec.with_capacity<f64>(x.rows)
+    for i in 0..x.rows {
+        let sum: f64 = 0.0
+        for k in 0u64..5 { sum += shares[k] * 0.5 * (1.0 + std.f64.erf(slopes[k] * mean[i] / (1.0 + 2.0 * spread[i] * slopes[k] * slopes[k]).sqrt())) }
+        out.push(sum)
+    }
+    out
+}
+
+/// Mean and variance of the function behind the chances, for two classes.
+pub fn GaussianProcessClassifier.latent_mean_and_variance(m: GaussianProcessClassifier, x: sanguine.Matrix) -> (Vec<f64>, Vec<f64>) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if m.parts.is_empty() { fail .NotFitted }
+    if m.classes.len() > 2 { fail .InvalidParameter { name: "classes" } }
+    m.parts[0].spread(x)?
+}
+
+/// The chance of each class. Not possible when every two classes have their own model.
+pub fn GaussianProcessClassifier.predict_proba(m: GaussianProcessClassifier, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if m.parts.is_empty() { fail .NotFitted }
+    let count = m.classes.len()
+    if count > 2 && m.rounds == .OneAgainstOne { fail .InvalidParameter { name: "rounds" } }
+    let out = sanguine.Matrix.zeros(x.rows, count)
+    if count == 2 {
+        let second = m.parts[0].chances(x)?
+        for i in 0..x.rows {
+            out.set(i, 0, 1.0 - second[i])
+            out.set(i, 1, second[i])
+        }
+        return out
+    }
+    for c in 0..count {
+        let own = m.parts[c].chances(x)?
+        for i in 0..x.rows { out.set(i, c, own[i]) }
+    }
+    for i in 0..x.rows {
+        let sum = sanguine.kernel.sum(out.row(i))
+        for c in 0..count { out.data[i * count + c] /= sum }
+    }
+    out
+}
+
+pub fn GaussianProcessClassifier.predict(m: GaussianProcessClassifier, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if m.parts.is_empty() { fail .NotFitted }
+    let count = m.classes.len()
+    if count == 2 {
+        let part = m.parts[0].clone()
+        return [m.classes[if v > 0.0 { 1u64 } else { 0 }] for v in part.middle(part.kernel.between(x, part.rows)?)]
+    }
+    let scores = sanguine.Matrix.zeros(x.rows, count)
+    if m.rounds == .OneAgainstRest { scores = m.predict_proba(x)? } else {
+        // A win counts fully. How sure the models are only settles draws.
+        let sure = sanguine.Matrix.zeros(x.rows, count)
+        let at: u64 = 0
+        for a in 0..count {
+            for b in a + 1..count {
+                let own = m.parts[at].chances(x)?
+                for i in 0..x.rows {
+                    scores.data[i * count + (if own[i] > 0.5 { b } else { a })] += 1.0
+                    sure.data[i * count + a] -= own[i]
+                    sure.data[i * count + b] += own[i]
+                }
+                at += 1
+            }
+        }
+        for i in 0..scores.data.len() { scores.data[i] += sure.data[i] / (3.0 * (sure.data[i].abs() + 1.0)) }
+    }
+    [m.classes[leader(scores.row(i))] for i in 0..x.rows]
+}
+
+/// The place of the largest value.
+priv fn leader(xs: [f64]) -> u64 {
+    let best: u64 = 0
+    for i in 1..xs.len() { if xs[i] > xs[best] { best = i } }
+    best
+}

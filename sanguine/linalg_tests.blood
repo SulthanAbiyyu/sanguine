@@ -215,3 +215,41 @@ test "perpendicular_columns has the signs of LAPACK" {
         }
     }
 }
+
+test "Cholesky keeps its digits when rows are nearly alike" {
+    provide { std.tasks.PoolTasks } {
+        provide { Pure } {
+            let n: u64 = 200
+            let a: Vec<f64> = []
+            for i in 0..n { for j in 0..n { a.push((-0.5 * ((i.to_f64() - j.to_f64()) / 60.0).pow(2.0)).exp() + (if i == j { 1e-12 } else { 0.0 })) } }
+            let c = Cholesky.new(a, n)?
+            let back: Vec<f64> = Vec.filled(n * n, 0.0)
+            Products.multiply(n, n, n, c.lower, .AsStored, c.lower, .Flipped, mut back)
+            for i in 0..n * n { assert (back[i] - a[i]).abs() < 1e-14 }
+        }
+    }
+}
+
+test "Cholesky.inverse and forward undo the matrix and its factor" {
+    provide { std.tasks.PoolTasks } {
+        provide { Pure } {
+            for n in [1u64, 5, 48, 130] {
+                let r = sanguine.random.State.seeded(n)
+                let half = r.normals(n * n)
+                let a: Vec<f64> = Vec.filled(n * n, 0.0)
+                Products.multiply(n, n, n, half, .AsStored, half, .Flipped, mut a)
+                for i in 0..n { a[i * n + i] += n.to_f64() }
+                let c = Cholesky.new(a, n)?
+                let one: Vec<f64> = Vec.filled(n * n, 0.0)
+                Products.multiply(n, n, n, a, .AsStored, c.inverse(), .AsStored, mut one)
+                for i in 0..n { for j in 0..n { assert (one[i * n + j] - (if i == j { 1.0 } else { 0.0 })).abs() < 1e-11 } }
+                let b = r.normals(n * 3)
+                let x = b.clone()
+                c.forward(mut x, 3)
+                let back: Vec<f64> = Vec.filled(n * 3, 0.0)
+                Products.multiply(n, n, 3, c.lower, .AsStored, x, .AsStored, mut back)
+                for i in 0..n * 3 { assert (back[i] - b[i]).abs() < 1e-11 }
+            }
+        }
+    }
+}

@@ -1,0 +1,803 @@
+/// Models that place a probability over smooth functions, and the kernels that say how smooth.
+namespace sanguine.gaussian_process
+
+/// Where fitting may move a number of a kernel.
+@derive(Copy, Eq)
+pub enum Range {
+    Between(f64, f64)
+    Fixed
+}
+
+/// A number of a kernel that shapes the functions it allows.
+/// sklearn: gaussian_process.kernels.Hyperparameter
+pub struct Hyperparameter {
+    pub name: str
+    pub value: f64
+    pub range: Range
+}
+
+/// Fitting works with logarithms: of the value, and of both ends of its range. `.None` when it stays as it is.
+pub fn Hyperparameter.logarithms(h: Hyperparameter) -> Option<(f64, f64, f64)> {
+    if h.range is .Between(low, high) { return .Some((h.value.ln(), low.ln(), high.ln())) }
+    .None
+}
+
+priv fn Hyperparameter.check(h: Hyperparameter) fails { sanguine.Error } {
+    if !(h.value > 0.0 && h.value < std.f64.INFINITY) { fail .InvalidParameter { name: h.name.clone() } }
+    if h.range is .Between(low, high) && !(low > 0.0 && low <= high) { fail .InvalidParameter { name: "range" } }
+}
+
+/// The same similarity for every two rows.
+/// sklearn: gaussian_process.kernels.ConstantKernel
+pub struct ConstantKernel {
+    pub constant_value: f64 = 1.0
+    pub range: Range = .Between(1e-5, 1e5)
+}
+
+pub fn ConstantKernel.hyperparameters(k: ConstantKernel) -> Vec<Hyperparameter> { [Hyperparameter { name: "constant_value", value: k.constant_value, range: k.range }] }
+priv fn ConstantKernel.renewed(k: ConstantKernel, values: [f64]) -> ConstantKernel { ConstantKernel { constant_value: values[0], ..k.clone() } }
+
+/// The similarity of each row of `x` with each of `y`.
+pub fn ConstantKernel.between(k: ConstantKernel, x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } {
+    let out: Vec<f64> = Vec.filled(x.rows * y.rows, 0.0)
+    std.tasks.par_for_chunks_mut(mut out, 1 << 16) { _, mut part => for v in mut part { v = k.constant_value } }
+    sanguine.Matrix { rows: x.rows, cols: y.rows, data: out }
+}
+
+/// Similarity that fades with distance like a bell curve, which makes very smooth functions.
+/// sklearn: gaussian_process.kernels.RBF
+pub struct RBF {
+    /// How far apart rows are still alike: one number, or one for each column.
+    pub length_scale: Vec<f64> = [1.0]
+    pub range: Range = .Between(1e-5, 1e5)
+}
+
+pub fn RBF.hyperparameters(k: RBF) -> Vec<Hyperparameter> { [Hyperparameter { name: "length_scale", value: v, range: k.range } for v in k.length_scale] }
+priv fn RBF.renewed(k: RBF, values: [f64]) -> RBF { RBF { length_scale: values[..k.length_scale.len()].to_vec(), ..k.clone() } }
+
+priv fn check_lengths(lengths: [f64], cols: u64) fails { sanguine.Error } { if lengths.len() != 1 && lengths.len() != cols { fail .Shape { expected: cols, actual: lengths.len() } } }
+
+priv fn shrunk(x: sanguine.Matrix, lengths: [f64]) -> sanguine.Matrix { sanguine.Matrix { rows: x.rows, cols: x.cols, data: [x.data[i] / lengths[i % lengths.len()] for i in 0..x.data.len()] } }
+
+/// Squared distances are divided by this, unless that is done.
+priv fn unit(lengths: [f64]) -> f64 { if lengths.len() > 1 { 1.0 } else { lengths[0] * lengths[0] } }
+
+priv fn RBF.curve(k: RBF, mut part: [f64]) {
+    let scale = -0.5 / unit(k.length_scale)
+    for v in mut part { v *= scale }
+    sanguine.kernel.exp_all(mut part)
+}
+
+/// The similarity of each row of `x` with each of `y`.
+pub fn RBF.between(k: RBF, x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    check_lengths(k.length_scale, x.cols)?
+    for h in k.hyperparameters() { h.check()? }
+    let far = sanguine.metrics.pairwise_distances(shrunk(x, k.length_scale), shrunk(y, k.length_scale), .SquaredEuclidean)?
+    for v in mut far.data { v *= -0.5 }
+    sanguine.kernel.exp_all(mut far.data)
+    far
+}
+
+/// How alike two rows are, as a function with numbers that can be fitted.
+/// sklearn: gaussian_process.kernels.Kernel
+pub enum Kernel {
+    Constant(ConstantKernel)
+    Rbf(RBF)
+    White(WhiteKernel)
+    Sum(Sum)
+    Product(Product)
+    Power(Exponentiation)
+    Matern(Matern)
+    RationalQuadratic(RationalQuadratic)
+    ExpSineSquared(ExpSineSquared)
+    DotProduct(DotProduct)
+    Pairwise(PairwiseKernel)
+}
+
+/// All numbers, those of the parts of a kernel in their order.
+pub fn Kernel.hyperparameters(k: Kernel) -> Vec<Hyperparameter> {
+    match k {
+        .Constant(own) => own.hyperparameters()
+        .Rbf(own) => own.hyperparameters()
+        .White(own) => own.hyperparameters()
+        .Sum(own) => all_numbers(own.parts)
+        .Product(own) => all_numbers(own.parts)
+        .Power(own) => own.base.view().hyperparameters()
+        .Matern(own) => own.hyperparameters()
+        .RationalQuadratic(own) => own.hyperparameters()
+        .ExpSineSquared(own) => own.hyperparameters()
+        .DotProduct(own) => own.hyperparameters()
+        .Pairwise(own) => own.hyperparameters()
+    }
+}
+
+/// The same kernel with the first of `values` in place.
+priv fn Kernel.renewed(k: Kernel, values: [f64]) -> Kernel {
+    match k {
+        .Constant(own) => .Constant(own.renewed(values))
+        .Rbf(own) => .Rbf(own.renewed(values))
+        .White(own) => .White(own.renewed(values))
+        .Matern(own) => .Matern(own.renewed(values))
+        .RationalQuadratic(own) => .RationalQuadratic(own.renewed(values))
+        .ExpSineSquared(own) => .ExpSineSquared(own.renewed(values))
+        .DotProduct(own) => .DotProduct(own.renewed(values))
+        .Pairwise(own) => .Pairwise(own.renewed(values))
+        .Sum(own) => .Sum(Sum { parts: renewed_all(own.parts, values) })
+        .Product(own) => .Product(Product { parts: renewed_all(own.parts, values) })
+        .Power(own) => own.base.view().renewed(values).power(own.exponent)
+    }
+}
+
+priv fn all_numbers(parts: [Kernel]) -> Vec<Hyperparameter> {
+    let out: Vec<Hyperparameter> = []
+    for part in parts { out.append_move(part.hyperparameters()) }
+    out
+}
+
+priv fn renewed_all(parts: [Kernel], values: [f64]) -> Vec<Kernel> {
+    let at: u64 = 0
+    let out: Vec<Kernel> = []
+    for part in parts {
+        out.push(part.renewed(values[at..]))
+        at += part.hyperparameters().len()
+    }
+    out
+}
+
+/// Logarithms of the numbers that fitting may change.
+pub fn Kernel.theta(k: Kernel) -> Vec<f64> { [t.0 for h in k.hyperparameters() if h.logarithms() is .Some(t)] }
+
+/// The lowest and highest `theta`.
+pub fn Kernel.bounds(k: Kernel) -> (Vec<f64>, Vec<f64>) {
+    let all = k.hyperparameters()
+    ([t.1 for h in all if h.logarithms() is .Some(t)], [t.2 for h in all if h.logarithms() is .Some(t)])
+}
+
+/// The same kernel with other numbers.
+pub fn Kernel.with_theta(k: Kernel, theta: [f64]) -> Kernel fails { sanguine.Error } {
+    let count = k.theta().len()
+    if count != theta.len() { fail .Shape { expected: count, actual: theta.len() } }
+    moved(k, theta)
+}
+
+priv fn moved(k: Kernel, theta: [f64]) -> Kernel {
+    let values: Vec<f64> = []
+    let at: u64 = 0
+    for h in k.hyperparameters() {
+        if h.range == .Fixed { values.push(h.value) } else {
+            values.push(theta[at].exp())
+            at += 1
+        }
+    }
+    k.renewed(values)
+}
+
+/// Whether only the difference between two rows matters.
+pub fn Kernel.is_stationary(k: Kernel) -> bool {
+    match k {
+        .Constant(_) => true
+        .Rbf(_) => true
+        .White(_) => true
+        .Sum(own) => own.parts.all({ part => part.is_stationary() })
+        .Product(own) => own.parts.all({ part => part.is_stationary() })
+        .Power(own) => own.base.view().is_stationary()
+        .Matern(_) => true
+        .RationalQuadratic(_) => true
+        .ExpSineSquared(_) => true
+        .DotProduct(_) => false
+        .Pairwise(own) => own.metric is .Rbf(_)
+    }
+}
+
+/// Fails unless the kernel can take rows of `x`.
+priv fn check_kernel(k: Kernel, x: sanguine.Matrix) fails { sanguine.Error } {
+    x.check_finite()?
+    for h in k.hyperparameters() { h.check()? }
+    k.check_parts(x.cols)?
+}
+
+priv fn Kernel.check_parts(k: Kernel, cols: u64) fails { sanguine.Error } {
+    match k {
+        .Rbf(own) => check_lengths(own.length_scale, cols)?
+        .Sum(own) => for part in own.parts { part.check_parts(cols)? }
+        .Product(own) => for part in own.parts { part.check_parts(cols)? }
+        .Power(own) => own.base.view().check_parts(cols)?
+        .Matern(own) => own.check(cols)?
+        _ => {}
+    }
+}
+
+/// Similarity of each row of `x` with itself.
+pub fn Kernel.diagonal(k: Kernel, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } {
+    x.check_finite()?
+    match k {
+        .Constant(own) => Vec.filled(x.rows, own.constant_value)
+        .White(own) => Vec.filled(x.rows, own.noise_level)
+        .Sum(own) => {
+            let out: Vec<f64> = Vec.filled(x.rows, 0.0)
+            for part in own.parts { sanguine.kernel.add_scaled(mut out, 1.0, part.diagonal(x)?) }
+            out
+        }
+        .Product(own) => {
+            let out: Vec<f64> = Vec.filled(x.rows, 1.0)
+            for part in own.parts { sanguine.kernel.blend(mut out, part.diagonal(x)?, { a, b => a * b }) }
+            out
+        }
+        .Power(own) => [v.pow(own.exponent) for v in own.base.view().diagonal(x)?]
+        .DotProduct(own) => [sanguine.kernel.dot(x.row(i), x.row(i)) + own.sigma_0 * own.sigma_0 for i in 0..x.rows]
+        .Pairwise(own) => own.diagonal(x)?
+        _ => Vec.filled(x.rows, 1.0)
+    }
+}
+
+/// Similarities of the rows of `x` with each other.
+pub fn Kernel.matrix(k: Kernel, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    check_kernel(k, x)?
+    let table = table_of(k, x, .None)?
+    filled(table, grow_on(k, table)?.form.clone())
+}
+
+/// The similarity of each row of `x` with each of `y`.
+pub fn Kernel.between(k: Kernel, x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if x.cols != y.cols { fail .Shape { expected: x.cols, actual: y.cols } }
+    check_kernel(k, x)?
+    check_kernel(k, y)?
+    let table = table_of(k, x, .Some(y.clone()))?
+    filled(table, grow_on(k, table)?.form.clone())
+}
+
+/// How fast the sum of `weights` times `matrix(x)` grows with each part of `theta`.
+pub fn Kernel.slopes(k: Kernel, x: sanguine.Matrix, weights: [f64]) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    check_kernel(k, x)?
+    let table = table_of(k, x, .None)?
+    pulled_by(k, table, grow_on(k, table)?, weights)?
+}
+
+/// What stays the same while the numbers of a kernel change.
+priv struct Table {
+    x: sanguine.Matrix
+    /// The same as `x` when rows are compared with each other.
+    y: sanguine.Matrix
+    is_same: bool
+    /// Squared distances and inner products of all pairs, if the kernel needs them.
+    squares: Vec<f64> = []
+    products: Vec<f64> = []
+}
+
+/// What a kernel works from.
+@derive(Copy, Eq)
+priv enum Source { Nothing, Squares, Products, Own }
+
+priv fn Kernel.source(k: Kernel) -> Source {
+    match k {
+        .Rbf(own) => if own.length_scale.len() > 1 { .Own } else { .Squares }
+        .Matern(own) => if own.length_scale.len() > 1 { .Own } else { .Squares }
+        .RationalQuadratic(_) => .Squares
+        .ExpSineSquared(_) => .Squares
+        .DotProduct(_) => .Products
+        .Pairwise(_) => .Own
+        _ => .Nothing
+    }
+}
+
+/// Whether the kernel or a part of it works from `s`.
+priv fn Kernel.wants(k: Kernel, s: Source) -> bool {
+    match k {
+        .Sum(own) => own.parts.any({ part => part.wants(s) })
+        .Product(own) => own.parts.any({ part => part.wants(s) })
+        .Power(own) => own.base.view().wants(s)
+        _ => k.source() == s
+    }
+}
+
+priv fn table_of(k: Kernel, x: sanguine.Matrix, other: Option<sanguine.Matrix>) -> Table needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let is_same = other.is_none()
+    let y = if other is .Some(own) { own.clone() } else { x.clone() }
+    let t = Table { x: x.clone(), y, is_same }
+    if k.wants(.Squares) { t.squares = sanguine.metrics.pairwise_distances(t.x, t.y, .SquaredEuclidean)?.data }
+    if k.wants(.Products) { t.products = sanguine.metrics.pairwise_kernels(t.x, t.y, .Linear)?.data }
+    t
+}
+
+/// Similarities, kept short when most of them are the same.
+priv enum Form {
+    Level(f64)
+    /// Zero for two different rows.
+    Diagonal(f64)
+    Full(Vec<f64>)
+}
+
+/// The similarities of a kernel, with what is needed to find their slopes.
+priv struct Grown {
+    form: Form
+    /// What the kernel worked from, when only it needs that.
+    base: Vec<f64> = []
+    below: Vec<Grown> = []
+}
+
+priv fn filled(t: Table, move form: Form) -> sanguine.Matrix {
+    let (rows, cols) = (t.x.rows, t.y.rows)
+    let data: Vec<f64> = match form {
+        .Full(own) => own
+        .Level(v) => Vec.filled(rows * cols, v)
+        .Diagonal(v) => {
+            let out: Vec<f64> = Vec.filled(rows * cols, 0.0)
+            for i in 0..rows { out[i * cols + i] = v }
+            out
+        }
+    }
+    sanguine.Matrix { rows, cols, data }
+}
+
+/// Values that a thread works through in one go.
+const PIECE: u64 = 4096
+
+/// Adds `form` to every value, or multiplies by it.
+priv fn Form.join(f: Form, mut out: [f64], cols: u64, is_product: bool) needs { std.tasks.Tasks } {
+    match f {
+        .Level(v) => if !is_product || v != 1.0 { std.tasks.par_for_chunks_mut(mut out, PIECE) { _, mut part => for a in mut part { a = if is_product { a * v } else { a + v } } } }
+        .Diagonal(v) => {
+            if !is_product { for i in 0..cols { out[i * cols + i] += v } } else {
+                for i in 0..cols {
+                    let kept = out[i * cols + i] * v
+                    for j in 0..cols { out[i * cols + j] = 0.0 }
+                    out[i * cols + i] = kept
+                }
+            }
+        }
+        .Full(own) => std.tasks.par_for_chunks_mut(mut out, PIECE) { k, mut part =>
+            let from = own[k * PIECE..][..part.len()]
+            if is_product { sanguine.kernel.blend(mut part, from, { a, b => a * b }) } else { sanguine.kernel.blend(mut part, from, { a, b => a + b }) }
+        }
+    }
+}
+
+priv fn grow_on(k: Kernel, t: Table) -> Grown needs { std.tasks.Tasks } fails { sanguine.Error } {
+    match k {
+        .Constant(own) => return Grown { form: .Level(own.constant_value) }
+        .White(own) => return Grown { form: if t.is_same { .Diagonal(own.noise_level) } else { .Level(0.0) } }
+        .Sum(own) => {
+            let below = [grow_on(part, t)? for part in own.parts]
+            let out: Vec<f64> = Vec.filled(t.x.rows * t.y.rows, 0.0)
+            for one in below { one.form.join(mut out, t.y.rows, false) }
+            return Grown { form: .Full(out), below }
+        }
+        .Product(own) => {
+            let below = [grow_on(part, t)? for part in own.parts]
+            let out: Vec<f64> = Vec.filled(t.x.rows * t.y.rows, 1.0)
+            for one in below { one.form.join(mut out, t.y.rows, true) }
+            return Grown { form: .Full(out), below }
+        }
+        .Power(own) => {
+            let below = grow_on(own.base.view(), t)?
+            let out = filled(t, below.form.clone()).data
+            let e = own.exponent
+            std.tasks.par_for_chunks_mut(mut out, PIECE) { _, mut part => for v in mut part { v = v.pow(e) } }
+            return Grown { form: .Full(out), below: [below] }
+        }
+        _ => {}
+    }
+    let base: Vec<f64> = if k.source() == .Own { k.measure(t)? } else { [] }
+    let form: Form = .Full(match k.source() {
+        .Squares => k.curved(t.squares)
+        .Products => k.curved(t.products)
+        _ => k.curved(base)
+    })
+    Grown { form, base }
+}
+
+/// What a kernel works from when no other can use it.
+priv fn Kernel.measure(k: Kernel, t: Table) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    match k {
+        .Rbf(own) => stretched(t, own.length_scale)?
+        .Matern(own) => stretched(t, own.length_scale)?
+        .Pairwise(own) => sanguine.metrics.pairwise_kernels(t.x, t.y, own.whole())?.data
+        _ => []
+    }
+}
+
+/// Turns what a kernel works from into similarities.
+priv fn Kernel.curved(k: Kernel, base: [f64]) -> Vec<f64> needs { std.tasks.Tasks } {
+    let out = base.to_vec()
+    std.tasks.par_for_chunks_mut(mut out, PIECE) { _, mut part => k.curve(mut part) }
+    out
+}
+
+priv fn Kernel.curve(k: Kernel, mut part: [f64]) {
+    match k {
+        .Rbf(own) => own.curve(mut part)
+        .Matern(own) => own.curve(mut part)
+        .RationalQuadratic(own) => own.curve(mut part)
+        .ExpSineSquared(own) => own.curve(mut part)
+        .DotProduct(own) => for v in mut part { v += own.sigma_0 * own.sigma_0 }
+        _ => {}
+    }
+}
+
+/// The slopes for the numbers that fitting may change.
+priv fn pulled_by(k: Kernel, t: Table, grown: Grown, weights: [f64]) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let out: Vec<f64> = []
+    k.pull(t, grown, weights, 1.0, mut out)?
+    let all = k.hyperparameters()
+    [out[i] for i in 0..all.len() if all[i].range != .Fixed]
+}
+
+/// Adds how fast the sum of `scale` times `weights` times the similarities grows with the logarithm of
+/// each number.
+priv fn Kernel.pull(k: Kernel, t: Table, grown: Grown, weights: [f64], scale: f64, mut out: Vec<f64>) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if k.hyperparameters().all({ h => h.range == .Fixed }) {
+        for _ in k.hyperparameters() { out.push(0.0) }
+        return
+    }
+    let n = t.x.rows
+    if weights.len() != n * n { fail .Shape { expected: n * n, actual: weights.len() } }
+    match k {
+        .Constant(own) => out.push(scale * own.constant_value * k.sums(weights, weights, weights).0)
+        .White(own) => {
+            let sum: f64 = 0.0
+            for i in 0..n { sum += weights[i * n + i] }
+            out.push(scale * own.noise_level * sum)
+        }
+        .Sum(own) => for i in 0..own.parts.len() { own.parts[i].pull(t, grown.below[i], weights, scale, mut out)? }
+        .Product(own) => for i in 0..own.parts.len() {
+            let all = scale
+            let own_weights: Vec<f64> = []
+            for j in 0..own.parts.len() {
+                if i == j { continue }
+                if grown.below[j].form is .Level(v) {
+                    all *= v
+                    continue
+                }
+                if own_weights.is_empty() { own_weights = weights.to_vec() }
+                grown.below[j].form.join(mut own_weights, n, true)
+            }
+            if own_weights.is_empty() { own.parts[i].pull(t, grown.below[i], weights, all, mut out)? } else { own.parts[i].pull(t, grown.below[i], own_weights, all, mut out)? }
+        }
+        .Power(own) => {
+            let own_weights = filled(t, grown.below[0].form.clone()).data
+            let e = own.exponent
+            std.tasks.par_for_chunks_mut(mut own_weights, PIECE) { k, mut part =>
+                for i in 0..part.len() { part[i] = e * part[i].pow(e - 1.0) * weights[k * PIECE + i] }
+            }
+            own.base.view().pull(t, grown.below[0], own_weights, scale, mut out)?
+        }
+        .Rbf(own) => if grown.form is .Full(values) { pull_lengths(k, own.length_scale, t, grown.base, values, weights, scale, mut out) }
+        .Matern(own) => if grown.form is .Full(values) { pull_lengths(k, own.length_scale, t, grown.base, values, weights, scale, mut out) }
+        .DotProduct(own) => out.push(scale * 2.0 * own.sigma_0 * own.sigma_0 * k.sums(weights, weights, weights).0)
+        .Pairwise(own) => out.push(scale * own.pull(t, grown.base, weights)?)
+        _ => if grown.form is .Full(values) {
+            let sums = k.sums(t.squares, values, weights)
+            out.push(scale * sums.0)
+            out.push(scale * sums.1)
+        }
+    }
+}
+
+/// Adds up the slopes of a kernel over all pairs. `base` holds what the kernel worked from.
+priv fn Kernel.sums(k: Kernel, base: [f64], values: [f64], weights: [f64]) -> (f64, f64) needs { std.tasks.Tasks } requires base.len() == weights.len() && values.len() == weights.len() {
+    let len = weights.len()
+    let sums = std.tasks.par_map([i for i in 0..(len + PIECE - 1) / PIECE]) { i =>
+        let (from, to) = (i * PIECE, std.num.min((i + 1) * PIECE, len))
+        k.tilt(base[from..to], values[from..to], weights[from..to])
+    }
+    let out = (0.0f64, 0.0f64)
+    for one in sums { out = (out.0 + one.0, out.1 + one.1) }
+    out
+}
+
+/// The slopes for one or two numbers of a kernel, over a piece of the pairs.
+priv fn Kernel.tilt(k: Kernel, base: [f64], values: [f64], weights: [f64]) -> (f64, f64) {
+    match k {
+        .Rbf(own) => (k.tilt_length(unit(own.length_scale), base, values, weights), 0.0)
+        .Matern(own) => (k.tilt_length(unit(own.length_scale), base, values, weights), 0.0)
+        .RationalQuadratic(own) => own.tilt(base, values, weights)
+        .ExpSineSquared(own) => own.tilt(base, values, weights)
+        .Pairwise(own) => (own.tilt(base, values, weights), 0.0)
+        _ => (sanguine.kernel.sum(weights), 0.0)
+    }
+}
+
+/// The slope for a single length.
+priv fn Kernel.tilt_length(k: Kernel, unit: f64, squares: [f64], values: [f64], weights: [f64]) -> f64 {
+    let near = [v / unit for v in squares]
+    let speed = near.clone()
+    k.fade(mut speed, values)
+    sanguine.kernel.sum_pairs(near, speed, weights, { a, b => a * b })
+}
+
+/// Squared distances after dividing each column by its length.
+priv fn stretched(t: Table, lengths: [f64]) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (a, b) = (shrunk(t.x, lengths), shrunk(t.y, lengths))
+    sanguine.metrics.pairwise_distances(a, b, .SquaredEuclidean)?.data
+}
+
+/// Replaces squared distances, divided by the lengths, with how fast the similarity grows with each one's
+/// share in the distance.
+priv fn Kernel.fade(k: Kernel, mut squares: [f64], values: [f64]) {
+    match k {
+        .Matern(own) => own.fade(mut squares, values)
+        _ => sanguine.kernel.place(mut squares, values)
+    }
+}
+
+priv fn pull_lengths(k: Kernel, lengths: [f64], t: Table, base: [f64], values: [f64], weights: [f64], scale: f64, mut out: Vec<f64>) needs { std.tasks.Tasks } {
+    if lengths.len() == 1 {
+        out.push(scale * k.sums(t.squares, values, weights).0)
+        return
+    }
+    let speed = base.to_vec()
+    std.tasks.par_for_chunks_mut(mut speed, PIECE) { i, mut part =>
+        k.fade(mut part, values[i * PIECE..][..part.len()])
+        sanguine.kernel.blend(mut part, weights[i * PIECE..][..part.len()], { a, b => a * b })
+    }
+    // The sum of `speed` times squared differences, one column after the other.
+    let (n, p) = (t.x.rows, t.x.cols)
+    let rows = std.tasks.par_map([i for i in 0..n]) { i =>
+        let sums: Vec<f64> = Vec.filled(p, 0.0)
+        let from = t.x.row(i)
+        for j in 0..n {
+            let w = speed[i * n + j]
+            let to = t.x.data[j * p..][..p]
+            for c in 0..p { sums[c] += w * (from[c] - to[c]) * (from[c] - to[c]) }
+        }
+        sums
+    }
+    for c in 0..p {
+        let sum: f64 = 0.0
+        for row in rows { sum += row[c] }
+        out.push(scale * sum / (lengths[c] * lengths[c]))
+    }
+}
+
+/// Noise: a row is only like itself.
+/// sklearn: gaussian_process.kernels.WhiteKernel
+pub struct WhiteKernel {
+    pub noise_level: f64 = 1.0
+    pub range: Range = .Between(1e-5, 1e5)
+}
+
+pub fn WhiteKernel.hyperparameters(k: WhiteKernel) -> Vec<Hyperparameter> { [Hyperparameter { name: "noise_level", value: k.noise_level, range: k.range }] }
+priv fn WhiteKernel.renewed(k: WhiteKernel, values: [f64]) -> WhiteKernel { WhiteKernel { noise_level: values[0], ..k.clone() } }
+
+/// Adds up the similarities of its parts.
+/// sklearn: gaussian_process.kernels.Sum
+pub struct Sum { pub parts: Vec<Kernel> }
+
+pub fn Kernel.plus(k: Kernel, other: Kernel) -> Kernel { .Sum(Sum { parts: [k.clone(), other.clone()] }) }
+
+/// Multiplies the similarities of its parts.
+/// sklearn: gaussian_process.kernels.Product
+pub struct Product { pub parts: Vec<Kernel> }
+
+pub fn Kernel.times(k: Kernel, other: Kernel) -> Kernel { .Product(Product { parts: [k.clone(), other.clone()] }) }
+
+/// Raises the similarities of another kernel to a power.
+/// sklearn: gaussian_process.kernels.Exponentiation
+pub struct Exponentiation {
+    pub base: Box<Kernel>
+    pub exponent: f64
+}
+
+pub fn Kernel.power(k: Kernel, exponent: f64) -> Kernel { .Power(Exponentiation { base: Box.new(k.clone()), exponent }) }
+
+/// Similarity that fades with distance, with functions that are as smooth as `smoothness` says.
+/// sklearn: gaussian_process.kernels.Matern
+pub struct Matern {
+    pub length_scale: Vec<f64> = [1.0]
+    pub range: Range = .Between(1e-5, 1e5)
+    /// 0.5, 1.5, 2.5 and infinity are fast. At infinity this is the same as `RBF`.
+    pub smoothness: f64 = 1.5
+}
+
+pub fn Matern.hyperparameters(k: Matern) -> Vec<Hyperparameter> { [Hyperparameter { name: "length_scale", value: v, range: k.range } for v in k.length_scale] }
+priv fn Matern.renewed(k: Matern, values: [f64]) -> Matern { Matern { length_scale: values[..k.length_scale.len()].to_vec(), ..k.clone() } }
+
+priv fn Matern.check(k: Matern, cols: u64) fails { sanguine.Error } {
+    if !(k.smoothness > 0.0) { fail .InvalidParameter { name: "smoothness" } }
+    check_lengths(k.length_scale, cols)?
+}
+
+/// Replaces each distance in units of the length with `f` of it, as `scale` times that distance.
+@inline(always)
+priv fn by_distance(mut squares: [f64], scale: f64, f: simd<f64, 4> -> simd<f64, 4>) {
+    let more = std.simd.f64x4.splat(scale)
+    let from = squares.to_vec()
+    sanguine.kernel.blend(mut squares, from, { v, _ => f(sanguine.simd_math.sqrt(v * more)) })
+}
+
+priv fn Matern.curve(k: Matern, mut part: [f64]) {
+    let one = 1.0 / unit(k.length_scale)
+    let (s, v) = (std.simd.f64x4.splat(1.0), k.smoothness)
+    if v == 0.5 { by_distance(mut part, one, { d => sanguine.simd_math.exp(-d) }) }
+    else if v == 1.5 { by_distance(mut part, 3.0 * one, { d => (s + d) * sanguine.simd_math.exp(-d) }) }
+    else if v == 2.5 {
+        let third = std.simd.f64x4.splat(1.0 / 3.0)
+        by_distance(mut part, 5.0 * one, { d => (s + d + d * d * third) * sanguine.simd_math.exp(-d) })
+    } else if v == std.f64.INFINITY {
+        for a in mut part { a *= -0.5 * one }
+        sanguine.kernel.exp_all(mut part)
+    } else { for a in mut part { a = general(v, v, (2.0 * v * a * one).sqrt(), 1.0) } }
+}
+
+/// `2^(1 - v) / gamma(v) d^power K_order(d)`, or `at_zero` when there is no distance.
+priv fn general(v: f64, power: f64, d: f64, at_zero: f64) -> f64 {
+    if d == 0.0 { return at_zero }
+    let order = if power == v { v } else { v - 1.0 }
+    ((1.0 - v) * (2.0f64).ln() - sanguine.special.ln_gamma(v) + power * d.ln()).exp() * sanguine.special.bessel_k(order, d)
+}
+
+priv fn Matern.fade(k: Matern, mut squares: [f64], values: [f64]) {
+    let v = k.smoothness
+    if v == 0.5 { for i in 0..squares.len() { squares[i] = if squares[i] > 0.0 { values[i] / squares[i].sqrt() } else { 0.0 } } }
+    else if v == 1.5 {
+        let three = std.simd.f64x4.splat(3.0)
+        by_distance(mut squares, 3.0, { d => three * sanguine.simd_math.exp(-d) })
+    } else if v == 2.5 {
+        let (s, most) = (std.simd.f64x4.splat(1.0), std.simd.f64x4.splat(5.0 / 3.0))
+        by_distance(mut squares, 5.0, { d => most * (s + d) * sanguine.simd_math.exp(-d) })
+    } else if v == std.f64.INFINITY { sanguine.kernel.place(mut squares, values) }
+    else { for a in mut squares { a = 2.0 * v * general(v, v - 1.0, (2.0 * v * a).sqrt(), 0.0) } }
+}
+
+/// Bell curves of many widths added up.
+/// sklearn: gaussian_process.kernels.RationalQuadratic
+pub struct RationalQuadratic {
+    pub length_scale: f64 = 1.0
+    /// Small values mix widths that are further apart.
+    pub alpha: f64 = 1.0
+    pub length_range: Range = .Between(1e-5, 1e5)
+    pub alpha_range: Range = .Between(1e-5, 1e5)
+}
+
+pub fn RationalQuadratic.hyperparameters(k: RationalQuadratic) -> Vec<Hyperparameter> {
+    [Hyperparameter { name: "alpha", value: k.alpha, range: k.alpha_range }, Hyperparameter { name: "length_scale", value: k.length_scale, range: k.length_range }]
+}
+
+priv fn RationalQuadratic.renewed(k: RationalQuadratic, values: [f64]) -> RationalQuadratic { RationalQuadratic { alpha: values[0], length_scale: values[1], ..k.clone() } }
+
+priv fn RationalQuadratic.curve(k: RationalQuadratic, mut part: [f64]) {
+    let share = std.simd.f64x4.splat(1.0 / (2.0 * k.alpha * k.length_scale * k.length_scale))
+    let power = std.simd.f64x4.splat(-k.alpha)
+    let from = part.to_vec()
+    sanguine.kernel.blend(mut part, from, { v, _ => sanguine.simd_math.exp(power * sanguine.simd_math.log1p(v * share)) })
+}
+
+priv fn RationalQuadratic.tilt(k: RationalQuadratic, squares: [f64], values: [f64], weights: [f64]) -> (f64, f64) {
+    let share = std.simd.f64x4.splat(1.0 / (2.0 * k.alpha * k.length_scale * k.length_scale))
+    let (one, a) = (std.simd.f64x4.splat(1.0), std.simd.f64x4.splat(k.alpha))
+    let by_length = sanguine.kernel.sum_pairs(squares, values, weights, { d, v => v * (d * share) / (one + d * share) })
+    let by_log = sanguine.kernel.sum_pairs(squares, values, weights, { d, v => v * sanguine.simd_math.log1p(d * share) * a })
+    (k.alpha * by_length - by_log, 2.0 * k.alpha * by_length)
+}
+
+/// Similarity that comes back after every period.
+/// sklearn: gaussian_process.kernels.ExpSineSquared
+pub struct ExpSineSquared {
+    pub length_scale: f64 = 1.0
+    pub periodicity: f64 = 1.0
+    pub length_range: Range = .Between(1e-5, 1e5)
+    pub period_range: Range = .Between(1e-5, 1e5)
+}
+
+pub fn ExpSineSquared.hyperparameters(k: ExpSineSquared) -> Vec<Hyperparameter> {
+    [Hyperparameter { name: "length_scale", value: k.length_scale, range: k.length_range }, Hyperparameter { name: "periodicity", value: k.periodicity, range: k.period_range }]
+}
+
+priv fn ExpSineSquared.renewed(k: ExpSineSquared, values: [f64]) -> ExpSineSquared { ExpSineSquared { length_scale: values[0], periodicity: values[1], ..k.clone() } }
+
+priv fn ExpSineSquared.curve(k: ExpSineSquared, mut part: [f64]) {
+    let turn = std.simd.f64x4.splat(std.f64.PI / k.periodicity)
+    let depth = std.simd.f64x4.splat(-2.0 / (k.length_scale * k.length_scale))
+    let from = part.to_vec()
+    sanguine.kernel.blend(mut part, from, { v, _ =>
+        let s = sanguine.simd_math.sin(sanguine.simd_math.sqrt(v) * turn)
+        sanguine.simd_math.exp(depth * s * s)
+    })
+}
+
+priv fn ExpSineSquared.tilt(k: ExpSineSquared, squares: [f64], values: [f64], weights: [f64]) -> (f64, f64) {
+    let turn = std.simd.f64x4.splat(std.f64.PI / k.periodicity)
+    let by_length = sanguine.kernel.sum_pairs(squares, values, weights, { d, v =>
+        let s = sanguine.simd_math.sin(sanguine.simd_math.sqrt(d) * turn)
+        v * s * s
+    })
+    let by_period = sanguine.kernel.sum_pairs(squares, values, weights, { d, v =>
+        let angle = sanguine.simd_math.sqrt(d) * turn
+        v * angle * sanguine.simd_math.sin(angle + angle)
+    })
+    let scale = 1.0 / (k.length_scale * k.length_scale)
+    (4.0 * scale * by_length, 2.0 * scale * by_period)
+}
+
+/// Straight lines: the product of two rows, plus a constant for where the lines start.
+/// sklearn: gaussian_process.kernels.DotProduct
+pub struct DotProduct {
+    pub sigma_0: f64 = 1.0
+    pub range: Range = .Between(1e-5, 1e5)
+}
+
+pub fn DotProduct.hyperparameters(k: DotProduct) -> Vec<Hyperparameter> { [Hyperparameter { name: "sigma_0", value: k.sigma_0, range: k.range }] }
+priv fn DotProduct.renewed(k: DotProduct, values: [f64]) -> DotProduct { DotProduct { sigma_0: values[0], ..k.clone() } }
+
+/// Any similarity of `sanguine.similarity`, with its `gamma` as a number to fit.
+/// sklearn: gaussian_process.kernels.PairwiseKernel
+pub struct PairwiseKernel {
+    pub gamma: f64 = 1.0
+    pub range: Range = .Between(1e-5, 1e5)
+    /// The `gamma` in here does not count.
+    pub metric: sanguine.similarity.Kernel = .Linear
+}
+
+pub fn PairwiseKernel.hyperparameters(k: PairwiseKernel) -> Vec<Hyperparameter> { [Hyperparameter { name: "gamma", value: k.gamma, range: k.range }] }
+priv fn PairwiseKernel.renewed(k: PairwiseKernel, values: [f64]) -> PairwiseKernel { PairwiseKernel { gamma: values[0], ..k.clone() } }
+
+/// The similarity with `gamma` in place.
+priv fn PairwiseKernel.whole(k: PairwiseKernel) -> sanguine.similarity.Kernel {
+    let gamma: Option<f64> = .Some(k.gamma)
+    match k.metric {
+        .Polynomial { degree, gamma: _, coef0 } => .Polynomial { degree, gamma, coef0 }
+        .Rbf(_) => .Rbf(gamma)
+        .Laplacian(_) => .Laplacian(gamma)
+        .Sigmoid { gamma: _, coef0 } => .Sigmoid { gamma, coef0 }
+        .Chi2(_) => .Chi2(k.gamma)
+        _ => k.metric
+    }
+}
+
+priv fn PairwiseKernel.diagonal(k: PairwiseKernel, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } {
+    let out: Vec<f64> = Vec.filled(x.rows, 0.0)
+    for i in 0..x.rows {
+        let row = sanguine.Matrix { rows: 1, cols: x.cols, data: x.row(i).to_vec() }
+        sanguine.similarity.Reference.new(row, k.whole())?.evaluate(row, 0, 1, mut out[i..i + 1])
+    }
+    out
+}
+
+/// The slope for `gamma`.
+priv fn PairwiseKernel.pull(k: PairwiseKernel, t: Table, values: [f64], weights: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let whole: Kernel = .Pairwise(k.clone())
+    match k.metric {
+        .Rbf(_) => whole.sums(sanguine.metrics.pairwise_distances(t.x, t.y, .SquaredEuclidean)?.data, values, weights).0
+        .Laplacian(_) => whole.sums(sanguine.metrics.pairwise_distances(t.x, t.y, .Manhattan)?.data, values, weights).0
+        .Chi2(_) => whole.sums(sanguine.metrics.pairwise_kernels(t.x, t.y, .AdditiveChi2)?.data, values, weights).0
+        .Sigmoid { gamma: _, coef0: _ } => whole.sums(sanguine.metrics.pairwise_kernels(t.x, t.y, .Linear)?.data, values, weights).0
+        .Polynomial { degree, gamma: _, coef0 } => {
+            if degree == 0 { return 0.0 }
+            let less = sanguine.metrics.pairwise_kernels(t.x, t.y, .Polynomial { degree: degree - 1, gamma: .Some(k.gamma), coef0 })?.data
+            degree.to_f64() * whole.sums(sanguine.metrics.pairwise_kernels(t.x, t.y, .Linear)?.data, less, weights).0
+        }
+        _ => 0.0
+    }
+}
+
+/// The slope over a piece of the pairs, from what `gamma` is multiplied with.
+priv fn PairwiseKernel.tilt(k: PairwiseKernel, base: [f64], values: [f64], weights: [f64]) -> f64 {
+    let g = std.simd.f64x4.splat(if k.metric is .Rbf(_) | .Laplacian(_) { -k.gamma } else { k.gamma })
+    let one = std.simd.f64x4.splat(1.0)
+    if k.metric is .Sigmoid { gamma: _, coef0: _ } { return sanguine.kernel.sum_pairs(base, values, weights, { d, v => g * d * (one - v * v) }) }
+    sanguine.kernel.sum_pairs(base, values, weights, { d, v => g * d * v })
+}
+
+/// Several kernels side by side, such as one for each class.
+/// sklearn: gaussian_process.kernels.CompoundKernel
+pub struct CompoundKernel { pub kernels: Vec<Kernel> }
+
+/// `theta` of all kernels, one after the other.
+pub fn CompoundKernel.theta(k: CompoundKernel) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for one in k.kernels { out.append_move(one.theta()) }
+    out
+}
+
+/// One table for each kernel.
+pub fn CompoundKernel.matrices(k: CompoundKernel, x: sanguine.Matrix) -> Vec<sanguine.Matrix> needs { std.tasks.Tasks } fails { sanguine.Error } { [one.matrix(x)? for one in k.kernels] }
+
+/// One column for each kernel.
+pub fn CompoundKernel.diagonal(k: CompoundKernel, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    let out = sanguine.Matrix.zeros(x.rows, k.kernels.len())
+    for j in 0..k.kernels.len() {
+        let one = k.kernels[j].diagonal(x)?
+        for i in 0..x.rows { out.set(i, j, one[i]) }
+    }
+    out
+}

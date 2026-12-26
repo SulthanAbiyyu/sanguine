@@ -1,0 +1,135 @@
+namespace bench
+
+
+fn Hyperparameter(mut c: Case) {
+    c.run() { let out: Vec<f64> = []
+ for i in 1u64..1001 {
+ let h = sanguine.gaussian_process.Hyperparameter { name: "noise", value: i.to_f64(), range: .Between(1e-5, 1e5) }
+ if h.logarithms() is .Some(t) { out.push(t.0) }
+ }
+ out }
+}
+
+fn ConstantKernel(mut c: Case) needs { std.tasks.Tasks } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 1000, cols: 5, data: r.normals(5000) }
+    c.run() { let k = sanguine.gaussian_process.ConstantKernel { constant_value: 2.5 }
+ k.between(x, x).row(7).to_vec() }
+}
+
+fn RBF(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 1000, cols: 5, data: r.normals(5000) }
+    c.run() { let k = sanguine.gaussian_process.RBF { length_scale: [1.7] }
+ k.between(x, x)?.row(7).to_vec() }?
+}
+
+fn Kernel(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 1000, cols: 5, data: r.normals(5000) }
+    let w = r.units(1_000_000)
+    c.run() { let k: sanguine.gaussian_process.Kernel = .Rbf(sanguine.gaussian_process.RBF { length_scale: [1.0, 2.0, 3.0, 4.0, 5.0] })
+ k.slopes(x, w)? }?
+}
+
+fn WhiteKernel(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 1000, cols: 5, data: r.normals(5000) }
+    let w = r.units(1_000_000)
+    c.run() { let k: sanguine.gaussian_process.Kernel = .White(sanguine.gaussian_process.WhiteKernel { noise_level: 0.3 })
+ k.slopes(x, w)? }?
+}
+
+fn Sum(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 1000, cols: 5, data: r.normals(5000) }
+    let w = r.units(1_000_000)
+    c.run() { let k: sanguine.gaussian_process.Kernel = .Sum(sanguine.gaussian_process.Sum { parts: [.Rbf(sanguine.gaussian_process.RBF { length_scale: [1.7] }), .White(sanguine.gaussian_process.WhiteKernel { noise_level: 0.3 })] })
+ k.slopes(x, w)? }?
+}
+
+fn Product(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 1000, cols: 5, data: r.normals(5000) }
+    let w = r.units(1_000_000)
+    c.run() { let k: sanguine.gaussian_process.Kernel = .Product(sanguine.gaussian_process.Product { parts: [.Constant(sanguine.gaussian_process.ConstantKernel { constant_value: 2.5 }), .Rbf(sanguine.gaussian_process.RBF { length_scale: [1.7] })] })
+ k.slopes(x, w)? }?
+}
+
+fn Exponentiation(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 1000, cols: 5, data: r.normals(5000) }
+    let w = r.units(1_000_000)
+    c.run() { let k: sanguine.gaussian_process.Kernel = .Power(sanguine.gaussian_process.Exponentiation { base: Box.new<sanguine.gaussian_process.Kernel>(.Rbf(sanguine.gaussian_process.RBF { length_scale: [1.7] })), exponent: 2.5 })
+ k.slopes(x, w)? }?
+}
+
+fn Matern(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 1000, cols: 5, data: r.normals(5000) }
+    let w = r.units(1_000_000)
+    c.run() { let k: sanguine.gaussian_process.Kernel = .Matern(sanguine.gaussian_process.Matern { length_scale: [1.7], smoothness: 2.5 })
+ k.slopes(x, w)? }?
+}
+
+fn RationalQuadratic(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 1000, cols: 5, data: r.normals(5000) }
+    let w = r.units(1_000_000)
+    c.run() { let k: sanguine.gaussian_process.Kernel = .RationalQuadratic(sanguine.gaussian_process.RationalQuadratic { length_scale: 1.4, alpha: 0.6 })
+ k.slopes(x, w)? }?
+}
+
+fn ExpSineSquared(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 1000, cols: 5, data: r.normals(5000) }
+    let w = r.units(1_000_000)
+    c.run() { let k: sanguine.gaussian_process.Kernel = .ExpSineSquared(sanguine.gaussian_process.ExpSineSquared { length_scale: 1.4, periodicity: 2.6 })
+ k.slopes(x, w)? }?
+}
+
+fn DotProduct(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 1000, cols: 5, data: r.normals(5000) }
+    let w = r.units(1_000_000)
+    c.run() { let k: sanguine.gaussian_process.Kernel = .DotProduct(sanguine.gaussian_process.DotProduct { sigma_0: 0.8 })
+ k.slopes(x, w)? }?
+}
+
+fn PairwiseKernel(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 1000, cols: 5, data: r.normals(5000) }
+    let w = r.units(1_000_000)
+    c.run() { let k: sanguine.gaussian_process.Kernel = .Pairwise(sanguine.gaussian_process.PairwiseKernel { gamma: 0.4, metric: .Laplacian(.None) })
+ k.slopes(x, w)? }?
+}
+
+fn CompoundKernel(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 1000, cols: 5, data: r.normals(5000) }
+    c.run() { let k = sanguine.gaussian_process.CompoundKernel { kernels: [.Rbf(sanguine.gaussian_process.RBF { length_scale: [1.7] }), .Matern(sanguine.gaussian_process.Matern { length_scale: [1.7], smoothness: 2.5 })] }
+ k.matrices(x)?[1].row(7).to_vec() }?
+}
+
+fn GaussianProcessRegressor(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 600, cols: 4, data: r.normals(2400) }
+    let e = r.normals(600)
+    let y = [(((x.at(i, 0) * 1.5).sin() + x.at(i, 1) * x.at(i, 2) + 0.1 * e[i]) * 1024.0).floor() / 1024.0 for i in 0u64..600]
+    c.run() { let m = sanguine.gaussian_process.GaussianProcessRegressor { kernel: .Sum(sanguine.gaussian_process.Sum { parts: [.Product(sanguine.gaussian_process.Product { parts: [.Constant(sanguine.gaussian_process.ConstantKernel { constant_value: 1.0 }), .Rbf(sanguine.gaussian_process.RBF { length_scale: [1.0] })] }), .White(sanguine.gaussian_process.WhiteKernel {})] }) }
+ m.fit(x, y)?
+ let out = m.predict_std(x)?
+ out.0.append_copy(out.1)
+ out.0.clone() }?
+}
+
+fn GaussianProcessClassifier(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 300, cols: 4, data: r.normals(1200) }
+    let e = r.normals(300)
+    let z = [(((x.at(i, 0) * 1.5).sin() + x.at(i, 1) * x.at(i, 2) + 0.1 * e[i]) * 1024.0).floor() / 1024.0 for i in 0u64..300]
+    let y: Vec<f64> = [if v > 0.7 { 2.0 } else if v > -0.3 { 1.0 } else { 0.0 } for v in z]
+    c.run() { let m = sanguine.gaussian_process.GaussianProcessClassifier { kernel: .Product(sanguine.gaussian_process.Product { parts: [.Constant(sanguine.gaussian_process.ConstantKernel { constant_value: 1.0 }), .Rbf(sanguine.gaussian_process.RBF { length_scale: [1.0] })] }) }
+ m.fit(x, y)?
+ m.predict_proba(x)?.data.clone() }?
+}

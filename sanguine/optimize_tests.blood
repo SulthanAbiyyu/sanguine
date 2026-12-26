@@ -26,3 +26,21 @@ test "minimize stops when out of rounds" {
     let found = minimize<sanguine.Error>([-1.2, 1.0], Goal { tolerance: 1e-9, max_rounds: 3 }, { p => valley(p) }, { v => v.clone() })
     assert !found.settled && found.rounds == 3 && found.value < 24.2
 }
+
+priv fn curved(p: Vec<f64>) -> (f64, Vec<f64>) {
+    let (a, b, c) = (p[1] - p[0] * p[0], 1.0 - p[0], p[2] - p[1])
+    (100.0 * a * a + b * b + c * c, [-400.0 * p[0] * a - 2.0 * b, 200.0 * a - 2.0 * c, 2.0 * c])
+}
+
+test "minimize_between takes the same steps as L-BFGS-B" {
+    let goal = Goal { tolerance: 1e-5, max_rounds: 15000, least_gain: 2.220446049250313e-9 }
+    let none = std.f64.INFINITY
+    let free = minimize_between<sanguine.Error>([-1.2, 1.0, 0.7], [], [], goal, { p => curved(p) })
+    let boxed = minimize_between<sanguine.Error>([-1.2, 1.0, 0.7], [-2.0, -2.0, 0.6], [0.8, 0.5, 2.0], goal, { p => curved(p) })
+    let half = minimize_between<sanguine.Error>([-1.2, 1.0, 0.7], [-none, -none, 1.0], [0.5, none, none], goal, { p => curved(p) })
+    let expected: Vec<(Lowest, Vec<f64>, u64)> = [(free, [1.000000231677412, 1.0000004690183129, 1.0000002699925499], 43), (boxed, [0.7085595035587793, 0.5, 0.6], 9), (half, [0.5, 0.25742574257425743, 1.0], 21)]
+    for (found, at, rounds) in expected {
+        assert found.rounds == rounds
+        for i in 0u64..3 { assert (found.at[i] - at[i]).abs() < 1e-7 }
+    }
+}
