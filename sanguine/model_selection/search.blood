@@ -1,0 +1,75 @@
+/// Trying settings and keeping the best.
+namespace sanguine.model_selection
+
+/// The outcome of a search.
+pub struct Search<M> {
+    pub candidates: Vec<Settings>
+    /// The round in which each candidate was tried, from 0. Only halving has more than one.
+    pub rounds: Vec<u64>
+    /// A row for every candidate and a column for every division.
+    pub scores: sanguine.Matrix
+    pub mean_scores: Vec<f64>
+    /// Place of the best candidate in `candidates`.
+    pub best: u64
+    /// The best candidate, fitted to all rows.
+    pub model: M
+}
+
+/// Standard deviation of the scores of every candidate.
+pub fn Search.deviations<M>(s: Search<M>) -> Vec<f64> { [spread(s.scores.row(i)) for i in 0..s.scores.rows] }
+
+/// Rank of every candidate, 1 for the best. Equal ones share the better rank.
+pub fn Search.ranks<M>(s: Search<M>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for mean in s.mean_scores {
+        let better: u64 = 0
+        for other in s.mean_scores {
+            if other > mean { better += 1 }
+        }
+        out.push(better + 1)
+    }
+    out
+}
+
+priv fn means(scores: sanguine.Matrix) -> Vec<f64> {
+    [sanguine.kernel.sum(scores.row(i)) / scores.cols.to_f64() for i in 0..scores.rows]
+}
+
+priv fn try_all<M, E>(x: sanguine.Matrix, y: [f64], plan: Plan, candidates: [Settings], fit: (Settings, sanguine.Matrix, Vec<f64>) -> M fails E, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
+    sanguine.check_paired(x.rows, y.len())?
+    if candidates.is_empty() { fail .InvalidParameter { name: "candidates" } }
+    let out = sanguine.Matrix.zeros(candidates.len(), plan.len())
+    for k in 0..plan.len() {
+        // The rows are gathered once for all candidates.
+        let rows = plan.at(k)
+        let (x_train, y_train) = (rows.train.take(x), rows.train.pick(y))
+        let (x_held, y_held) = (rows.held.take(x), rows.held.pick(y))
+        for c in 0..candidates.len() {
+            let model = fit(candidates[c], x_train, y_train)?
+            out.set(c, k, score(model, x_held, y_held)?)
+        }
+    }
+    out
+}
+
+/// Tries every combination in the grid.
+/// sklearn: model_selection.GridSearchCV
+pub struct GridSearchCV { pub grid: ParameterGrid }
+
+pub fn GridSearchCV.search<M, E>(m: GridSearchCV, x: sanguine.Matrix, y: [f64], plan: Plan, fit: (Settings, sanguine.Matrix, Vec<f64>) -> M fails E, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> Search<M> fails { sanguine.Error, E } {
+    let candidates = m.grid.all()
+    let scores = try_all<M, E>(x, y, plan, candidates, { s, a, b => fit(s, a, b)? }, { model, a, b => score(model, a, b)? })?
+    let mean_scores = means(scores)
+    let best = highest(mean_scores)
+    let model = fit(candidates[best], x, y.to_vec())?
+    Search { candidates, rounds: Vec.filled(scores.rows, 0), scores, mean_scores, best, model }
+}
+
+/// Index of the first largest value. NaN never wins against a number.
+priv fn highest(xs: [f64]) -> u64 {
+    let best: u64 = 0
+    for i in 1..xs.len() {
+        if xs[i] > xs[best] || xs[best].is_nan() && !xs[i].is_nan() { best = i }
+    }
+    best
+}

@@ -1,0 +1,14 @@
+namespace sanguine.model_selection
+
+fn alphas() -> ParameterGrid { ParameterGrid { axes: [("alpha", [0.1, 1.0, 5.0, 10.0, 100.0])] } }
+
+test "GridSearchCV matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = table()
+        let plan = KFold { splits: 4 }.split(40)?
+        let got = GridSearchCV { grid: alphas() }.search<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { s, a, b => fitted(s.get("alpha")?, a, b)? }, { m, a, b => r2(m, a, b)? })?
+        assert close(got.mean_scores, [0.8594979649190415, 0.8598641348001275, 0.8423397509317987, 0.7973574677062998, 0.1725390571658467]) && close(got.deviations(), [0.04031482963925419, 0.0438713652943058, 0.05633124171187794, 0.06975974821103138, 0.2507457837024904]) && got.ranks() == [2, 1, 3, 4, 5]
+        assert got.best == 1 && close(got.model.coef, [1.964979037222196, -1.1897038251055219, 0.15547817542658648])
+        assert try { GridSearchCV { grid: ParameterGrid { axes: [("beta", [1.0])] } }.search<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { s, a, b => fitted(s.get("alpha")?, a, b)? }, { m, a, b => r2(m, a, b)? })? } is .Err(.InvalidParameter { .. })
+    }
+}

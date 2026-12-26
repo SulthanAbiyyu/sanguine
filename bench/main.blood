@@ -228,6 +228,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "learning_curve" => learning_curve(mut c)?
             "validation_curve" => validation_curve(mut c)?
             "permutation_test_score" => permutation_test_score(mut c)?
+            "GridSearchCV" => GridSearchCV(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2
