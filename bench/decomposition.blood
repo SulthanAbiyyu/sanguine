@@ -100,3 +100,10 @@ fn non_negative_factorization(mut c: Case) needs { sanguine.linalg.Products, std
     c.run() { let f = sanguine.decomposition.non_negative_factorization(x, sanguine.decomposition.NMF { count: .Some(10), max_rounds: 50, solver: .Multiplicative, beta: 1.0 }, .None)?
  [sanguine.kernel.sum(f.w.data), sanguine.kernel.sum(f.h.data)] }?
 }
+
+fn MiniBatchNMF(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = topics(10_000, 200)
+    c.run() { let m = sanguine.decomposition.MiniBatchNMF { count: .Some(10), max_rounds: 10 }
+ let w = m.fit_transform(x)?
+ [m.error, sanguine.kernel.sum(w.data)] }?
+}

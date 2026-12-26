@@ -445,3 +445,167 @@ pub fn non_negative_factorization(x: sanguine.Matrix, settings: NMF, known: Opti
     let (halves, rounds) = factorize(settings, x, known)?
     Factorization { w: halves.w.clone(), h: halves.h.transpose(), rounds }
 }
+
+/// `NMF` that learns from a few rows at a time, always by quotients.
+/// sklearn: decomposition.MiniBatchNMF
+pub struct MiniBatchNMF {
+    pub count: Option<u64> = .None
+    pub start: NmfStart = .Auto
+    pub batch: u64 = 1024
+    pub beta: f64 = 2.0
+    /// Stops when the parts change less than this.
+    pub tolerance: f64 = 1e-4
+    /// Stops after this many batches without a lower cost.
+    pub patience: Option<u64> = .Some(10)
+    /// Times to go through all rows.
+    pub max_rounds: u64 = 200
+    pub alpha_w: f64 = 0.0
+    pub alpha_h: Option<f64> = .None
+    pub l1_ratio: f64 = 0.0
+    /// How much of the earlier batches stays after one time through all rows.
+    pub forget: f64 = 0.7
+    /// Whether to look for the shares of every batch from scratch, for up to `fresh_rounds` rounds.
+    pub fresh: bool = false
+    pub fresh_rounds: u64 = 30
+    /// Rounds for `transform`, or `None` for `max_rounds`.
+    pub transform_rounds: Option<u64> = .None
+    pub seed: u64 = 0
+    pub components: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub error: f64 = 0.0
+    pub rounds: u64 = 0
+    /// How many batches it has seen.
+    pub steps: u64 = 0
+    /// The two sides of the quotient over all batches, and how much of them one more batch keeps.
+    pub over: Vec<f64> = []
+    pub under: Vec<f64> = []
+    pub kept: f64 = 0.0
+}
+
+priv fn MiniBatchNMF.begin(mut m: MiniBatchNMF, x: sanguine.Matrix) -> Halves needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let count = m.count.unwrap_or(x.cols)
+    if count == 0 { fail .InvalidParameter { name: "count" } }
+    if m.batch == 0 { fail .InvalidParameter { name: "batch" } }
+    let halves = starting_parts(x, count, m.start, m.seed)?
+    m.over = halves.h.data.clone()
+    m.under = Vec.filled(halves.h.data.len(), 1.0)
+    m.kept = std.f64.pow(m.forget, std.num.min(m.batch, x.rows).to_f64() / x.rows.to_f64())
+    halves
+}
+
+/// The shares of the rows for parts that stay as they are.
+priv fn MiniBatchNMF.shares(m: MiniBatchNMF, x: sanguine.Matrix, h: sanguine.Matrix, rounds: u64) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } {
+    let level = (sanguine.kernel.mean(x.data, []) / h.cols.to_f64()).sqrt()
+    let w = sanguine.Matrix { rows: x.rows, cols: h.cols, data: Vec.filled(x.rows * h.cols, level) }
+    let pull = pull_of(x, m.alpha_w, m.alpha_h, m.l1_ratio)
+    for _ in 0..rounds {
+        let before = w.data.clone()
+        let (over, under) = quotient(x, .AsStored, w, h, m.beta, (pull.plain_w, pull.squared_w))
+        improve(mut w.data, over, under, m.beta)
+        if m.tolerance > 0.0 && change(w.data, before) <= m.tolerance { break }
+    }
+    w
+}
+
+/// Length of the difference over the length.
+priv fn change(now: [f64], before: [f64]) -> f64 {
+    (sanguine.kernel.sum_pairs(now, before, []) { a, b => (a - b) * (a - b) } / sanguine.kernel.dot(now, now)).sqrt()
+}
+
+/// Learns from some rows, whose shares are in `w`. Returns the cost per row before `h` changes.
+priv fn MiniBatchNMF.step(mut m: MiniBatchNMF, x: sanguine.Matrix, mut w: sanguine.Matrix, mut h: sanguine.Matrix) -> f64 needs { sanguine.linalg.Products, std.tasks.Tasks } {
+    let pull = pull_of(x, m.alpha_w, m.alpha_h, m.l1_ratio)
+    let reuses = m.beta == 2.0 && !m.fresh && w.rows > 0
+    // Products with `h`, which the cost can use again.
+    let (gram, cross): (Vec<f64>, Vec<f64>) = if reuses { sides(x, .AsStored, h, 0.0, 0.0) } else { ([], []) }
+    if m.fresh || w.rows == 0 { w = m.shares(x, h, m.fresh_rounds) }
+    else if reuses {
+        let under_w = under_squares(w, gram, (pull.plain_w, pull.squared_w))
+        improve(mut w.data, cross, under_w, m.beta)
+    }
+    else {
+        let (over, under) = quotient(x, .AsStored, w, h, m.beta, (pull.plain_w, pull.squared_w))
+        improve(mut w.data, over, under, m.beta)
+    }
+    if m.beta < 1.0 { drop_dust(mut w.data) }
+    let sizes = pull.plain_w * sanguine.kernel.sum(w.data) + pull.plain_h * sanguine.kernel.sum(h.data)
+    let squares = pull.squared_w * sanguine.kernel.dot(w.data, w.data) + pull.squared_h * sanguine.kernel.dot(h.data, h.data)
+    let (loss, over, under) = if reuses {
+        let (gram_w, cross_w) = sides(x, .Flipped, w, 0.0, 0.0)
+        let whole = sanguine.kernel.dot(x.data, x.data)
+        let rest = whole - 2.0 * sanguine.kernel.dot(cross, w.data) + sanguine.kernel.dot(gram, gram_w)
+        // Too little would be left of the digits otherwise.
+        let half = if rest > 1e-6 * whole { rest / 2.0 } else { divergence(x, w, h, m.beta) }
+        (half, cross_w.clone(), under_squares(h, gram_w, (pull.plain_h, pull.squared_h)))
+    } else {
+        let (over_h, under_h) = quotient(x, .Flipped, h, w, m.beta, (pull.plain_h, pull.squared_h))
+        (divergence(x, w, h, m.beta), over_h.clone(), under_h.clone())
+    }
+    let cost = (loss + sizes + squares) / x.rows.to_f64()
+    let power = damping(m.beta)
+    for i in 0..over.len() {
+        let old = if power == 1.0 { h.data[i] } else { std.f64.pow(h.data[i], 1.0 / power) }
+        m.over[i] = m.over[i] * m.kept + over[i] * old
+        m.under[i] = m.under[i] * m.kept + under[i]
+        let new = m.over[i] / m.under[i]
+        h.data[i] = if power == 1.0 { new } else { std.f64.pow(new, power) }
+    }
+    if m.beta <= 1.0 { drop_dust(mut h.data) }
+    cost
+}
+
+pub fn MiniBatchNMF.fit_transform(mut m: MiniBatchNMF, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    check_parts(x, m.beta, m.l1_ratio)?
+    let halves = m.begin(x)?
+    let batches = sanguine.utils.gen_batches(x.rows, std.num.min(m.batch, x.rows), 0)
+    let k = halves.w.cols
+    let (level, best): (Option<f64>, f64) = (.None, std.f64.INFINITY)
+    let idle: u64 = 0
+    m.steps = 0
+    while m.steps < m.max_rounds * batches.len() {
+        let (from, to) = batches[m.steps % batches.len()]
+        let rows = sanguine.Matrix { rows: to - from, cols: x.cols, data: x.data[from * x.cols..to * x.cols].to_vec() }
+        let w = sanguine.Matrix { rows: to - from, cols: k, data: halves.w.data[from * k..to * k].to_vec() }
+        let before = halves.h.data.clone()
+        let cost = m.step(rows, mut w, mut halves.h)
+        if !m.fresh { sanguine.kernel.place(mut halves.w.data[from * k..to * k], w.data) }
+        m.steps += 1
+        if m.steps == 1 { continue }
+        let share = ((to - from).to_f64() / (x.rows + 1).to_f64()).min(1.0)
+        let smooth = match level {
+            .None => cost
+            .Some(v) => v * (1.0 - share) + cost * share
+        }
+        level = .Some(smooth)
+        if m.tolerance > 0.0 && change(halves.h.data, before) <= m.tolerance { break }
+        if smooth < best {
+            idle = 0
+            best = smooth
+        } else { idle += 1 }
+        if idle >= m.patience.unwrap_or(std.u64.MAX) { break }
+    }
+    if m.fresh { halves.w = m.shares(x, halves.h, m.transform_rounds.unwrap_or(m.max_rounds)) }
+    m.rounds = (m.steps + batches.len() - 1) / batches.len()
+    m.error = distance_from(x, halves.w, halves.h, m.beta)
+    m.components = halves.h.transpose()
+    halves.w.clone()
+}
+
+/// Learns from more rows.
+pub fn MiniBatchNMF.partial_fit(mut m: MiniBatchNMF, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    check_parts(x, m.beta, m.l1_ratio)?
+    let h = if m.components.rows == 0 { m.begin(x)?.h.clone() } else { m.components.transpose() }
+    if h.rows != x.cols { fail .Shape { expected: h.rows, actual: x.cols } }
+    let w = sanguine.Matrix.zeros(0, h.cols)
+    let _ = m.step(x, mut w, mut h)
+    m.components = h.transpose()
+    m.steps += 1
+}
+
+pub fn MiniBatchNMF.transform(m: MiniBatchNMF, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if m.components.rows == 0 { fail .NotFitted }
+    if x.cols != m.components.cols { fail .Shape { expected: m.components.cols, actual: x.cols } }
+    check_parts(x, m.beta, m.l1_ratio)?
+    m.shares(x, m.components.transpose(), m.transform_rounds.unwrap_or(m.max_rounds))
+}
+
+pub fn MiniBatchNMF.inverse_transform(m: MiniBatchNMF, w: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } { rebuilt(w, m.components)? }

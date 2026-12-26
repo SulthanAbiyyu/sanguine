@@ -68,3 +68,8 @@ def NMF():
 def non_negative_factorization():
     x = topics(2_000, 200)
     return lambda: (lambda f: [f[0].sum(), f[1].sum()])(decomposition.non_negative_factorization(x, n_components=10, max_iter=50, solver="mu", beta_loss=1, random_state=0))
+
+@case("10000 rows, 200 columns, 10 parts, up to 10 rounds", features=['decomposition.MiniBatchNMF'], tolerance=1e-6)
+def MiniBatchNMF():
+    x = topics(10_000, 200)
+    return lambda: (lambda m: (lambda w: [m.reconstruction_err_, w.sum()])(m.fit_transform(x)))(decomposition.MiniBatchNMF(10, max_iter=10, random_state=0))
