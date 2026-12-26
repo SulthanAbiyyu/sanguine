@@ -37,3 +37,14 @@ def fetch_olivetti_faces():
     home = data_home()
     datasets.fetch_olivetti_faces(data_home=home)
     return lambda: datasets.fetch_olivetti_faces(data_home=home, shuffle=True, random_state=0).data
+
+@case("14 maps of 1592 by 1212 and 1824 sightings, downloaded before; scikit-learn reads its own cache", features=['datasets.fetch_species_distributions'], tolerance=0, downloads=["samples.zip", "coverages.zip"])
+def fetch_species_distributions():
+    home = data_home()
+    datasets.fetch_species_distributions(data_home=home)
+    def work():
+        d = datasets.fetch_species_distributions(data_home=home)
+        seen = d.train["dd long"].astype(float) + d.train["dd lat"].astype(float)
+        maps = d.coverages.reshape(14, -1)
+        return np.concatenate([seen, maps[:, ::1929][:, :1000].ravel(), d.coverages[:, 1464].ravel()])
+    return work

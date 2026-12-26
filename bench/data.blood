@@ -39,3 +39,13 @@ fn fetch_olivetti_faces(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sy
         c.run() { data.fetch_olivetti_faces(data.Order { mix: true }, data.Source { home: DOWNLOADS.clone() })?.x.data }?
     }
 }
+
+fn fetch_species_distributions(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { let d = data.fetch_species_distributions(false, data.Source { home: DOWNLOADS.clone() })?
+ let out: Vec<f64> = [s.longitude.to_f64() + s.latitude.to_f64() for s in d.train]
+ for m in d.coverages { for i in 0u64..1000 { out.push(m[i * 1929].to_f64()) } }
+ for m in d.coverages { for i in 0u64..1212 { out.push(m[1464 * 1212 + i].to_f64()) } }
+ out }?
+    }
+}

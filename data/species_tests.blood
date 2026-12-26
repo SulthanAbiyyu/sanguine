@@ -1,0 +1,40 @@
+namespace data
+
+const MAP: str = "ncols 3\nnrows 2\nxllcorner -94.8\nyllcorner -56.05\ncellsize 0.05\nNODATA_value  -2\n1 -2 3 \n4 5 -6\n"
+
+test "read_map marks a line like scikit-learn, or the places without data" {
+    assert read_map(MAP, 3, 2, false) == .Some([-9999, -9999, -9999, 4, 5, -6])
+    assert read_map(MAP, 3, 2, true) == .Some([1, -9999, 3, 4, 5, -6])
+    assert read_map(MAP, 2, 2, true) == .None
+    assert read_map(MAP, 4, 2, true) == .None
+    assert read_map(std.text.replace(MAP, "4 5", "4 x"), 3, 2, true) == .None
+}
+
+test "read_sightings reads names and places" {
+    let seen = read_sightings("species,dd long,dd lat\r\nsloth_0,-65.5,-10.25\r\nmicroryzomys_minutus_0x,-64,3\r\n") ?? []
+    assert seen == [Sighting { species: "sloth_0", longitude: -65.5, latitude: -10.25 }, Sighting { species: "microryzomys_minutus_0", longitude: -64.0, latitude: 3.0 }]
+    assert read_sightings("a,b,c\nsloth\n") is .None
+}
+
+test "fetch_species_distributions says which file is missing" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.tasks.PoolTasks, http.Client.Stub(.empty()) } {
+        let got = try { let _ = fetch_species_distributions(false, Source { home: "/home", download: false })?; "" } catch { Error.Missing { path } => path, _ => ? }
+        assert got == "/home/samples.zip"
+    }
+}
+
+test "read_map reads the same numbers with and without repeats" {
+    let r = sanguine.random.State.seeded(5)
+    let expected: Vec<i16> = []
+    let text = "a\nb\nc\nd\ne\nNODATA_value -9999\n"
+    for i in 0u64..4000 {
+        let limit = [2u64, 20, 300, 32768][r.below(4)]
+        let v = r.below(limit).to_i64() * (if r.below(2) == 0 { 1 } else { -1 })
+        for _ in 0..r.below(4) + 1 {
+            expected.push(v.to_i16())
+            text.push_i64(v)
+            text.push(if r.below(9) == 0 { " \n" } else { " " })
+        }
+    }
+    assert read_map(text, expected.len(), 1, false) == .Some(expected)
+}
