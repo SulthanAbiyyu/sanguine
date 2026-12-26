@@ -135,3 +135,10 @@ fn SparseCoder(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } 
     c.run() { let m = sanguine.decomposition.SparseCoder { dictionary: words.clone() }
  m.transform(x)?.data.clone() }?
 }
+
+fn DictionaryLearning(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = worded(1_000, 64, 20)
+    c.run() { let m = sanguine.decomposition.DictionaryLearning { count: .Some(20), alpha: 0.1, max_rounds: 10 }
+ let _ = m.fit_transform(x)?
+ m.components.data.clone() }?
+}

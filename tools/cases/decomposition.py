@@ -90,3 +90,8 @@ def sparse_encode():
 def SparseCoder():
     x, words = worded(5_000, 64, 50)
     return lambda: decomposition.SparseCoder(words).transform(x)
+
+@case("1000 rows, 64 columns, 20 words, 10 rounds", features=['decomposition.DictionaryLearning'], tolerance=1e-6)
+def DictionaryLearning():
+    x, _ = worded(1_000, 64, 20)
+    return lambda: decomposition.DictionaryLearning(20, alpha=0.1, max_iter=10, random_state=0).fit(x).components_
