@@ -106,3 +106,10 @@ test "f1_score matches scikit-learn" {
     assert close(f1_score(LABELS, GUESSES, LABEL_WEIGHTS, .Macro)?, 0.6518897414038078)
     assert close(f1_score(LABELS, GUESSES, LABEL_WEIGHTS, .Weighted)?, 0.6191337616700975)
 }
+
+test "jaccard_score matches scikit-learn" {
+    assert close(jaccard_score(BINARY, BINARY_GUESSES, [], .Binary(1.0))?, 0.5)
+    assert close(jaccard_score(LABELS, GUESSES, [], .Micro)?, 0.45454545454545453)
+    assert close(jaccard_score(LABELS, GUESSES, [], .Macro)?, 0.47222222222222215)
+    assert close(jaccard_score(LABELS, GUESSES, [], .Weighted)?, 0.44791666666666663)
+}
