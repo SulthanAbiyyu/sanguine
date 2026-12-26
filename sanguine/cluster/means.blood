@@ -566,3 +566,120 @@ pub fn MiniBatchKMeans.partial_fit(mut m: MiniBatchKMeans, x: sanguine.Matrix, g
 }
 
 pub fn MiniBatchKMeans.predict(m: MiniBatchKMeans, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { closest(x, m.centers)? }
+
+/// Which cluster `BisectingKMeans` splits next.
+pub enum SplitBy {
+    /// The one with the largest squared distances.
+    Inertia
+    /// The one with the most rows.
+    Size
+}
+
+/// Splits one cluster in two until there are enough. Gives clusters of more equal size than `KMeans`.
+/// sklearn: cluster.BisectingKMeans
+pub struct BisectingKMeans {
+    pub count: u64 = 8
+    /// Starts with rows far from each other instead of any rows.
+    pub spread: bool = false
+    /// Tries for each split.
+    pub tries: u64 = 1
+    pub split_by: SplitBy = .Inertia
+    pub max_rounds: u64 = 300
+    pub tolerance: f64 = 1e-4
+    pub seed: u64 = 0
+    pub centers: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub labels: Vec<f64> = []
+    pub inertia: f64 = 0.0
+    /// Every cluster that was ever made.
+    pub branches: Vec<Branch> = []
+}
+
+pub struct Branch {
+    pub center: Vec<f64>
+    /// The first of the two clusters it was split into, or 0 when it was not.
+    pub first: u64
+    /// Its number, when it was not split.
+    pub label: u64
+    priv score: f64
+    priv rows: Vec<u64>
+}
+
+/// The weights in `given` may be empty, for equal ones.
+pub fn BisectingKMeans.fit(mut m: BisectingKMeans, x: sanguine.Matrix, given: [f64]) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let weights = full_weights(x, given)?
+    if m.count == 0 || m.count > x.rows { fail .InvalidParameter { name: "count" } }
+    if m.tries == 0 || m.max_rounds == 0 { fail .InvalidParameter { name: "tries" } }
+    let (rows, p) = (x.rows, x.cols)
+    let (moved, mean) = centered(x)
+    let r = sanguine.random.State.seeded(m.seed)
+    let tree: Vec<Branch> = [Branch { center: Vec.filled(p, 0.0), first: 0, label: 0, score: 0.0, rows: [i for i in 0..rows] }]
+    for _ in 1..m.count {
+        let worst = leaves(tree)[0]
+        for b in leaves(tree) { if tree[b].score > tree[worst].score { worst = b } }
+        let own = tree[worst].rows.clone()
+        if own.len() < 2 { fail .InvalidParameter { name: "count" } }
+        let (part, part_weights) = (moved.select_rows(own), [weights[i] for i in own])
+        let sizes = sizes_of(part)
+        let best = Run { places: [], inertia: std.f64.INFINITY, centers: sanguine.Matrix.zeros(0, 0), rounds: 0 }
+        for _ in 0..m.tries {
+            let run = settle(part, part_weights, starting_rows(part, sizes, part_weights, m.spread, 2, mut r)?, m.max_rounds, m.tolerance)
+            if best.places.is_empty() || run.inertia < best.inertia * (1.0 - 1e-6) { best = run }
+        }
+        tree[worst].first = tree.len()
+        tree[worst].rows = []
+        let scores = inertias(part, part_weights, best.centers, best.places)
+        for side in 0u32..2 {
+            let mine = [i for i in 0..own.len() if best.places[i] == side]
+            let score = if m.split_by is .Size { mine.len().to_f64() } else { scores[side.to_u64()] }
+            tree.push(Branch { center: best.centers.row(side.to_u64()).to_vec(), first: 0, label: 0, score, rows: [own[i] for i in mine] })
+        }
+    }
+    let ends = leaves(tree)
+    let places: Vec<u32> = Vec.filled(rows, 0)
+    m.centers = sanguine.Matrix.zeros(m.count, p)
+    for c in 0..ends.len() {
+        tree[ends[c]].label = c
+        for i in tree[ends[c]].rows { places[i] = c.to_u32() }
+        sanguine.kernel.place(mut m.centers.data[c * p..][..p], tree[ends[c]].center)
+    }
+    m.inertia = inertia_of(moved, weights, m.centers, places)
+    for c in 0..m.count { sanguine.kernel.add_scaled(mut m.centers.data[c * p..][..p], 1.0, mean) }
+    for b in mut tree {
+        sanguine.kernel.add_scaled(mut b.center, 1.0, mean)
+        b.rows = []
+    }
+    m.labels = [v.to_f64() for v in places]
+    m.branches = tree
+}
+
+/// The clusters that were not split, from left to right.
+priv fn leaves(tree: [Branch]) -> Vec<u64> {
+    let (out, todo): (Vec<u64>, Vec<u64>) = ([], [0])
+    while !todo.is_empty() {
+        let b = todo[todo.len() - 1]
+        todo.truncate(todo.len() - 1)
+        if tree[b].first == 0 { out.push(b) } else {
+            todo.push(tree[b].first + 1)
+            todo.push(tree[b].first)
+        }
+    }
+    out
+}
+
+/// Follows the splits, so a row may not end up at the closest centre.
+pub fn BisectingKMeans.predict(m: BisectingKMeans, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } {
+    if m.branches.is_empty() { fail .NotFitted }
+    if x.cols != m.centers.cols { fail .Shape { expected: m.centers.cols, actual: x.cols } }
+    x.check_finite()?
+    let out = Vec.with_capacity<f64>(x.rows)
+    for i in 0..x.rows {
+        let b: u64 = 0
+        while m.branches[b].first > 0 {
+            let first = m.branches[b].first
+            let nearer = square_between(x.row(i), m.branches[first].center) <= square_between(x.row(i), m.branches[first + 1].center)
+            b = if nearer { first } else { first + 1 }
+        }
+        out.push(m.branches[b].label.to_f64())
+    }
+    out
+}

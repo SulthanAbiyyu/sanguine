@@ -34,3 +34,10 @@ fn MiniBatchKMeans(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Task
  m.fit(x, [])?
  [m.inertia, m.steps.to_f64()] }?
 }
+
+fn BisectingKMeans(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = clumps(100_000, 20, 8)
+    c.run() { let m = sanguine.cluster.BisectingKMeans {}
+ m.fit(x, [])?
+ [m.inertia] }?
+}

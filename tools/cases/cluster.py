@@ -28,3 +28,8 @@ def k_means():
 def MiniBatchKMeans():
     x = clumps(100_000, 20, 8)
     return lambda: (lambda m: [m.inertia_, m.n_steps_])(cluster.MiniBatchKMeans(8, random_state=0).fit(x))
+
+@case("100000 rows, 20 columns, 8 clusters", features=['cluster.BisectingKMeans'], tolerance=1e-9)
+def BisectingKMeans():
+    x = clumps(100_000, 20, 8)
+    return lambda: [cluster.BisectingKMeans(8, random_state=0).fit(x).inertia_]
