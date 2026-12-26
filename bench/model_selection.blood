@@ -105,3 +105,10 @@ fn ParameterGrid(mut c: Case) fails { sanguine.Error } {
     c.run() { { let grid = sanguine.model_selection.ParameterGrid { axes: [("a", steps.clone()), ("b", steps.clone()), ("c", steps.clone())] }
  [s.get("a")? + 100.0 * s.get("b")? + 10_000.0 * s.get("c")? for s in grid.all()] } }?
 }
+
+fn ParameterSampler(mut c: Case) fails { sanguine.Error } {
+    let steps = [i.to_f64() for i in 0u64..20]
+    c.run() { { let grid = sanguine.model_selection.ParameterGrid { axes: [("a", steps.clone()), ("b", steps.clone()), ("c", steps.clone())] }
+ let sampler = sanguine.model_selection.ParameterSampler { grid, count: 1_000 }
+ [s.get("a")? + 100.0 * s.get("b")? + 10_000.0 * s.get("c")? for s in sampler.all()?] } }?
+}

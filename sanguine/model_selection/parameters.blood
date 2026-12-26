@@ -38,3 +38,17 @@ pub fn ParameterGrid.at(g: ParameterGrid, index: u64) -> Settings requires index
 }
 
 pub fn ParameterGrid.all(g: ParameterGrid) -> Vec<Settings> { [g.at(i) for i in 0..g.len()] }
+
+/// `count` different combinations at random, or all of them when there are fewer.
+/// sklearn: model_selection.ParameterSampler
+pub struct ParameterSampler {
+    pub grid: ParameterGrid
+    pub count: u64
+    pub seed: u64 = 0
+}
+
+pub fn ParameterSampler.all(m: ParameterSampler) -> Vec<Settings> fails { sanguine.Error } {
+    let total = m.grid.len()
+    let picks = sanguine.utils.sample_without_replacement(total, std.num.min(m.count, total), m.seed)?
+    [m.grid.at(i) for i in picks]
+}

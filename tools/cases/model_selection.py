@@ -102,3 +102,8 @@ def train_test_split():
 def ParameterGrid():
     steps = np.arange(20.0)
     return lambda: np.array([p["a"] + 100.0 * p["b"] + 10_000.0 * p["c"] for p in model_selection.ParameterGrid({"a": steps, "b": steps, "c": steps})])
+
+@case("1000 of 8000 combinations", features=['model_selection.ParameterSampler'], tolerance=1e-12)
+def ParameterSampler():
+    steps = np.arange(20.0)
+    return lambda: np.array([p["a"] + 100.0 * p["b"] + 10_000.0 * p["c"] for p in model_selection.ParameterSampler({"a": list(steps), "b": list(steps), "c": list(steps)}, 1_000, random_state=0)])
