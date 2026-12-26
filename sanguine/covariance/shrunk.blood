@@ -81,3 +81,16 @@ pub fn shrunk_covariance(covariance: sanguine.Matrix, amount: f64) -> sanguine.M
     for j in 0..p { out.data[j * p + j] += amount * trace / p.to_f64() }
     out
 }
+
+/// The covariance of the training rows, shrunk by a fixed amount.
+/// sklearn: covariance.ShrunkCovariance
+pub struct ShrunkCovariance {
+    pub centered: bool = true
+    pub amount: f64 = 0.1
+    pub gauss: Gauss = Gauss {}
+}
+
+pub fn ShrunkCovariance.fit(mut m: ShrunkCovariance, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    m.gauss = estimate(x, m.centered)?
+    m.gauss.covariance = shrunk_covariance(m.gauss.covariance, m.amount)?
+}

@@ -25,3 +25,8 @@ def EmpiricalCovariance():
 def shrunk_covariance():
     a = np.random.RandomState(0).standard_normal((1000, 1000))
     return lambda: covariance.shrunk_covariance(a, 0.1)
+
+@case("20000 rows, 60 columns, with the precision", features=['covariance.ShrunkCovariance'], tolerance=1e-9)
+def ShrunkCovariance():
+    x = mixed(20_000, 60)
+    return lambda: covariance.ShrunkCovariance().fit(x).precision_
