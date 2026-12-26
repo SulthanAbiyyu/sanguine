@@ -1,0 +1,9 @@
+namespace bench
+
+fn spectral_embedding(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 2000, cols: 3, data: r.units(6000) }
+    let graph = sanguine.manifold.Graph.Full(sanguine.metrics.rbf_kernel(x, x, .Some(2.0))?)
+    c.run() { let m = sanguine.manifold.spectral_embedding(graph, 4, sanguine.manifold.Outline {})?
+ m.data }?
+}
