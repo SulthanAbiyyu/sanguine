@@ -219,3 +219,79 @@ pub fn LabelSpreading.fit(mut m: LabelSpreading, x: sanguine.Matrix, y: [f64]) n
 pub fn LabelSpreading.predict_proba(m: LabelSpreading, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { m.spread.predict_proba(x, m.closeness)? }
 
 pub fn LabelSpreading.predict(m: LabelSpreading, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { sanguine.scores.leaders(m.predict_proba(x)?, m.spread.classes) }
+
+/// Which guesses to believe.
+@derive(Copy, Eq)
+pub enum Trust {
+    /// Those with a chance above this.
+    Above(f64)
+    /// This many in each round, those with the highest chances.
+    Best(u64)
+}
+
+/// Why `SelfTrainingClassifier` stopped.
+@derive(Copy, Eq)
+pub enum Ending {
+    /// Every row has a class.
+    AllLabeled
+    /// No guess could be believed.
+    NoChange
+    MaxRounds
+}
+
+/// Trains a model on the rows with a class, gives its safest guesses to other rows, and trains again.
+/// sklearn: semi_supervised.SelfTrainingClassifier
+pub struct SelfTrainingClassifier {
+    pub trust: Trust = .Above(0.75)
+    /// `.None` goes on until nothing changes.
+    pub max_rounds: Option<u64> = .Some(10)
+}
+
+/// The last model, and the classes that it learned from.
+pub struct SelfTrained<M> {
+    pub model: M
+    /// -1 for rows that never got one.
+    pub labels: Vec<f64>
+    /// The round in which each row got its class, and 0 for those that had one.
+    pub labeled_in: Vec<Option<u64>>
+    pub rounds: u64
+    pub ending: Ending
+}
+
+/// `fit` trains a model, and `chances` gives a column for every class in order.
+pub fn SelfTrainingClassifier.search<M, E>(m: SelfTrainingClassifier, x: sanguine.Matrix, y: [f64], fit: (sanguine.Matrix, Vec<f64>) -> M fails E, chances: (M, sanguine.Matrix) -> sanguine.Matrix fails E) -> SelfTrained<M> fails { sanguine.Error, E } {
+    let (classes, _) = known(x, y)?
+    let (labels, rounds): (Vec<f64>, u64) = (y.to_vec(), 0)
+    let labeled_in: Vec<Option<u64>> = [if v == -1.0 { .None } else { .Some(0) } for v in y]
+    while true {
+        let (seen, open) = ([i for i in 0..labels.len() if labels[i] != -1.0], [i for i in 0..labels.len() if labels[i] == -1.0])
+        let model = fit(x.select_rows(seen), [labels[i] for i in seen])?
+        let is_last = if m.max_rounds is .Some(most) { rounds >= most } else { false }
+        if open.is_empty() { return SelfTrained<M> { model, labels, labeled_in, rounds, ending: .AllLabeled } }
+        if is_last { return SelfTrained<M> { model, labels, labeled_in, rounds, ending: .MaxRounds } }
+        rounds += 1
+        let told = chances(model, x.select_rows(open))?
+        if told.cols != classes.len() { fail sanguine.Error.Shape { expected: classes.len(), actual: told.cols } }
+        sanguine.check_paired(open.len(), told.rows)?
+        let guesses = sanguine.scores.leaders(told, classes)
+        let highest = [{
+            let top: f64 = 0.0
+            for v in told.row(i) { top = top.max(v) }
+            top
+        } for i in 0..told.rows]
+        let picked: Vec<u64> = match m.trust {
+            .Above(least) => [i for i in 0..open.len() if highest[i] > least]
+            .Best(count) => {
+                let order = sanguine.stats.argsort([-v for v in highest])
+                order.truncate(std.num.min(count, open.len()))
+                order
+            }
+        }
+        if picked.is_empty() { return SelfTrained<M> { model, labels, labeled_in, rounds, ending: .NoChange } }
+        for i in picked {
+            labels[open[i]] = guesses[i]
+            labeled_in[open[i]] = .Some(rounds)
+        }
+    }
+    fail sanguine.Error.Empty
+}
