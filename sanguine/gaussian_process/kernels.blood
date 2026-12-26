@@ -43,3 +43,37 @@ pub fn ConstantKernel.between(k: ConstantKernel, x: sanguine.Matrix, y: sanguine
     std.tasks.par_for_chunks_mut(mut out, 1 << 16) { _, mut part => for v in mut part { v = k.constant_value } }
     sanguine.Matrix { rows: x.rows, cols: y.rows, data: out }
 }
+
+/// Similarity that fades with distance like a bell curve, which makes very smooth functions.
+/// sklearn: gaussian_process.kernels.RBF
+pub struct RBF {
+    /// How far apart rows are still alike: one number, or one for each column.
+    pub length_scale: Vec<f64> = [1.0]
+    pub range: Range = .Between(1e-5, 1e5)
+}
+
+pub fn RBF.hyperparameters(k: RBF) -> Vec<Hyperparameter> { [Hyperparameter { name: "length_scale", value: v, range: k.range } for v in k.length_scale] }
+priv fn RBF.renewed(k: RBF, values: [f64]) -> RBF { RBF { length_scale: values[..k.length_scale.len()].to_vec(), ..k.clone() } }
+
+priv fn check_lengths(lengths: [f64], cols: u64) fails { sanguine.Error } { if lengths.len() != 1 && lengths.len() != cols { fail .Shape { expected: cols, actual: lengths.len() } } }
+
+priv fn shrunk(x: sanguine.Matrix, lengths: [f64]) -> sanguine.Matrix { sanguine.Matrix { rows: x.rows, cols: x.cols, data: [x.data[i] / lengths[i % lengths.len()] for i in 0..x.data.len()] } }
+
+/// Squared distances are divided by this, unless that is done.
+priv fn unit(lengths: [f64]) -> f64 { if lengths.len() > 1 { 1.0 } else { lengths[0] * lengths[0] } }
+
+priv fn RBF.curve(k: RBF, mut part: [f64]) {
+    let scale = -0.5 / unit(k.length_scale)
+    for v in mut part { v *= scale }
+    sanguine.kernel.exp_all(mut part)
+}
+
+/// The similarity of each row of `x` with each of `y`.
+pub fn RBF.between(k: RBF, x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    check_lengths(k.length_scale, x.cols)?
+    for h in k.hyperparameters() { h.check()? }
+    let far = sanguine.metrics.pairwise_distances(shrunk(x, k.length_scale), shrunk(y, k.length_scale), .SquaredEuclidean)?
+    for v in mut far.data { v *= -0.5 }
+    sanguine.kernel.exp_all(mut far.data)
+    far
+}

@@ -22,3 +22,8 @@ def Hyperparameter():
 def ConstantKernel():
     r = np.random.RandomState(0); x = r.standard_normal((1000, 5)); w = r.random_sample((1000, 1000))
     return lambda: kernels.ConstantKernel(2.5)(x, x)[7]
+
+@case("1000 rows against 1000 rows, 5 columns", features=['gaussian_process.kernels.RBF'], tolerance=1e-9)
+def RBF():
+    r = np.random.RandomState(0); x = r.standard_normal((1000, 5)); w = r.random_sample((1000, 1000))
+    return lambda: kernels.RBF(1.7)(x, x)[7]

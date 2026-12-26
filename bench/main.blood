@@ -497,6 +497,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "HistGradientBoostingClassifier" => HistGradientBoostingClassifier(mut c)?
             "Hyperparameter" => Hyperparameter(mut c)
             "ConstantKernel" => ConstantKernel(mut c)
+            "RBF" => RBF(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2
