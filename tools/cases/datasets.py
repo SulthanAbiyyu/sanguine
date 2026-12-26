@@ -57,3 +57,8 @@ def make_hastie_10_2():
 def make_sparse_uncorrelated():
     pass
     return lambda: datasets.make_sparse_uncorrelated(100_000, 10, random_state=0)[1]
+
+@case("1000000 rows, noise", features=['datasets.make_s_curve'], tolerance=1e-9)
+def make_s_curve():
+    pass
+    return lambda: datasets.make_s_curve(1_000_000, noise=0.1, random_state=0)[0]

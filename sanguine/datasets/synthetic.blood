@@ -371,3 +371,33 @@ pub fn sparse_uncorrelated(rows: u64, cols: u64, seed: u64) -> Sample fails { sa
     blur(mut y, 1.0, mut r)
     Sample { x, y }
 }
+
+/// A sheet bent like an S. The target is the place along the S.
+/// sklearn: datasets.make_s_curve
+pub fn s_curve(rows: u64, noise: f64, seed: u64) -> Sample {
+    let r = sanguine.random.State.seeded(seed)
+    let t = [9.42477796076938 * (u - 0.5) for u in r.units(rows)]
+    let width = r.units(rows)
+    let (cos, sin) = (Vec.filled(rows, 0.0f64), Vec.filled(rows, 0.0f64))
+    arc(t, mut cos, mut sin)
+    let lift = [(if t[i] < 0.0 { -1.0 } else if t[i] > 0.0 { 1.0 } else { 0.0 }) * (cos[i] - 1.0) for i in 0..rows]
+    sheet(sin, [2.0 * w for w in width], lift, t, noise, mut r)
+}
+
+/// Points with these coordinates, all moved a little.
+priv fn sheet(x: [f64], y: [f64], z: [f64], t: Vec<f64>, noise: f64, mut r: sanguine.random.State) -> Sample {
+    let rows = x.len()
+    let data = Vec.with_capacity<f64>(3 * rows)
+    for i in 0..rows {
+        data.push(x[i])
+        data.push(y[i])
+        data.push(z[i])
+    }
+    if noise != 0.0 {
+        let more = r.normals(3 * rows)
+        for i in 0..rows {
+            for j in 0u64..3 { data[3 * i + j] += noise * more[j * rows + i] }
+        }
+    }
+    Sample { x: sanguine.Matrix { rows, cols: 3, data }, y: t.clone() }
+}

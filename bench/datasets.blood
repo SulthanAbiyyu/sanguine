@@ -46,3 +46,7 @@ fn made_hastie_10_2(mut c: Case) {
 fn made_sparse_uncorrelated(mut c: Case) fails { sanguine.Error } {
     c.run() { sanguine.datasets.sparse_uncorrelated(100_000, 10, 0)?.y.clone() }?
 }
+
+fn made_s_curve(mut c: Case) {
+    c.run() { sanguine.datasets.s_curve(1_000_000, 0.1, 0).x.data.clone() }
+}
