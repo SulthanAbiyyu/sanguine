@@ -177,3 +177,41 @@ pub fn PrecisionRecallDisplay.chart(d: PrecisionRecallDisplay) -> sanguine.plot.
         marks
     }
 }
+
+/// Both kinds of errors against each other as a chart. The axes are stretched so that the scores of two normal
+/// distributions give a straight line.
+/// sklearn: metrics.DetCurveDisplay
+pub struct DetCurveDisplay {
+    pub curves: Vec<DetCurve> = []
+    pub names: Vec<str> = []
+}
+
+pub fn DetCurveDisplay.from_predictions(y_true: [f64], y_score: [f64], positive: f64, weights: [f64], name: str) -> DetCurveDisplay fails { sanguine.Error } {
+    let d = DetCurveDisplay {}
+    d.add(y_true, y_score, positive, weights, name)?
+    d
+}
+
+/// Puts another curve in the same chart.
+pub fn DetCurveDisplay.add(mut d: DetCurveDisplay, y_true: [f64], y_score: [f64], positive: f64, weights: [f64], name: str) fails { sanguine.Error } {
+    d.curves.push(det_curve(y_true, y_score, positive, weights)?)
+    d.names.push(name.clone())
+}
+
+/// Shares as places on a stretched axis. 0 and 1 go as far out as numbers allow.
+priv fn stretched(shares: [f64]) -> Vec<f64> { [sanguine.normal.quantile(v.max(std.f64.EPSILON).min(1.0 - std.f64.EPSILON)) for v in shares] }
+
+pub fn DetCurveDisplay.chart(d: DetCurveDisplay) -> sanguine.plot.Chart {
+    let marks: Vec<sanguine.plot.Mark> = []
+    for k in 0..d.curves.len() {
+        let c = d.curves[k]
+        marks.push(.Line { x: stretched(c.false_positive_rate), y: stretched(c.false_negative_rate), color: sanguine.plot.color(k), dashed: false, name: d.names[k].clone() })
+    }
+    let shares = [0.001f64, 0.01, 0.05, 0.2, 0.5, 0.8, 0.95, 0.99, 0.999]
+    let ticks = [sanguine.plot.Tick { at: sanguine.normal.quantile(s), text: "${sanguine.plot.short(100.0 * s, 1)}%" } for s in shares]
+    sanguine.plot.Chart {
+        x: sanguine.plot.Axis { title: "False Positive Rate", low: -3.0, high: 3.0, ticks: ticks.clone() }
+        y: sanguine.plot.Axis { title: "False Negative Rate", low: -3.0, high: 3.0, ticks }
+        marks
+    }
+}

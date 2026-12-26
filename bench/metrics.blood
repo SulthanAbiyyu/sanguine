@@ -680,3 +680,9 @@ fn PrecisionRecallDisplay(mut c: Case) fails { sanguine.Error } {
  out.append_copy(d.curves[0].precision)
  out }?
 }
+
+fn DetCurveDisplay(mut c: Case) fails { sanguine.Error } {
+    let (y_true, score) = binary_scores(50_000)
+    c.run() { let d = sanguine.metrics.DetCurveDisplay.from_predictions(y_true, score, 1.0, [], "")?
+ d.curves[0].false_negative_rate.clone() }?
+}

@@ -54,3 +54,14 @@ test "PrecisionRecallDisplay knows its average and draws steps" {
     if c.marks[1] is .Line { x, y, .. } { for i in 1..x.len() { assert x[i] == x[i - 1] || y[i] == y[i - 1] } }
     assert (try PrecisionRecallDisplay.from_predictions(t.y, [], 1.0, [], "")).is_err()
 }
+
+test "DetCurveDisplay stretches its axes" {
+    let t = judged()
+    let d = DetCurveDisplay.from_predictions(t.y, t.s, 1.0, [], "model")?
+    d.add(t.y, t.w, 1.0, [], "")?
+    let c = d.chart()
+    let s = c.to_svg(500.0, 500.0)
+    assert s.count("<polyline") == 2 && s.contains("99%") && s.contains(">50%<") && s.contains(">model<")
+    assert alike(stretched([0.5, 0.975]), [0.0, 1.959963984540054]) && stretched([0.0])[0] < -8.0 && stretched([1.0])[0] > 8.0
+    assert (try DetCurveDisplay.from_predictions(t.y, [], 1.0, [], "")).is_err()
+}

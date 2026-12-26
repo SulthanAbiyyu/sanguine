@@ -628,3 +628,8 @@ def precision_recall_display(y_true, score):
 def PrecisionRecallDisplay():
     y_true, score = binary_scores(50_000)
     return lambda: precision_recall_display(y_true, score)
+
+@case("50000 binary labels and distinct scores; no drawing on either side", features=['metrics.DetCurveDisplay'], tolerance=1e-12)
+def DetCurveDisplay():
+    y_true, score = binary_scores(50_000)
+    return lambda: metrics.DetCurveDisplay(**dict(zip(('fpr', 'fnr'), metrics.det_curve(y_true, score)))).fnr
