@@ -331,3 +331,32 @@ pub fn robust_scale(x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Erro
     let scaler = RobustScaler {}
     sanguine.fit_transform(mut scaler, x)?
 }
+
+/// Divides each row by its length under `norm`. Zero rows stay as they are.
+/// sklearn: preprocessing.normalize
+pub fn normalize(x: sanguine.Matrix, norm: Norm) -> sanguine.Matrix fails { sanguine.Error } {
+    x.check_finite()?
+    let out = Vec.with_capacity<f64>(x.data.len())
+    for i in 0..x.rows {
+        let row = x.row(i)
+        let size: f64 = match norm {
+            .L1 => sanguine.kernel.sum_pairs(row, row, []) { v, _ => sanguine.kernel.magnitude(v) }
+            .L2 => sanguine.kernel.dot(row, row).sqrt()
+            .Max => sanguine.kernel.max_pairs(row, row) { v, _ => sanguine.kernel.magnitude(v) }
+        }
+        let divisor = usable(size)
+        for v in row { out.push(v / divisor) }
+    }
+    sanguine.Matrix { rows: x.rows, cols: x.cols, data: out }
+}
+
+/// How `normalize` measures a row.
+@derive(Copy, Eq)
+pub enum Norm {
+    /// Sum of absolute values.
+    L1
+    /// Square root of the sum of squares.
+    L2
+    /// Largest absolute value.
+    Max
+}

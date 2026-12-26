@@ -46,3 +46,8 @@ def robust_scaler():
 def robust_scale():
     x = samples(20_000, 20)
     return lambda: preprocessing.robust_scale(x)
+
+@case("20000 rows, 20 columns", features=['preprocessing.normalize'], tolerance=1e-12)
+def normalize():
+    x = samples(20_000, 20)
+    return lambda: preprocessing.normalize(x)

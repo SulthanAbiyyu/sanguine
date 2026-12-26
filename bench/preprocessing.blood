@@ -49,3 +49,8 @@ fn robust_scale(mut c: Case) fails { sanguine.Error } {
     let x = samples(20_000, 20)
     c.run() { sanguine.preprocessing.robust_scale(x)?.data }?
 }
+
+fn normalize(mut c: Case) fails { sanguine.Error } {
+    let x = samples(20_000, 20)
+    c.run() { sanguine.preprocessing.normalize(x, .L2)?.data }?
+}
