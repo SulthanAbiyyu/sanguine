@@ -110,3 +110,15 @@ fn CompoundKernel(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error 
     c.run() { let k = sanguine.gaussian_process.CompoundKernel { kernels: [.Rbf(sanguine.gaussian_process.RBF { length_scale: [1.7] }), .Matern(sanguine.gaussian_process.Matern { length_scale: [1.7], smoothness: 2.5 })] }
  k.matrices(x)?[1].row(7).to_vec() }?
 }
+
+fn GaussianProcessRegressor(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 600, cols: 4, data: r.normals(2400) }
+    let e = r.normals(600)
+    let y = [(((x.at(i, 0) * 1.5).sin() + x.at(i, 1) * x.at(i, 2) + 0.1 * e[i]) * 1024.0).floor() / 1024.0 for i in 0u64..600]
+    c.run() { let m = sanguine.gaussian_process.GaussianProcessRegressor { kernel: .Sum(sanguine.gaussian_process.Sum { parts: [.Product(sanguine.gaussian_process.Product { parts: [.Constant(sanguine.gaussian_process.ConstantKernel { constant_value: 1.0 }), .Rbf(sanguine.gaussian_process.RBF { length_scale: [1.0] })] }), .White(sanguine.gaussian_process.WhiteKernel {})] }) }
+ m.fit(x, y)?
+ let out = m.predict_std(x)?
+ out.0.append_copy(out.1)
+ out.0.clone() }?
+}

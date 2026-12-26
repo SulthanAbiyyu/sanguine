@@ -82,3 +82,9 @@ def PairwiseKernel():
 def CompoundKernel():
     r = np.random.RandomState(0); x = r.standard_normal((1000, 5)); w = r.random_sample((1000, 1000))
     return lambda: kernels.CompoundKernel([kernels.RBF(1.7), kernels.Matern(1.7, nu=2.5)])(x)[7, :, 1]
+
+@case("600 rows, 4 columns, fits 3 numbers of the kernel, then predicts with standard deviations", features=['gaussian_process.GaussianProcessRegressor'], tolerance=1e-4)
+def GaussianProcessRegressor():
+    r = np.random.RandomState(0); x = r.standard_normal((600, 4)); e = r.standard_normal(600)
+    y = np.floor((np.sin(x[:, 0] * 1.5) + x[:, 1] * x[:, 2] + 0.1 * e) * 1024) / 1024
+    return lambda: (lambda m: np.ravel(m.fit(x, y).predict(x, return_std=True)))(gaussian_process.GaussianProcessRegressor(1.0 * kernels.RBF() + kernels.WhiteKernel()))
