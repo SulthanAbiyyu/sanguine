@@ -26,9 +26,14 @@ pub fn shuffle(x: sanguine.Matrix, seed: u64) -> sanguine.Matrix fails { sanguin
 /// `count` different numbers below `population`.
 /// sklearn: utils.random.sample_without_replacement
 pub fn sample_without_replacement(population: u64, count: u64, seed: u64) -> Vec<u64> fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(seed)
+    draw(mut r, population, count)?
+}
+
+/// Like `sample_without_replacement`, for one draw of many from the same generator.
+pub fn draw(mut r: sanguine.random.State, population: u64, count: u64) -> Vec<u64> fails { sanguine.Error } {
     if count > population { fail .InvalidParameter { name: "count" } }
     if count == 0 { return [] }
-    let r = sanguine.random.State.seeded(seed)
     let share = count.to_f64() / population.to_f64()
     if share > 0.01 && share < 0.99 {
         let order = r.permutation(population)
