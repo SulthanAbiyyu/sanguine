@@ -352,3 +352,17 @@ fn adjusted_mutual_info_score(mut c: Case) fails { sanguine.Error } {
     let (y_true, y_pred) = label_pair(20_000, 10)
     c.run() { [sanguine.metrics.adjusted_mutual_info_score(y_true, y_pred, .Arithmetic)?] }?
 }
+
+/// Whole-number relevance below `grades` for each item, and scores that partly follow it.
+fn relevance_pair(rows: u64, cols: u64, grades: u64) -> (sanguine.Matrix, sanguine.Matrix) {
+    let r = sanguine.random.State.seeded(0)
+    let relevance = [v.to_f64() for v in r.integers(grades, rows * cols)]
+    let noise = r.normals(rows * cols)
+    let scores = [relevance[i] + noise[i] for i in 0..rows * cols]
+    (sanguine.Matrix { rows, cols, data: relevance }, sanguine.Matrix { rows, cols, data: scores })
+}
+
+fn dcg_score(mut c: Case) fails { sanguine.Error } {
+    let (relevance, scores) = relevance_pair(5_000, 20, 5)
+    c.run() { [sanguine.metrics.dcg_score(relevance, scores, [], 10, 2.0, false)?] }?
+}

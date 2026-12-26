@@ -1,0 +1,68 @@
+/// Scores for ranking several items, or several labels, per sample. Each row is one sample.
+namespace sanguine.metrics
+
+@derive(Copy)
+priv struct RankedItem {
+    score: f64
+    relevance: f64
+}
+
+priv fn check_ranking(relevance: sanguine.Matrix, scores: sanguine.Matrix, weights: [f64]) fails { sanguine.Error } {
+    sanguine.check_paired(relevance.rows, scores.rows)?
+    sanguine.check_paired(relevance.cols, scores.cols)?
+    if !weights.is_empty() { sanguine.check_paired(relevance.rows, weights.len())? }
+    if !(sanguine.kernel.all_finite(relevance.data) && sanguine.kernel.all_finite(scores.data)) { fail .NonFinite }
+}
+
+/// Weighted mean of `score` over the rows, each sorted from its highest score down.
+priv fn average_rankings(relevance: sanguine.Matrix, scores: sanguine.Matrix, weights: [f64], score: [RankedItem] -> f64) -> f64 {
+    let items: Vec<RankedItem> = Vec.filled(scores.cols, RankedItem { score: 0.0, relevance: 0.0 })
+    let sum = 0.0
+    for i in 0..scores.rows {
+        // Insertion sort, starting from the last column so that later columns win ties. Rows are short.
+        for step in 0..scores.cols {
+            let j = scores.cols - 1 - step
+            let item = RankedItem { score: scores.at(i, j), relevance: relevance.at(i, j) }
+            let k = step
+            while k > 0 && items[k - 1].score < item.score {
+                items[k] = items[k - 1]
+                k -= 1
+            }
+            items[k] = item
+        }
+        sum += score(items) * (if weights.is_empty() { 1.0 } else { weights[i] })
+    }
+    sum / sanguine.kernel.total_weight(scores.rows, weights)
+}
+
+/// Discount of each position. Positions from `k` on get zero, and `k` of 0 keeps them all.
+priv fn discounts(cols: u64, k: u64, log_base: f64) -> Vec<f64> {
+    [if k == 0 || i < k { log_base.ln() / (i.to_f64() + 2.0).ln() } else { 0.0 } for i in 0..cols]
+}
+
+/// Discounted gain of one ranking. Items with equal scores share the mean gain of their positions.
+priv fn discounted_gain(items: [RankedItem], discount: [f64], ignore_ties: bool) -> f64 {
+    let gain = 0.0
+    let i: u64 = 0
+    while i < items.len() {
+        let end = i + 1
+        let relevance = items[i].relevance
+        let share = discount[i]
+        while !ignore_ties && end < items.len() && items[end].score == items[i].score {
+            relevance += items[end].relevance
+            share += discount[end]
+            end += 1
+        }
+        gain += relevance * share / (end - i).to_f64()
+        i = end
+    }
+    gain
+}
+
+/// Discounted cumulative gain: relevance summed down the ranking, each divided by the log of its position. Only the top `k` count, or all when `k` is 0. `ignore_ties` is faster when no scores are equal.
+/// sklearn: metrics.dcg_score
+pub fn dcg_score(relevance: sanguine.Matrix, scores: sanguine.Matrix, weights: [f64], k: u64, log_base: f64, ignore_ties: bool) -> f64 fails { sanguine.Error } {
+    check_ranking(relevance, scores, weights)?
+    let discount = discounts(scores.cols, k, log_base)
+    average_rankings(relevance, scores, weights) { items => discounted_gain(items, discount, ignore_ties) }
+}

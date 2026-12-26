@@ -321,3 +321,13 @@ def normalized_mutual_info_score():
 def adjusted_mutual_info_score():
     y_true, y_pred = label_pair(20_000, 10)
     return lambda: metrics.adjusted_mutual_info_score(y_true, y_pred)
+
+def relevance_pair(rows, cols, grades):
+    r = np.random.RandomState(0)
+    relevance = r.randint(0, grades, (rows, cols))
+    return relevance, relevance + r.randn(rows, cols)
+
+@case("5000 queries with 20 documents, relevance 0 to 4", features=['metrics.dcg_score'], tolerance=1e-12)
+def dcg_score():
+    relevance, scores = relevance_pair(5_000, 20, 5)
+    return lambda: metrics.dcg_score(relevance, scores, k=10)

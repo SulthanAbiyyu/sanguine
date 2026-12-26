@@ -108,6 +108,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "v_measure_score" => v_measure_score(mut c)?
             "normalized_mutual_info_score" => normalized_mutual_info_score(mut c)?
             "adjusted_mutual_info_score" => adjusted_mutual_info_score(mut c)?
+            "dcg_score" => dcg_score(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

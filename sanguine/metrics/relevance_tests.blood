@@ -1,0 +1,23 @@
+namespace sanguine.metrics
+
+fn graded_relevance() -> sanguine.Matrix {
+    sanguine.Matrix { rows: 2, cols: 4, data: [3.0, 2.0, 0.0, 1.0, 0.0, 1.0, 2.0, 3.0] }
+}
+
+fn graded_scores() -> sanguine.Matrix {
+    sanguine.Matrix { rows: 2, cols: 4, data: [0.9, 0.5, 0.7, 0.1, 0.2, 0.2, 0.8, 0.1] }
+}
+
+fn relevant_labels() -> sanguine.Matrix {
+    sanguine.Matrix { rows: 3, cols: 3, data: [1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0] }
+}
+
+fn label_scores() -> sanguine.Matrix {
+    sanguine.Matrix { rows: 3, cols: 3, data: [0.75, 0.5, 1.0, 1.0, 0.2, 0.1, 0.3, 0.3, 0.8] }
+}
+
+test "dcg_score matches scikit-learn" {
+    assert close(dcg_score(graded_relevance(), graded_scores(), [], 0, 2.0, false)?, 4.14408555453965)
+    assert close(dcg_score(graded_relevance(), graded_scores(), [], 2, 2.0, false)?, 2.6577324383928644)
+    assert close(dcg_score(graded_relevance(), graded_scores(), [], 0, 2.0, true)?, 4.176817992932515)
+}
