@@ -19,7 +19,7 @@ priv fn tail_lanes(xs: [f64], pad: f64) -> [f64; 4] {
 ///
 /// The first pass covers the full groups and the second the padded one, so `term` has one call site
 /// and inlines. The four running sums take turns, so no addition waits for the one before it.
-@inline
+@inline(always)
 pub fn sum_pairs(a: [f64], b: [f64], weights: [f64], term: (simd<f64, 4>, simd<f64, 4>) -> simd<f64, 4>) -> f64
     requires a.len() == b.len()
     requires weights.len() == 0 || weights.len() == a.len()
@@ -59,7 +59,7 @@ pub fn sum_pairs(a: [f64], b: [f64], weights: [f64], term: (simd<f64, 4>, simd<f
 
 /// Largest `term(a[i], b[i])`, or NaN if any term is NaN. `term(1, 1)` must not exceed the answer,
 /// because it pads the last group.
-@inline
+@inline(always)
 pub fn max_pairs(a: [f64], b: [f64], term: (simd<f64, 4>, simd<f64, 4>) -> simd<f64, 4>) -> f64
     requires a.len() == b.len()
 {
@@ -84,7 +84,7 @@ pub fn max_pairs(a: [f64], b: [f64], term: (simd<f64, 4>, simd<f64, 4>) -> simd<
 }
 
 /// Sum of `term(a[i], b[i]) * weights[i]` for terms that have no SIMD form, such as logarithms.
-@inline
+@inline(always)
 pub fn sum_pairs_scalar(a: [f64], b: [f64], weights: [f64], term: (f64, f64) -> f64) -> f64
     requires a.len() == b.len()
     requires weights.len() == 0 || weights.len() == a.len()
