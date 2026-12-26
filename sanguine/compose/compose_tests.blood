@@ -25,3 +25,20 @@ test "make_column_transformer drops the rest" {
     let model = ColumnTransformer.new(sanguine.preprocessing.StandardScaler {}, [2, 0], sanguine.preprocessing.MinMaxScaler {}, [1])
     assert close(sanguine.fit_transform(mut model, table())?.data, [-1.224744871391589, -0.8429272304235246, 1.0, 0.0, -0.5619514869490164, 0.5, 1.224744871391589, 1.404878717372541, 0.0])
 }
+
+fn root(v: f64) -> f64 { v.sqrt() }
+
+fn square(v: f64) -> f64 { v * v }
+
+fn fitted(x: sanguine.Matrix, y: [f64]) -> sanguine.linear_model.Ridge needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let model = sanguine.linear_model.Ridge {}
+    model.fit(x, y, [])?
+    model
+}
+
+test "TransformedTargetRegressor matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let model = TransformedTargetRegressor.fit<sanguine.linear_model.Ridge, sanguine.Error>(root, square, table(), [1.0, 4.0, 25.0], { a, b => fitted(a, b)? })?
+        assert close(model.predict<sanguine.linear_model.Ridge, sanguine.Error>(table(), { m, a => m.predict(a)? })?, [1.061524334251607, 4.048631772268136, 24.577557392102843])
+    }
+}
