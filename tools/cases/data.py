@@ -111,3 +111,8 @@ def fetch_rcv1():
 @case("china.jpg, 640 by 427", features=['datasets.load_sample_image'], tolerance=0)
 def load_sample_image():
     return lambda: datasets.load_sample_image("china.jpg")
+
+@case("china.jpg and flower.jpg, 640 by 427", features=['datasets.load_sample_images'], tolerance=0)
+def load_sample_images():
+    weights = np.arange(640 * 3) % 1009 + 1
+    return lambda: np.cumsum(np.concatenate([p.reshape(427, -1) @ weights for p in datasets.load_sample_images().images]))

@@ -108,8 +108,15 @@ fn fetch_rcv1(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std
     }
 }
 
-fn load_sample_image(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
-    provide { http.Client.Stub(.empty()) } {
-        c.run() { [p.to_f64() for p in data.load_sample_image("china.jpg")?.pixels] }?
-    }
+fn load_sample_image(mut c: Case) fails { data.Error } {
+    c.run() { [p.to_f64() for p in data.load_sample_image("china.jpg")?.pixels] }?
+}
+
+fn load_sample_images(mut c: Case) needs { std.tasks.Tasks } fails { data.Error } {
+    // A running total, so that every point counts even though only some of the output is compared.
+    c.run() { let (out, sum): (Vec<f64>, u64) = ([], 0)
+ for p in data.load_sample_images()? { for i in 0..p.1.height {
+ for k in 0..p.1.width * 3 { sum += p.1.pixels[i * p.1.width * 3 + k].to_u64() * (k % 1009 + 1) }
+ out.push(sum.to_f64()) } }
+ out }?
 }

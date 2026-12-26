@@ -8,3 +8,11 @@ test "load_sample_image gives the pictures of scikit-learn" {
     assert flower.pixels[..6].to_vec() == [2, 19, 13, 3, 18, 13]
     assert (try load_sample_image("cat.jpg")).ok() is .None
 }
+
+test "load_sample_images gives both pictures by name" {
+    provide { std.tasks.PoolTasks } {
+        let all = load_sample_images()?
+        assert [p.0.clone() for p in all] == ["china.jpg", "flower.jpg"]
+        assert all[1].1 == load_sample_image("flower.jpg")?
+    }
+}
