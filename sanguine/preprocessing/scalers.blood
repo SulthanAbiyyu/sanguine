@@ -112,3 +112,10 @@ pub fn StandardScaler.inverse_transform(m: StandardScaler, x: sanguine.Matrix) -
     let shift = m.shift()
     rescale(x, [-shift[j] / m.scale[j] for j in 0..shift.len()], m.scale, false)
 }
+
+/// `StandardScaler` for one table.
+/// sklearn: preprocessing.scale
+pub fn scale(x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    let scaler = StandardScaler {}
+    sanguine.fit_transform(mut scaler, x)?
+}

@@ -49,3 +49,8 @@ test "StandardScaler refuses bad calls" {
     scaler.fit(table())?
     assert try { scaler.transform(sanguine.Matrix.zeros(1, 2))? } is .Err(.Shape { .. })
 }
+
+test "scale centers columns" {
+    let out = scale(sanguine.Matrix { rows: 2, cols: 1, data: [1.0, 3.0] })?
+    assert out.data == [-1.0, 1.0]
+}

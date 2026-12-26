@@ -11,3 +11,8 @@ def samples(rows, cols):
 def standard_scaler():
     x = samples(20_000, 20)
     return lambda: preprocessing.StandardScaler().fit_transform(x)
+
+@case("20000 rows, 20 columns", features=['preprocessing.scale'], tolerance=1e-12)
+def scale():
+    x = samples(20_000, 20)
+    return lambda: preprocessing.scale(x)
