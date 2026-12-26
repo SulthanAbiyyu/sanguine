@@ -56,3 +56,21 @@ test "a picture of another size is damage" {
         assert cut_face(b"no picture", LfwFetch {}, 62, 47) is .None
     }
 }
+
+test "fetch_lfw_pairs puts two faces into a row" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.write("/a.tgz", small_archive([("lfw/Bo_Li/Bo_Li_0001.jpg", 0), ("lfw/Al_Fa/Al_Fa_0001.jpg", 255), ("lfw/Bo_Li/Bo_Li_0002.jpg", 51)])?)?
+        let a = album("/a.tgz", LfwFetch {})?
+        let damage = Error.Damaged { path: "" }
+        let two = pairs(a, "2\nBo_Li\t2\t1\nAl_Fa\t1\tBo_Li\t2\n", LfwFetch {}) ?? fail damage
+        assert two.y == [1.0, 0.0]
+        let face = two.height * two.width
+        assert (two.x.rows, two.x.cols) == (2, 2 * face)
+        let (light, dark) = ((1.0f32 / 3.0).to_f64(), (0.2f32 / 3.0).to_f64())
+        assert (two.x.row(0)[0], two.x.row(0)[face]) == (dark, 0.0)
+        assert (two.x.row(1)[0], two.x.row(1)[face]) == (light, dark)
+        for bad in ["", "Bo_Li\t0\t1\n", "Bo_Li\t1\t3\n", "Cy\t1\t1\n", "Bo_Li\t1\tx\n", "Bo_Li\t1\tAl_Fa\t1\t1\n"] {
+            assert pairs(a, bad, LfwFetch {}) is .None
+        }
+    }
+}

@@ -137,3 +137,23 @@ def fetch_lfw_people_color():
         sums = d.data.astype(float) @ (np.arange(d.data.shape[1]) % 1009.0) + d.target
         return np.concatenate([[*d.data.shape, len(d.target_names)], sums])
     return work
+
+@case("2200 pairs of faces of 62 by 47, gray, downloaded before; scikit-learn reads its own cache", features=['datasets.fetch_lfw_pairs'], tolerance=1e-12, downloads=["lfw_home/lfw-funneled.tgz", "lfw_home/pairsDevTrain.txt"])
+def fetch_lfw_pairs():
+    home = data_home()
+    datasets.fetch_lfw_pairs(subset="train", data_home=home)
+    def work():
+        d = datasets.fetch_lfw_pairs(subset="train", data_home=home)
+        sums = d.data.astype(float) @ (np.arange(d.data.shape[1]) % 1009.0) + d.target
+        return np.concatenate([d.data.shape, sums])
+    return work
+
+@case("6000 pairs of faces of 62 by 47, gray, downloaded before; scikit-learn reads its own cache", features=['datasets.fetch_lfw_pairs'], tolerance=1e-12, downloads=["lfw_home/lfw-funneled.tgz", "lfw_home/pairs.txt"])
+def fetch_lfw_pairs_folds():
+    home = data_home()
+    datasets.fetch_lfw_pairs(subset="10_folds", data_home=home)
+    def work():
+        d = datasets.fetch_lfw_pairs(subset="10_folds", data_home=home)
+        sums = d.data.astype(float) @ (np.arange(d.data.shape[1]) % 1009.0) + d.target
+        return np.concatenate([d.data.shape, sums])
+    return work

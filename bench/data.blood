@@ -147,3 +147,29 @@ fn fetch_lfw_people_color(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.
  out }?
     }
 }
+
+fn fetch_lfw_pairs(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { let d = data.fetch_lfw_pairs(.Train, data.LfwFetch {}, data.Source { home: DOWNLOADS.clone() })?
+ let out: Vec<f64> = [d.x.rows.to_f64(), d.x.cols.to_f64()]
+ for i in 0..d.x.rows { let sum = d.y[i]
+ let k: u64 = 0
+ for v in d.x.row(i) { sum += v * (k % 1009).to_f64()
+ k += 1 }
+ out.push(sum) }
+ out }?
+    }
+}
+
+fn fetch_lfw_pairs_folds(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { let d = data.fetch_lfw_pairs(.TenFolds, data.LfwFetch {}, data.Source { home: DOWNLOADS.clone() })?
+ let out: Vec<f64> = [d.x.rows.to_f64(), d.x.cols.to_f64()]
+ for i in 0..d.x.rows { let sum = d.y[i]
+ let k: u64 = 0
+ for v in d.x.row(i) { sum += v * (k % 1009).to_f64()
+ k += 1 }
+ out.push(sum) }
+ out }?
+    }
+}
