@@ -1,0 +1,51 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 19 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+        profile: [dev, release]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.23
+      - run: blood check
+      - run: blood lint
+      - run: blood test --all-reaching --${{ matrix.profile }}
+      - run: python3 -I tools/features.py --check
+
+  # Finds bugs that the fixed seeds miss. Too slow for every push, so it runs nightly.
+  fuzz:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.23
+      - run: blood test --all-reaching --seeds 0:200
+
+  # Shared runners are too noisy for timing, so this only checks that outputs match scikit-learn.
+  parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.23
+      - uses: astral-sh/setup-uv@v5
+      - run: uv run --project tools python tools/bench.py run --all --parity-only

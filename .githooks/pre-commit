@@ -1,0 +1,9 @@
+#!/bin/sh
+# Runs on every commit. Results are cached, so unchanged code costs almost nothing.
+set -eu
+PATH="$HOME/.blood/bin:$PATH"
+ls sanguine/*.blood sanguine/*/*.blood 2>/dev/null | grep -qv package.blood || exit 0
+blood check
+blood lint
+blood test --all-reaching
+python3 -I tools/features.py --check
