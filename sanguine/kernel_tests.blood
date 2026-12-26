@@ -169,3 +169,29 @@ test "shifted equals a plain loop" (seed: u64) {
     shifted(mut to, x, [1.0f64; 8][..seed + 1], 2.0)
     for i in 0..x.len() { assert to[i] == (x[i] - 1.0) * 2.0 }
 }
+
+test "exp_all agrees with exp" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    let xs = [(u - 0.5) * 1400.0 for u in r.units(1_001)]
+    for v in r.normals(1_002) { xs.push(v) }
+    let out = xs.clone()
+    exp_all(mut out)
+    for i in 0..xs.len() {
+        let want = xs[i].exp()
+        assert (out[i] - want).abs() <= 4.5e-16 * want || (want < 1e-307 && out[i] < 1e-307)
+    }
+}
+
+test "blend equals a plain loop" (seed: u64) {
+    let a = [i.to_f64() for i in 0..seed]
+    let c = a.clone()
+    blend(mut c, [2.0 * v for v in a]) { x, y => x * y }
+    for i in 0..seed { assert c[i] == 2.0 * a[i] * a[i] }
+}
+
+test "exp_all handles the ends" {
+    let xs: Vec<f64> = [0.0, 709.7, 710.0, std.f64.INFINITY, -std.f64.INFINITY, -800.0, std.f64.NAN]
+    exp_all(mut xs)
+    assert xs[0] == 1.0 && (xs[1] / (709.7f64).exp() - 1.0).abs() < 1e-15 && xs[2] == std.f64.INFINITY && xs[3] == std.f64.INFINITY
+    assert xs[4] == 0.0 && xs[5] == 0.0 && xs[6].is_nan()
+}
