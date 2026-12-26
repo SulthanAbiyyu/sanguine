@@ -58,3 +58,12 @@ Each wave uses only what earlier waves built.
 - **Python-only names.** `estimator_html_repr`, `deprecated`, `delayed`, `parametrize_with_checks` and similar have no direct meaning outside Python. They stay in the list, unticked, until each has a Blood equivalent or a decision to drop it.
 - **Dataset downloads.** The `fetch_*` functions need network and file access, which the library does not have. They will go in a separate package.
 - **Plots.** The `*Display` classes wrap matplotlib. The plan is to compute the same data and render SVG.
+
+## Still slower than scikit-learn
+
+Speed is a goal for every feature, so these are open work, not accepted results.
+
+| Case | Speed | Why |
+|---|---|---|
+| `fast_logdet`, 200 x 200 | about 0.5x | NumPy calls Apple's LAPACK. Ours is Blood around BLAS products, and the copies and small triangles around them cost more than the products |
+| `safe_sqr`, `murmurhash3_32` | about 1.0x | Even, not faster |
