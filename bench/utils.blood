@@ -228,3 +228,9 @@ fn single_source_shortest_path_length(mut c: Case) fails { sanguine.Error } {
     }
     c.run() { [s.unwrap_or(0).to_f64() for s in sanguine.utils.single_source_shortest_path_length(g, 0, .None)?] }?
 }
+
+fn safe_mask(mut c: Case) {
+    let r = sanguine.random.State.seeded(0)
+    let mask = [u < 0.4 for u in r.units(1_000_000)]
+    c.run() { [v.to_f64() for v in sanguine.utils.safe_mask(mask)] }
+}

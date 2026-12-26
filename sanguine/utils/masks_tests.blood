@@ -1,0 +1,5 @@
+namespace sanguine.utils
+test "safe_mask finds the chosen rows" {
+    let x = sanguine.Matrix { rows: 4, cols: 1, data: [1.0, 2.0, 3.0, 4.0] }
+    assert x.select_rows(safe_mask([false, true, true, false])).data == [2.0, 3.0] && safe_mask([]).is_empty() && safe_mask([false]).is_empty()
+}

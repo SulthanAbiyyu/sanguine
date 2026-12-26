@@ -195,3 +195,10 @@ def single_source_shortest_path_length():
     k = np.arange(30_000)
     g = sparse.csr_matrix((np.ones(30_000), (k // 3, (k // 3 * (k % 3 + 2) + 1) % 10_000)), shape=(10_000, 10_000))
     return lambda: (lambda d: np.array([float(d.get(i, 0)) for i in range(10_000)]))(graph.single_source_shortest_path_length(g, 0))
+
+from scipy import sparse
+
+@case("A million rows, of which 40% stay", features=['utils.safe_mask'], tolerance=1e-12)
+def safe_mask():
+    mask = np.random.RandomState(0).random_sample(1_000_000) < 0.4; x = sparse.csr_array((1_000_000, 1))
+    return lambda: utils.safe_mask(x, mask)

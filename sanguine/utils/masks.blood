@@ -1,0 +1,9 @@
+namespace sanguine.utils
+
+/// The places where `mask` is true, to use with `select_rows`.
+/// sklearn: utils.safe_mask
+pub fn safe_mask(mask: [bool]) -> Vec<u64> {
+    let out = Vec.with_capacity<u64>(mask.len())
+    for i in 0..mask.len() { if mask[i] { out.push(i) } }
+    out
+}
