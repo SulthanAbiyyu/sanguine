@@ -1,0 +1,75 @@
+/// The measures of this module as charts. `to_svg` turns a chart into a file that any browser shows.
+namespace sanguine.metrics
+
+/// What the cells of a confusion matrix are divided by.
+@derive(Copy, Eq)
+pub enum CellShare {
+    /// Nothing: the cells are counts.
+    Counts
+    /// The row, so the rows of a true class.
+    OfTrue
+    /// The column, so the rows with the same prediction.
+    OfPredicted
+    OfAll
+}
+
+/// How often each class was taken for each other one, as a chart.
+/// sklearn: metrics.ConfusionMatrixDisplay
+pub struct ConfusionMatrixDisplay {
+    /// A row per true class and a column per prediction.
+    pub matrix: sanguine.Matrix
+    /// What to call the classes. Their numbers if empty.
+    pub names: Vec<str> = []
+}
+
+/// `labels` are the classes to show, or empty for all. `weights` may be empty.
+pub fn ConfusionMatrixDisplay.from_predictions(y_true: [f64], y_pred: [f64], labels: [f64], weights: [f64], share: CellShare) -> ConfusionMatrixDisplay fails { sanguine.Error } {
+    let m = confusion_matrix(y_true, y_pred, labels, weights)?
+    let n = m.rows
+    if share != .Counts {
+        let (rows, cols) = (Vec.filled(n, 0.0f64), Vec.filled(n, 0.0f64))
+        for i in 0..n {
+            for j in 0..n {
+                rows[i] += m.at(i, j)
+                cols[j] += m.at(i, j)
+            }
+        }
+        let all = sanguine.kernel.sum(rows)
+        for i in 0..n {
+            for j in 0..n {
+                let total = if share == .OfTrue { rows[i] } else if share == .OfPredicted { cols[j] } else { all }
+                m.data[i * n + j] = if total > 0.0 { m.data[i * n + j] / total } else { 0.0 }
+            }
+        }
+    }
+    let both = y_true.to_vec()
+    both.append_copy(y_pred.to_vec())
+    let shown: Vec<f64> = if labels.is_empty() { sanguine.labels.distinct(both)? } else { labels.to_vec() }
+    ConfusionMatrixDisplay { matrix: m, names: [sanguine.plot.short(v, 3) for v in shown] }
+}
+
+pub fn ConfusionMatrixDisplay.chart(d: ConfusionMatrixDisplay) -> sanguine.plot.Chart {
+    let n = d.matrix.rows
+    let (low, high) = (std.f64.INFINITY, -std.f64.INFINITY)
+    for v in d.matrix.data {
+        low = low.min(v)
+        high = high.max(v)
+    }
+    let share = [if high > low { (v - low) / (high - low) } else { 0.0 } for v in d.matrix.data]
+    // The first true class is on top.
+    let edges = [i.to_f64() - 0.5 for i in 0..n + 1]
+    let marks: Vec<sanguine.plot.Mark> = [.Tiles { x: edges.clone(), y: edges, colors: [sanguine.plot.heat(share[(n - 1 - k / n) * n + k % n]) for k in 0..n * n] }]
+    for i in 0..n {
+        for j in 0..n {
+            let text = sanguine.plot.short(d.matrix.at(i, j), 2)
+            marks.push(.Words { x: j.to_f64(), y: (n - 1 - i).to_f64(), text, color: sanguine.plot.heat(if share[i * n + j] < 0.5 { 1.0 } else { 0.0 }) })
+        }
+    }
+    let names = [if k < d.names.len() { d.names[k].clone() } else { "$k" } for k in 0..n]
+    let (low_edge, high_edge) = (-0.5f64, n.to_f64() - 0.5)
+    sanguine.plot.Chart {
+        x: sanguine.plot.Axis { title: "Predicted label", low: low_edge, high: high_edge, ticks: [sanguine.plot.Tick { at: k.to_f64(), text: names[k].clone() } for k in 0..n] }
+        y: sanguine.plot.Axis { title: "True label", low: low_edge, high: high_edge, ticks: [sanguine.plot.Tick { at: (n - 1 - k).to_f64(), text: names[k].clone() } for k in 0..n] }
+        marks
+    }
+}

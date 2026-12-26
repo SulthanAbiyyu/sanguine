@@ -659,3 +659,8 @@ fn check_scoring(mut c: Case) fails { sanguine.Error } {
     let labels = sanguine.Matrix { rows: 100_000, cols: 1, data: [if v >= 0.5 { 1.0f64 } else { 0.0 } for v in sure.data] }
     c.run() { sanguine.metrics.check_scoring(["roc_auc", "average_precision", "accuracy", "f1"])?.score<sanguine.Error>(y, [], { kind => if kind == .Predictions { labels.clone() } else { sure.clone() } })? }?
 }
+
+fn ConfusionMatrixDisplay(mut c: Case) fails { sanguine.Error } {
+    let (y_true, y_pred) = label_pair(100_000, 10)
+    c.run() { sanguine.metrics.ConfusionMatrixDisplay.from_predictions(y_true, y_pred, [], [], .OfTrue)?.matrix.data }?
+}

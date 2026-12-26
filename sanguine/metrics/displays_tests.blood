@@ -1,0 +1,34 @@
+namespace sanguine.metrics
+
+/// Forty rows: labels `y` with scores `s` and weights `w`, and two lists of three classes.
+struct Judged { s: Vec<f64>, y: Vec<f64>, w: Vec<f64>, a: Vec<f64>, b: Vec<f64> }
+
+fn judged() -> Judged {
+    let r = sanguine.random.State.seeded(2)
+    let s = [(u * 32.0).floor() / 32.0 for u in r.units(40)]
+    let u = r.units(40)
+    let y = [if u[i] < s[i] { 1.0f64 } else { 0.0 } for i in 0u64..40]
+    let w = [(v + 1).to_f64() * 0.5 for v in r.integers(3, 40)]
+    Judged { s, y, w, a: [v.to_f64() for v in r.integers(3, 40)], b: [v.to_f64() for v in r.integers(3, 40)] }
+}
+
+fn alike(a: [f64], b: [f64]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if (a[i] - b[i]).abs() > 1e-12 { return false } }
+    true
+}
+
+test "ConfusionMatrixDisplay divides like scikit-learn and shows every cell" {
+    let t = judged()
+    let cases: Vec<(CellShare, Vec<f64>)> = [(CellShare.OfTrue, [0.13333333333333333, 0.5333333333333333, 0.3333333333333333, 0.2962962962962963, 0.2962962962962963, 0.4074074074074074, 0.48, 0.4, 0.12]), (CellShare.OfPredicted, [0.16666666666666666, 0.47058823529411764, 0.4166666666666667, 0.3333333333333333, 0.23529411764705882, 0.4583333333333333, 0.5, 0.29411764705882354, 0.125]), (CellShare.OfAll, [0.04878048780487805, 0.1951219512195122, 0.12195121951219512, 0.0975609756097561, 0.0975609756097561, 0.13414634146341464, 0.14634146341463414, 0.12195121951219512, 0.036585365853658534])]
+    for (share, want) in cases {
+        assert alike(ConfusionMatrixDisplay.from_predictions(t.a, t.b, [], t.w, share)?.matrix.data, want)
+    }
+    let d = ConfusionMatrixDisplay.from_predictions(t.a, t.b, [], [], .Counts)?
+    assert d.names.len() == 3 && d.names[2] == "2"
+    d.names = ["cat", "dog", "cow"]
+    let s = d.chart().to_svg(400.0, 400.0)
+    assert s.count("cow") == 2 && s.contains("Predicted label") && s.contains("#440154") && s.contains("#fde725")
+    let some = ConfusionMatrixDisplay.from_predictions(t.a, t.b, [2.0, 0.0], [], .Counts)?
+    assert some.matrix.rows == 2 && some.names[0] == "2" && (try ConfusionMatrixDisplay.from_predictions(t.a, [1.0], [], [], .Counts)).is_err()
+}

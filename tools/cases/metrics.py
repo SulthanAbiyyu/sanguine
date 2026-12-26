@@ -603,3 +603,8 @@ def check_scoring():
     y, model = two_class_answers(100_000)
     names = ["roc_auc", "average_precision", "accuracy", "f1"]
     return lambda: list(metrics.check_scoring(model, scoring=names)(model, None, y).values())
+
+@case("100000 labels in 10 classes; no drawing on either side", features=['metrics.ConfusionMatrixDisplay'], tolerance=1e-12)
+def ConfusionMatrixDisplay():
+    y_true, y_pred = label_pair(100_000, 10)
+    return lambda: metrics.ConfusionMatrixDisplay(metrics.confusion_matrix(y_true, y_pred, normalize='true')).confusion_matrix
