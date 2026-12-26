@@ -1,0 +1,19 @@
+namespace sanguine.moments
+
+test "measure is exact with and without large means" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for shift in [0.0f64, 3.0, 1e6] {
+            let r = sanguine.random.State.seeded(1)
+            let x = sanguine.Matrix { rows: 5000, cols: 3, data: [v + shift for v in r.normals(15000)] }
+            let t = measure(x, true)?
+            for a in 0u64..3 {
+                for b in 0u64..3 {
+                    let sum: f64 = 0.0
+                    for i in 0u64..5000 { sum += (x.at(i, a) - t.mean[a]) * (x.at(i, b) - t.mean[b]) }
+                    assert (t.products.at(a, b) - sum).abs() < 1e-8
+                }
+            }
+        }
+        assert measure(sanguine.Matrix.from_vec(2, 1, [1.0, 2.0])?, false)?.products.data == [5.0]
+    }
+}

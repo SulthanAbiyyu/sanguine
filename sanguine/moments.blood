@@ -1,0 +1,51 @@
+/// Means of columns and products between them.
+namespace sanguine.moments
+
+/// Rows that one worker takes at a time.
+const BLOCK: u64 = 2048
+
+pub struct Table {
+    pub mean: Vec<f64>
+    /// Products of every two columns, summed over the rows.
+    pub products: sanguine.Matrix
+}
+
+/// The mean of each column.
+pub fn means(x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } {
+    let parts = std.tasks.par_map([b for b in 0..(x.rows + BLOCK - 1) / BLOCK]) { b =>
+        let sum: Vec<f64> = Vec.filled(x.cols, 0.0)
+        for i in b * BLOCK..std.num.min((b + 1) * BLOCK, x.rows) { sanguine.kernel.add_scaled(mut sum, 1.0, x.row(i)) }
+        sum
+    }
+    let out: Vec<f64> = Vec.filled(x.cols, 0.0)
+    for part in parts { sanguine.kernel.add_scaled(mut out, 1.0 / x.rows.to_f64(), part) }
+    out
+}
+
+/// `x` less `shift` in every row.
+pub fn shifted(x: sanguine.Matrix, shift: [f64]) -> sanguine.Matrix needs { std.tasks.Tasks } requires shift.len() == x.cols {
+    let out = sanguine.Matrix.zeros(x.rows, x.cols)
+    if x.cols == 0 { return out }
+    std.tasks.par_for_chunks_mut(mut out.data, BLOCK * x.cols) { b, mut block =>
+        for i in 0..block.len() / x.cols { sanguine.kernel.shifted(mut block[i * x.cols..][..x.cols], x.row(b * BLOCK + i), shift, 1.0) }
+    }
+    out
+}
+
+/// Measures all columns, around their means if `centered` and around 0 otherwise.
+pub fn measure(x: sanguine.Matrix, centered: bool) -> Table needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    x.check_finite()?
+    let p = x.cols
+    let out = Table { mean: if centered { means(x) } else { Vec.filled(p, 0.0) }, products: sanguine.Matrix.zeros(p, p) }
+    sanguine.linalg.Products.multiply(p, x.rows, p, x.data, .Flipped, x.data, .AsStored, mut out.products.data)
+    if !centered { return out }
+    let before = [out.products.at(j, j) for j in 0..p]
+    for j in 0..p { sanguine.kernel.add_scaled(mut out.products.data[j * p..][..p], -out.mean[j] * x.rows.to_f64(), out.mean) }
+    let is_exact = true
+    for j in 0..p { is_exact = is_exact && (out.products.at(j, j) > 0.01 * before[j] || before[j] == 0.0) }
+    if is_exact { return out }
+    // Means far from 0 took too many digits with them.
+    let moved = shifted(x, out.mean)
+    sanguine.linalg.Products.multiply(p, x.rows, p, moved.data, .Flipped, moved.data, .AsStored, mut out.products.data)
+    out
+}
