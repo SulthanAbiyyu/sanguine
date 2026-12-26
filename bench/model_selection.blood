@@ -175,3 +175,11 @@ fn RandomizedSearchCV(mut c: Case) needs { sanguine.linalg.Products } fails { sa
  let got = sanguine.model_selection.RandomizedSearchCV { sampler: sanguine.model_selection.ParameterSampler { grid, count: 5 } }.search<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { s, a, b => fitted(s.get("alpha")?, a, b)? }, { m, a, b => r2(m, a, b)? })?
  got.mean_scores.clone() } }?
 }
+
+fn HalvingGridSearchCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = regression(20_000, 20)
+    let plan = sanguine.model_selection.KFold {}.split(20_000)?
+    c.run() { { let grid = sanguine.model_selection.ParameterGrid { axes: [("alpha", [0.01, 0.1, 0.5, 1.0, 5.0, 10.0, 50.0, 100.0, 1_000.0])] }
+ let got = sanguine.model_selection.HalvingGridSearchCV { grid }.search<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { s, a, b => fitted(s.get("alpha")?, a, b)? }, { m, a, b => r2(m, a, b)? })?
+ got.mean_scores[got.rounds.len() - 1..].to_vec() } }?
+}

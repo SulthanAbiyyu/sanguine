@@ -22,3 +22,17 @@ test "RandomizedSearchCV matches scikit-learn" {
         assert close(got.mean_scores, [0.8423397509317987, 0.8598641348001275, 0.1725390571658467]) && got.best == 1
     }
 }
+
+test "HalvingGridSearchCV matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = table()
+        let plan = KFold { splits: 2 }.split(40)?
+        let got = HalvingGridSearchCV { grid: alphas() }.search<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { s, a, b => fitted(s.get("alpha")?, a, b)? }, { m, a, b => r2(m, a, b)? })?
+        assert close(got.mean_scores, [0.49632154183320715, 0.16035180708125846, -0.36291124721684087, -0.7673814779994863, -1.8262174805295814, 0.8693649723797852, 0.8636756481851164]) && got.rounds == [0, 0, 0, 0, 0, 1, 1] && got.best == 5
+        let started = HalvingGridSearchCV { grid: alphas(), halving: Halving { factor: 2, first_rows: .Some(10), seed: 4 } }
+        let more = started.search<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { s, a, b => fitted(s.get("alpha")?, a, b)? }, { m, a, b => r2(m, a, b)? })?
+        assert close(more.mean_scores, [-1.8371409975632127, -5.824176319628564, -7.32405667694327, -7.567343182978997, -7.726921056884965, 0.5494379970163146, 0.6154748788161626, 0.3149198431688458, 0.8509508802297461, 0.868591565404182]) && more.rounds == [0, 0, 0, 0, 0, 1, 1, 1, 2, 2] && more.best == 9
+        let hopeless = HalvingGridSearchCV { grid: alphas(), halving: Halving { first_rows: .Some(41) } }
+        assert try { hopeless.search<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { s, a, b => fitted(s.get("alpha")?, a, b)? }, { m, a, b => r2(m, a, b)? })? } is .Err(.InvalidParameter { .. })
+    }
+}

@@ -86,3 +86,95 @@ pub fn RandomizedSearchCV.search<M, E>(m: RandomizedSearchCV, x: sanguine.Matrix
     let model = fit(candidates[best], x, y.to_vec())?
     Search { candidates, rounds: Vec.filled(scores.rows, 0), scores, mean_scores, best, model }
 }
+
+/// How halving spends its rows.
+@derive(Copy, Eq)
+pub struct Halving {
+    /// Each round keeps one in `factor` candidates and gives them `factor` times the rows.
+    pub factor: u64 = 3
+    /// Rows for the first round. `.None` picks as many as lets the last round use nearly all.
+    pub first_rows: Option<u64> = .None
+    /// Number of classes, or 1 for regression. More classes need more rows to start with.
+    pub classes: u64 = 1
+    pub seed: u64 = 0
+}
+
+/// The fewest rows that a round can work with.
+priv fn Halving.least(h: Halving, plan: Plan) -> u64 { h.first_rows ?? 2 * plan.len() * h.classes }
+
+/// `floor(log(n))` to the base `factor`.
+priv fn rounds_for(n: u64, factor: u64) -> u64 {
+    let (left, out) = (n, 0u64)
+    while left >= factor {
+        left /= factor
+        out += 1
+    }
+    out
+}
+
+priv fn halve<M, E>(h: Halving, first_rows: u64, move start: Vec<Settings>, x: sanguine.Matrix, y: [f64], plan: Plan, fit: (Settings, sanguine.Matrix, Vec<f64>) -> M fails E, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> Search<M> fails { sanguine.Error, E } {
+    if h.factor < 2 { fail .InvalidParameter { name: "factor" } }
+    if first_rows == 0 || first_rows > x.rows { fail .InvalidParameter { name: "first_rows" } }
+    let last_round = std.num.min(rounds_for(x.rows / first_rows, h.factor), rounds_for(start.len(), h.factor))
+    let current = start
+    let candidates: Vec<Settings> = []
+    let rounds: Vec<u64> = []
+    let scores = sanguine.Matrix { rows: 0, cols: plan.len(), data: [] }
+    let mean_scores: Vec<f64> = []
+    let rows = first_rows
+    let best: u64 = 0
+    for round in 0..last_round + 1 {
+        let part = thin(plan, std.num.min(rows, x.rows).to_f64() / x.rows.to_f64(), h.seed)?
+        let found = try_all<M, E>(x, y, part, current, { s, a, b => fit(s, a, b)? }, { model, a, b => score(model, a, b)? })?
+        let found_means = means(found)
+        best = candidates.len() + highest(found_means)
+        for c in 0..current.len() {
+            candidates.push(current[c].clone())
+            rounds.push(round)
+            mean_scores.push(found_means[c])
+        }
+        for v in found.data { scores.data.push(v) }
+        scores.rows += found.rows
+        // NaN goes first, so that it is dropped first.
+        let order = sanguine.stats.argsort([if v.is_nan() { -std.f64.INFINITY } else { v } for v in found_means])
+        let kept = (current.len() + h.factor - 1) / h.factor
+        current = [current[i].clone() for i in order[order.len() - kept..]]
+        rows *= h.factor
+    }
+    let model = fit(candidates[best], x, y.to_vec())?
+    Search { candidates, rounds, scores, mean_scores, best, model }
+}
+
+/// Keeps a share of the rows on both sides of every division.
+priv fn thin(plan: Plan, share: f64, seed: u64) -> Plan fails { sanguine.Error } {
+    let draws: Vec<Draw> = []
+    for k in 0..plan.len() {
+        let s = plan.at(k)
+        let sides: Vec<Vec<u64>> = []
+        for side in [s.train, s.held] {
+            let count = (share * side.len().to_f64()).to_u64()
+            if count == 0 { fail .InvalidParameter { name: "first_rows" } }
+            sides.push([side.at(i) for i in sanguine.utils.resample_indices(side.len(), count, false, seed)?])
+        }
+        draws.push(Draw { train: sides[0].clone(), held: sides[1].clone() })
+    }
+    Plan { kind: .Drawn(draws) }
+}
+
+/// Starts with every combination on few rows, and gives the better ones more rows each round.
+/// sklearn: model_selection.HalvingGridSearchCV
+pub struct HalvingGridSearchCV {
+    pub grid: ParameterGrid
+    pub halving: Halving = Halving {}
+}
+
+pub fn HalvingGridSearchCV.search<M, E>(m: HalvingGridSearchCV, x: sanguine.Matrix, y: [f64], plan: Plan, fit: (Settings, sanguine.Matrix, Vec<f64>) -> M fails E, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> Search<M> fails { sanguine.Error, E } {
+    let candidates = m.grid.all()
+    let first_rows = m.halving.least(plan)
+    if m.halving.first_rows is .None && m.halving.factor >= 2 {
+        let spare = x.rows
+        for _ in 0..rounds_for(candidates.len(), m.halving.factor) { spare /= m.halving.factor }
+        first_rows = std.num.max(first_rows, spare)
+    }
+    halve<M, E>(m.halving, first_rows, candidates, x, y, plan, { s, a, b => fit(s, a, b)? }, { model, a, b => score(model, a, b)? })?
+}
