@@ -1,0 +1,50 @@
+/// Treating some columns differently from others.
+namespace sanguine.compose
+
+/// What happens to columns that no transformer takes.
+@derive(Copy, Eq)
+pub enum Rest {
+    Drop
+    /// They come last, unchanged.
+    Keep
+}
+
+/// Gives some columns to one transformer and some to another, and puts the results side by side.
+/// Join several with `FeatureUnion` for more than two.
+/// sklearn: compose.ColumnTransformer
+pub struct ColumnTransformer<A, B> {
+    pub first: A
+    pub first_columns: Vec<u64>
+    pub second: B
+    pub second_columns: Vec<u64>
+    pub rest: Rest = .Drop
+    /// Number of columns seen by `fit`.
+    pub width: u64 = 0
+}
+
+impl<A: sanguine.Transformer, B: sanguine.Transformer> sanguine.Transformer for ColumnTransformer<A, B> {
+    fn fit(mut m: Self, x: sanguine.Matrix) fails { sanguine.Error } {
+        for j in m.first_columns {
+            if j >= x.cols { fail .InvalidParameter { name: "first_columns" } }
+        }
+        for j in m.second_columns {
+            if j >= x.cols { fail .InvalidParameter { name: "second_columns" } }
+        }
+        m.first.fit(x.select_columns(m.first_columns))?
+        m.second.fit(x.select_columns(m.second_columns))?
+        m.width = x.cols
+    }
+
+    fn transform(m: Self, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+        if m.width == 0 { fail .NotFitted }
+        if x.cols != m.width { fail .Shape { expected: m.width, actual: x.cols } }
+        let parts: Vec<sanguine.Matrix> = [m.first.transform(x.select_columns(m.first_columns))?, m.second.transform(x.select_columns(m.second_columns))?]
+        if m.rest == .Keep {
+            let taken = Vec.filled(x.cols, false)
+            for j in m.first_columns { taken[j] = true }
+            for j in m.second_columns { taken[j] = true }
+            parts.push(x.select_columns([j for j in 0..x.cols if !taken[j]]))
+        }
+        sanguine.pipeline.beside(parts)?
+    }
+}
