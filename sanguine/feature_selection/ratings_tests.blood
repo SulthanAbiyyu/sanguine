@@ -44,3 +44,16 @@ test "f_classif matches scikit-learn" {
         assert (try f_classif(x, [1.0 for _ in 0u64..60])).is_err()
     }
 }
+
+test "chi2 matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, group, _) = told()
+        {
+            let got = chi2(counts_of(x), group)?
+            assert near(plain(got.scores), [1.4230769230769231, 16.346666666666668, 3.878260869565218, 0.0, 0.0], 1e-9) && near(plain(got.chances), [0.490888403301758, 0.0002820761936329093, 0.1438289640801985, 1.0, 1.0], 1e-9)
+        }
+        assert (try chi2(x, group)).is_err()
+    }
+}
+
+fn counts_of(x: sanguine.Matrix) -> sanguine.Matrix { sanguine.Matrix { rows: x.rows, cols: x.cols, data: [(v * 3.0).round().abs() for v in x.data] } }

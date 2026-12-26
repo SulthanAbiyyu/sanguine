@@ -98,3 +98,35 @@ pub fn f_classif(x: sanguine.Matrix, y: [f64]) -> Rated needs { std.tasks.Tasks 
     if count < 2 { fail .InvalidTarget }
     compared(totals(x, sanguine.labels.Encoder.new(classes).encode(y)?, count))
 }
+
+/// Tests for counts whether they depend on the class. `x` must not have negative values.
+/// sklearn: feature_selection.chi2
+pub fn chi2(x: sanguine.Matrix, y: [f64]) -> Rated needs { std.tasks.Tasks } fails { sanguine.Error } {
+    check_table(x, y)?
+    for v in x.data { if v < 0.0 { fail .InvalidParameter { name: "x" } } }
+    let classes = sanguine.labels.distinct(y)?
+    let k = classes.len()
+    let places = sanguine.labels.Encoder.new(classes).encode(y)?
+    let p = x.cols
+    let parts = std.tasks.par_map(stretches(x.rows)) { start =>
+        let sums = sanguine.Matrix.zeros(k, p)
+        for i in start..std.num.min(start + STRETCH, x.rows) { sanguine.kernel.add_scaled(mut sums.data[places[i].to_u64() * p..][..p], 1.0, x.row(i)) }
+        sums
+    }
+    let (seen, counts): (sanguine.Matrix, Vec<f64>) = (sanguine.Matrix.zeros(k, p), Vec.filled(k, 0.0))
+    for part in parts { sanguine.kernel.add_scaled(mut seen.data, 1.0, part.data) }
+    for c in places { counts[c.to_u64()] += 1.0 }
+    let out = Rated {}
+    for j in 0..p {
+        let (all, sum): (f64, f64) = (0.0, 0.0)
+        for c in 0..k { all += seen.at(c, j) }
+        for c in 0..k {
+            let expected = counts[c] / x.rows.to_f64() * all
+            let gap = seen.at(c, j) - expected
+            sum += gap * gap / expected
+        }
+        out.scores.push(sum)
+        out.chances.push(sanguine.special.chi_square_tail(sum, (k - 1).to_f64()))
+    }
+    out
+}

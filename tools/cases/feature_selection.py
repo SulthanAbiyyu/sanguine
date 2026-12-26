@@ -14,3 +14,9 @@ def kinds(rows, cols):
 def f_classif():
     x, y = kinds(20_000, 100)
     return lambda: np.concatenate(feature_selection.f_classif(x, y))
+
+@case("20000 rows, 100 columns, 4 classes", features=['feature_selection.chi2'], tolerance=1e-7)
+def chi2():
+    x, y = kinds(20_000, 100)
+    x = np.abs(x)
+    return lambda: np.concatenate(feature_selection.chi2(x, y))
