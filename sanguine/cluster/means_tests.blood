@@ -55,3 +55,12 @@ test "KMeans fills empty clusters" {
         assert try { same.fit(sanguine.Matrix.zeros(2, 1), [])? } is .Err(.InvalidParameter { .. })
     }
 }
+
+test "k_means is KMeans in one call" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, w) = lumps(300, 3, 5, 1)
+        let m = KMeans { count: 5, tries: 2, seed: 1 }
+        m.fit(x, w)?
+        assert k_means(x, w, 5, 2, 1)?.labels == m.labels
+    }
+}
