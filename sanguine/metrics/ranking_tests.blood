@@ -64,3 +64,10 @@ test "roc_auc_score matches scikit-learn for three classes" {
         assert close(roc_auc_score(y, scores, [], .OneVsOne, weighted)?, 0.7916666666666666)
     }
 }
+
+test "precision_recall_curve matches scikit-learn" {
+    let curve = precision_recall_curve(BINARY, SCORES, 1.0, [])?
+    assert close_all(curve.precision, [0.5, 0.6, 0.75, 0.6666666666666666, 1.0, 1.0])
+    assert close_all(curve.recall, [1.0, 1.0, 1.0, 0.6666666666666666, 0.6666666666666666, 0.0])
+    assert curve.thresholds == [0.1, 0.35, 0.4, 0.6, 0.8]
+}

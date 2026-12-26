@@ -228,3 +228,30 @@ priv fn class_weight_of(y_true: [f64], class: f64, weights: [f64]) -> f64 {
     }
     sum
 }
+
+/// Precision against recall, from the lowest threshold up. The final point is precision 1 at recall
+/// 0, which has no threshold.
+@derive(Eq)
+pub struct PrecisionRecallCurve {
+    pub precision: Vec<f64>
+    pub recall: Vec<f64>
+    pub thresholds: Vec<f64>
+}
+
+/// Precision-recall curve. Recall is 1 throughout when there are no positive samples.
+/// sklearn: metrics.precision_recall_curve
+pub fn precision_recall_curve(y_true: [f64], y_score: [f64], positive: f64, weights: [f64]) -> PrecisionRecallCurve fails { sanguine.Error } {
+    let run = run_thresholds(y_true, y_score, positive, weights)?
+    let n = run.thresholds.len()
+    let positives = last_of(run.positives)
+    let precision = Vec.with_capacity<f64>(n + 1)
+    let recall = Vec.with_capacity<f64>(n + 1)
+    for step in 0..n {
+        let i = n - 1 - step
+        precision.push(run.positives[i] / (run.positives[i] + run.negatives[i]))
+        recall.push(if positives > 0.0 { run.positives[i] / positives } else { 1.0 })
+    }
+    precision.push(1.0)
+    recall.push(0.0)
+    PrecisionRecallCurve { precision, recall, thresholds: reversed(run.thresholds) }
+}
