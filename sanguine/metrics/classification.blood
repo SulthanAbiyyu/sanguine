@@ -239,3 +239,10 @@ pub fn precision_score(y_true: [f64], y_pred: [f64], weights: [f64], average: Av
 pub fn recall_score(y_true: [f64], y_pred: [f64], weights: [f64], average: Average) -> f64 fails { sanguine.Error } {
     average_classes(y_true, y_pred, weights, average) { c => ratio(c.true_positive, c.true_positive + c.false_negative) }?
 }
+
+/// Weighted harmonic mean of precision and recall. `beta` above 1 favours recall.
+/// sklearn: metrics.fbeta_score
+pub fn fbeta_score(y_true: [f64], y_pred: [f64], weights: [f64], average: Average, beta: f64) -> f64 fails { sanguine.Error } {
+    if !(beta >= 0.0) { fail .InvalidParameter { name: "beta" } }
+    average_classes(y_true, y_pred, weights, average) { c => fscore(c, beta) }?
+}

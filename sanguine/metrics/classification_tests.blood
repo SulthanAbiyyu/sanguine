@@ -92,3 +92,10 @@ test "recall_score matches scikit-learn" {
     assert close(recall_score(LABELS, GUESSES, [], .Weighted)?, 0.625)
     assert close(recall_score(LABELS, GUESSES, LABEL_WEIGHTS, .Macro)?, 0.6692307692307692)
 }
+
+test "fbeta_score matches scikit-learn" {
+    assert close(fbeta_score(BINARY, BINARY_GUESSES, [], .Binary(1.0), 0.5)?, 0.6666666666666666)
+    assert close(fbeta_score(LABELS, GUESSES, [], .Micro, 0.5)?, 0.625)
+    assert close(fbeta_score(LABELS, GUESSES, [], .Macro, 0.5)?, 0.6118326118326118)
+    assert close(fbeta_score(LABELS, GUESSES, [], .Weighted, 0.5)?, 0.599025974025974)
+}
