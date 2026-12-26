@@ -635,3 +635,45 @@ priv fn mirror_signs(q: [f64], n: u64, square: bool) -> Vec<f64> requires q.len(
     }
     signs
 }
+
+/// Rows of a triangular system that are solved in one go. The rest goes to `Products`.
+const STRIP: u64 = 48
+
+/// Replaces the `cols` columns of `b` with the solution of `lower x = b`.
+pub fn Cholesky.forward(c: Cholesky, mut b: [f64], cols: u64) needs { Products } requires b.len() == c.n * cols {
+    let n = c.n
+    let top: u64 = 0
+    while top < n {
+        let end = std.num.min(top + STRIP, n)
+        let size = end - top
+        if top > 0 { Products.subtract(size, top, cols, cut(c.lower, n, top, 0, size, top), b[..top * cols].to_vec(), .AsStored, mut b[top * cols..], cols) }
+        let right = b[top * cols..end * cols].to_vec()
+        Products.multiply(size, size, cols, invert_small(cut(c.lower, n, top, top, size, size), size), .AsStored, right, .AsStored, mut b[top * cols..end * cols])
+        top = end
+    }
+}
+
+/// The inverse of a lower triangle, from the inverses of two halves.
+priv fn invert_lower(a: [f64], n: u64) -> Vec<f64> needs { Products } requires a.len() == n * n {
+    if n <= STRIP { return invert_small(a, n) }
+    let half = n / 2
+    let rest = n - half
+    let (first, last) = (invert_lower(cut(a, n, 0, 0, half, half), half), invert_lower(cut(a, n, half, half, rest, rest), rest))
+    let (once, twice): (Vec<f64>, Vec<f64>) = (Vec.filled(rest * half, 0.0), Vec.filled(rest * half, 0.0))
+    Products.multiply(rest, half, half, cut(a, n, half, 0, rest, half), .AsStored, first, .AsStored, mut once)
+    Products.multiply(rest, rest, half, last, .AsStored, once, .AsStored, mut twice)
+    for v in mut twice { v = -v }
+    let out: Vec<f64> = Vec.filled(n * n, 0.0)
+    paste(mut out, n, 0, 0, half, first)
+    paste(mut out, n, half, 0, half, twice)
+    paste(mut out, n, half, half, rest, last)
+    out
+}
+
+/// The inverse of the whole matrix.
+pub fn Cholesky.inverse(c: Cholesky) -> Vec<f64> needs { Products } {
+    let half = invert_lower(c.lower, c.n)
+    let out: Vec<f64> = Vec.filled(c.n * c.n, 0.0)
+    Products.multiply(c.n, c.n, c.n, half, .Flipped, half, .AsStored, mut out)
+    out
+}
