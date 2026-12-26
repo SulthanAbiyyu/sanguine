@@ -29,3 +29,9 @@ pub fn manhattan_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.M
 pub fn cosine_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
     pairwise_distances(x, y, .Cosine)?
 }
+
+/// Euclidean distances that skip NaN columns and scale up for them. NaN when two rows share no column.
+/// sklearn: metrics.pairwise.nan_euclidean_distances
+pub fn nan_euclidean_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    pairwise_distances(x, y, .NanEuclidean)?
+}

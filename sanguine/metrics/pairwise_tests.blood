@@ -35,3 +35,12 @@ test "manhattan_distances matches scikit-learn" {
 test "cosine_distances matches scikit-learn" {
     assert close_all(cosine_distances(left_rows(), right_rows())?.data, [0.10557280900008414, 1.316227766016838, 0.007722123286332372, 0.7368825942078912, 1.0, 1.9899494936611666])
 }
+
+test "nan_euclidean_distances matches scikit-learn" {
+    let x = left_rows()
+    x.data[0] = 0.0 / 0.0
+    let got = nan_euclidean_distances(x, right_rows())?
+    assert close_all(got.data, [1.4142135623730951, 2.8284271247461903, 1.4142135623730951, 4.123105625617661, 2.5, 4.272001872658765])
+    x.data[1] = 0.0 / 0.0
+    assert nan_euclidean_distances(x, right_rows())?.data[0].is_nan()
+}

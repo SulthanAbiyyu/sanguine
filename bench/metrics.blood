@@ -439,3 +439,9 @@ fn cosine_distances(mut c: Case) fails { sanguine.Error } {
     let (x, y) = two_samples(1_000, 20)
     c.run() { sanguine.metrics.cosine_distances(x, y)?.data }?
 }
+
+fn nan_euclidean_distances(mut c: Case) fails { sanguine.Error } {
+    let (x, y) = two_samples(1_000, 20)
+    for i in 0..x.data.len() { if i % 7 == 0 { x.data[i] = 0.0 / 0.0 } }
+    c.run() { sanguine.metrics.nan_euclidean_distances(x, y)?.data }?
+}
