@@ -316,3 +316,8 @@ def v_measure_score():
 def normalized_mutual_info_score():
     y_true, y_pred = label_pair(100_000, 10)
     return lambda: metrics.normalized_mutual_info_score(y_true, y_pred)
+
+@case("20000 labels in 10 classes", features=['metrics.adjusted_mutual_info_score'], tolerance=1e-10)
+def adjusted_mutual_info_score():
+    y_true, y_pred = label_pair(20_000, 10)
+    return lambda: metrics.adjusted_mutual_info_score(y_true, y_pred)

@@ -214,3 +214,62 @@ pub fn normalized_mutual_info_score(y_true: [f64], y_pred: [f64], mean: EntropyM
     let shared = shared_information(table)
     if shared == 0.0 { 0.0 } else { shared / mean_entropy(table, mean) }
 }
+
+/// Terms this far below the largest one no longer change the sum.
+const NEGLIGIBLE: f64 = 1e-20
+
+/// Mean mutual information of random groupings with the same group sizes.
+///
+/// The overlap of two random groups follows a hypergeometric distribution. Each probability comes
+/// from its neighbour by a ratio, starting at the most likely overlap, and the total rescales them.
+/// That needs no factorials, whose logarithms are large and lose digits when they cancel.
+priv fn expected_information(table: Overlap) -> f64 {
+    let n = table.samples
+    let largest: u64 = 0
+    for a in table.row_totals { largest = std.num.max(largest, a) }
+    let logs = [k.to_f64().ln() for k in 0..largest + 1]
+    let sum = 0.0
+    for a in table.row_totals {
+        for b in table.col_totals {
+            let low = if a + b > n { a + b - n } else { 0 }
+            let high = std.num.min(a, b)
+            let mode = std.num.max(std.num.min((a + 1) * (b + 1) / (n + 2), high), low)
+            let offset = n.to_f64().ln() - a.to_f64().ln() - b.to_f64().ln()
+            let mass = 1.0
+            let value = if mode == 0 { 0.0 } else { mode.to_f64() * (logs[mode] + offset) }
+            let p = 1.0
+            let k = mode
+            while k < high && p > NEGLIGIBLE {
+                p *= (a - k).to_f64() * (b - k).to_f64() / ((k + 1).to_f64() * (n + k + 1 - a - b).to_f64())
+                k += 1
+                mass += p
+                value += p * k.to_f64() * (logs[k] + offset)
+            }
+            p = 1.0
+            k = mode
+            while k > low && p > NEGLIGIBLE {
+                p *= k.to_f64() * (n + k - a - b).to_f64() / ((a + 1 - k).to_f64() * (b + 1 - k).to_f64())
+                k -= 1
+                mass += p
+                if k > 0 { value += p * k.to_f64() * (logs[k] + offset) }
+            }
+            sum += value / mass
+        }
+    }
+    sum / n.to_f64()
+}
+
+/// Moves `x` away from zero by at least one rounding step, keeping its sign.
+priv fn away_from_zero(x: f64) -> f64 {
+    if x < 0.0 { std.f64.min(x, -std.f64.EPSILON) } else { std.f64.max(x, std.f64.EPSILON) }
+}
+
+/// Mutual information rescaled so that random groupings score 0 on average and equal ones score 1.
+/// sklearn: metrics.adjusted_mutual_info_score
+pub fn adjusted_mutual_info_score(y_true: [f64], y_pred: [f64], mean: EntropyMean) -> f64 fails { sanguine.Error } {
+    let table = overlap(y_true, y_pred)?
+    if table.row_totals.len() == 1 && table.col_totals.len() == 1 { return 1.0 }
+    if table.row_totals.len() == 1 || table.col_totals.len() == 1 { return 0.0 }
+    let expected = expected_information(table)
+    away_from_zero(shared_information(table) - expected) / away_from_zero(mean_entropy(table, mean) - expected)
+}

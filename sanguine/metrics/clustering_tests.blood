@@ -91,3 +91,18 @@ test "normalized_mutual_info_score matches scikit-learn" {
     assert close(normalized_mutual_info_score(HALVES, split, .Max)?, 0.5)
     assert normalized_mutual_info_score(ONE_GROUP, ONE_GROUP, .Max)? == 1.0
 }
+
+test "adjusted_mutual_info_score matches scikit-learn" {
+    assert close(adjusted_mutual_info_score(GROUPS, OTHER_GROUPS, .Arithmetic)?, 0.25815114147024704)
+    assert adjusted_mutual_info_score(GROUPS, ONE_GROUP, .Arithmetic)? == 0.0
+    assert adjusted_mutual_info_score(ONE_GROUP, ONE_GROUP, .Arithmetic)? == 1.0
+}
+
+test "adjusted_mutual_info_score is 1 for equal groupings and symmetric" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    let a = [v.to_f64() for v in r.integers(4, 40)]
+    let b = [v.to_f64() for v in r.integers(7, 40)]
+    assert close(adjusted_mutual_info_score(a, a, .Max)?, 1.0)
+    let forward = adjusted_mutual_info_score(a, b, .Max)?
+    assert (forward - adjusted_mutual_info_score(b, a, .Max)?).abs() < 1e-12
+}
