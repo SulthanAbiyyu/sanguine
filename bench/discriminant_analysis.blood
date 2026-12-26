@@ -20,3 +20,10 @@ fn LinearDiscriminantAnalysis(mut c: Case) needs { sanguine.linalg.Products, std
  m.fit(x, y)?
  m.predict_proba(x)?.data.clone() }?
 }
+
+fn QuadraticDiscriminantAnalysis(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = grouped(20_000, 40)
+    c.run() { let m = sanguine.discriminant_analysis.QuadraticDiscriminantAnalysis {}
+ m.fit(x, y)?
+ m.predict_proba(x)?.data.clone() }?
+}

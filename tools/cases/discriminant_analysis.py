@@ -17,3 +17,8 @@ def grouped(rows, cols):
 def LinearDiscriminantAnalysis():
     x, y = grouped(20_000, 40)
     return lambda: discriminant_analysis.LinearDiscriminantAnalysis().fit(x, y).predict_proba(x)
+
+@case("20000 rows, 40 columns, 5 classes, fit and chances", features=['discriminant_analysis.QuadraticDiscriminantAnalysis'], tolerance=1e-8)
+def QuadraticDiscriminantAnalysis():
+    x, y = grouped(20_000, 40)
+    return lambda: discriminant_analysis.QuadraticDiscriminantAnalysis().fit(x, y).predict_proba(x)

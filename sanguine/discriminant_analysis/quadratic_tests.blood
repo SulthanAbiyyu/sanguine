@@ -1,0 +1,21 @@
+namespace sanguine.discriminant_analysis
+
+test "QuadraticDiscriminantAnalysis matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = sample()
+        let few = x.select_rows([0, 1, 2])
+        let m = QuadraticDiscriminantAnalysis {}
+        m.fit(x, y)?
+        assert near(m.decision_function(few)?.data, [-2.8525951616655063, -4.883780955758469, -4.6985120120498935, -2.58049419377903, -3.5643559178164437, -6.294678040086281, -4.762334208145264, -2.4584033049637912, -4.3220581365397805], 1e-10) && near(m.predict_proba(few)?.data, [0.7757588526133186, 0.10176395052829275, 0.12247719685838858, 0.7151848687822587, 0.267382266167069, 0.01743286505067236, 0.07957599935317054, 0.7968316564034021, 0.12359234424342731], 1e-10) && m.predict(x)? == [1.0, 1.0, 3.0, 1.0, 1.0, 7.0, 7.0, 1.0, 3.0, 1.0, 3.0, 1.0, 3.0, 1.0, 1.0, 7.0, 3.0, 1.0, 3.0, 1.0, 7.0, 1.0, 1.0, 1.0, 1.0, 7.0, 3.0, 3.0, 1.0, 3.0, 7.0, 1.0, 3.0, 3.0, 3.0, 7.0, 1.0, 1.0, 3.0, 1.0, 7.0, 3.0, 3.0, 1.0, 7.0, 3.0, 7.0, 3.0, 3.0, 1.0, 7.0, 1.0, 3.0, 1.0, 3.0, 7.0, 3.0, 1.0, 7.0, 1.0]
+        m.mix = 0.2
+        m.priors = [0.2, 0.5, 0.3]
+        m.fit(x, y)?
+        assert near(m.decision_function(few)?.data, [-3.4936759763134826, -4.488994433456005, -4.350378556686697, -3.3240593719990716, -3.4378486875144634, -5.958384232095917, -5.472726564163534, -2.1697206133796736, -3.8787642162434093], 1e-10)
+        let two = QuadraticDiscriminantAnalysis { shrink: .Auto }
+        two.fit(x, [std.f64.min(v, 3.0) for v in y])?
+        assert near(two.decision_function(few)?.data, [-0.5580495047336353, -1.6901039914773843, 1.4203322778755165], 1e-9)
+        let twice = QuadraticDiscriminantAnalysis {}
+        assert try { twice.fit(x.select_columns([0, 0]), y)? } is .Err(.Singular)
+        assert try { twice.predict(x)? } is .Err(.NotFitted)
+    }
+}
