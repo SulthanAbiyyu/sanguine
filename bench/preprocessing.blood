@@ -95,3 +95,8 @@ fn label_encoder(mut c: Case) fails { sanguine.Error } {
  encoder.fit(y)?
  [v.to_f64() for v in encoder.transform(y)?] } }?
 }
+
+fn label_binarize(mut c: Case) fails { sanguine.Error } {
+    let y = categories(100_000, 1, 10).data
+    c.run() { sanguine.preprocessing.label_binarize(y, [i.to_f64() for i in 0u64..10], 0.0, 1.0)?.data }?
+}

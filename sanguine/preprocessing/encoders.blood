@@ -28,3 +28,23 @@ pub fn LabelEncoder.inverse_transform(m: LabelEncoder, codes: [u32]) -> Vec<f64>
     }
     out
 }
+
+/// One column per class, holding `positive` where a row has that class and `negative` elsewhere.
+/// Two classes share one column, which marks the second. Labels outside `classes` match nothing.
+/// sklearn: preprocessing.label_binarize
+pub fn label_binarize(y: [f64], classes: [f64], negative: f64, positive: f64) -> sanguine.Matrix fails { sanguine.Error } {
+    if y.is_empty() || classes.is_empty() { fail .Empty }
+    if !(negative < positive) { fail .InvalidParameter { name: "negative" } }
+    let encoder = sanguine.labels.Encoder.new(classes.to_vec())
+    let cols = if classes.len() <= 2 { 1 } else { classes.len() }
+    let data: Vec<f64> = Vec.filled(y.len() * cols, negative)
+    for i in 0..y.len() {
+        let code = encoder.index(y[i])
+        if cols == 1 {
+            if code == 1 { data[i] = positive }
+        } else if code != sanguine.labels.MISSING {
+            data[i * cols + code.to_u64()] = positive
+        }
+    }
+    sanguine.Matrix { rows: y.len(), cols, data }
+}
