@@ -1,0 +1,83 @@
+/// Least squares, with and without a penalty on the size of the coefficients.
+namespace sanguine.linear_model
+
+/// Rows ready for a fit without an intercept: the means are gone, and each row is scaled by the root
+/// of its weight.
+struct Prepared {
+    x: sanguine.Matrix
+    /// One list per target.
+    y: Vec<Vec<f64>>
+    x_mean: Vec<f64>
+    y_mean: Vec<f64>
+}
+
+/// `weights` may be empty.
+priv fn prepare(x: sanguine.Matrix, y: Vec<Vec<f64>>, weights: [f64], intercept: bool) -> Prepared fails { sanguine.Error } {
+    x.check_finite()?
+    for target in y {
+        sanguine.check_paired(x.rows, target.len())?
+        if !sanguine.kernel.all_finite(target) { fail .NonFinite }
+    }
+    check_weights(x.rows, weights)?
+    let x_mean = if intercept { column_means(x, weights) } else { Vec.filled(x.cols, 0.0) }
+    let y_mean = [if intercept { sanguine.kernel.mean(target, weights) } else { 0.0 } for target in y]
+    let data = x.data.clone()
+    for i in 0..x.rows {
+        let root = if weights.is_empty() { 1.0 } else { weights[i].sqrt() }
+        let start = i * x.cols
+        for j in 0..x.cols { data[start + j] = (data[start + j] - x_mean[j]) * root }
+    }
+    let targets: Vec<Vec<f64>> = []
+    for t in 0..y.len() {
+        targets.push([(y[t][i] - y_mean[t]) * (if weights.is_empty() { 1.0 } else { weights[i].sqrt() }) for i in 0..x.rows])
+    }
+    Prepared { x: sanguine.Matrix { rows: x.rows, cols: x.cols, data }, y: targets, x_mean, y_mean }
+}
+
+/// Weighted mean of every column.
+priv fn column_means(x: sanguine.Matrix, weights: [f64]) -> Vec<f64> {
+    let out: Vec<f64> = Vec.filled(x.cols, 0.0)
+    for i in 0..x.rows { sanguine.kernel.add_scaled(mut out, if weights.is_empty() { 1.0 } else { weights[i] }, x.row(i)) }
+    let total = if weights.is_empty() { x.rows.to_f64() } else { sanguine.kernel.sum(weights) }
+    for v in mut out { v = v / total }
+    out
+}
+
+/// Weights must match the rows, be finite, and hold no negative value. At least one must be positive.
+pub fn check_weights(rows: u64, weights: [f64]) fails { sanguine.Error } {
+    if weights.is_empty() { return }
+    sanguine.check_paired(rows, weights.len())?
+    if !sanguine.kernel.all_finite(weights) { fail .NonFinite }
+    let total: f64 = 0.0
+    for w in weights {
+        if w < 0.0 { fail .InvalidParameter { name: "weights" } }
+        total += w
+    }
+    if total == 0.0 { fail .InvalidParameter { name: "weights" } }
+}
+
+/// `x . coef + intercept` for every row.
+pub fn line(x: sanguine.Matrix, coef: [f64], intercept: f64) -> Vec<f64> fails { sanguine.Error } {
+    if coef.is_empty() { fail .NotFitted }
+    if x.cols != coef.len() { fail .Shape { expected: coef.len(), actual: x.cols } }
+    x.check_finite()?
+    [sanguine.kernel.dot(x.row(i), coef) + intercept for i in 0..x.rows]
+}
+
+/// The line that brings the squared errors to their minimum.
+/// sklearn: linear_model.LinearRegression
+pub struct LinearRegression {
+    pub fit_intercept: bool = true
+    /// Directions in which `x` varies less than this, compared to the strongest one, are ignored.
+    pub tolerance: f64 = 1e-6
+    pub coef: Vec<f64> = []
+    pub intercept: f64 = 0.0
+}
+
+pub fn LinearRegression.fit(mut m: LinearRegression, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let ready = prepare(x, [y.to_vec()], weights, m.fit_intercept)?
+    m.coef = sanguine.linalg.least_squares(ready.x, ready.y[0], m.tolerance)?
+    m.intercept = ready.y_mean[0] - sanguine.kernel.dot(ready.x_mean, m.coef)
+}
+
+pub fn LinearRegression.predict(m: LinearRegression, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }

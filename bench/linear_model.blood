@@ -1,0 +1,25 @@
+namespace bench
+
+/// Normal inputs and a target that is almost, but not quite, linear in them.
+fn regression(rows: u64, cols: u64) -> (sanguine.Matrix, Vec<f64>) {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows, cols, data: r.normals(rows * cols) }
+    let coef = [(j % 5).to_f64() for j in 0..cols]
+    let y = [sanguine.kernel.dot(x.row(i), coef) + x.at(i, 0) * x.at(i, 1) for i in 0..rows]
+    (x, y)
+}
+
+/// The same inputs, with classes cut from the target.
+fn classification(rows: u64, cols: u64, classes: u64) -> (sanguine.Matrix, Vec<f64>) {
+    let (x, y) = regression(rows, cols)
+    let step = 4.0
+    let half = classes.to_f64() / 2.0
+    (x, [std.f64.max(0.0, std.f64.min(classes.to_f64() - 1.0, (v / step + half).floor())) for v in y])
+}
+
+fn LinearRegression(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = regression(20_000, 50)
+    c.run() { { let model = sanguine.linear_model.LinearRegression {}
+ model.fit(x, y, [])?
+ model.predict(x)? } }?
+}

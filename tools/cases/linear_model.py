@@ -1,0 +1,19 @@
+import numpy as np
+from sklearn import linear_model
+
+from cases import case
+
+
+def regression(rows, cols):
+    x = np.random.RandomState(0).randn(rows, cols)
+    return x, x @ (np.arange(cols) % 5.0) + x[:, 0] * x[:, 1]
+
+
+def classification(rows, cols, classes):
+    x, y = regression(rows, cols)
+    return x, np.clip(np.floor(y / 4.0 + classes / 2), 0, classes - 1)
+
+@case("20000 rows, 50 columns", features=['linear_model.LinearRegression'], tolerance=1e-9)
+def LinearRegression():
+    x, y = regression(20_000, 50)
+    return lambda: linear_model.LinearRegression().fit(x, y).predict(x)

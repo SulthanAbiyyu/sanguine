@@ -1,0 +1,52 @@
+namespace sanguine.linear_model
+
+fn points() -> sanguine.Matrix {
+    sanguine.Matrix { rows: 6, cols: 2, data: [0.0, 1.0, 1.0, 3.0, 2.0, 2.0, 3.0, 5.0, 4.0, 4.0, 5.0, 9.0] }
+}
+
+fn close(a: [f64], b: [f64], tolerance: f64) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if !((a[i] - b[i]).abs() <= tolerance) { return false }
+    }
+    true
+}
+
+const Y: [f64; 6] = [1.0, 3.0, 2.0, 6.0, 5.0, 9.0]
+const W: [f64; 6] = [1.0, 2.0, 0.0, 1.0, 3.0, 1.0]
+
+test "LinearRegression matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let model = LinearRegression {}
+        assert try { model.predict(points())? } is .Err(.NotFitted)
+        model.fit(points(), Y, [])?
+        assert close(model.coef, [0.333333333333333, 0.8333333333333334], 1e-12) && close([model.intercept], [0.16666666666666696], 1e-12)
+        model.fit(points(), Y, W)?
+        assert close(model.coef, [0.4167944785276076, 0.7507668711656437], 1e-12) && close([model.intercept], [0.3819018404907988], 1e-12)
+        let through_zero = LinearRegression { fit_intercept: false }
+        through_zero.fit(points(), Y, [])?
+        assert close(through_zero.coef, [0.3468697123519457, 0.8544839255499155], 1e-12) && through_zero.intercept == 0.0
+        assert try { model.predict(sanguine.Matrix.zeros(1, 3))? } is .Err(.Shape { .. })
+    }
+}
+
+test "LinearRegression refuses bad weights" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let model = LinearRegression {}
+        assert try { model.fit(points(), Y, [1.0, 1.0, 1.0, 1.0, 1.0, -1.0])? } is .Err(.InvalidParameter { .. })
+        assert try { model.fit(points(), Y, [0.0f64; 6])? } is .Err(.InvalidParameter { .. })
+        assert try { model.fit(points(), Y, [1.0])? } is .Err(.Shape { .. })
+    }
+}
+
+test "LinearRegression recovers an exact line" (seed: u64) {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let r = sanguine.random.State.seeded(seed)
+        let x = sanguine.Matrix { rows: 40, cols: 5, data: r.normals(200) }
+        let coef = r.normals(5)
+        let y = [sanguine.kernel.dot(x.row(i), coef) + 7.0 for i in 0u64..40]
+        let model = LinearRegression {}
+        model.fit(x, y, r.units(40))?
+        assert close(model.coef, coef, 1e-10) && (model.intercept - 7.0).abs() < 1e-10
+    }
+}
