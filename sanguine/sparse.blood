@@ -1,0 +1,42 @@
+/// Matrices that are mostly zeros, such as graphs of neighbours.
+namespace sanguine
+
+/// Holds the values row by row. Those of row `i` are at `starts[i]..starts[i + 1]`, and `places` has their
+/// columns.
+pub struct Sparse {
+    pub rows: u64
+    pub cols: u64
+    pub starts: Vec<u64>
+    pub places: Vec<u64>
+    pub values: Vec<f64>
+}
+
+/// The columns that row `i` has values in.
+pub fn Sparse.row_places(m: Sparse, i: u64) -> [u64] from { m } { m.places[m.starts[i]..m.starts[i + 1]] }
+
+pub fn Sparse.row_values(m: Sparse, i: u64) -> [f64] from { m } { m.values[m.starts[i]..m.starts[i + 1]] }
+
+pub fn Sparse.to_dense(m: Sparse) -> Matrix {
+    let out = Matrix.zeros(m.rows, m.cols)
+    for i in 0..m.rows {
+        for k in m.starts[i]..m.starts[i + 1] { out.data[i * m.cols + m.places[k]] += m.values[k] }
+    }
+    out
+}
+
+pub fn Sparse.transpose(m: Sparse) -> Sparse {
+    let starts: Vec<u64> = Vec.filled(m.cols + 1, 0)
+    for j in m.places { starts[j + 1] += 1 }
+    for j in 0..m.cols { starts[j + 1] += starts[j] }
+    let next = starts.clone()
+    let (places, values): (Vec<u64>, Vec<f64>) = (Vec.filled(m.places.len(), 0), Vec.filled(m.values.len(), 0.0))
+    for i in 0..m.rows {
+        for k in m.starts[i]..m.starts[i + 1] {
+            let j = m.places[k]
+            places[next[j]] = i
+            values[next[j]] = m.values[k]
+            next[j] += 1
+        }
+    }
+    Sparse { rows: m.cols, cols: m.rows, starts, places, values }
+}

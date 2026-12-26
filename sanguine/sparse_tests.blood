@@ -1,0 +1,8 @@
+namespace sanguine
+
+test "Sparse turns around like a full matrix" {
+    let m = Sparse { rows: 2, cols: 3, starts: [0, 2, 3], places: [2, 0, 1], values: [5.0, 1.0, 7.0] }
+    assert m.to_dense().data == [1.0, 0.0, 5.0, 0.0, 7.0, 0.0]
+    assert m.transpose().to_dense().data == m.to_dense().transpose().data
+    assert m.row_places(0).to_vec() == [2, 0] && m.row_values(1).to_vec() == [7.0]
+}
