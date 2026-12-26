@@ -394,3 +394,175 @@ pub fn k_means(x: sanguine.Matrix, weights: [f64], count: u64, tries: u64, seed:
     m.fit(x, weights)?
     m
 }
+
+/// `KMeans` that looks at a few random rows at a time. Faster with many rows, and a little worse.
+/// sklearn: cluster.MiniBatchKMeans
+pub struct MiniBatchKMeans {
+    pub count: u64 = 8
+    pub seeding: Seeding = .Spread
+    pub batch: u64 = 1024
+    /// Times to go through as many rows as there are.
+    pub max_rounds: u64 = 100
+    /// Stops when the centres move less than this, relative to the variance. 0 turns this off.
+    pub tolerance: f64 = 0.0
+    /// Stops after this many batches that do not improve the smoothed inertia.
+    pub patience: u64 = 10
+    /// Starts to pick the best from. 0 stands for 3 with random centres and 1 otherwise.
+    pub tries: u64 = 0
+    /// Moves centres with less than this share of the rows of the largest one.
+    pub reassign_below: f64 = 0.01
+    pub seed: u64 = 0
+    pub centers: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// The cluster of each training row, or of each row of the last part.
+    pub labels: Vec<f64> = []
+    pub inertia: f64 = 0.0
+    pub steps: u64 = 0
+    /// Weight of the rows that each centre has seen.
+    pub mass: Vec<f64> = []
+    pub since: u64 = 0
+    pub random: Option<sanguine.random.State> = .None
+}
+
+/// Moves the centres towards the rows of one batch and returns the inertia from before.
+priv fn MiniBatchKMeans.step(mut m: MiniBatchKMeans, x: sanguine.Matrix, weights: [f64], batch: u64, mut r: sanguine.random.State) -> f64 needs { sanguine.linalg.Products, std.tasks.Tasks } {
+    let (k, p) = (m.count, x.cols)
+    let empty = false
+    for v in m.mass { empty = empty || v == 0.0 }
+    m.since += batch
+    let reassign = empty || m.since >= 10 * k
+    if reassign { m.since = 0 }
+    let s = assign(x, weights, m.centers, true)
+    let inertia = inertia_of(x, weights, m.centers, s.places)
+    for c in 0..k {
+        if !(s.mass[c] > 0.0) { continue }
+        let total = m.mass[c] + s.mass[c]
+        for j in c * p..(c + 1) * p { m.centers.data[j] = (m.centers.data[j] * m.mass[c] + s.sums[j]) * (1.0 / total) }
+        m.mass[c] = total
+    }
+    if !reassign || m.reassign_below <= 0.0 { return inertia }
+    let most: f64 = 0.0
+    for v in m.mass { most = std.f64.max(most, v) }
+    let weak = [v < m.reassign_below * most for v in m.mass]
+    let count = [c for c in 0..k if weak[c]].len()
+    if count * 2 > x.rows {
+        // Moves at most half as many centres as there are rows.
+        let order = sanguine.stats.argsort(m.mass)
+        for t in x.rows / 2..k { weak[order[t]] = false }
+        count = [c for c in 0..k if weak[c]].len()
+    }
+    if count == 0 { return inertia }
+    let least = std.f64.INFINITY
+    for c in 0..k { if !weak[c] { least = std.f64.min(least, m.mass[c]) } }
+    let rows = r.permutation(x.rows)
+    let next: u64 = 0
+    for c in 0..k {
+        if !weak[c] { continue }
+        sanguine.kernel.place(mut m.centers.data[c * p..][..p], x.row(rows[next]))
+        m.mass[c] = least
+        next += 1
+    }
+    inertia
+}
+
+priv fn MiniBatchKMeans.start(m: MiniBatchKMeans, x: sanguine.Matrix, weights: [f64], mut r: sanguine.random.State) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if m.seeding is .Given(own) {
+        if own.rows != m.count || own.cols != x.cols { fail .InvalidParameter { name: "seeding" } }
+        return sanguine.Matrix { rows: own.rows, cols: own.cols, data: own.data.clone() }
+    }
+    let size = m.sample_size(x.rows)
+    if size >= x.rows { return starting_rows(x, sizes_of(x), weights, m.seeding is .Spread, m.count, mut r)? }
+    let rows = r.integers(x.rows, size)
+    let part = x.select_rows(rows)
+    starting_rows(part, sizes_of(part), [weights[i] for i in rows], m.seeding is .Spread, m.count, mut r)?
+}
+
+/// Rows to choose the first centres from.
+priv fn MiniBatchKMeans.sample_size(m: MiniBatchKMeans, rows: u64) -> u64 {
+    let batch = std.num.min(m.batch, rows)
+    std.num.min(if 3 * batch < m.count { 3 * m.count } else { 3 * batch }, rows)
+}
+
+priv fn MiniBatchKMeans.check(m: MiniBatchKMeans, rows: u64) fails { sanguine.Error } {
+    if m.count == 0 || m.count > rows { fail .InvalidParameter { name: "count" } }
+    if m.batch == 0 { fail .InvalidParameter { name: "batch" } }
+}
+
+/// The weights in `given` may be empty, for equal ones.
+pub fn MiniBatchKMeans.fit(mut m: MiniBatchKMeans, x: sanguine.Matrix, given: [f64]) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let weights = full_weights(x, given)?
+    m.check(x.rows)?
+    let (n, batch) = (x.rows, std.num.min(m.batch, x.rows))
+    let tolerance = if m.tolerance > 0.0 { m.tolerance * sanguine.kernel.sum(sizes_of(centered(x).0)) / (n * x.cols).to_f64() } else { 0.0 }
+    let r = sanguine.random.State.seeded(m.seed)
+    let test_rows = r.integers(n, m.sample_size(n))
+    let held = x.select_rows(test_rows)
+    let held_weights = [weights[i] for i in test_rows]
+    let tries = if m.seeding is .Given(_) { 1 } else if m.tries > 0 { m.tries } else if m.seeding is .Random { 3 } else { 1 }
+    let least = std.f64.INFINITY
+    for t in 0..tries {
+        let start = m.start(x, weights, mut r)?
+        if tries > 1 {
+            let inertia = inertia_of(held, held_weights, start, assign(held, held_weights, start, false).places)
+            if t > 0 && !(inertia < least) { continue }
+            least = inertia
+        }
+        m.centers = start
+    }
+    m.mass = Vec.filled(m.count, 0.0)
+    m.since = 0
+    m.steps = 0
+    let steps = sanguine.random.ladder(weights)
+    let ones: Vec<f64> = Vec.filled(batch, 1.0)
+    let (smooth, lowest, stuck) = (0.0f64, std.f64.INFINITY, 0u64)
+    let limit = m.max_rounds * n / batch
+    while m.steps < limit {
+        let rows = [sanguine.random.place_on(steps, u) for u in r.units(batch)]
+        let before = m.centers.data.clone()
+        let inertia = m.step(x.select_rows(rows), ones, batch, mut r) / batch.to_f64()
+        m.steps += 1
+        // The first batch comes from the starting centres and says little.
+        if m.steps == 1 { continue }
+        let share = std.f64.min(batch.to_f64() * 2.0 / (n + 1).to_f64(), 1.0)
+        smooth = if m.steps == 2 { inertia } else { smooth * (1.0 - share) + inertia * share }
+        if tolerance > 0.0 && square_between(before, m.centers.data) <= tolerance { break }
+        if smooth < lowest {
+            lowest = smooth
+            stuck = 0
+        } else {
+            stuck += 1
+            if stuck >= m.patience { break }
+        }
+    }
+    m.finish(x, weights)
+}
+
+priv fn MiniBatchKMeans.finish(mut m: MiniBatchKMeans, x: sanguine.Matrix, weights: [f64]) needs { sanguine.linalg.Products, std.tasks.Tasks } {
+    let places = assign(x, weights, m.centers, false).places.clone()
+    m.inertia = inertia_of(x, weights, m.centers, places)
+    m.labels = [v.to_f64() for v in places]
+}
+
+/// Learns from more rows, all in one batch.
+pub fn MiniBatchKMeans.partial_fit(mut m: MiniBatchKMeans, x: sanguine.Matrix, given: [f64]) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let weights = full_weights(x, given)?
+    if m.centers.rows > 0 && x.cols != m.centers.cols { fail .Shape { expected: m.centers.cols, actual: x.cols } }
+    let last: Option<sanguine.random.State> = .None
+    std.mem.swap(mut last, mut m.random)
+    let r = match last {
+        .Some(own) => own
+        .None => sanguine.random.State.seeded(m.seed)
+    }
+    if m.centers.rows == 0 {
+        m.check(x.rows)?
+        m.centers = m.start(x, weights, mut r)?
+        m.mass = Vec.filled(m.count, 0.0)
+        m.since = 0
+        m.steps = 0
+    }
+    let _ = m.step(x, weights, std.num.min(m.batch, x.rows), mut r)
+    m.random = .Some(r)
+    m.steps += 1
+    m.finish(x, weights)
+}
+
+pub fn MiniBatchKMeans.predict(m: MiniBatchKMeans, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { closest(x, m.centers)? }

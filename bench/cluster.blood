@@ -27,3 +27,10 @@ fn k_means(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fail
     c.run() { let m = sanguine.cluster.k_means(x, [], 8, 0, 0)?
  m.centers.data.clone() }?
 }
+
+fn MiniBatchKMeans(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = clumps(100_000, 20, 8)
+    c.run() { let m = sanguine.cluster.MiniBatchKMeans {}
+ m.fit(x, [])?
+ [m.inertia, m.steps.to_f64()] }?
+}

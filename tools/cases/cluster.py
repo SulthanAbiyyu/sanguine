@@ -23,3 +23,8 @@ def KMeans():
 def k_means():
     x = clumps(100_000, 20, 8)
     return lambda: cluster.k_means(x, 8, random_state=0)[0]
+
+@case("100000 rows, 20 columns, 8 clusters", features=['cluster.MiniBatchKMeans'], tolerance=1e-9)
+def MiniBatchKMeans():
+    x = clumps(100_000, 20, 8)
+    return lambda: (lambda m: [m.inertia_, m.n_steps_])(cluster.MiniBatchKMeans(8, random_state=0).fit(x))

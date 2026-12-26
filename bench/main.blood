@@ -324,6 +324,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "kmeans_plusplus" => kmeans_plusplus(mut c)?
             "KMeans" => KMeans(mut c)?
             "k_means" => k_means(mut c)?
+            "MiniBatchKMeans" => MiniBatchKMeans(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2
