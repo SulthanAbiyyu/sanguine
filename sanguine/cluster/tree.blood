@@ -1,0 +1,221 @@
+/// Clusters of a tree that grows while rows come in.
+namespace sanguine.cluster
+
+/// Sums up rows in small clusters along a tree, looking at each row once, and then merges those clusters.
+/// sklearn: cluster.Birch
+pub struct Birch {
+    /// Largest radius of a small cluster.
+    pub threshold: f64 = 0.5
+    /// Most small clusters in one node of the tree.
+    pub width: u64 = 50
+    /// 0 keeps the small clusters as they are.
+    pub count: u64 = 3
+    /// Centres of the small clusters.
+    pub centers: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// The cluster of each small one.
+    pub center_labels: Vec<f64> = []
+    /// The cluster of each row of the last fit.
+    pub labels: Vec<f64> = []
+    pub nodes: Vec<Knot> = []
+    pub root: u64 = 0
+}
+
+/// A node of the tree. Its centres are stored by column, with room for a whole number of vectors.
+pub struct Knot {
+    priv is_leaf: bool
+    priv next: u64
+    priv used: u64
+    priv lines: Vec<f64>
+    /// Squared lengths of the centres, infinite for unused places.
+    priv squares: Vec<f64>
+    priv sums: Vec<f64>
+    priv mass: Vec<f64>
+    /// Sums of the squared lengths of the rows.
+    priv spread: Vec<f64>
+    priv below: Vec<u64>
+}
+
+const NOWHERE: u64 = 0xffff_ffff_ffff_ffff
+
+priv fn Knot.new(width: u64, cols: u64, is_leaf: bool) -> Knot {
+    let room = (width + 1 + 3) & ~3
+    Knot { is_leaf, next: NOWHERE, used: 0, lines: Vec.filled(room * cols, 0.0), squares: Vec.filled(room, std.f64.INFINITY), sums: Vec.filled((width + 1) * cols, 0.0), mass: Vec.filled(width + 1, 0.0), spread: Vec.filled(width + 1, 0.0), below: Vec.filled(width + 1, NOWHERE) }
+}
+
+/// Works out the centre of entry `e` from its sum.
+priv fn Knot.center(mut k: Knot, e: u64, cols: u64) {
+    let (room, square) = (k.squares.len(), 0.0f64)
+    for j in 0..cols {
+        let v = k.sums[e * cols + j] / k.mass[e]
+        k.lines[j * room + e] = v
+        square += v * v
+    }
+    k.squares[e] = square
+}
+
+priv fn Knot.add(mut k: Knot, e: u64, sum: [f64], mass: f64, spread: f64) {
+    sanguine.kernel.add_scaled(mut k.sums[e * sum.len()..][..sum.len()], 1.0, sum)
+    k.mass[e] += mass
+    k.spread[e] += spread
+    k.center(e, sum.len())
+}
+
+priv fn Knot.append(mut k: Knot, sum: [f64], mass: f64, spread: f64, below: u64) {
+    let e = k.used
+    k.used += 1
+    for j in 0..sum.len() { k.sums[e * sum.len() + j] = 0.0 }
+    k.mass[e] = 0.0
+    k.spread[e] = 0.0
+    k.below[e] = below
+    k.add(e, sum, mass, spread)
+}
+
+/// Adds a row below node `at` and tells whether that node is too full now. `far` is scratch space.
+priv fn Birch.insert(mut m: Birch, at: u64, row: [f64], square: f64, mut far: [f64]) -> bool {
+    let cols = row.len()
+    if m.nodes[at].used == 0 {
+        m.nodes[at].append(row, 1.0, square, NOWHERE)
+        return false
+    }
+    for v in mut far { v = 0.0 }
+    sanguine.kernel.add_rows(mut far, m.nodes[at].lines, row)
+    sanguine.kernel.blend(mut far, m.nodes[at].squares) { dot, size => size - (dot + dot) }
+    let e = sanguine.kernel.min_index(far)
+    if m.nodes[at].is_leaf {
+        // Joins the closest cluster if that stays small enough.
+        let mass = m.nodes[at].mass[e] + 1.0
+        let (size, sums) = (0.0f64, m.nodes[at].sums[e * cols..][..cols])
+        for j in 0..cols {
+            let v = (sums[j] + row[j]) / mass
+            size += v * v
+        }
+        if (m.nodes[at].spread[e] + square) / mass - size <= m.threshold * m.threshold {
+            m.nodes[at].add(e, row, 1.0, square)
+            return false
+        }
+        m.nodes[at].append(row, 1.0, square, NOWHERE)
+        return m.nodes[at].used > m.width
+    }
+    let child = m.nodes[at].below[e]
+    if !m.insert(child, row, square, mut far) {
+        m.nodes[at].add(e, row, 1.0, square)
+        return false
+    }
+    let other = m.split(child, cols)
+    let (sum, mass, spread) = m.total(child, cols)
+    m.nodes[at].mass[e] = 0.0
+    m.nodes[at].spread[e] = 0.0
+    for j in 0..cols { m.nodes[at].sums[e * cols + j] = 0.0 }
+    m.nodes[at].add(e, sum, mass, spread)
+    let (sum, mass, spread) = m.total(other, cols)
+    m.nodes[at].append(sum, mass, spread, other)
+    m.nodes[at].used > m.width
+}
+
+/// The sums over all entries of a node.
+priv fn Birch.total(m: Birch, at: u64, cols: u64) -> (Vec<f64>, f64, f64) {
+    let (sum, mass, spread) = (Vec.filled(cols, 0.0f64), 0.0f64, 0.0f64)
+    for e in 0..m.nodes[at].used {
+        sanguine.kernel.add_scaled(mut sum, 1.0, m.nodes[at].sums[e * cols..][..cols])
+        mass += m.nodes[at].mass[e]
+        spread += m.nodes[at].spread[e]
+    }
+    (sum, mass, spread)
+}
+
+/// Moves the entries that are closer to the second of the two furthest centres to a new node, and
+/// returns its place.
+priv fn Birch.split(mut m: Birch, at: u64, cols: u64) -> u64 {
+    let old = Knot.new(m.width, cols, m.nodes[at].is_leaf)
+    std.mem.swap(mut old, mut m.nodes[at])
+    let (n, room) = (old.used, old.squares.len())
+    let gaps: Vec<f64> = Vec.filled(n * n, 0.0)
+    for j in 0..cols {
+        let line = old.lines[j * room..][..n]
+        for a in 0..n { for b in a + 1..n { gaps[a * n + b] += (line[a] - line[b]) * (line[a] - line[b]) } }
+    }
+    let (first, second) = (0u64, 0u64)
+    for a in 0..n {
+        for b in a + 1..n {
+            gaps[b * n + a] = gaps[a * n + b]
+            if gaps[a * n + b] > gaps[first * n + second] {
+                first = a
+                second = b
+            }
+        }
+    }
+    let other = Knot.new(m.width, cols, old.is_leaf)
+    for e in 0..n {
+        let sum = old.sums[e * cols..][..cols]
+        if e == first || gaps[first * n + e] < gaps[second * n + e] {
+            m.nodes[at].append(sum, old.mass[e], old.spread[e], old.below[e])
+        } else {
+            other.append(sum, old.mass[e], old.spread[e], old.below[e])
+        }
+    }
+    other.next = old.next
+    m.nodes[at].next = m.nodes.len()
+    m.nodes.push(other)
+    m.nodes.len() - 1
+}
+
+pub fn Birch.fit(mut m: Birch, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    m.nodes = []
+    m.partial_fit(x)?
+}
+
+/// Adds more rows to the tree.
+pub fn Birch.partial_fit(mut m: Birch, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if !(m.threshold > 0.0) { fail .InvalidParameter { name: "threshold" } }
+    if m.width < 2 { fail .InvalidParameter { name: "width" } }
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    x.check_finite()?
+    let p = x.cols
+    if m.nodes.is_empty() {
+        m.nodes.push(Knot.new(m.width, p, true))
+        m.root = 0
+    } else if m.centers.cols != p { fail .Shape { expected: m.centers.cols, actual: p } }
+    let far: Vec<f64> = Vec.filled((m.width + 1 + 3) & ~3, 0.0)
+    for i in 0..x.rows {
+        if !m.insert(m.root, x.row(i), sanguine.kernel.dot(x.row(i), x.row(i)), mut far) { continue }
+        let (left, right) = (m.root, m.split(m.root, p))
+        let top = Knot.new(m.width, p, false)
+        for side in [left, right] {
+            let (sum, mass, spread) = m.total(side, p)
+            top.append(sum, mass, spread, side)
+        }
+        m.root = m.nodes.len()
+        m.nodes.push(top)
+    }
+    // Node 0 was the first leaf, and splits only put leaves after it.
+    let (data, leaf): (Vec<f64>, u64) = ([], 0)
+    while leaf != NOWHERE {
+        let room = m.nodes[leaf].squares.len()
+        for e in 0..m.nodes[leaf].used { for j in 0..p { data.push(m.nodes[leaf].lines[j * room + e]) } }
+        leaf = m.nodes[leaf].next
+    }
+    m.centers = sanguine.Matrix { rows: data.len() / p, cols: p, data }
+    m.regroup()?
+    m.labels = m.predict(x)?
+}
+
+/// Merges the small clusters again, after a change of `count`.
+pub fn Birch.regroup(mut m: Birch) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if m.centers.rows == 0 { fail .NotFitted }
+    if m.count == 0 || m.centers.rows < m.count {
+        m.center_labels = [i.to_f64() for i in 0..m.centers.rows]
+        return
+    }
+    let merger = AgglomerativeClustering { count: m.count }
+    merger.fit(m.centers)?
+    m.center_labels = merger.labels.clone()
+}
+
+/// The cluster of the closest small one.
+pub fn Birch.predict(m: Birch, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { [m.center_labels[c.to_u64()] for c in closest(x, m.centers)?] }
+
+/// The distance of each row to each small cluster.
+pub fn Birch.transform(m: Birch, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if m.centers.rows == 0 { fail .NotFitted }
+    sanguine.metrics.euclidean_distances(x, m.centers)?
+}

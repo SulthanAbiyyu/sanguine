@@ -104,3 +104,16 @@ fn FeatureAgglomeration(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.
  m.fit(x)?
  m.transform(x)?.data.clone() }?
 }
+
+/// The first column, smallest first. Centres have no natural order.
+fn sorted_first(x: sanguine.Matrix) -> Vec<f64> {
+    let first = x.column(0)
+    [first[i] for i in sanguine.stats.argsort(first)]
+}
+
+fn Birch(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = clumps(20_000, 3, 8)
+    c.run() { let m = sanguine.cluster.Birch { threshold: 1.0, count: 0 }
+ m.fit(x)?
+ sorted_first(m.centers) }?
+}

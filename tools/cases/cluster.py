@@ -84,3 +84,8 @@ def AgglomerativeClustering():
 def FeatureAgglomeration():
     x = clumps(200, 1500, 8)
     return lambda: cluster.FeatureAgglomeration(20).fit_transform(x)
+
+@case("20000 rows, 3 columns, threshold 1", features=['cluster.Birch'], tolerance=1e-9)
+def Birch():
+    x = clumps(20_000, 3, 8)
+    return lambda: np.sort(cluster.Birch(threshold=1.0, n_clusters=None).fit(x).subcluster_centers_[:, 0])
