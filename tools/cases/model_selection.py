@@ -62,3 +62,8 @@ def PredefinedSplit():
 def RepeatedKFold():
     y = np.zeros(20_000)
     return lambda: summary(model_selection.RepeatedKFold(random_state=0).split(y))
+
+@case("20000 rows, 5 splits, 10 times", features=['model_selection.RepeatedStratifiedKFold'], tolerance=1e-12)
+def RepeatedStratifiedKFold():
+    y = classes_of(20_000, 5)
+    return lambda: summary(model_selection.RepeatedStratifiedKFold(random_state=0).split(y, y))

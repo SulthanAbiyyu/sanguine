@@ -443,3 +443,19 @@ pub fn RepeatedKFold.split(m: RepeatedKFold, rows: u64) -> Plan fails { sanguine
     let r = sanguine.random.State.seeded(m.seed)
     Plan { kind: .Parts { of: [even_parts(r.permutation(rows), rows, m.splits) for _ in 0..m.repeats], count: m.splits } }
 }
+
+/// `StratifiedKFold` again and again, mixed differently each time.
+/// sklearn: model_selection.RepeatedStratifiedKFold
+pub struct RepeatedStratifiedKFold {
+    pub splits: u64 = 5
+    pub repeats: u64 = 10
+    pub seed: u64 = 0
+}
+
+pub fn RepeatedStratifiedKFold.split(m: RepeatedStratifiedKFold, y: [f64]) -> Plan fails { sanguine.Error } {
+    if m.repeats == 0 { fail .InvalidParameter { name: "repeats" } }
+    let r = sanguine.random.State.seeded(m.seed)
+    let of: Vec<Vec<u32>> = []
+    for _ in 0..m.repeats { of.push(stratified_parts(y, m.splits, true, mut r)?) }
+    Plan { kind: .Parts { of, count: m.splits } }
+}
