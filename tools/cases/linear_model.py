@@ -232,3 +232,8 @@ def SGDClassifier():
 def sgd_many():
     x, y = classification(20_000, 20, 6)
     return lambda: linear_model.SGDClassifier(loss='log_loss', alpha=1e-3, random_state=0).fit(x, y).coef_
+
+@case("20000 rows, 20 columns, 2 classes", features=['linear_model.Perceptron'], tolerance=1e-9)
+def Perceptron():
+    x, y = classification(20_000, 20, 2)
+    return lambda: linear_model.Perceptron().fit(x, y).coef_

@@ -329,3 +329,10 @@ fn sgd_many(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
  model.fit(x, y, [])?
  model.coef.data.clone() } }?
 }
+
+fn Perceptron(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = classification(20_000, 20, 2)
+    c.run() { { let model = sanguine.linear_model.Perceptron {}
+ model.fit(x, y, [])?
+ model.model.coef.data.clone() } }?
+}

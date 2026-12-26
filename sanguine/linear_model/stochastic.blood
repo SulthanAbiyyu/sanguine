@@ -539,3 +539,35 @@ pub fn SGDClassifier.predict_proba(m: SGDClassifier, x: sanguine.Matrix) -> sang
     }
     found
 }
+
+/// `SGDClassifier` that only learns from its mistakes, with steps of the same length.
+/// sklearn: linear_model.Perceptron
+pub struct Perceptron {
+    pub penalty: Penalty = .Nothing
+    /// Weight of the penalty against the mean loss.
+    pub alpha: f64 = 1e-4
+    pub fit_intercept: bool = true
+    pub class_weight: sanguine.utils.ClassWeight = .Equal
+    pub steps: Steps = Steps { pace: .Constant, start: 1.0 }
+    pub seed: u64 = 0
+    /// Holds the classes and coefficients.
+    pub model: SGDClassifier = SGDClassifier {}
+}
+
+priv fn Perceptron.blank(m: Perceptron) -> SGDClassifier {
+    SGDClassifier { loss: .Hinge(0.0), penalty: m.penalty, alpha: m.alpha, fit_intercept: m.fit_intercept, class_weight: m.class_weight.clone(), steps: m.steps.copied(), seed: m.seed }
+}
+
+pub fn Perceptron.fit(mut m: Perceptron, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    m.model = m.blank()
+    m.model.fit(x, y, weights)?
+}
+
+/// Learns from more rows, once each. `classes` holds all classes there will ever be, and counts only the
+/// first time.
+pub fn Perceptron.partial_fit(mut m: Perceptron, x: sanguine.Matrix, y: [f64], weights: [f64], classes: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if m.model.walks.is_empty() { m.model = m.blank() }
+    m.model.partial_fit(x, y, weights, classes)?
+}
+
+pub fn Perceptron.predict(m: Perceptron, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } { m.model.predict(x)? }
