@@ -1,0 +1,6 @@
+namespace bench
+
+fn made_blobs(mut c: Case) fails { sanguine.Error } {
+    c.run() { let s = sanguine.datasets.blobs(sanguine.datasets.Blobs { rows: 100_000, cols: 10, count: 5 })?
+ s.x.data.clone() }?
+}

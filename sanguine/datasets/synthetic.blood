@@ -1,0 +1,65 @@
+/// Made-up data to try models on, the same as in scikit-learn for the same seed.
+namespace sanguine.datasets
+
+/// Rows and what to predict for each.
+pub struct Sample {
+    pub x: sanguine.Matrix
+    pub y: Vec<f64>
+}
+
+/// The same rows and targets in random order.
+priv fn mixed(s: Sample, mut r: sanguine.random.State) -> Sample {
+    let order = r.permutation(s.x.rows)
+    Sample { x: s.x.select_rows(order), y: [s.y[i] for i in order] }
+}
+
+/// Adds noise with this standard deviation.
+priv fn blur(mut xs: [f64], noise: f64, mut r: sanguine.random.State) {
+    let part: u64 = 4096
+    let start: u64 = 0
+    while start < xs.len() {
+        let count = std.num.min(part, xs.len() - start)
+        let more = r.normals(count)
+        sanguine.kernel.add_scaled(mut xs[start..][..count], noise, more)
+        start += count
+    }
+}
+
+/// Splits `rows` into `parts` that differ by at most one, the larger ones first.
+priv fn even(rows: u64, parts: u64) -> Vec<u64> requires parts > 0 { [rows / parts + (if i < rows % parts { 1 } else { 0 }) for i in 0..parts] }
+
+pub struct Blobs {
+    pub rows: u64 = 100
+    /// One row per blob. Empty stands for `count` random ones between -10 and 10.
+    pub centers: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub count: u64 = 3
+    /// Used when there are no `centers`.
+    pub cols: u64 = 2
+    /// Standard deviation within a blob.
+    pub spread: f64 = 1.0
+    pub mix: bool = true
+    pub seed: u64 = 0
+}
+
+/// Round clouds of points. The target is the number of the cloud.
+/// sklearn: datasets.make_blobs
+pub fn blobs(m: Blobs) -> Sample fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(m.seed)
+    let centers = sanguine.Matrix { rows: m.centers.rows, cols: m.centers.cols, data: m.centers.data.clone() }
+    if centers.rows == 0 { centers = sanguine.Matrix { rows: m.count, cols: m.cols, data: [20.0 * u - 10.0 for u in r.units(m.count * m.cols)] } }
+    if centers.rows == 0 || centers.cols == 0 { fail .InvalidParameter { name: "centers" } }
+    let cols = centers.cols
+    let x = sanguine.Matrix { rows: m.rows, cols, data: r.normals(m.rows * cols) }
+    let y = Vec.with_capacity<f64>(m.rows)
+    let sizes = even(m.rows, centers.rows)
+    for c in 0..centers.rows {
+        for _ in 0..sizes[c] {
+            let start = y.len() * cols
+            let center = centers.row(c)
+            for j in 0..cols { x.data[start + j] = center[j] + m.spread * x.data[start + j] }
+            y.push(c.to_f64())
+        }
+    }
+    let s = Sample { x, y }
+    if m.mix { mixed(s, mut r) } else { s }
+}
