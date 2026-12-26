@@ -65,3 +65,15 @@ test "DetCurveDisplay stretches its axes" {
     assert alike(stretched([0.5, 0.975]), [0.0, 1.959963984540054]) && stretched([0.0])[0] < -8.0 && stretched([1.0])[0] > 8.0
     assert (try DetCurveDisplay.from_predictions(t.y, [], 1.0, [], "")).is_err()
 }
+
+test "PredictionErrorDisplay draws the same rows as scikit-learn" {
+    let t = judged()
+    let d = PredictionErrorDisplay.from_predictions(t.s, t.w, .Some(6), 5)?
+    assert d.y_true == [0.375, 0.15625, 0.15625, 0.84375, 0.25, 0.28125] && d.y_pred.len() == 6
+    let s = d.chart().to_svg(300.0, 300.0)
+    assert s.count("<circle") == 6 && s.contains("Residuals")
+    d.view = .Actual
+    assert d.chart().to_svg(300.0, 300.0).contains("Actual values")
+    assert PredictionErrorDisplay.from_predictions(t.s, t.w, .None, 0)?.y_true.len() == 40 && PredictionErrorDisplay.from_predictions(t.s, t.w, .Some(90), 0)?.y_true.len() == 40
+    assert (try PredictionErrorDisplay.from_predictions([], [], .None, 0)).is_err() && (try PredictionErrorDisplay.from_predictions(t.s, t.w, .Some(0), 0)).is_err() && (try PredictionErrorDisplay.from_predictions(t.s, [1.0], .None, 0)).is_err()
+}

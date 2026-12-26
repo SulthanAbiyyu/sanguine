@@ -686,3 +686,8 @@ fn DetCurveDisplay(mut c: Case) fails { sanguine.Error } {
     c.run() { let d = sanguine.metrics.DetCurveDisplay.from_predictions(y_true, score, 1.0, [], "")?
  d.curves[0].false_negative_rate.clone() }?
 }
+
+fn PredictionErrorDisplay(mut c: Case) fails { sanguine.Error } {
+    let (y_true, y_pred) = label_pair(100_000, 10)
+    c.run() { sanguine.metrics.PredictionErrorDisplay.from_predictions(y_true, y_pred, .Some(50_000), 0)?.y_pred }?
+}

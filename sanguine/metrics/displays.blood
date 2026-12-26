@@ -215,3 +215,61 @@ pub fn DetCurveDisplay.chart(d: DetCurveDisplay) -> sanguine.plot.Chart {
         marks
     }
 }
+
+/// What `PredictionErrorDisplay` puts on its axes.
+@derive(Copy, Eq)
+pub enum ErrorView {
+    /// How far off each prediction is.
+    Residuals
+    /// The true values.
+    Actual
+}
+
+/// Predicted numbers against the true ones as a chart.
+/// sklearn: metrics.PredictionErrorDisplay
+pub struct PredictionErrorDisplay {
+    pub y_true: Vec<f64>
+    pub y_pred: Vec<f64>
+    pub view: ErrorView = .Residuals
+}
+
+/// Shows at most `limit` rows, drawn at random, and all without a limit.
+pub fn PredictionErrorDisplay.from_predictions(y_true: [f64], y_pred: [f64], limit: Option<u64>, seed: u64) -> PredictionErrorDisplay fails { sanguine.Error } {
+    sanguine.check_paired(y_true.len(), y_pred.len())?
+    if y_true.is_empty() { fail .Empty }
+    if limit is .Some(count) {
+        if count == 0 { fail .InvalidParameter { name: "limit" } }
+        if count < y_true.len() {
+            let r = sanguine.random.State.seeded(seed)
+            let rows = r.integers(y_true.len(), count)
+            return PredictionErrorDisplay { y_true: [y_true[i] for i in rows], y_pred: [y_pred[i] for i in rows] }
+        }
+    }
+    PredictionErrorDisplay { y_true: y_true.to_vec(), y_pred: y_pred.to_vec() }
+}
+
+pub fn PredictionErrorDisplay.chart(d: PredictionErrorDisplay) -> sanguine.plot.Chart {
+    let (low, high) = (std.f64.INFINITY, -std.f64.INFINITY)
+    for v in d.y_pred {
+        low = low.min(v)
+        high = high.max(v)
+    }
+    let blue = sanguine.plot.color(0)
+    if d.view == .Residuals {
+        let off = [d.y_true[i] - d.y_pred[i] for i in 0..d.y_true.len()]
+        return sanguine.plot.Chart {
+            x: sanguine.plot.Axis.around("Predicted values", d.y_pred)
+            y: sanguine.plot.Axis.around("Residuals (actual - predicted)", off)
+            marks: [.Line { x: [low, high], y: [0.0, 0.0], color: "black", dashed: true, name: "" }, .Dots { x: d.y_pred.clone(), y: off, color: blue, size: 3.0 }]
+        }
+    }
+    for v in d.y_true {
+        low = low.min(v)
+        high = high.max(v)
+    }
+    sanguine.plot.Chart {
+        x: sanguine.plot.Axis.around("Predicted values", [low, high])
+        y: sanguine.plot.Axis.around("Actual values", [low, high])
+        marks: [.Line { x: [low, high], y: [low, high], color: "black", dashed: true, name: "" }, .Dots { x: d.y_pred.clone(), y: d.y_true.clone(), color: blue, size: 3.0 }]
+    }
+}

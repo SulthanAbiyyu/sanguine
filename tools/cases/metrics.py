@@ -633,3 +633,12 @@ def PrecisionRecallDisplay():
 def DetCurveDisplay():
     y_true, score = binary_scores(50_000)
     return lambda: metrics.DetCurveDisplay(**dict(zip(('fpr', 'fnr'), metrics.det_curve(y_true, score)))).fnr
+
+def prediction_error_display(y_true, y_pred):
+    rows = np.random.RandomState(0).choice(np.arange(len(y_true)), size=50_000)
+    return metrics.PredictionErrorDisplay(y_true=y_true[rows], y_pred=y_pred[rows]).y_pred
+
+@case("50000 rows drawn out of 100000; no drawing on either side", features=['metrics.PredictionErrorDisplay'], tolerance=1e-12)
+def PredictionErrorDisplay():
+    y_true, y_pred = label_pair(100_000, 10)
+    return lambda: prediction_error_display(y_true, y_pred)
