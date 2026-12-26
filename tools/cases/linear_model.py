@@ -122,3 +122,8 @@ def LassoLarsCV():
 def LassoLarsIC():
     x, y = regression(20_000, 100)
     return lambda: linear_model.LassoLarsIC().fit(x, y).coef_
+
+@case("20000 rows, 100 columns", features=['linear_model.orthogonal_mp'], tolerance=1e-12)
+def orthogonal_mp():
+    x, y = regression(20_000, 100)
+    return lambda: linear_model.orthogonal_mp(x, y, n_nonzero_coefs=20)

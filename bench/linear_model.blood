@@ -171,3 +171,8 @@ fn LassoLarsIC(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.
  model.fit(x, y)?
  model.coef.clone() } }?
 }
+
+fn orthogonal_mp(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = regression(20_000, 100)
+    c.run() { sanguine.linear_model.orthogonal_mp(x, y, .Columns(20))? }?
+}

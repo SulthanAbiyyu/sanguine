@@ -458,3 +458,54 @@ pub fn LassoLarsIC.fit(mut m: LassoLarsIC, x: sanguine.Matrix, y: [f64]) needs {
 }
 
 pub fn LassoLarsIC.predict(m: LassoLarsIC, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
+
+/// When to stop taking in columns.
+pub enum Until {
+    /// At this many columns.
+    Columns(u64)
+    /// Once the squared error, summed over the rows, is no larger than this.
+    Error(f64)
+}
+
+/// Row k holds the coefficients after taking in column k.
+priv fn pursue(q: Quadratic, until: Until) -> sanguine.Matrix fails { sanguine.Error } {
+    let cols = q.squares.len()
+    let (count, enough) = (cols, -1.0f64)
+    match until {
+        .Columns(n) => count = n
+        .Error(v) => enough = v
+    }
+    if count == 0 || count > cols || (until is .Error(_) && !(enough >= 0.0)) { fail .InvalidParameter { name: "until" } }
+    let a = no_columns(cols)
+    let left = q.products[0].clone()
+    let data: Vec<f64> = []
+    let rows: u64 = 0
+    while rows < count {
+        let next = sanguine.kernel.furthest_index(left)
+        // What is left of a column in use is only rounding error.
+        if a.used[next] || q.products[0][next] * q.products[0][next] < std.f64.EPSILON { break }
+        if !take_in(mut a, q, next, std.f64.EPSILON.sqrt()) { break }
+        let w = solve_for(a, [q.products[0][j] for j in a.chosen])
+        let fitted = spread_out(a, w)
+        for j in 0..cols { left[j] = q.products[0][j] - fitted[j] }
+        let start = data.len()
+        for j in 0..cols { data.push(0.0) }
+        let known: f64 = 0.0
+        for i in 0..w.len() {
+            data[start + a.chosen[i]] = w[i]
+            known += w[i] * fitted[a.chosen[i]]
+        }
+        rows += 1
+        if (q.y_square - known).abs() <= enough { break }
+    }
+    if rows == 0 { return sanguine.Matrix.zeros(1, cols) }
+    sanguine.Matrix { rows, cols, data }
+}
+
+/// Coefficients from orthogonal matching pursuit: takes in the column closest to what is left to explain,
+/// then fits all columns in use again. No intercept.
+/// sklearn: linear_model.orthogonal_mp
+pub fn orthogonal_mp(x: sanguine.Matrix, y: [f64], until: Until) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let path = pursue(describe(x, [y.to_vec()], [], false)?, until)?
+    path.row(path.rows - 1).to_vec()
+}

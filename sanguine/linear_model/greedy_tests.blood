@@ -126,3 +126,16 @@ test "LassoLarsIC matches scikit-learn" {
         assert try { model.fit(few, z)? } is .Err(.Shape { .. })
     }
 }
+
+test "orthogonal_mp matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = tangled(20)
+        assert close(orthogonal_mp(x, y, .Columns(3))?, [0.0, -0.9024342063711883, 0.0, 1.6737905074296129, 0.0, 0.0, 0.0, -0.3719582002506161], 1e-9)
+        assert close(orthogonal_mp(x, y, .Error(20.0))?, [0.0, -1.5612892508795417, 0.9574534543792207, 0.8980731474139882, 0.0, 0.6060709445307594, 0.0, -0.2325277553672709], 1e-9)
+        let (wide, z) = tangled(5)
+        assert close(orthogonal_mp(wide, z, .Columns(3))?, [0.0, 0.0, 0.0, 0.0, -0.9001767120309225, 1.5309886980245158, 0.0, -1.284747489335329], 1e-9)
+        assert orthogonal_mp(x, Vec.filled(20, 0.0f64), .Columns(3))? == [0.0f64; 8]
+        assert try { orthogonal_mp(x, y, .Columns(9))? } is .Err(.InvalidParameter { .. })
+        assert try { orthogonal_mp(x, y, .Error(-1.0))? } is .Err(.InvalidParameter { .. })
+    }
+}
