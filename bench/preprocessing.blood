@@ -145,3 +145,9 @@ fn function_transformer(mut c: Case) fails { sanguine.Error } {
         sanguine.fit_transform(mut squares, x)?.data
     } }?
 }
+
+fn k_bins_discretizer(mut c: Case) fails { sanguine.Error } {
+    let x = samples(20_000, 10)
+    c.run() { { let encoder = sanguine.preprocessing.KBinsDiscretizer {}
+ sanguine.fit_transform(mut encoder, x)?.data } }?
+}

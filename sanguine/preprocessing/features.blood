@@ -105,3 +105,105 @@ pub fn FunctionTransformer.inverse_transform(m: FunctionTransformer, x: sanguine
     let backward = m.backward
     backward(x).clone()
 }
+
+/// Value at `fraction` of sorted values, or the mean of two when it lands between them. The same as
+/// NumPy's "averaged_inverted_cdf".
+priv fn step_quantile(sorted: [f64], fraction: f64) -> f64 requires sorted.len() > 0 {
+    let place = sorted.len().to_f64() * fraction - 1.0
+    if place < 0.0 { return sorted[0] }
+    let below = std.num.min(place.floor().to_u64(), sorted.len() - 1)
+    let above = std.num.min(below + 1, sorted.len() - 1)
+    if place.fract() == 0.0 { sorted[below] + (sorted[above] - sorted[below]) * 0.5 } else { sorted[above] }
+}
+
+/// How `KBinsDiscretizer` places its bins.
+@derive(Copy, Eq)
+pub enum Binning {
+    /// Bins of the same width.
+    Uniform
+    /// Bins with about the same number of samples.
+    Quantile
+}
+
+/// Replaces each value with the number of the bin it falls in.
+/// sklearn: preprocessing.KBinsDiscretizer
+pub struct KBinsDiscretizer {
+    pub bins: u64 = 5
+    pub strategy: Binning = .Quantile
+    /// Edges of each column's bins. A constant column gets one bin without end.
+    pub edges: Vec<Vec<f64>> = []
+}
+
+impl sanguine.Transformer for KBinsDiscretizer {
+    fn fit(mut m: Self, x: sanguine.Matrix) fails { sanguine.Error } {
+        x.check_finite()?
+        if m.bins < 2 { fail .InvalidParameter { name: "bins" } }
+        m.edges = []
+        let bins = m.bins.to_f64()
+        for j in 0..x.cols {
+            let sorted = x.column(j)
+            std.slice.sort_f64(mut sorted)
+            let (low, high) = (sorted[0], sorted[sorted.len() - 1])
+            if low == high {
+                m.edges.push([-std.f64.INFINITY, std.f64.INFINITY])
+                continue
+            }
+            let edges: Vec<f64> = []
+            for k in 0..m.bins {
+                let edge = match m.strategy {
+                    .Uniform => low + k.to_f64() * ((high - low) / bins)
+                    .Quantile => step_quantile(sorted, k.to_f64() * (100.0 / bins) / 100.0)
+                }
+                // Repeated values can make quantile bins with no width.
+                if m.strategy == .Uniform || k == 0 || edge - edges[edges.len() - 1] > 1e-8 { edges.push(edge) }
+            }
+            edges.push(high)
+            m.edges.push(edges)
+        }
+    }
+
+    fn transform(m: Self, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+        if m.edges.is_empty() { fail .NotFitted }
+        check_table(x, m.edges.len())?
+        x.check_finite()?
+        let out = sanguine.Matrix.zeros(x.rows, x.cols)
+        for j in 0..x.cols {
+            let inner = m.edges[j][1..m.edges[j].len() - 1]
+            for i in 0..x.rows { out.set(i, j, count_up_to(inner, x.at(i, j)).to_f64()) }
+        }
+        out
+    }
+}
+
+/// How many of the sorted `edges` are at most `v`.
+@inline
+priv fn count_up_to(edges: [f64], v: f64) -> u64 {
+    if edges.len() <= 16 {
+        let count: u64 = 0
+        for edge in edges { count += if edge <= v { 1 } else { 0 } }
+        return count
+    }
+    let low: u64 = 0
+    let high = edges.len()
+    while low < high {
+        let middle = (low + high) / 2
+        if edges[middle] <= v { low = middle + 1 } else { high = middle }
+    }
+    low
+}
+
+/// The middle of each value's bin.
+pub fn KBinsDiscretizer.inverse_transform(m: KBinsDiscretizer, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    if m.edges.is_empty() { fail .NotFitted }
+    check_table(x, m.edges.len())?
+    let data = Vec.with_capacity<f64>(x.data.len())
+    for i in 0..x.rows {
+        for j in 0..x.cols {
+            let v = x.at(i, j)
+            if !(v >= 0.0 && v < (m.edges[j].len() - 1).to_f64()) { fail .InvalidTarget }
+            let bin = v.to_u64()
+            data.push((m.edges[j][bin] + m.edges[j][bin + 1]) * 0.5)
+        }
+    }
+    sanguine.Matrix { rows: x.rows, cols: x.cols, data }
+}

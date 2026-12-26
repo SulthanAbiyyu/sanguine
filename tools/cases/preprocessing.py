@@ -120,3 +120,8 @@ def polynomial_features():
 def function_transformer():
     x = samples(20_000, 10)
     return lambda: preprocessing.FunctionTransformer(np.square, validate=True).fit_transform(x)
+
+@case("20000 rows, 10 columns", features=['preprocessing.KBinsDiscretizer'], tolerance=1e-12)
+def k_bins_discretizer():
+    x = samples(20_000, 10)
+    return lambda: preprocessing.KBinsDiscretizer(encode="ordinal").fit_transform(x)

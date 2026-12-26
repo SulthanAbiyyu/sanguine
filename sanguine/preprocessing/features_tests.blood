@@ -22,3 +22,27 @@ test "FunctionTransformer runs both functions" {
     assert out.data == [3.0, 6.0]
     assert twice.inverse_transform(out)? == x
 }
+
+test "KBinsDiscretizer places uniform and quantile bins" {
+    let x = sanguine.Matrix { rows: 6, cols: 2, data: [0.0, 7.0, 1.0, 7.0, 2.0, 7.0, 3.0, 7.0, 4.0, 7.0, 10.0, 7.0] }
+    let even = KBinsDiscretizer { bins: 2, strategy: .Uniform }
+    let out = sanguine.fit_transform(mut even, x)?
+    assert out.column(0) == [0.0, 0.0, 0.0, 0.0, 0.0, 1.0] && out.column(1) == [0.0f64; 6].to_vec()
+    assert even.inverse_transform(sanguine.Matrix { rows: 1, cols: 2, data: [1.0, 0.0] })?.at(0, 0) == 7.5
+    let full = KBinsDiscretizer { bins: 3 }
+    assert sanguine.fit_transform(mut full, x)?.column(0) == [0.0, 0.0, 1.0, 1.0, 2.0, 2.0]
+}
+
+test "KBinsDiscretizer drops bins without width and finds many bins" (seed: u64) {
+    let repeated = KBinsDiscretizer { bins: 4 }
+    repeated.fit(sanguine.Matrix { rows: 8, cols: 1, data: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 3.0] })?
+    assert repeated.edges[0].len() == 3
+    let r = sanguine.random.State.seeded(seed)
+    let x = sanguine.Matrix { rows: 400, cols: 1, data: r.normals(400) }
+    let fine = KBinsDiscretizer { bins: 40 }
+    let out = sanguine.fit_transform(mut fine, x)?
+    for i in 0..400 {
+        let bin = out.data[i].to_u64()
+        assert fine.edges[0][bin] <= x.data[i] && (bin == 39 || x.data[i] < fine.edges[0][bin + 1])
+    }
+}
