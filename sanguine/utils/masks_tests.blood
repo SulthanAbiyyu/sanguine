@@ -3,3 +3,9 @@ test "safe_mask finds the chosen rows" {
     let x = sanguine.Matrix { rows: 4, cols: 1, data: [1.0, 2.0, 3.0, 4.0] }
     assert x.select_rows(safe_mask([false, true, true, false])).data == [2.0, 3.0] && safe_mask([]).is_empty() && safe_mask([false]).is_empty()
 }
+
+test "select_rows repeats and reorders, select_columns too" {
+    let x = sanguine.Matrix { rows: 3, cols: 2, data: [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] }
+    assert x.select_rows([2, 0, 2]).data == [5.0, 6.0, 1.0, 2.0, 5.0, 6.0] && x.select_columns([1, 0]).data == [2.0, 1.0, 4.0, 3.0, 6.0, 5.0]
+    assert x.select_rows([]).rows == 0
+}

@@ -234,3 +234,10 @@ fn safe_mask(mut c: Case) {
     let mask = [u < 0.4 for u in r.units(1_000_000)]
     c.run() { [v.to_f64() for v in sanguine.utils.safe_mask(mask)] }
 }
+
+fn safe_indexing(mut c: Case) {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 100_000, cols: 10, data: r.normals(1_000_000) }
+    let rows = r.integers(100_000, 50_000)
+    c.run() { x.select_rows(rows).data }
+}

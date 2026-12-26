@@ -563,6 +563,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "fit_with" => fit_with(mut c)?
             "FrozenEstimator" => FrozenEstimator(mut c)?
             "safe_mask" => safe_mask(mut c)
+            "safe_indexing" => safe_indexing(mut c)
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

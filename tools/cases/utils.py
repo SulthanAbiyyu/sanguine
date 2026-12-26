@@ -202,3 +202,8 @@ from scipy import sparse
 def safe_mask():
     mask = np.random.RandomState(0).random_sample(1_000_000) < 0.4; x = sparse.csr_array((1_000_000, 1))
     return lambda: utils.safe_mask(x, mask)
+
+@case("50000 of 100000 rows, 10 columns, in random order", features=['utils.safe_indexing'], tolerance=1e-12)
+def safe_indexing():
+    r = np.random.RandomState(0); x = r.standard_normal((100_000, 10)); rows = r.randint(0, 100_000, 50_000)
+    return lambda: utils._indexing._safe_indexing(x, rows)
