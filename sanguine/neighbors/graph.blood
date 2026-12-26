@@ -81,3 +81,17 @@ pub fn KNeighborsTransformer.fit(mut m: KNeighborsTransformer, x: sanguine.Matri
 pub fn KNeighborsTransformer.transform(m: KNeighborsTransformer, x: sanguine.Matrix) -> sanguine.Sparse needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     m.finder.kneighbors(x, m.count + (if m.links is .Distances { 1 } else { 0 }))?.to_graph(m.finder.data.rows, m.links)
 }
+
+/// Turns rows into links to all training rows within reach.
+/// sklearn: neighbors.RadiusNeighborsTransformer
+pub struct RadiusNeighborsTransformer {
+    pub radius: f64 = 1.0
+    pub links: Links = .Distances
+    pub finder: NearestNeighbors = NearestNeighbors {}
+}
+
+pub fn RadiusNeighborsTransformer.fit(mut m: RadiusNeighborsTransformer, x: sanguine.Matrix) fails { sanguine.Error } { m.finder.fit(x)? }
+
+pub fn RadiusNeighborsTransformer.transform(m: RadiusNeighborsTransformer, x: sanguine.Matrix) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
+    linked(m.finder.radius_neighbors(x, m.radius)?, m.links, true)
+}

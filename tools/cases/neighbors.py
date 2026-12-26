@@ -39,3 +39,8 @@ def sort_graph_by_row_values():
 def KNeighborsTransformer():
     x = np.random.RandomState(0).standard_normal((20_000, 3))
     return lambda: neighbors.KNeighborsTransformer().fit_transform(x).data
+
+@case("20000 rows, 3 columns, radius 0.2", features=['neighbors.RadiusNeighborsTransformer'], tolerance=1e-10)
+def RadiusNeighborsTransformer():
+    x = np.random.RandomState(0).standard_normal((20_000, 3))
+    return lambda: (lambda g: [g.nnz, g.sum()])(neighbors.RadiusNeighborsTransformer(radius=0.2).fit_transform(x))
