@@ -1,0 +1,53 @@
+/// The small tables that scikit-learn comes with, and readers for files of your own.
+namespace sanguine.datasets
+
+/// A table to practice on.
+pub struct Toy {
+    pub x: sanguine.Matrix
+    /// A number to predict, or the place of the class in `target_names`.
+    pub y: Vec<f64>
+    pub feature_names: Vec<str>
+    /// Empty when the target is a number.
+    pub target_names: Vec<str>
+}
+
+const POWERS: [f64; 16] = [1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15]
+const ZERO: u8 = 48
+
+/// The numbers of a table that is known to hold nothing but short decimals, which are exact this way.
+priv fn numbers(text: [u8]) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let (digits, decimals, is_open, is_past_point) = (0u64, 0u64, false, false)
+    for b in text {
+        let digit = if b >= ZERO { b - ZERO } else { 10u8 }
+        if digit < 10 {
+            digits = digits * 10 + digit.to_u64()
+            if is_past_point { decimals += 1 }
+            is_open = true
+        } else if b == '.' { is_past_point = true }
+        else if is_open {
+            out.push(digits.to_f64() / POWERS[decimals])
+            digits = 0
+            decimals = 0
+            is_open = false
+            is_past_point = false
+        }
+    }
+    if is_open { out.push(digits.to_f64() / POWERS[decimals]) }
+    out
+}
+
+/// Takes the last column of a table as the target.
+priv fn toy(text: [u8], cols: u64, feature_names: [str], target_names: [str]) -> Toy {
+    let all = numbers(text)
+    let (rows, wide) = (all.len() / (cols + 1), cols + 1)
+    let data = Vec.with_capacity<f64>(rows * cols)
+    for i in 0..rows { for v in all[i * wide..][..cols] { data.push(v) } }
+    Toy { x: sanguine.Matrix { rows, cols, data }, y: [all[i * wide + cols] for i in 0..rows], feature_names: feature_names.to_vec(), target_names: target_names.to_vec() }
+}
+
+/// 150 flowers of three kinds, by the size of their leaves.
+/// sklearn: datasets.load_iris
+pub fn load_iris() -> Toy {
+    toy(IRIS, 4, ["sepal length (cm)", "sepal width (cm)", "petal length (cm)", "petal width (cm)"], ["setosa", "versicolor", "virginica"])
+}

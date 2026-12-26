@@ -102,3 +102,8 @@ def make_spd_matrix():
 def make_sparse_spd_matrix():
     pass
     return lambda: datasets.make_sparse_spd_matrix(200, random_state=0)
+
+@case("150 rows, 4 columns", features=['datasets.load_iris'], tolerance=0)
+def load_iris():
+    
+    return lambda: datasets.load_iris().data

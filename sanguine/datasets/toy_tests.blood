@@ -1,0 +1,11 @@
+namespace sanguine.datasets
+
+test "load_iris holds the table of scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let t = load_iris()
+        assert (t.x.rows, t.x.cols, t.y.len()) == (150, 4, 150)
+        assert t.feature_names.len() == 4 && t.target_names.len() == 3
+        assert t.x.row(149) == [5.9, 3.0, 5.1, 1.8] && t.y[149] == 2.0
+        assert (sanguine.kernel.sum(t.x.data) - 2078.7).abs() < 1e-6 && sanguine.kernel.sum(t.y) == 150.0
+    }
+}
