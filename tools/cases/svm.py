@@ -8,3 +8,9 @@ def SVC():
     r = np.random.RandomState(0); x = r.standard_normal((4000, 10)); e = r.standard_normal(4000)
     y = np.where(x[:, 0] * x[:, 1] + x[:, 2] + 0.5 * e > 0.7, 2.0, np.where(x[:, 3] + 0.5 * e > 0, 1.0, 0.0))
     return lambda: svm.SVC().fit(x, y).predict(x)
+
+@case("4000 rows, 10 columns, three classes", features=['svm.NuSVC'], tolerance=0.0)
+def NuSVC():
+    r = np.random.RandomState(0); x = r.standard_normal((4000, 10)); e = r.standard_normal(4000)
+    y = np.where(x[:, 0] * x[:, 1] + x[:, 2] + 0.5 * e > 0.7, 2.0, np.where(x[:, 3] + 0.5 * e > 0, 1.0, 0.0))
+    return lambda: svm.NuSVC().fit(x, y).predict(x)

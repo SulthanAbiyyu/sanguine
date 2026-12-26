@@ -469,3 +469,52 @@ pub fn SVC.predict_log_proba(m: SVC, x: sanguine.Matrix) -> sanguine.Matrix need
 
 /// The line between each two classes. Needs a linear kernel.
 pub fn SVC.coef(m: SVC) -> sanguine.Matrix fails { sanguine.Error } { m.fitted.coef()? }
+
+/// `SVC` that takes the share of rows to give up on instead of a price.
+/// sklearn: svm.NuSVC
+pub struct NuSVC {
+    /// At most this share of the rows is on the wrong side of the margin, and at least this share supports it.
+    pub nu: f64 = 0.5
+    /// How alike two rows are.
+    pub kernel: Kernel = .Rbf(.Scale)
+    pub tolerance: f64 = 1e-3
+    /// Whether to set rows aside that no longer seem to matter. It only changes the speed.
+    pub is_shrinking: bool = true
+    /// Memory for similarities, in megabytes.
+    pub cache_mb: u64 = 200
+    /// At most this many steps for each machine.
+    pub max_steps: Option<u64> = .None
+    pub class_weight: sanguine.utils.ClassWeight = .Equal
+    /// Whether to learn chances as well, which takes six times as long.
+    pub has_chances: bool = false
+    /// Picks the rows that check the chances.
+    pub seed: u64 = 0
+    /// Whether draws between classes go to the clearer winner instead of the first.
+    pub breaks_ties: bool = false
+    pub shape: Shape = .PerClass
+    pub fitted: Duels = Duels {}
+}
+
+pub fn NuSVC.fit(mut m: NuSVC, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if !(m.nu > 0.0 && m.nu <= 1.0) { fail .InvalidParameter { name: "nu" } }
+    let seed: Option<u64> = if m.has_chances { .Some(m.seed) } else { .None }
+    m.fitted = Duels.fit(x, y, weights, m.class_weight, .Share(m.nu), m.kernel, seed, effort_of(m.tolerance, m.max_steps, m.is_shrinking, m.cache_mb))?
+}
+
+/// How far each row is on the side of each class. Two classes give one column, positive for the second.
+pub fn NuSVC.decision_function(m: NuSVC, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.fitted.decision_function(x, m.shape)? }
+
+pub fn NuSVC.predict(m: NuSVC, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { m.fitted.predict(x, m.breaks_ties)? }
+
+/// A column for every class. Needs `has_chances`.
+pub fn NuSVC.predict_proba(m: NuSVC, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.fitted.predict_proba(x)? }
+
+/// Logarithm of `predict_proba`.
+pub fn NuSVC.predict_log_proba(m: NuSVC, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let found = m.predict_proba(x)?
+    for v in mut found.data { v = v.ln() }
+    found
+}
+
+/// The line between each two classes. Needs a linear kernel.
+pub fn NuSVC.coef(m: NuSVC) -> sanguine.Matrix fails { sanguine.Error } { m.fitted.coef()? }

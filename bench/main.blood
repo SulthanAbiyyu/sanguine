@@ -512,6 +512,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "GaussianProcessRegressor" => GaussianProcessRegressor(mut c)?
             "GaussianProcessClassifier" => GaussianProcessClassifier(mut c)?
             "SVC" => SVC(mut c)?
+            "NuSVC" => NuSVC(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2
