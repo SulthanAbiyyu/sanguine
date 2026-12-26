@@ -1,0 +1,25 @@
+namespace sanguine.normal
+
+// Expected values come from scipy.stats.norm.
+
+fn close(got: f64, want: f64) -> bool { (got - want).abs() <= 1e-13 * want.abs() }
+
+test "cdf matches SciPy, deep into the tail" {
+    for (x, want) in [(-30.0f64, 4.906713927148187e-198f64), (-8.0, 6.22096057427178e-16), (-3.0, 0.0013498980316300933), (-0.5, 0.3085375387259869), (0.3, 0.6179114221889526), (6.0, 0.9999999990134123)] {
+        assert close(cdf(x), want)
+    }
+    assert cdf(-std.f64.INFINITY) == 0.0 && cdf(std.f64.INFINITY) == 1.0 && cdf(std.f64.NAN).is_nan()
+}
+
+test "quantile matches SciPy" {
+    for (p, want) in [(1e-300f64, -37.0470962993612f64), (1e-20, -9.262340089798409), (1e-7, -5.1993375821928165), (0.001, -3.090232306167813), (0.3, -0.5244005127080409), (0.99, 2.3263478740408408)] {
+        assert close(quantile(p), want)
+    }
+    assert quantile(0.5) == 0.0 && quantile(0.0) == -std.f64.INFINITY && quantile(1.0) == std.f64.INFINITY
+    assert quantile(1.5).is_nan() && quantile(std.f64.NAN).is_nan()
+}
+
+test "quantile undoes cdf" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    for x in r.normals(200) { assert (quantile(cdf(x)) - x).abs() < 1e-12 }
+}

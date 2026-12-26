@@ -1,0 +1,64 @@
+/// The standard normal distribution.
+namespace sanguine.normal
+
+/// Chebyshev coefficients in `t` of `ln(erfc(z) / t) + z^2`, where `t = 2 / (2 + z)`.
+const TAIL: [f64; 28] = [-1.3026537197817094, 0.6419697923564902, 0.019476473204185836, -0.009561514786808632, -0.0009465953444820369, 0.00036683949785276145, 4.252332480690777e-05, -2.0278578112534242e-05, -1.6242900046470256e-06, 1.3036558355805232e-06, 1.5626441722066142e-08, -8.523809591492654e-08, 6.5290544390988515e-09, 5.059343495551469e-09, -9.91364156493033e-10, -2.273651222931836e-10, 9.646791102015527e-11, 2.3940380830391146e-12, -6.886027526497553e-12, 8.944879273090725e-13, 3.130921399342958e-13, -1.1270822361367252e-13, 3.810905255189232e-16, 7.106097613609237e-15, -1.5230282014571043e-15, -9.457494571291233e-17, 1.210237189224279e-16, -2.816663087747177e-17]
+
+/// Coefficients of Wichura's AS 241, highest power first: near the middle, in the tails, and far out.
+const MIDDLE_TOP: [f64; 8] = [2509.0809287301227, 33430.57558358813, 67265.7709270087, 45921.95393154987, 13731.69376550946, 1971.5909503065513, 133.14166789178438, 3.3871328727963665]
+const MIDDLE_BOTTOM: [f64; 8] = [5226.495278852854, 28729.085735721943, 39307.89580009271, 21213.794301586597, 5394.196021424751, 687.1870074920579, 42.31333070160091, 1.0]
+const TAIL_TOP: [f64; 8] = [0.0007745450142783414, 0.022723844989269184, 0.2417807251774506, 1.2704582524523684, 3.6478483247632045, 5.769497221460691, 4.630337846156546, 1.4234371107496835]
+const TAIL_BOTTOM: [f64; 8] = [1.0507500716444169e-09, 0.0005475938084995345, 0.015198666563616457, 0.14810397642748008, 0.6897673349851, 1.6763848301838038, 2.053191626637759, 1.0]
+const FAR_TOP: [f64; 8] = [2.0103343992922881e-07, 2.7115555687434876e-05, 0.0012426609473880784, 0.026532189526576124, 0.29656057182850487, 1.7848265399172913, 5.463784911164114, 6.657904643501103]
+const FAR_BOTTOM: [f64; 8] = [2.0442631033899397e-15, 1.421511758316446e-07, 1.8463183175100548e-05, 0.0007868691311456133, 0.014875361290850615, 0.1369298809227358, 0.599832206555888, 1.0]
+
+/// `erfc(z)` for `z >= 0`.
+priv fn upper_tail(z: f64) -> f64 {
+    let t = 2.0 / (2.0 + z)
+    let y = 4.0 * t - 2.0
+    let (last, before) = (0.0f64, 0.0f64)
+    for back in 1..TAIL.len() {
+        let next = y * last - before + TAIL[TAIL.len() - back]
+        before = last
+        last = next
+    }
+    t * (0.5 * (TAIL[0] + y * last) - before - z * z).exp()
+}
+
+/// Probability of a value up to `x`.
+pub fn cdf(x: f64) -> f64 {
+    if x.is_nan() { return x }
+    let z = x.abs() * 0.7071067811865476
+    if z > 40.0 { return if x < 0.0 { 0.0 } else { 1.0 } }
+    let tail = 0.5 * upper_tail(z)
+    if x < 0.0 { tail } else { 1.0 - tail }
+}
+
+@inline
+priv fn polynomial(coefficients: [f64; 8], r: f64) -> f64 {
+    let sum = coefficients[0]
+    for i in 1..8 { sum = sum * r + coefficients[i] }
+    sum
+}
+
+/// The value that `cdf` maps to `p`, within a few units in the last place. NaN outside `0..=1`.
+pub fn quantile(p: f64) -> f64 {
+    let q = p - 0.5
+    if q.abs() <= 0.425 {
+        let r = 0.180625 - q * q
+        return q * polynomial(MIDDLE_TOP, r) / polynomial(MIDDLE_BOTTOM, r)
+    }
+    if !(p >= 0.0 && p <= 1.0) { return std.f64.NAN }
+    let tail = if q < 0.0 { p } else { 1.0 - p }
+    let size = if tail == 0.0 {
+        std.f64.INFINITY
+    } else {
+        let r = (-tail.ln()).sqrt()
+        if r <= 5.0 {
+            polynomial(TAIL_TOP, r - 1.6) / polynomial(TAIL_BOTTOM, r - 1.6)
+        } else {
+            polynomial(FAR_TOP, r - 5.0) / polynomial(FAR_BOTTOM, r - 5.0)
+        }
+    }
+    if q < 0.0 { -size } else { size }
+}
