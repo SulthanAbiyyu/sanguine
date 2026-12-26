@@ -80,3 +80,8 @@ def d2_absolute_error_score():
 def mean_tweedie_deviance():
     y_true, y_pred = regression_pair(100_000, positive=True)
     return lambda: metrics.mean_tweedie_deviance(y_true, y_pred, power=1.5)
+
+@case("100000 targets and predictions", features=["metrics.mean_poisson_deviance"], tolerance=1e-12)
+def mean_poisson_deviance():
+    y_true, y_pred = regression_pair(100_000, positive=True)
+    return lambda: metrics.mean_poisson_deviance(y_true, y_pred)

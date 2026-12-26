@@ -182,3 +182,9 @@ pub fn mean_tweedie_deviance(y_true: [f64], y_pred: [f64], weights: [f64], power
     if power >= 2.0 && !sanguine.kernel.all_positive(y_true) { fail .InvalidTarget }
     tweedie_sum(y_true, y_pred, weights, power) / sanguine.kernel.total_weight(y_true.len(), weights)
 }
+
+/// Poisson deviance. Targets must be at least 0 and predictions above 0.
+/// sklearn: metrics.mean_poisson_deviance
+pub fn mean_poisson_deviance(y_true: [f64], y_pred: [f64], weights: [f64]) -> f64 fails { sanguine.Error } {
+    mean_tweedie_deviance(y_true, y_pred, weights, 1.0)?
+}

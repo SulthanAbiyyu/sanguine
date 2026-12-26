@@ -79,3 +79,8 @@ fn mean_tweedie_deviance(mut c: Case) fails { sanguine.Error } {
     let (y_true, y_pred) = regression_pair(100_000, true)
     c.run() { [sanguine.metrics.mean_tweedie_deviance(y_true, y_pred, [], 1.5)?] }?
 }
+
+fn mean_poisson_deviance(mut c: Case) fails { sanguine.Error } {
+    let (y_true, y_pred) = regression_pair(100_000, true)
+    c.run() { [sanguine.metrics.mean_poisson_deviance(y_true, y_pred, [])?] }?
+}

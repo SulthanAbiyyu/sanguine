@@ -109,3 +109,8 @@ test "mean_tweedie_deviance rejects targets outside the distribution" {
     assert try { mean_tweedie_deviance([0.0], [1.0], [], 2.0)? } is .Err(.InvalidTarget)
     assert mean_tweedie_deviance([0.0], [1.0], [], 1.0)? == 2.0
 }
+
+test "mean_poisson_deviance matches scikit-learn" {
+    assert close(mean_poisson_deviance(TRUE_POSITIVE, PRED_POSITIVE, [])?, 0.09553686909756143)
+    assert close(mean_poisson_deviance(TRUE_POSITIVE, PRED_POSITIVE, WEIGHTS)?, 0.13521289135372866)
+}
