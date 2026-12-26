@@ -71,3 +71,13 @@ test "min_index finds the first smallest value in any position" {
     }
     assert min_index([0.0 / 0.0, 0.0 / 0.0]) == 0
 }
+
+test "max_pairs finds the maximum at every length, also below one" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    for n in 1u64..20 {
+        let xs = [v * 0.01 - 5.0 for v in r.units(n)]
+        let want = -std.f64.INFINITY
+        for v in xs { want = std.f64.max(want, v) }
+        assert max_pairs(xs, xs) { v, _ => v } == want
+    }
+}

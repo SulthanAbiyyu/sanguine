@@ -57,8 +57,7 @@ pub fn sum_pairs(a: [f64], b: [f64], weights: [f64], term: (simd<f64, 4>, simd<f
     std.simd.f64x4.reduce_add((s0 + s1) + (s2 + s3))
 }
 
-/// Largest `term(a[i], b[i])`, or NaN if any term is NaN. `term(1, 1)` must not exceed the answer,
-/// because it pads the last group.
+/// Largest `term(a[i], b[i])`, or NaN if any term is NaN.
 @inline(always)
 pub fn max_pairs(a: [f64], b: [f64], term: (simd<f64, 4>, simd<f64, 4>) -> simd<f64, 4>) -> f64
     requires a.len() == b.len()
@@ -67,8 +66,9 @@ pub fn max_pairs(a: [f64], b: [f64], term: (simd<f64, 4>, simd<f64, 4>) -> simd<
     let largest = std.simd.f64x4.splat(-std.f64.INFINITY)
     let poison = zero
     let full = a.len() & ~3
-    let tail_a = tail_lanes(a, 1.0)
-    let tail_b = tail_lanes(b, 1.0)
+    // Repeating the first pair in the unused lanes cannot change the maximum.
+    let tail_a = tail_lanes(a, if a.is_empty() { 1.0 } else { a[0] })
+    let tail_b = tail_lanes(b, if b.is_empty() { 1.0 } else { b[0] })
     for pass in 0..2 {
         let xs: [f64] = if pass == 1 { tail_a } else { a[..full] }
         let ys: [f64] = if pass == 1 { tail_b } else { b[..full] }
