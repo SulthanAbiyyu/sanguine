@@ -54,3 +54,16 @@ pub fn zero_one_loss(y_true: [f64], y_pred: [f64], weights: [f64]) -> f64 fails 
 pub fn hamming_loss(y_true: [f64], y_pred: [f64], weights: [f64]) -> f64 fails { sanguine.Error } {
     zero_one_loss(y_true, y_pred, weights)?
 }
+
+/// Mean recall over the classes in `y_true`. `adjusted` rescales it so that guessing scores 0.
+/// sklearn: metrics.balanced_accuracy_score
+pub fn balanced_accuracy_score(y_true: [f64], y_pred: [f64], weights: [f64], adjusted: bool) -> f64 fails { sanguine.Error } {
+    let counts = confusion_matrix(y_true, y_pred, [], weights)?
+    let sums = row_sums(counts)
+    let recalls = [counts.at(i, i) / sums[i] for i in 0..counts.rows if sums[i] != 0.0]
+    if recalls.is_empty() { return std.f64.NAN }
+    let score = sanguine.kernel.mean(recalls, [])
+    if !adjusted { return score }
+    let chance = 1.0 / recalls.len().to_f64()
+    (score - chance) / (1.0 - chance)
+}

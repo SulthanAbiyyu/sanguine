@@ -32,3 +32,9 @@ test "hamming_loss matches scikit-learn" {
     assert close(hamming_loss(LABELS, GUESSES, [])?, 0.375)
     assert close(hamming_loss(LABELS, GUESSES, LABEL_WEIGHTS)?, 0.36585365853658536)
 }
+
+test "balanced_accuracy_score matches scikit-learn" {
+    assert close(balanced_accuracy_score(LABELS, GUESSES, [], false)?, 0.6666666666666666)
+    assert close(balanced_accuracy_score(LABELS, GUESSES, LABEL_WEIGHTS, false)?, 0.6692307692307692)
+    assert close(balanced_accuracy_score(LABELS, GUESSES, [], true)?, 0.5)
+}

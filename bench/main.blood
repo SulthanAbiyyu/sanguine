@@ -72,6 +72,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "accuracy_score" => accuracy_score(mut c)?
             "zero_one_loss" => zero_one_loss(mut c)?
             "hamming_loss" => hamming_loss(mut c)?
+            "balanced_accuracy_score" => balanced_accuracy_score(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2
