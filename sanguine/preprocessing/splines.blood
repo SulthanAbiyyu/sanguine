@@ -1,0 +1,174 @@
+/// Smooth piecewise polynomials as features.
+namespace sanguine.preprocessing
+
+/// How `SplineTransformer` places its knots.
+@derive(Copy, Eq)
+pub enum Knots {
+    /// Evenly between the smallest and the largest value.
+    Uniform
+    /// At evenly spaced quantiles.
+    Quantile
+}
+
+/// What `SplineTransformer` does with values outside the knots.
+@derive(Copy, Eq)
+pub enum Extrapolation {
+    /// Repeats the features at the nearest end.
+    Constant
+    /// Goes on in a straight line.
+    Linear
+    /// Goes on with the outermost polynomials.
+    Continue
+    /// Wraps around, so that both ends meet.
+    Periodic
+    /// Fails.
+    Refuse
+}
+
+/// Replaces each column with its B-spline basis: features that are each non-zero over a few knots
+/// and add up to 1 between the knots.
+/// sklearn: preprocessing.SplineTransformer
+pub struct SplineTransformer {
+    /// Knots per column, not counting those added outside.
+    pub count: u64 = 5
+    pub degree: u64 = 3
+    pub knots: Knots = .Uniform
+    pub extrapolation: Extrapolation = .Constant
+    /// Keeps the last feature of each column, which the others determine.
+    pub include_bias: bool = true
+    /// Each column's knots, with `degree` more on either side.
+    pub positions: Vec<Vec<f64>> = []
+}
+
+/// The most features that can be non-zero at once.
+const MAX_ORDER: u64 = 16
+
+/// The basis functions that are not zero between knots `at` and `at + 1`, evaluated at `x`. Fills
+/// `out[..degree + 1]`, for functions `at - degree..at + 1`.
+@inline
+priv fn basis(knots: [f64], degree: u64, at: u64, x: f64, mut out: [f64; 16]) {
+    out[0] = 1.0
+    for order in 1..degree + 1 {
+        let carried = 0.0
+        for i in 0..order {
+            let right = knots[at + 1 + i]
+            let left = knots[at + 1 + i - order]
+            let part = if right == left { 0.0 } else { out[i] / (right - left) }
+            out[i] = carried + part * (right - x)
+            carried = part * (x - left)
+        }
+        out[order] = carried
+    }
+}
+
+/// Slopes of the same functions as `basis`.
+priv fn basis_slopes(knots: [f64], degree: u64, at: u64, x: f64, mut out: [f64; 16]) {
+    if degree == 0 {
+        out[0] = 0.0
+        return
+    }
+    let lower: [f64; 16] = [0.0; 16]
+    basis(knots, degree - 1, at, x, mut lower)
+    let carried = 0.0
+    for i in 0..degree {
+        let width = knots[at + 1 + i] - knots[at + 1 + i - degree]
+        let part = if width == 0.0 { 0.0 } else { degree.to_f64() * lower[i] / width }
+        out[i] = carried - part
+        carried = part
+    }
+    out[degree] = carried
+}
+
+/// Basis functions per column.
+priv fn SplineTransformer.width(m: SplineTransformer) -> u64 {
+    if m.extrapolation == .Periodic { m.count - 1 } else { m.count + m.degree - 1 }
+}
+
+impl sanguine.Transformer for SplineTransformer {
+    fn fit(mut m: Self, x: sanguine.Matrix) fails { sanguine.Error } {
+        x.check_finite()?
+        if m.count < 2 { fail .InvalidParameter { name: "count" } }
+        if m.degree >= MAX_ORDER { fail .InvalidParameter { name: "degree" } }
+        if m.extrapolation == .Periodic && m.count <= m.degree { fail .InvalidParameter { name: "count" } }
+        m.positions = []
+        let last = m.count - 1
+        for j in 0..x.cols {
+            let column = x.column(j)
+            let inner: Vec<f64> = []
+            if m.knots == .Quantile {
+                for k in 0..m.count { inner.push(interpolated(mut column, k.to_f64() / last.to_f64())) }
+            } else {
+                let (low, high) = (std.f64.INFINITY, -std.f64.INFINITY)
+                for v in column {
+                    low = std.f64.min(low, v)
+                    high = std.f64.max(high, v)
+                }
+                for k in 0..last { inner.push(low + k.to_f64() * ((high - low) / last.to_f64())) }
+                inner.push(high)
+            }
+            let all = Vec.with_capacity<f64>(m.count + 2 * m.degree)
+            let period = inner[last] - inner[0]
+            for k in 0..m.degree {
+                let before = m.degree - k
+                all.push(if m.extrapolation == .Periodic { inner[last - before] - period } else { inner[0] - before.to_f64() * (inner[1] - inner[0]) })
+            }
+            for v in inner { all.push(v) }
+            for k in 1..m.degree + 1 {
+                all.push(if m.extrapolation == .Periodic { inner[k] + period } else { inner[last] + k.to_f64() * (inner[last] - inner[last - 1]) })
+            }
+            m.positions.push(all)
+        }
+    }
+
+    fn transform(m: Self, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+        if m.positions.is_empty() { fail .NotFitted }
+        check_table(x, m.positions.len())?
+        x.check_finite()?
+        let width = m.width()
+        let kept = if m.include_bias { width } else { width - 1 }
+        let out = sanguine.Matrix.zeros(x.rows, x.cols * kept)
+        let values: [f64; 16] = [0.0; 16]
+        let slopes: [f64; 16] = [0.0; 16]
+        let first = m.degree
+        let end = m.degree + m.count - 1
+        for j in 0..x.cols {
+            let knots = m.positions[j].view_of()
+            let (low, high) = (knots[first], knots[end])
+            // A constant column has no basis, so its features stay zero.
+            if low == high { continue }
+            for i in 0..x.rows {
+                let v = x.at(i, j)
+                let outside = v < low || v > high
+                let gap = 0.0
+                if outside {
+                    match m.extrapolation {
+                        .Refuse => fail .InvalidParameter { name: "x" }
+                        .Periodic => {
+                            let turns = (v - low) / (high - low)
+                            v = low + (turns - turns.floor()) * (high - low)
+                        }
+                        .Constant | .Linear => {
+                            let edge = if v < low { low } else { high }
+                            gap = if m.extrapolation == .Linear { v - edge } else { 0.0 }
+                            v = edge
+                        }
+                        .Continue => {}
+                    }
+                }
+                let at = first
+                while at + 1 < end && knots[at + 1] <= v { at += 1 }
+                basis(knots, m.degree, at, v, mut values)
+                if gap != 0.0 {
+                    basis_slopes(knots, m.degree, at, v, mut slopes)
+                    for k in 0..m.degree + 1 { values[k] += gap * slopes[k] }
+                }
+                for k in 0..m.degree + 1 {
+                    let feature = at - m.degree + k
+                    if m.extrapolation == .Periodic { feature = feature % width }
+                    if feature < kept { out.data[i * out.cols + j * kept + feature] = values[k] }
+                }
+            }
+        }
+        out
+    }
+}

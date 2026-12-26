@@ -145,3 +145,8 @@ def power_transformer():
 def power_transform():
     x = np.exp(samples(20_000, 10))
     return lambda: preprocessing.power_transform(x, method="box-cox")
+
+@case("20000 rows, 10 columns", features=['preprocessing.SplineTransformer'], tolerance=1e-12)
+def spline_transformer():
+    x = samples(20_000, 10)
+    return lambda: preprocessing.SplineTransformer().fit_transform(x)

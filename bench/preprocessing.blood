@@ -174,3 +174,9 @@ fn power_transform(mut c: Case) fails { sanguine.Error } {
     x = sanguine.Matrix { rows: x.rows, cols: x.cols, data: [v.exp() for v in x.data] }
     c.run() { sanguine.preprocessing.power_transform(x, .BoxCox)?.data }?
 }
+
+fn spline_transformer(mut c: Case) fails { sanguine.Error } {
+    let x = samples(20_000, 10)
+    c.run() { { let scaler = sanguine.preprocessing.SplineTransformer {}
+ sanguine.fit_transform(mut scaler, x)?.data } }?
+}

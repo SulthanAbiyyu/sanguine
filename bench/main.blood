@@ -176,6 +176,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "quantile_transform" => quantile_transform(mut c)?
             "power_transformer" => power_transformer(mut c)?
             "power_transform" => power_transform(mut c)?
+            "spline_transformer" => spline_transformer(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2
