@@ -97,3 +97,8 @@ def make_sparse_coded_signal():
 def make_spd_matrix():
     pass
     return lambda: (lambda x: [np.trace(x), np.sum(x * x)])(datasets.make_spd_matrix(200, random_state=0))
+
+@case("200 rows", features=['datasets.make_sparse_spd_matrix'], tolerance=1e-9)
+def make_sparse_spd_matrix():
+    pass
+    return lambda: datasets.make_sparse_spd_matrix(200, random_state=0)

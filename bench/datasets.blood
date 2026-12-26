@@ -86,3 +86,7 @@ fn made_spd_matrix(mut c: Case) needs { sanguine.linalg.Products } fails { sangu
  for i in 0u64..200 { trace += x.at(i, i) }
  [trace, sanguine.kernel.dot(x.data, x.data)] }?
 }
+
+fn made_sparse_spd_matrix(mut c: Case) fails { sanguine.Error } {
+    c.run() { sanguine.datasets.sparse_spd_matrix(200, 0.95, 0.1, 0.9, false, 0)?.data.clone() }?
+}
