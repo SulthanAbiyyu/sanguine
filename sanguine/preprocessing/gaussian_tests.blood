@@ -25,3 +25,34 @@ test "quantile_transform uses every row" {
     let x = sanguine.Matrix { rows: 3, cols: 1, data: [30.0, 10.0, 20.0] }
     assert near(quantile_transform(x, 3, .Uniform)?.data, [1.0, 0.0, 0.5])
 }
+
+test "PowerTransformer finds scikit-learn's powers" {
+    let x = sanguine.Matrix { rows: 6, cols: 1, data: [1.0, 2.0, 3.0, 5.0, 9.0, 30.0] }
+    let positive = PowerTransformer { curve: .BoxCox, standardize: false }
+    positive.fit(x)?
+    assert (positive.powers[0] + 0.20198342245796133).abs() < 1e-6
+    let any = PowerTransformer {}
+    let y = sanguine.Matrix { rows: 6, cols: 1, data: [-4.0, -1.0, 0.0, 0.5, 2.0, 11.0] }
+    any.fit(y)?
+    assert (any.powers[0] - 0.6487774262973712).abs() < 1e-6
+    assert try { positive.fit(y)? } is .Err(.InvalidParameter { .. })
+}
+
+test "PowerTransformer undoes itself and leaves constants alone" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    let data = r.normals(60)
+    for i in 0..30 { data[i * 2] = 3.0 }
+    let x = sanguine.Matrix { rows: 30, cols: 2, data }
+    let scaler = PowerTransformer {}
+    let out = sanguine.fit_transform(mut scaler, x)?
+    assert scaler.powers[0] == 1.0
+    let back = scaler.inverse_transform(out)?
+    for i in 0..60 { assert (back.data[i] - x.data[i]).abs() < 1e-9 }
+}
+
+test "bend is smooth where its two formulas meet" {
+    let log = std.simd.f64x4.splat(3.0)
+    let below = bend(log, std.simd.f64x4.splat(0.99e-6)).lane(0)
+    let above = bend(log, std.simd.f64x4.splat(1.01e-6)).lane(0)
+    assert (above - below - 0.02e-6 * 4.5).abs() < 1e-9
+}

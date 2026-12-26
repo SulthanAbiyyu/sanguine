@@ -135,3 +135,8 @@ def quantile_transformer():
 def quantile_transform():
     x = samples(20_000, 10)
     return lambda: preprocessing.quantile_transform(x, n_quantiles=100, subsample=None)
+
+@case("20000 rows, 10 columns", features=['preprocessing.PowerTransformer'], tolerance=1e-6)
+def power_transformer():
+    x = samples(20_000, 10)
+    return lambda: preprocessing.PowerTransformer().fit_transform(x)

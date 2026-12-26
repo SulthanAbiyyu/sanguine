@@ -146,3 +146,267 @@ pub fn quantile_transform(x: sanguine.Matrix, count: u64, target: Target) -> san
     let scaler = QuantileTransformer { count, target, subsample: 0 }
     sanguine.fit_transform(mut scaler, x)?
 }
+
+/// The family of curves that `PowerTransformer` picks from.
+@derive(Copy, Eq)
+pub enum Curve {
+    /// Any values.
+    YeoJohnson
+    /// Values above zero only.
+    BoxCox
+}
+
+/// Bends each column with the power that makes it look most like a normal distribution. NaN stays
+/// NaN.
+/// sklearn: preprocessing.PowerTransformer
+pub struct PowerTransformer {
+    pub curve: Curve = .YeoJohnson
+    /// Also gives the result a mean of 0 and a variance of 1.
+    pub standardize: bool = true
+    /// The power of each column.
+    pub powers: Vec<f64> = []
+    pub scaler: StandardScaler = StandardScaler {}
+}
+
+/// `(exp(power * log) - 1) / power`, or `log` when the power is 0.
+@inline(always)
+priv fn bend(log: simd<f64, 4>, power: simd<f64, 4>) -> simd<f64, 4> {
+    let one = std.simd.f64x4.splat(1.0)
+    let size = sanguine.simd_math.abs(power)
+    // Dividing by a tiny power magnifies rounding, so there a series takes over.
+    let tiny = size < std.simd.f64x4.splat(1e-6)
+    let z = power * log
+    let series = log * (one + z * (std.simd.f64x4.splat(0.5) + z * std.simd.f64x4.splat(1.0 / 6.0)))
+    let direct = (sanguine.simd_math.exp(z) - one) / std.simd.f64x4.select(tiny, one, power)
+    std.simd.f64x4.select(tiny, series, direct)
+}
+
+@inline(always)
+priv fn Curve.apply(curve: Curve, x: simd<f64, 4>, power: simd<f64, 4>) -> simd<f64, 4> {
+    if curve == .BoxCox { return bend(sanguine.simd_math.ln(x), power) }
+    let zero = std.simd.f64x4.splat(0.0)
+    let below = x < zero
+    let size = std.simd.f64x4.select(below, zero - x, x)
+    let bent = bend(sanguine.simd_math.log1p(size), std.simd.f64x4.select(below, std.simd.f64x4.splat(2.0) - power, power))
+    std.simd.f64x4.select(below, zero - bent, bent)
+}
+
+/// Logarithms of a column, split by the sign of the value.
+priv struct Logs {
+    above: Vec<f64>
+    below: Vec<f64>
+    /// How the likelihood grows with the power, apart from the variance.
+    slope: f64
+}
+
+/// Writes `sign * bend(logs, power)` to `out`.
+priv fn bend_all(logs: [f64], power: f64, sign: f64, mut out: [f64]) requires logs.len() == out.len() {
+    let (powers, signs) = (std.simd.f64x4.splat(power), std.simd.f64x4.splat(sign))
+    let full = logs.len() & ~3
+    let i: u64 = 0
+    while i < full {
+        std.simd.f64x4.store_slice(signs * bend(std.simd.f64x4.load_slice(logs, i), powers), mut out, i)
+        i += 4
+    }
+    while i < logs.len() {
+        out[i] = sign * bend(std.simd.f64x4.splat(logs[i]), powers).lane(0)
+        i += 1
+    }
+}
+
+/// Minus the log likelihood of `power`, without its constant.
+priv fn Logs.cost(logs: Logs, power: f64, mut scratch: [f64]) -> f64 {
+    let split = logs.above.len()
+    bend_all(logs.above, power, 1.0, mut scratch[..split])
+    bend_all(logs.below, 2.0 - power, -1.0, mut scratch[split..])
+    let n = scratch.len().to_f64()
+    let mean = std.simd.f64x4.splat(sanguine.kernel.sum(scratch) / n)
+    let spread = sanguine.kernel.sum_pairs(scratch, scratch, []) { v, _ =>
+        let gap = v - mean
+        gap * gap
+    }
+    let cost = n / 2.0 * (spread / n).ln() - (power - 1.0) * logs.slope
+    if cost.is_nan() || cost == -std.f64.INFINITY { std.f64.INFINITY } else { cost }
+}
+
+/// The power with the lowest cost: walks downhill until the lowest point is enclosed, then closes in
+/// with Brent's method.
+priv fn Logs.best_power(logs: Logs) -> f64 {
+    let scratch: Vec<f64> = Vec.filled(logs.above.len() + logs.below.len(), 0.0)
+    let golden = 0.3819660112501051
+    let (a, x) = (-2.0f64, 2.0f64)
+    let (fa, fx) = (logs.cost(a, mut scratch), logs.cost(x, mut scratch))
+    if fa < fx {
+        std.mem.swap(mut a, mut x)
+        fx = fa
+    }
+    let b = x + 1.618034 * (x - a)
+    for _ in 0..50 {
+        let fb = logs.cost(b, mut scratch)
+        if !(fb < fx) { break }
+        a = x
+        x = b
+        fx = fb
+        b = x + 1.618034 * (x - a)
+    }
+    let (low, high) = (std.f64.min(a, b), std.f64.max(a, b))
+    // The best three points so far are x, w and v.
+    let (w, v, fw, fv) = (x, x, fx, fx)
+    let (step, earlier) = (0.0f64, 0.0f64)
+    for _ in 0..100 {
+        let middle = 0.5 * (low + high)
+        let least = 1e-9 * x.abs() + 1e-11
+        if (x - middle).abs() <= 2.0 * least - 0.5 * (high - low) { break }
+        let parabola = false
+        if earlier.abs() > least {
+            let r = (x - w) * (fx - fv)
+            let q = (x - v) * (fx - fw)
+            let p = (x - v) * q - (x - w) * r
+            let bottom = 2.0 * (q - r)
+            if bottom > 0.0 { p = -p }
+            bottom = bottom.abs()
+            if p.abs() < (0.5 * bottom * earlier).abs() && p > bottom * (low - x) && p < bottom * (high - x) {
+                earlier = step
+                step = p / bottom
+                parabola = true
+                let u = x + step
+                if u - low < 2.0 * least || high - u < 2.0 * least { step = if x < middle { least } else { -least } }
+            }
+        }
+        if !parabola {
+            earlier = if x < middle { high - x } else { low - x }
+            step = golden * earlier
+        }
+        let u = x + (if step.abs() >= least { step } else if step > 0.0 { least } else { -least })
+        let fu = logs.cost(u, mut scratch)
+        if fu <= fx {
+            if u < x { high = x } else { low = x }
+            v = w
+            fv = fw
+            w = x
+            fw = fx
+            x = u
+            fx = fu
+        } else {
+            if u < x { low = u } else { high = u }
+            if fu <= fw || w == x {
+                v = w
+                fv = fw
+                w = u
+                fw = fu
+            } else if fu <= fv || v == x || v == w {
+                v = u
+                fv = fu
+            }
+        }
+    }
+    x
+}
+
+priv fn PowerTransformer.bend_table(m: PowerTransformer, x: sanguine.Matrix) -> sanguine.Matrix {
+    let out = sanguine.Matrix.zeros(x.rows, x.cols)
+    let full = x.cols & ~3
+    for i in 0..x.rows {
+        let row = x.row(i)
+        let j: u64 = 0
+        while j < full {
+            let bent = m.curve.apply(std.simd.f64x4.load_slice(row, j), std.simd.f64x4.load_slice(m.powers, j))
+            std.simd.f64x4.store_slice(bent, mut out.data, i * x.cols + j)
+            j += 4
+        }
+        while j < x.cols {
+            out.set(i, j, m.curve.apply(std.simd.f64x4.splat(row[j]), std.simd.f64x4.splat(m.powers[j])).lane(0))
+            j += 1
+        }
+    }
+    out
+}
+
+priv fn PowerTransformer.check(m: PowerTransformer, x: sanguine.Matrix, cols: u64) fails { sanguine.Error } {
+    check_table(x, cols)?
+    if m.curve == .BoxCox {
+        for v in x.data {
+            if v <= 0.0 { fail .InvalidParameter { name: "x" } }
+        }
+    }
+}
+
+impl sanguine.Transformer for PowerTransformer {
+    fn fit(mut m: Self, x: sanguine.Matrix) fails { sanguine.Error } {
+        m.check(x, x.cols)?
+        m.powers = []
+        for j in 0..x.cols {
+            let logs = Logs { above: Vec.with_capacity(x.rows), below: [], slope: 0.0 }
+            let (low, high) = (std.f64.INFINITY, -std.f64.INFINITY)
+            for i in 0..x.rows {
+                let v = x.at(i, j)
+                if v.is_nan() { continue }
+                low = std.f64.min(low, v)
+                high = std.f64.max(high, v)
+                if m.curve == .BoxCox {
+                    logs.above.push(v)
+                } else if v < 0.0 {
+                    logs.below.push(-v)
+                } else {
+                    logs.above.push(v)
+                }
+            }
+            if low > high { fail .Empty }
+            // Every power fits a constant column equally well.
+            if low == high {
+                m.powers.push(1.0)
+                continue
+            }
+            log_all(mut logs.above, m.curve)
+            log_all(mut logs.below, m.curve)
+            logs.slope = sanguine.kernel.sum(logs.above) - sanguine.kernel.sum(logs.below)
+            m.powers.push(logs.best_power())
+        }
+        if m.standardize { m.scaler.fit(m.bend_table(x))? }
+    }
+
+    fn transform(m: Self, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+        if m.powers.is_empty() { fail .NotFitted }
+        m.check(x, m.powers.len())?
+        let out = m.bend_table(x)
+        if m.standardize { m.scaler.transform(out)? } else { out }
+    }
+}
+
+priv fn log_all(mut xs: [f64], curve: Curve) {
+    let full = xs.len() & ~3
+    let i: u64 = 0
+    while i < full {
+        let v = std.simd.f64x4.load_slice(xs, i)
+        std.simd.f64x4.store_slice(if curve == .BoxCox { sanguine.simd_math.ln(v) } else { sanguine.simd_math.log1p(v) }, mut xs, i)
+        i += 4
+    }
+    while i < xs.len() {
+        let v = std.simd.f64x4.splat(xs[i])
+        xs[i] = (if curve == .BoxCox { sanguine.simd_math.ln(v) } else { sanguine.simd_math.log1p(v) }).lane(0)
+        i += 1
+    }
+}
+
+/// `base^(1 / power)` where `base = 1 + power * y`, or `exp(y)` when the power is 0.
+priv fn unbend(y: f64, power: f64) -> f64 {
+    if power.abs() < std.f64.EPSILON { y.exp() } else { ((1.0 + power * y).ln() / power).exp() }
+}
+
+/// Undoes `transform`.
+pub fn PowerTransformer.inverse_transform(m: PowerTransformer, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    if m.powers.is_empty() { fail .NotFitted }
+    check_table(x, m.powers.len())?
+    let bent = if m.standardize { m.scaler.inverse_transform(x)? } else { x.clone() }
+    let data = Vec.with_capacity<f64>(x.data.len())
+    for i in 0..x.rows {
+        for j in 0..x.cols {
+            let y = bent.at(i, j)
+            data.push(match m.curve {
+                .BoxCox => unbend(y, m.powers[j])
+                .YeoJohnson => if y < 0.0 { 1.0 - unbend(-y, 2.0 - m.powers[j]) } else { unbend(y, m.powers[j]) - 1.0 }
+            })
+        }
+    }
+    sanguine.Matrix { rows: x.rows, cols: x.cols, data }
+}

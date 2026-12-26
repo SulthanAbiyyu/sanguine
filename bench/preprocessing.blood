@@ -162,3 +162,9 @@ fn quantile_transform(mut c: Case) fails { sanguine.Error } {
     let x = samples(20_000, 10)
     c.run() { sanguine.preprocessing.quantile_transform(x, 100, .Uniform)?.data }?
 }
+
+fn power_transformer(mut c: Case) fails { sanguine.Error } {
+    let x = samples(20_000, 10)
+    c.run() { { let scaler = sanguine.preprocessing.PowerTransformer {}
+ sanguine.fit_transform(mut scaler, x)?.data } }?
+}
