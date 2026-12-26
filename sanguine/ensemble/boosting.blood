@@ -456,3 +456,62 @@ pub fn GradientBoostingRegressor.predict(m: GradientBoostingRegressor, x: sangui
 
 /// The part of the variance that the trees explain.
 pub fn GradientBoostingRegressor.score(m: GradientBoostingRegressor, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.r2_score(y, m.predict(x)?, [])? }
+
+/// Predicts classes with trees that each correct the ones before.
+/// sklearn: ensemble.GradientBoostingClassifier
+pub struct GradientBoostingClassifier {
+    pub loss: ClassLoss = .Log
+    pub boost: Boost = Boost {}
+    pub classes: Vec<f64> = []
+    pub stages: Stages = Stages {}
+}
+
+/// `weights` may be empty.
+pub fn GradientBoostingClassifier.fit(mut m: GradientBoostingClassifier, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    sanguine.check_paired(x.rows, y.len())?
+    if !weights.is_empty() { sanguine.check_paired(x.rows, weights.len())? }
+    let classes = sanguine.labels.distinct(y)?
+    let codes = [c.to_f64() for c in sanguine.labels.Encoder.new(classes.clone()).encode(y)?]
+    let count = classes.len()
+    let present: Vec<bool> = Vec.filled(count, false)
+    for i in 0..codes.len() { if weights.is_empty() || weights[i] > 0.0 { present[codes[i].to_u64()] = true } }
+    let known: u64 = 0
+    for v in present { if v { known += 1 } }
+    if known < 2 { fail .InvalidTarget }
+    if m.loss == .Exponential && count > 2 { fail .InvalidParameter { name: "loss" } }
+    let slope = Slope { shape: if m.loss == .Exponential { .Exponential } else if count == 2 { .Binomial } else { .Multinomial } }
+    m.stages = m.boost.grow(x, codes, weights, slope, if count == 2 { 1 } else { count })?
+    m.classes = classes
+}
+
+/// The raw predictions: one column that is positive for the second of two classes, or one per class.
+pub fn GradientBoostingClassifier.decision_function(m: GradientBoostingClassifier, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.stages.raw(x, .None)? }
+
+/// The chances of each class, after some stages or all.
+pub fn GradientBoostingClassifier.staged_proba(m: GradientBoostingClassifier, x: sanguine.Matrix, stages: Option<u64>) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let raw = m.stages.raw(x, stages)?
+    let slope: f64 = if m.loss == .Exponential { 2.0 } else { 1.0 }
+    if raw.cols == 1 {
+        let out = sanguine.Matrix.zeros(x.rows, 2)
+        for i in 0..x.rows {
+            let v = 1.0 / (1.0 + (-(slope * raw.data[i])).exp())
+            out.set(i, 0, 1.0 - v)
+            out.set(i, 1, v)
+        }
+        return out
+    }
+    sanguine.scores.to_shares(mut raw)
+    raw
+}
+
+/// The chances of each class.
+pub fn GradientBoostingClassifier.predict_proba(m: GradientBoostingClassifier, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.staged_proba(x, .None)? }
+
+pub fn GradientBoostingClassifier.predict(m: GradientBoostingClassifier, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let raw = m.stages.raw(x, .None)?
+    if raw.cols > 1 { return sanguine.scores.leaders(raw, m.classes) }
+    [if v >= 0.0 { m.classes[1] } else { m.classes[0] } for v in raw.data]
+}
+
+/// The accuracy.
+pub fn GradientBoostingClassifier.score(m: GradientBoostingClassifier, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.accuracy_score(y, m.predict(x)?, [])? }
