@@ -17,10 +17,10 @@ import json
 import os
 import platform
 import re
-import resource
 import statistics
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import cases
@@ -45,20 +45,19 @@ def execute(command, extra_env):
     child = subprocess.Popen(
         full, cwd=ROOT, env={**os.environ, **extra_env}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
     )
-    before = resource.getrusage(resource.RUSAGE_CHILDREN)
-    out, err = child.communicate()
-    after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    out, err = child.stdout.read(), child.stderr.read()
+    _, status, usage = os.wait4(child.pid, 0)
+    child.returncode = os.waitstatus_to_exitcode(status)
     if child.returncode:
         sys.exit(f"bench: {' '.join(map(str, command))} failed\n{err}")
-    cpu = after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime
+    cpu = usage.ru_utime + usage.ru_stime
     counter = lambda label: int(found[1]) if (found := re.search(rf"(\d+)\s+{label}", err)) else None
-    # Linux only keeps the largest child so far, so its RSS columns are upper bounds.
-    rss = counter("maximum resident set size") if darwin else after.ru_maxrss * 1024
+    rss = counter("maximum resident set size") if darwin else usage.ru_maxrss * 1024
     return json.loads(out), cpu, rss, counter("instructions retired"), counter("cycles elapsed")
 
 
-def measure(impl, command, extra_env):
-    _, cpu0, rss0, ins0, cyc0 = execute([*command, "0"], extra_env)
+def measure(impl, command, extra_env, setup):
+    _, cpu0, rss0, ins0, cyc0 = setup
     result, cpu1, rss1, ins1, cyc1 = execute([*command, str(BUDGET_MS)], extra_env)
     wall = sorted(t / 1e6 for t in result["wall_ns"])
     calls = len(wall) + 1  # one untimed warm-up
@@ -219,9 +218,15 @@ def run(names, parity_only):
             theirs = execute([*python, "1"], {})[0]
             rows = None
         else:
-            mine, ours = measure("sanguine", [str(BINARY), name], {})
-            default, theirs = measure("sklearn", python, {})
-            single, _ = measure("sklearn_1t", python, SINGLE_THREAD)
+            programs = [
+                ("sanguine", [str(BINARY), name], {}),
+                ("sklearn", python, {}),
+                ("sklearn_1t", python, SINGLE_THREAD),
+            ]
+            # Setup runs report no wall time, so they can share the machine. Timed runs never do.
+            with ThreadPoolExecutor(len(programs)) as pool:
+                setups = list(pool.map(lambda p: execute([*p[1], "0"], p[2]), programs))
+            (mine, ours), (default, theirs), (single, _) = [measure(*p, s) for p, s in zip(programs, setups)]
             rows = [mine, default, single]
         errors = parity(ours["output"], theirs["output"])
         ok = errors[1] <= case.tolerance
