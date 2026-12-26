@@ -139,3 +139,10 @@ pub fn QuantileTransformer.inverse_transform(m: QuantileTransformer, x: sanguine
     }
     out
 }
+
+/// `QuantileTransformer` for one table.
+/// sklearn: preprocessing.quantile_transform
+pub fn quantile_transform(x: sanguine.Matrix, count: u64, target: Target) -> sanguine.Matrix fails { sanguine.Error } {
+    let scaler = QuantileTransformer { count, target, subsample: 0 }
+    sanguine.fit_transform(mut scaler, x)?
+}

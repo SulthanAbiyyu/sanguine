@@ -20,3 +20,8 @@ test "QuantileTransformer undoes itself for both targets" (seed: u64) {
         for i in 0..100 { assert (back.data[i] - x.data[i]).abs() < 1e-9 }
     }
 }
+
+test "quantile_transform uses every row" {
+    let x = sanguine.Matrix { rows: 3, cols: 1, data: [30.0, 10.0, 20.0] }
+    assert near(quantile_transform(x, 3, .Uniform)?.data, [1.0, 0.0, 0.5])
+}
