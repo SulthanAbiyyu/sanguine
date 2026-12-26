@@ -466,6 +466,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "KNNImputer" => KNNImputer(mut c)?
             "IterativeImputer" => IterativeImputer(mut c)?
             "OneVsRestClassifier" => OneVsRestClassifier(mut c)?
+            "OneVsOneClassifier" => OneVsOneClassifier(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

@@ -15,3 +15,8 @@ def camps(rows, cols, classes):
 def OneVsRestClassifier():
     x, y = camps(5000, 20, 6)
     return lambda: multiclass.OneVsRestClassifier(LogisticRegression(tol=1e-8, max_iter=1000)).fit(x, y).predict(x)
+
+@case("5000 rows, 20 columns, 6 classes, LogisticRegression", features=['multiclass.OneVsOneClassifier'], tolerance=0)
+def OneVsOneClassifier():
+    x, y = camps(5000, 20, 6)
+    return lambda: multiclass.OneVsOneClassifier(LogisticRegression(tol=1e-8, max_iter=1000)).fit(x, y).predict(x)

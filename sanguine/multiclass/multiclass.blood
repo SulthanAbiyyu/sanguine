@@ -119,3 +119,53 @@ pub fn OneVsRestClassifier.predict_proba<M, E>(m: OneVsRestClassifier<M>, x: san
     }
     out
 }
+
+/// One model per pair of classes, trained on the rows of these two only. The class that wins most often is
+/// the answer, and the scores decide between equal ones.
+/// sklearn: multiclass.OneVsOneClassifier
+pub struct OneVsOneClassifier<M> {
+    pub classes: Vec<f64>
+    /// First class 0 against 1, then 0 against 2, and so on.
+    pub models: Vec<Side<M>>
+}
+
+/// `fit` trains a model for the targets 0 and 1.
+pub fn OneVsOneClassifier.fit<M, E>(x: sanguine.Matrix, y: [f64], fit: (sanguine.Matrix, Vec<f64>) -> M fails E) -> OneVsOneClassifier<M> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.rows, y.len())?
+    let classes = sanguine.labels.distinct(y)?
+    if classes.len() < 2 { fail sanguine.Error.InvalidTarget }
+    let models: Vec<Side<M>> = []
+    for a in 0..classes.len() { for b in a + 1..classes.len() {
+        let rows = [i for i in 0..y.len() if y[i] == classes[a] || y[i] == classes[b]]
+        models.push(trained<M, E>(x.select_rows(rows), [if y[i] == classes[b] { 1.0 } else { 0.0 } for i in rows], 0.0, fit)?)
+    } }
+    OneVsOneClassifier<M> { classes, models }
+}
+
+/// For each class the number of wins, plus less than half for the scores.
+pub fn OneVsOneClassifier.decision_function<M, E>(m: OneVsOneClassifier<M>, x: sanguine.Matrix, told: Told, score: (M, sanguine.Matrix) -> Vec<f64> fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
+    let scores = table<M, E>(m.models, x, score)?
+    let k = m.classes.len()
+    let out = sanguine.Matrix.zeros(x.rows, k)
+    let sums: Vec<f64> = Vec.filled(k, 0.0)
+    for i in 0..x.rows {
+        for v in mut sums { v = 0.0 }
+        let t: u64 = 0
+        for a in 0..k { for b in a + 1..k {
+            let v = scores.at(i, t)
+            sums[a] -= v
+            sums[b] += v
+            let winner = if v > told.cut() { b } else { a }
+            out.set(i, winner, out.at(i, winner) + 1.0)
+            t += 1
+        } }
+        for c in 0..k { out.set(i, c, out.at(i, c) + sums[c] / (3.0 * (sums[c].abs() + 1.0))) }
+    }
+    out
+}
+
+pub fn OneVsOneClassifier.predict<M, E>(m: OneVsOneClassifier<M>, x: sanguine.Matrix, told: Told, score: (M, sanguine.Matrix) -> Vec<f64> fails E) -> Vec<f64> fails { sanguine.Error, E } {
+    let scores = m.decision_function<M, E>(x, told, score)?
+    if m.classes.len() == 2 { return [if scores.at(i, 1) > told.cut() { m.classes[1] } else { m.classes[0] } for i in 0..x.rows] }
+    [m.classes[top(scores.row(i))] for i in 0..x.rows]
+}

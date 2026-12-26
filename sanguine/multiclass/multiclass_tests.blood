@@ -65,3 +65,18 @@ test "OneVsRestClassifier matches scikit-learn" {
         assert (try many.predict<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.q, .Decisions, { m, a => m.decision_function(a)?.data.clone() })).is_err()
     }
 }
+
+test "OneVsOneClassifier matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let t = told4()
+        let m = OneVsOneClassifier.fit<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.x, t.y, { a, b => logit(a, b)? })?
+        assert near(m.decision_function<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.q, .Decisions, { m, a => m.decision_function(a)?.data.clone() })?.data, [3.288670735121447, 0.8971108639203041, 2.256834928395478, -0.30120257062559386, 0.7701839316613213, 2.2305039534907443, -0.29811887003229803, 3.298038551177216, 0.7635649228794539, 0.7747654928219819, 3.297565578955338, 0.7361726730707575, 0.7152419199783758, 2.0973110001089204, -0.2908396071496354, 3.308259750321646, 3.2888820775307743, -0.25801769908681804, 1.8212045354283388, 0.7809760177075953, 1.1588499862406256, 3.224487962382792, 2.148318247999586, -0.26351807226882645, 2.146440974342246, -0.27864426463052167, 3.2542572915669807, 1.174311910493185, 2.0641180104876766, -0.27804811849068023, 0.7753984005120801, 3.2909073600764382, 3.285616632922683, -0.2877573433738812, 0.8467811134349711, 2.1803434456872925], 1e-6)
+        assert m.predict<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.q, .Decisions, { m, a => m.decision_function(a)?.data.clone() })? == [0.0, 3.0, 2.0, 3.0, 0.0, 1.0, 2.0, 3.0, 0.0]
+        let n = OneVsOneClassifier.fit<sanguine.naive_bayes.GaussianNB, sanguine.Error>(t.x, t.y, { a, b => bayes(a, b)? })?
+        assert near(n.decision_function<sanguine.naive_bayes.GaussianNB, sanguine.Error>(t.q, .Chances, { m, a => m.predict_proba(a)?.column(1) })?.data, [2.8694190707767966, 0.8772213049157375, 2.181875074502571, 0.008553181884914923, 1.7982220622376925, 0.8765896006416223, -0.1428517899162182, 3.247236773912172, 1.8170505576098706, 0.819021457662475, 3.220277230431766, 0.10440133028211092, 0.7734291575898524, 1.8978390280441266, -0.09927779333409664, 3.2497552020121723, 2.951217434733853, -0.18753305645498017, 2.0653633645210707, 1.1827592120538055, 0.804118178849476, 3.066197484949067, 2.1566729663719544, 0.07502216468014279, 0.7970089995434539, -0.2119067338810957, 3.192074786757323, 2.2200614309595483, 1.805936372102007, -0.20750469264327956, 1.0361815386844075, 3.248316274705082, 2.92339363111198, -0.21243021737062262, 0.9978167712485566, 2.224472648817214], 1e-9)
+        assert n.predict<sanguine.naive_bayes.GaussianNB, sanguine.Error>(t.q, .Chances, { m, a => m.predict_proba(a)?.column(1) })? == [0.0, 3.0, 2.0, 3.0, 0.0, 1.0, 2.0, 3.0, 0.0]
+        let two = OneVsOneClassifier.fit<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.x, t.b, { a, b => logit(a, b)? })?
+        assert two.predict<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.q, .Decisions, { m, a => m.decision_function(a)?.data.clone() })? == [0.0, 1.0, 1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+        assert (try OneVsOneClassifier.fit<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.x, [1.0 for _ in 0u64..60], { a, b => logit(a, b)? })).is_err()
+    }
+}
