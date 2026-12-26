@@ -69,3 +69,11 @@ test "enet_path matches scikit-learn" {
         assert try { enet_path(x, y, 0.0, PathOptions {})? } is .Err(.InvalidParameter { .. })
     }
 }
+
+test "lasso_path matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = noisy(5)
+        let path = lasso_path(x, y, PathOptions { count: 4, tolerance: 1e-14 })?
+        assert close(path.coefs.data, [0.0, 0.0, 0.0, 0.0, 0.0, 2.014636564937781, -0.3775540097473556, 0.0, 0.0, 0.3894341207510182, 2.3337361089486266, -0.8265341318517386, 0.0, -0.0787304220215164, 0.8670381056043988, 2.373170358219445, -0.8743170182146814, 0.011442687015695192, -0.10935316332995072, 0.917641571876174], 1e-6)
+    }
+}

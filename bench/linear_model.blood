@@ -61,3 +61,8 @@ fn enet_path(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Er
     let (x, y) = regression(20_000, 100)
     c.run() { sanguine.linear_model.enet_path(x, y, 0.5, sanguine.linear_model.PathOptions { tolerance: 1e-8 })?.coefs.data }?
 }
+
+fn lasso_path(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = regression(20_000, 100)
+    c.run() { sanguine.linear_model.lasso_path(x, y, sanguine.linear_model.PathOptions { tolerance: 1e-8 })?.coefs.data }?
+}

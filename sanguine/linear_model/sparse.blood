@@ -309,3 +309,9 @@ pub fn enet_path(x: sanguine.Matrix, y: [f64], l1_ratio: f64, options: PathOptio
     let coefs = follow(q, alphas, l1_ratio, Limits { tolerance: options.tolerance, rounds: options.max_rounds, positive: options.positive })?
     Path { alphas, coefs }
 }
+
+/// `enet_path` with an `l1_ratio` of 1.
+/// sklearn: linear_model.lasso_path
+pub fn lasso_path(x: sanguine.Matrix, y: [f64], options: PathOptions) -> Path needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    enet_path(x, y, 1.0, options)?
+}
