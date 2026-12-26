@@ -50,3 +50,7 @@ fn made_sparse_uncorrelated(mut c: Case) fails { sanguine.Error } {
 fn made_s_curve(mut c: Case) {
     c.run() { sanguine.datasets.s_curve(1_000_000, 0.1, 0).x.data.clone() }
 }
+
+fn made_swiss_roll(mut c: Case) {
+    c.run() { sanguine.datasets.swiss_roll(1_000_000, 0.1, false, 0).x.data.clone() }
+}

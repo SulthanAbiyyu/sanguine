@@ -401,3 +401,26 @@ priv fn sheet(x: [f64], y: [f64], z: [f64], t: Vec<f64>, noise: f64, mut r: sang
     }
     Sample { x: sanguine.Matrix { rows, cols: 3, data }, y: t.clone() }
 }
+
+/// A rolled up sheet, with a `hole` in it or not. The target is the place along the roll.
+/// sklearn: datasets.make_swiss_roll
+pub fn swiss_roll(rows: u64, noise: f64, hole: bool, seed: u64) -> Sample {
+    let r = sanguine.random.State.seeded(seed)
+    let (t, y): (Vec<f64>, Vec<f64>) = ([], [])
+    if hole {
+        // Eight of nine tiles, leaving out the middle one.
+        let tiles = r.integers(8, rows)
+        let (along, across) = (r.units(rows), r.units(rows))
+        for i in 0..rows {
+            let tile = tiles[i] + (if tiles[i] >= 4 { 1 } else { 0 })
+            t.push(3.141592653589793 * (1.5 + (tile / 3).to_f64()) + 3.141592653589793 * along[i])
+            y.push((tile % 3 * 7).to_f64() + 7.0 * across[i])
+        }
+    } else {
+        t = [4.71238898038469 * (1.0 + 2.0 * u) for u in r.units(rows)]
+        y = [21.0 * u for u in r.units(rows)]
+    }
+    let (cos, sin) = (Vec.filled(rows, 0.0f64), Vec.filled(rows, 0.0f64))
+    arc(t, mut cos, mut sin)
+    sheet([t[i] * cos[i] for i in 0..rows], y, [t[i] * sin[i] for i in 0..rows], t, noise, mut r)
+}

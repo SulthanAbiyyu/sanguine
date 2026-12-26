@@ -62,3 +62,8 @@ def make_sparse_uncorrelated():
 def make_s_curve():
     pass
     return lambda: datasets.make_s_curve(1_000_000, noise=0.1, random_state=0)[0]
+
+@case("1000000 rows, noise", features=['datasets.make_swiss_roll'], tolerance=1e-9)
+def make_swiss_roll():
+    pass
+    return lambda: datasets.make_swiss_roll(1_000_000, noise=0.1, random_state=0)[0]
