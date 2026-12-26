@@ -49,3 +49,8 @@ def density():
 def min_pos():
     x = np.random.RandomState(0).randn(20_000, 10)
     return lambda: [utils.arrayfuncs.min_pos(x.ravel())]
+
+@case("20000 rows, 10 columns", features=['utils.safe_sqr'], tolerance=1e-12)
+def safe_sqr():
+    x = np.random.RandomState(0).randn(20_000, 10)
+    return lambda: utils.safe_sqr(x)

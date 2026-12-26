@@ -189,6 +189,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "gen_even_slices" => gen_even_slices(mut c)
             "density" => density(mut c)
             "min_pos" => min_pos(mut c)
+            "safe_sqr" => safe_sqr(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

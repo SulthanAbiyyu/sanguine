@@ -36,3 +36,12 @@ pub fn min_pos(xs: [f64]) -> f64 {
     }
     least
 }
+
+/// Every value squared.
+/// sklearn: utils.safe_sqr
+pub fn safe_sqr(x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    x.check_finite()?
+    let data = x.data.clone()
+    for v in mut data { v = v * v }
+    sanguine.Matrix { rows: x.rows, cols: x.cols, data }
+}

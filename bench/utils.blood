@@ -45,3 +45,9 @@ fn min_pos(mut c: Case) {
     let x = sanguine.Matrix { rows: 20_000, cols: 10, data: r.normals(200_000) }
     c.run() { [sanguine.utils.min_pos(x.data)] }
 }
+
+fn safe_sqr(mut c: Case) fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 20_000, cols: 10, data: r.normals(200_000) }
+    c.run() { sanguine.utils.safe_sqr(x)?.data }?
+}

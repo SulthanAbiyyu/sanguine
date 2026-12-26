@@ -9,3 +9,7 @@ test "min_pos skips zero and below" {
     assert min_pos([3.0, 0.0, -2.0, 0.5, 9.0]) == 0.5
     assert min_pos([-1.0, -2.0]) == std.f64.MAX
 }
+
+test "safe_sqr squares" {
+    assert safe_sqr(sanguine.Matrix { rows: 1, cols: 2, data: [-3.0, 0.5] })?.data == [9.0, 0.25]
+}
