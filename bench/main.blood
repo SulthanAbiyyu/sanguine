@@ -296,6 +296,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "make_swiss_roll" => made_swiss_roll(mut c)
             "make_gaussian_quantiles" => made_gaussian_quantiles(mut c)?
             "make_multilabel_classification" => made_multilabel_classification(mut c)?
+            "make_biclusters" => made_biclusters(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

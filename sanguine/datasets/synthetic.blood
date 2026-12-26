@@ -520,3 +520,68 @@ priv fn first_at_least(xs: [f64], v: f64) -> u64 {
     }
     low
 }
+
+/// Shape and look of a matrix with hidden blocks.
+pub struct Tiles {
+    pub rows: u64 = 100
+    pub cols: u64 = 100
+    pub noise: f64 = 0.0
+    /// Heights of the blocks lie between these.
+    pub least: f64 = 10.0
+    pub most: f64 = 100.0
+    pub mix: bool = true
+    pub seed: u64 = 0
+}
+
+/// Puts `count` rows or columns into random groups, neighbours together.
+priv fn deal(count: u64, groups: u64, mut r: sanguine.random.State) -> Vec<u64> requires groups > 0 {
+    let sizes = r.multinomial(count, Vec.filled<f64>(groups, 1.0 / groups.to_f64()))
+    let out = Vec.with_capacity<u64>(count)
+    for g in 0..groups {
+        for _ in 0..sizes[g] { out.push(g) }
+    }
+    out
+}
+
+/// Blocks that share no row and no column, on a ground of zeros. Also tells which rows and columns belong
+/// to each block.
+/// sklearn: datasets.make_biclusters
+pub fn biclusters(m: Tiles, count: u64) -> (sanguine.Matrix, sanguine.metrics.Biclusters) fails { sanguine.Error } {
+    if count == 0 { fail .InvalidParameter { name: "count" } }
+    let r = sanguine.random.State.seeded(m.seed)
+    let heights = [m.least + (m.most - m.least) * u for u in r.units(count)]
+    let row_groups = deal(m.rows, count, mut r)
+    let col_groups = deal(m.cols, count, mut r)
+    let x = paint(m, row_groups, col_groups, mut r) { a, b => if a == b { heights[a] } else { 0.0 } }
+    let (rows, cols) = regroup(m, mut x, row_groups, col_groups)
+    (x, sanguine.metrics.Biclusters { rows: members(rows, count, count) { b => b }, cols: members(cols, count, count) { b => b } })
+}
+
+priv fn paint(m: Tiles, row_groups: [u64], col_groups: [u64], mut r: sanguine.random.State, height: (u64, u64) -> f64) -> sanguine.Matrix {
+    let data = Vec.with_capacity<f64>(m.rows * m.cols)
+    for a in row_groups {
+        for b in col_groups { data.push(height(a, b)) }
+    }
+    if m.noise > 0.0 { blur(mut data, m.noise, mut r) }
+    sanguine.Matrix { rows: m.rows, cols: m.cols, data }
+}
+
+/// Mixes the rows and columns, and gives their groups in the new order.
+priv fn regroup(m: Tiles, mut x: sanguine.Matrix, row_groups: Vec<u64>, col_groups: Vec<u64>) -> (Vec<u64>, Vec<u64>) {
+    if !m.mix { return (row_groups.clone(), col_groups.clone()) }
+    // scikit-learn starts over with the seed here.
+    let r = sanguine.random.State.seeded(m.seed)
+    let rows = r.permutation(m.rows)
+    let cols = r.permutation(m.cols)
+    x = rearranged(x, rows, cols)
+    ([row_groups[i] for i in rows], [col_groups[j] for j in cols])
+}
+
+/// A row for each of `blocks`, with ones where the group is `group_of` that block.
+priv fn members(groups: [u64], count: u64, blocks: u64, group_of: u64 -> u64) -> sanguine.Matrix {
+    let out = sanguine.Matrix.zeros(blocks, groups.len())
+    for b in 0..blocks {
+        for i in 0..groups.len() { if groups[i] == group_of(b) % count { out.set(b, i, 1.0) } }
+    }
+    out
+}

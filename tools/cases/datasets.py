@@ -77,3 +77,8 @@ def make_gaussian_quantiles():
 def make_multilabel_classification():
     pass
     return lambda: datasets.make_multilabel_classification(2000, random_state=0)[0]
+
+@case("1000 rows, 1000 columns, 5 blocks", features=['datasets.make_biclusters'], tolerance=1e-12)
+def make_biclusters():
+    pass
+    return lambda: datasets.make_biclusters((1000, 1000), 5, random_state=0)[0]

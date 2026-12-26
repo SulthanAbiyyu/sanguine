@@ -64,3 +64,8 @@ fn made_multilabel_classification(mut c: Case) fails { sanguine.Error } {
     c.run() { let (x, _) = sanguine.datasets.multilabel_classification(sanguine.datasets.Topics { rows: 2000 })?
  x.data.clone() }?
 }
+
+fn made_biclusters(mut c: Case) fails { sanguine.Error } {
+    c.run() { let (x, _) = sanguine.datasets.biclusters(sanguine.datasets.Tiles { rows: 1000, cols: 1000 }, 5)?
+ x.data.clone() }?
+}
