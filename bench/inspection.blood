@@ -27,3 +27,14 @@ fn DecisionBoundaryDisplay(mut c: Case) needs { std.tasks.Tasks } fails { sangui
     m.fit(x, y, [])?
     c.run() { sanguine.inspection.DecisionBoundaryDisplay.from_model<sanguine.Error>(x, 300, 1.0) { p => m.predict_proba(p)? }?.response.data }?
 }
+
+fn PartialDependenceDisplay(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 5000, cols: 20, data: r.normals(100_000) }
+    let y = [x.at(i, 0) * 2.0 - x.at(i, 1) + x.at(i, 2) * x.at(i, 3) for i in 0u64..5000]
+    let m = sanguine.tree.DecisionTreeRegressor { limits: sanguine.tree.Limits { max_depth: .Some(8), min_leaf: 20 } }
+    m.fit(x, y, [])?
+    let grids = [sanguine.inspection.Grid { features: [0], steps: 50 }, sanguine.inspection.Grid { features: [2, 3], steps: 15 }]
+    c.run() { let d = sanguine.inspection.PartialDependenceDisplay.from_model<sanguine.Error>(x, [], grids) { x => sanguine.Matrix { rows: x.rows, cols: 1, data: m.predict(x)? } }?
+ d.results[1].average.data.clone() }?
+}

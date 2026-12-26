@@ -27,3 +27,15 @@ def DecisionBoundaryDisplay():
     x = np.random.RandomState(0).standard_normal((5000, 2)); y = (x[:, 0] * x[:, 1] > 0) * 1.0
     m = tree.DecisionTreeClassifier(max_depth=8, random_state=0).fit(x, y)
     return lambda: boundary_display(m, x)
+
+def dependence_display(m, x):
+    grids = [([0], 50), ([2, 3], 15)]
+    results = [inspection.partial_dependence(m, x, f, grid_resolution=n, method='brute', kind='average') for f, n in grids]
+    d = inspection.PartialDependenceDisplay(results, features=[(0,), (2, 3)], feature_names=[f'x{i}' for i in range(20)], target_idx=0, deciles={})
+    return d.pd_results[1]['average']
+
+@case("One column at 50 values and two at 15 by 15, 5000 rows; no drawing on either side", features=['inspection.PartialDependenceDisplay'], tolerance=1e-9)
+def PartialDependenceDisplay():
+    x = np.random.RandomState(0).standard_normal((5000, 20)); y = x[:, 0] * 2 - x[:, 1] + x[:, 2] * x[:, 3]
+    m = tree.DecisionTreeRegressor(max_depth=8, min_samples_leaf=20, random_state=0).fit(x, y)
+    return lambda: dependence_display(m, x)

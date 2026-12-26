@@ -15,3 +15,17 @@ test "DecisionBoundaryDisplay asks about a grid" {
     assert (try { DecisionBoundaryDisplay.from_model<sanguine.Error>(x, 1, 1.0) { p => p.clone() }? }).is_err() && (try { DecisionBoundaryDisplay.from_model<sanguine.Error>(x.transpose(), 5, 1.0) { p => p.clone() }? }).is_err()
     assert (try { DecisionBoundaryDisplay.from_model<sanguine.Error>(x, 5, -1.0) { p => p.clone() }? }).is_err() && (try { DecisionBoundaryDisplay.from_model<sanguine.Error>(x, 5, 1.0) { _ => sanguine.Matrix {} }? }).is_err()
 }
+
+test "PartialDependenceDisplay draws lines and a map" {
+    let t = sixty()
+    let d = PartialDependenceDisplay.from_model<sanguine.Error>(t.x, [], [Grid { features: [1], steps: 5 }, Grid { features: [0, 2], steps: 4 }]) { x => ask(x) }?
+    assert d.results[0].average.data == partial_dependence<sanguine.Error>(t.x, [], Grid { features: [1], steps: 5 }) { x => ask(x) }?.average.data
+    assert d.tenths[0][0].len() == 9 && d.tenths[1].len() == 2
+    let c = d.charts(0)?
+    assert c.len() == 2 && c[0].marks.len() == 10 && c[0].x.title == "x1" && c[1].y.title == "x2"
+    d.rows = 7
+    d.names = ["a", "b", "c", "d"]
+    let more = d.charts(0)?
+    assert more[0].marks.len() == 17 && more[0].x.title == "b" && sanguine.plot.to_svg(more, 2, 300.0, 300.0).count("<clipPath") == 2
+    assert (try d.charts(1)).is_err() && (try { PartialDependenceDisplay.from_model<sanguine.Error>(t.x, [], [Grid { features: [0, 1, 2], steps: 2 }]) { x => ask(x) }? }).is_err()
+}
