@@ -30,3 +30,8 @@ def shrunk_covariance():
 def ShrunkCovariance():
     x = mixed(20_000, 60)
     return lambda: covariance.ShrunkCovariance().fit(x).precision_
+
+@case("20000 rows, 60 columns", features=['covariance.ledoit_wolf_shrinkage'], tolerance=1e-9)
+def ledoit_wolf_shrinkage():
+    x = mixed(20_000, 60)
+    return lambda: [covariance.ledoit_wolf_shrinkage(x)]

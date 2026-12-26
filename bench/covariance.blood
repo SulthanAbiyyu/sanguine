@@ -34,3 +34,8 @@ fn ShrunkCovariance(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tas
  m.fit(x)?
  m.gauss.precision()?.data.clone() }?
 }
+
+fn ledoit_wolf_shrinkage(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = mixed(20_000, 60)
+    c.run() { [sanguine.covariance.ledoit_wolf_shrinkage(x, true)?] }?
+}

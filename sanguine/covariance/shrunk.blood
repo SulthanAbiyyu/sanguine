@@ -94,3 +94,29 @@ pub fn ShrunkCovariance.fit(mut m: ShrunkCovariance, x: sanguine.Matrix) needs {
     m.gauss = estimate(x, m.centered)?
     m.gauss.covariance = shrunk_covariance(m.gauss.covariance, m.amount)?
 }
+
+/// The amount of shrinking that comes closest to the true covariance, on average.
+/// sklearn: covariance.ledoit_wolf_shrinkage
+pub fn ledoit_wolf_shrinkage(x: sanguine.Matrix, centered: bool) -> f64 needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { best_amount(x, estimate(x, centered)?) }
+
+priv fn best_amount(x: sanguine.Matrix, g: Gauss) -> f64 needs { std.tasks.Tasks } {
+    if x.cols == 1 { return 0.0 }
+    let (n, p) = (x.rows.to_f64(), x.cols.to_f64())
+    let trace: f64 = 0.0
+    for j in 0..x.cols { trace += g.covariance.at(j, j) }
+    // The products of all squares add up to the squared lengths of the rows, squared.
+    let size: u64 = 2048
+    let parts = std.tasks.par_map([b for b in 0..(x.rows + size - 1) / size]) { b =>
+        let sum: f64 = 0.0
+        for i in b * size..std.num.min((b + 1) * size, x.rows) {
+            let square = sanguine.kernel.sum_pairs(x.row(i), g.mean, []) { v, m => (v - m) * (v - m) }
+            sum += square * square
+        }
+        sum
+    }
+    let whole = sanguine.kernel.dot(g.covariance.data, g.covariance.data)
+    let mu = trace / p
+    let spread = (whole - 2.0 * mu * trace + p * mu * mu) / p
+    let error = std.f64.min((sanguine.kernel.sum(parts) / n - whole) / (p * n), spread)
+    if error == 0.0 { 0.0 } else { error / spread }
+}

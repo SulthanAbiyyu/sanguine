@@ -50,3 +50,10 @@ test "ShrunkCovariance matches scikit-learn" {
         assert near(m.gauss.precision()?.data, [0.6699031031472222, -0.11528869115673226, 0.006099055551369318, 0.004645101997163813, -0.11528869115673226, 0.17640744433925448, 0.02799839266062675, 0.015881208573265214, 0.0060990555513693165, 0.02799839266062675, 0.6345583384999667, -0.035603904954659024, 0.004645101997163812, 0.015881208573265207, -0.035603904954659024, 0.5033070820818905], 1e-10)
     }
 }
+
+test "ledoit_wolf_shrinkage matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = sample()
+        assert near([ledoit_wolf_shrinkage(x, true)?, ledoit_wolf_shrinkage(x, false)?], [0.392818285996088, 0.29327655016077786], 1e-11) && ledoit_wolf_shrinkage(x.select_columns([0]), true)? == 0.0
+    }
+}
