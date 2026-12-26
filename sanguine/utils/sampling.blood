@@ -18,3 +18,7 @@ pub fn resample_indices(rows: u64, count: u64, replace: bool, seed: u64) -> Vec<
 pub fn resample(x: sanguine.Matrix, count: u64, replace: bool, seed: u64) -> sanguine.Matrix fails { sanguine.Error } {
     x.select_rows(resample_indices(x.rows, count, replace, seed)?)
 }
+
+/// The rows of `x` in random order.
+/// sklearn: utils.shuffle
+pub fn shuffle(x: sanguine.Matrix, seed: u64) -> sanguine.Matrix fails { sanguine.Error } { resample(x, x.rows, false, seed)? }

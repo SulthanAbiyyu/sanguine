@@ -6,3 +6,10 @@ test "resample draws the same rows as scikit-learn" {
     assert resample(x, 4, false, 0)?.data == [5.0, 2.0, 1.0, 3.0]
     assert try { resample(x, 7, false, 0)? } is .Err(.InvalidParameter { .. })
 }
+
+test "shuffle keeps every row" (seed: u64) {
+    let x = sanguine.Matrix { rows: 50, cols: 1, data: [i.to_f64() for i in 0u64..50] }
+    let out = shuffle(x, seed)?.data
+    std.slice.sort_f64(mut out)
+    assert out == x.data
+}

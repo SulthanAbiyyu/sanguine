@@ -19,3 +19,8 @@ def compute_sample_weight():
 def resample():
     x = np.random.RandomState(0).randn(20_000, 10)
     return lambda: utils.resample(x, random_state=0)
+
+@case("20000 rows, 10 columns", features=['utils.shuffle'], tolerance=1e-12)
+def shuffle():
+    x = np.random.RandomState(0).randn(20_000, 10)
+    return lambda: utils.shuffle(x, random_state=0)
