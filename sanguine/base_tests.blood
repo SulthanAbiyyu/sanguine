@@ -1,0 +1,23 @@
+namespace sanguine
+
+/// Takes the smallest value away.
+struct Floor { low: f64 = 0.0 }
+
+impl Transformer for Floor {
+    fn fit(mut m: Self, x: Matrix) fails { Error } {
+        if x.data.is_empty() { fail .Empty }
+        m.low = x.data[0]
+        for v in x.data { m.low = m.low.min(v) }
+    }
+
+    fn transform(m: Self, x: Matrix) -> Matrix fails { Error } { Matrix { rows: x.rows, cols: x.cols, data: [v - m.low for v in x.data] } }
+}
+
+test "any Transformer gets fit_transform and fits into a pipeline" {
+    let x = Matrix { rows: 3, cols: 1, data: [4.0, 2.0, 7.0] }
+    let m = Floor {}
+    assert fit_transform<Floor>(mut m, x)?.data == [2.0, 0.0, 5.0] && m.low == 2.0
+    let p = sanguine.pipeline.Pipeline.new(Floor {}, Floor {})
+    assert fit_transform<sanguine.pipeline.Pipeline<Floor, Floor>>(mut p, x)?.data == [2.0, 0.0, 5.0]
+    assert (try fit_transform<Floor>(mut m, Matrix {})) == .Err(.Empty)
+}

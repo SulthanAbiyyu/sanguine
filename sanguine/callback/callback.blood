@@ -1,0 +1,280 @@
+/// Hearing about a fit while it runs.
+namespace sanguine.callback
+
+/// A piece of a fit. Pieces hold smaller ones, so they make a tree.
+/// sklearn: callback.CallbackContext
+@derive(Eq)
+pub struct Task {
+    pub model: str
+    pub name: str
+    /// The number of this task among its siblings, after those of all tasks around it. The first is the root's.
+    pub path: Vec<u64> = [0]
+    /// How many tasks it holds, when that is known.
+    pub steps: Option<u64> = .Some(0)
+    /// How many models are at work around the one that this task belongs to.
+    pub depth: u64 = 0
+}
+
+/// Task number `id` inside this one.
+pub fn Task.part(t: Task, name: str, id: u64, steps: Option<u64>) -> Task {
+    let path = t.path.clone()
+    path.push(id)
+    Task { model: t.model.clone(), name: name.clone(), path, steps, depth: t.depth }
+}
+
+/// The same task when another model does the work.
+pub fn Task.handed_to(t: Task, model: str, steps: Option<u64>) -> Task {
+    Task { model: model.clone(), name: "fit", path: t.path.clone(), steps, depth: t.depth + 1 }
+}
+
+/// Something that hears about tasks.
+/// sklearn: callback.FitCallback
+pub trait FitCallback {
+    /// Before the first task.
+    fn setup(mut c: Self, root: Task) fails { sanguine.Error };
+    fn begin(mut c: Self, t: Task);
+    /// `true` asks the model to stop.
+    fn end(mut c: Self, t: Task) -> bool;
+    /// After the last task, also when the fit failed.
+    fn teardown(mut c: Self, root: Task) fails { sanguine.Error };
+}
+
+/// Tells both. Put one inside another for more than two.
+pub struct Both<A, B> {
+    pub first: A
+    pub second: B
+}
+
+impl<A: FitCallback, B: FitCallback> FitCallback for Both<A, B> {
+    fn setup(mut c: Self, root: Task) fails { sanguine.Error } {
+        c.first.setup(root)?
+        c.second.setup(root)?
+    }
+
+    fn begin(mut c: Self, t: Task) {
+        c.first.begin(t)
+        c.second.begin(t)
+    }
+
+    fn end(mut c: Self, t: Task) -> bool {
+        let a = c.first.end(t)
+        let b = c.second.end(t)
+        a || b
+    }
+
+    fn teardown(mut c: Self, root: Task) fails { sanguine.Error } {
+        let first = try c.first.teardown(root)
+        c.second.teardown(root)?
+        first?
+    }
+}
+
+/// Lets a callback hear about models inside models, down to a depth.
+/// sklearn: callback.AutoPropagatedCallbackMixin
+pub struct Nested<C> {
+    pub inner: C
+    /// 0 is only the outermost model. `.None` is all.
+    pub max_depth: Option<u64> = .Some(1)
+}
+
+priv fn Nested.hears<C>(c: Nested<C>, t: Task) -> bool { if c.max_depth is .Some(most) { t.depth <= most } else { true } }
+
+impl<C: FitCallback> FitCallback for Nested<C> {
+    fn setup(mut c: Self, root: Task) fails { sanguine.Error } { c.inner.setup(root)? }
+
+    fn begin(mut c: Self, t: Task) { if c.hears(t) { c.inner.begin(t) } }
+
+    fn end(mut c: Self, t: Task) -> bool { c.hears(t) && c.inner.end(t) }
+
+    fn teardown(mut c: Self, root: Task) fails { sanguine.Error } { c.inner.teardown(root)? }
+}
+
+/// A task as `ProgressBar` knows it.
+priv struct Bar {
+    title: str
+    id: u64
+    steps: Option<u64>
+    is_done: bool = false
+    /// Places of the tasks inside.
+    inside: Vec<u64> = []
+}
+
+/// How far a fit is, with a line for every task that holds others. It keeps the state and `text` shows it. Printing is
+/// up to the program.
+/// sklearn: callback.ProgressBar
+pub struct ProgressBar {
+    /// Letters in a full bar.
+    pub width: u64 = 40
+    priv bars: Vec<Bar> = []
+}
+
+pub fn ProgressBar.new(width: u64) -> ProgressBar { ProgressBar { width } }
+
+/// The task at a path, or the closest one around it, and whether it is the task itself.
+priv fn ProgressBar.find(b: ProgressBar, path: [u64]) -> (u64, bool) {
+    let at: u64 = 0
+    for id in path[1..] {
+        let next: Option<u64> = .None
+        // The latest one is nearly always the one.
+        let k = b.bars[at].inside.len()
+        while k > 0 {
+            k -= 1
+            let i = b.bars[at].inside[k]
+            if b.bars[i].id == id {
+                next = .Some(i)
+                break
+            }
+        }
+        if next is .Some(i) { at = i } else { return (at, false) }
+    }
+    (at, true)
+}
+
+/// Between 0 and 1.
+priv fn ProgressBar.share(b: ProgressBar, at: u64) -> f64 {
+    let own = b.bars[at]
+    if own.is_done { return 1.0 }
+    if own.steps is .Some(steps) {
+        if steps == 0 { return 0.0 }
+        let sum: f64 = 0.0
+        for i in own.inside { sum += b.share(i) }
+        return (sum / steps.to_f64()).min(1.0)
+    }
+    0.0
+}
+
+/// How much of everything is done, between 0 and 1.
+pub fn ProgressBar.progress(b: ProgressBar) -> f64 { if b.bars.is_empty() { 0.0 } else { b.share(0) } }
+
+priv fn ProgressBar.draw(b: ProgressBar, at: u64, level: u64, mut out: str) {
+    let own = b.bars[at]
+    let share = b.share(at)
+    let full = (share * b.width.to_f64()).to_u64()
+    for _ in 0..level { out.push("  ") }
+    out.push(own.title)
+    out.push(" ")
+    for k in 0..b.width { out.push(if k < full { "━" } else { " " }) }
+    out.push(" ${(share * 100.0).round().to_u64()}%\n")
+    for i in own.inside { if b.bars[i].steps != .Some(0) { b.draw(i, level + 1, mut out) } }
+}
+
+/// A line per task that holds others, inner ones further in.
+pub fn ProgressBar.text(b: ProgressBar) -> str {
+    let out = ""
+    if !b.bars.is_empty() { b.draw(0, 0, mut out) }
+    out
+}
+
+impl FitCallback for ProgressBar {
+    fn setup(mut b: Self, root: Task) fails { sanguine.Error } { b.bars = [Bar { title: "${root.model} - ${root.name}", id: 0, steps: root.steps }] }
+
+    fn begin(mut b: Self, t: Task) {
+        if b.bars.is_empty() || t.path.is_empty() { return }
+        let (at, is_known) = b.find(t.path)
+        // A model that takes over a task tells more about it.
+        if is_known {
+            b.bars[at].steps = t.steps
+            return
+        }
+        let id = t.path[t.path.len() - 1]
+        b.bars.push(Bar { title: "${t.model} - ${t.name} #${id}", id, steps: t.steps })
+        let place = b.bars.len() - 1
+        b.bars[at].inside.push(place)
+    }
+
+    fn end(mut b: Self, t: Task) -> bool {
+        if b.bars.is_empty() || t.path.is_empty() { return false }
+        let (at, is_known) = b.find(t.path)
+        if is_known { b.bars[at].is_done = true }
+        false
+    }
+
+    fn teardown(mut b: Self, _: Task) fails { sanguine.Error } { }
+}
+
+/// What a model scored after a task.
+@derive(Eq)
+pub struct Scored {
+    pub task: Task
+    /// A value for each name in `ScoringMonitorLog.names`.
+    pub scores: Vec<f64>
+}
+
+/// The scores of one fit.
+/// sklearn: callback.ScoringMonitorLog
+pub struct ScoringMonitorLog {
+    pub model: str
+    pub names: Vec<str>
+    /// On the rows that the model learned from.
+    pub train: Vec<Scored> = []
+    /// On other rows.
+    pub held: Vec<Scored> = []
+}
+
+priv fn sooner(p: [u64], q: [u64]) -> std.Ordering {
+    if p.len() != q.len() { return if p.len() < q.len() { .Less } else { .Greater } }
+    for k in 0..p.len() { if p[k] != q[k] { return if p[k] < q[k] { .Less } else { .Greater } } }
+    .Equal
+}
+
+/// Outer tasks first, then in the order of their numbers.
+priv fn earlier(a: Scored, b: Scored) -> std.Ordering {
+    sooner(a.task.path, b.task.path)
+}
+
+/// One score over all tasks in order, such as to draw it. `name` counts in `names`.
+pub fn ScoringMonitorLog.path(l: ScoringMonitorLog, name: u64, on_train: bool) -> Vec<f64> requires name < l.names.len() {
+    [s.scores[name] for s in if on_train { l.train } else { l.held }]
+}
+
+/// Keeps the scores of models while they learn, a log for each fit.
+/// sklearn: callback.ScoringMonitor
+pub struct ScoringMonitor {
+    /// What the scores are called.
+    pub names: Vec<str>
+    pub logs: Vec<ScoringMonitorLog> = []
+}
+
+/// Notes the scores after a task, in the order of `names`. `on_train` tells whether the model learned from these rows.
+pub fn ScoringMonitor.record(mut m: ScoringMonitor, t: Task, scores: [f64], on_train: bool) fails { sanguine.Error } {
+    if scores.len() != m.names.len() { fail .Shape { expected: m.names.len(), actual: scores.len() } }
+    if m.logs.is_empty() { fail .NotFitted }
+    let last = m.logs.len() - 1
+    let row = Scored { task: t.clone(), scores: scores.to_vec() }
+    if on_train { m.logs[last].train.push(row) } else { m.logs[last].held.push(row) }
+}
+
+/// The log of the last fit.
+pub fn ScoringMonitor.latest(m: ScoringMonitor) -> ScoringMonitorLog fails { sanguine.Error } {
+    if m.logs.is_empty() { fail .NotFitted }
+    m.logs[m.logs.len() - 1].clone()
+}
+
+impl FitCallback for ScoringMonitor {
+    fn setup(mut m: Self, root: Task) fails { sanguine.Error } {
+        let names = m.names.clone()
+        if names.is_empty() { fail .InvalidParameter { name: "names" } }
+        m.logs.push(ScoringMonitorLog { model: root.model.clone(), names })
+    }
+
+    fn begin(mut m: Self, _: Task) { }
+
+    fn end(mut m: Self, _: Task) -> bool { false }
+
+    fn teardown(mut m: Self, _: Task) fails { sanguine.Error } {
+        let last = m.logs.len() - 1
+        m.logs[last].train.sort_by({ a, b => earlier(a, b) })
+        m.logs[last].held.sort_by({ a, b => earlier(a, b) })
+    }
+}
+
+/// Runs `work` as the task `root`. `work` hands back its error as a value, as `try { .. }` does. However it ends, the callback is torn down.
+/// sklearn: callback.with_callbacks
+pub fn with_callbacks<C: FitCallback, T>(mut c: C, root: Task, work: (mut C) -> Result<T, sanguine.Error>) -> T fails { sanguine.Error } {
+    c.setup(root)?
+    c.begin(root)
+    let result = work(mut c)
+    if result.is_ok() { c.end(root) }
+    c.teardown(root)?
+    result?
+}

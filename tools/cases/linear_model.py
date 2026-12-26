@@ -242,3 +242,23 @@ def Perceptron():
 def SGDOneClassSVM():
     x, _ = regression(20_000, 20)
     return lambda: linear_model.SGDOneClassSVM(random_state=0).fit(x).coef_
+
+from sklearn import callback
+
+class Steps(callback.FitCallback):
+    def setup(self, estimator, context):
+        self.steps = 0
+
+    def teardown(self, estimator, context):
+        pass
+
+    def on_fit_task_begin(self, estimator, context):
+        pass
+
+    def on_fit_task_end(self, estimator, context, *, fitted_estimator=None):
+        self.steps += 1
+
+@case("20000 rows, 20 columns, 2 classes, tolerance 1e-8, a call after every step", features=['callback.CallbackSupportMixin'], tolerance=1e-5)
+def fit_with():
+    x, y = classification(20_000, 20, 2)
+    return lambda: linear_model.LogisticRegression(tol=1e-8).set_callbacks(Steps()).fit(x, y).coef_

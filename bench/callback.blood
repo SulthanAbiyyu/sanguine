@@ -1,0 +1,116 @@
+namespace bench
+
+
+fn CallbackContext(mut c: Case) {
+    let steps: u64 = 100
+    c.run() { let root = sanguine.callback.Task { model: "Model", name: "fit", steps: .Some(steps) }
+ let last: f64 = 0.0
+ for i in 0..steps {
+     let outer = root.part("outer", i, .Some(steps))
+     for j in 0..steps { last += outer.part("inner", j, .Some(0)).path[2].to_f64() }
+ }
+ [last] }
+}
+
+struct Listener {
+    setups: u64 = 0
+    begins: u64 = 0
+    ends: u64 = 0
+    teardowns: u64 = 0
+}
+
+impl sanguine.callback.FitCallback for Listener {
+    fn setup(mut c: Self, _: sanguine.callback.Task) fails { sanguine.Error } { c.setups += 1 }
+
+    fn begin(mut c: Self, _: sanguine.callback.Task) { c.begins += 1 }
+
+    fn end(mut c: Self, _: sanguine.callback.Task) -> bool {
+        c.ends += 1
+        false
+    }
+
+    fn teardown(mut c: Self, _: sanguine.callback.Task) fails { sanguine.Error } { c.teardowns += 1 }
+}
+fn FitCallback(mut c: Case) {
+    let steps: u64 = 100
+    c.run() { let root = sanguine.callback.Task { model: "Model", name: "fit", steps: .Some(steps) }
+ let heard = Listener {}
+ for i in 0..steps {
+     let outer = root.part("outer", i, .Some(steps))
+     heard.begin(outer)
+     for j in 0..steps {
+         let inner = outer.part("inner", j, .Some(0))
+         heard.begin(inner)
+         heard.end(inner)
+     }
+     heard.end(outer)
+ }
+ [heard.ends.to_f64()] }
+}
+
+fn AutoPropagatedCallbackMixin(mut c: Case) {
+    let steps: u64 = 100
+    c.run() { let root = sanguine.callback.Task { model: "Model", name: "fit", steps: .Some(steps) }
+ let heard = sanguine.callback.Nested { inner: Listener {} }
+ for i in 0..steps {
+     let outer = root.part("outer", i, .Some(steps))
+     heard.begin(outer)
+     for j in 0..steps {
+         let inner = outer.part("inner", j, .Some(0))
+         heard.begin(inner)
+         heard.end(inner)
+     }
+     heard.end(outer)
+ }
+ [heard.inner.ends.to_f64()] }
+}
+
+fn ProgressBar(mut c: Case) fails { sanguine.Error } {
+    let steps: u64 = 100
+    c.run() { let root = sanguine.callback.Task { model: "Model", name: "fit", steps: .Some(steps) }
+ let heard = sanguine.callback.ProgressBar.new(40)
+ heard.setup(root)?
+ for i in 0..steps {
+     let outer = root.part("outer", i, .Some(steps))
+     heard.begin(outer)
+     for j in 0..steps {
+         let inner = outer.part("inner", j, .Some(0))
+         heard.begin(inner)
+         heard.end(inner)
+     }
+     heard.end(outer)
+ }
+ [heard.progress()] }?
+}
+
+fn ScoringMonitorLog(mut c: Case) {
+    let steps: u64 = 100
+    c.run() { let t = sanguine.callback.Task { model: "Model", name: "fit" }
+ let log = sanguine.callback.ScoringMonitorLog { model: "Model", names: ["score"], train: [sanguine.callback.Scored { task: t.part("round", i, .Some(0)), scores: [i.to_f64()] } for i in 0..steps * steps] }
+ log.path(0, true) }
+}
+
+fn ScoringMonitor(mut c: Case) fails { sanguine.Error } {
+    let steps: u64 = 100
+    c.run() { let m = sanguine.callback.ScoringMonitor { names: ["score"] }
+ let root = sanguine.callback.Task { model: "Model", name: "fit", steps: .Some(steps * steps) }
+ m.setup(root)?
+ for i in 0..steps * steps { m.record(root.part("round", i, .Some(0)), [i.to_f64()], true)? }
+ m.teardown(root)?
+ m.latest()?.path(0, true) }?
+}
+
+fn with_callbacks(mut c: Case) fails { sanguine.Error } {
+    let steps: u64 = 100
+    c.run() { let m = sanguine.callback.ScoringMonitor { names: ["score"] }
+ let root = sanguine.callback.Task { model: "Model", name: "fit" }
+ for i in 0..10 * steps {
+     sanguine.callback.with_callbacks<sanguine.callback.ScoringMonitor, bool>(mut m, root) { mut k =>
+         try {
+             k.record(root, [i.to_f64()], true)?
+             true
+         }
+     }?
+ }
+ [l.train[0].scores[0] for l in m.logs] }?
+}

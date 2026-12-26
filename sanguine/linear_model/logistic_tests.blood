@@ -80,3 +80,43 @@ test "LogisticRegressionCV matches scikit-learn" {
         assert close([other.best.alpha, other.best.l1_ratio], [1.0, 0.0], 1e-9) && close(other.best.coef.data, [1.0172904982722737, -0.12727431249653226, -0.35501826430664574], 1e-5)
     }
 }
+
+fn short_of(x: sanguine.Matrix) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let m = LogisticRegression {}
+    m.fit_with(x, [if x.at(i, 0) > 0.3 { 1.0f64 } else { 0.0 } for i in 0..x.rows], []) { _ => .Err(.Empty) }?
+}
+
+test "LogisticRegression.fit_with sees every step and can stop" {
+    provide { sanguine.linalg.Pure, std.tasks.PoolTasks } {
+        let r = sanguine.random.State.seeded(4)
+        let x = sanguine.Matrix { rows: 90, cols: 3, data: r.normals(270) }
+        let e = r.normals(90)
+        for many in [false, true] {
+            let y = [if x.at(i, 0) + e[i] > 0.4 { 1.0f64 } else if many && x.at(i, 1) > 0.0 { 2.0 } else { 0.0 } for i in 0u64..90]
+            let plain = sanguine.linear_model.LogisticRegression { tolerance: 1e-9 }
+            plain.fit(x, y, [])?
+            let m = sanguine.linear_model.LogisticRegression { tolerance: 1e-9 }
+            let monitor = sanguine.callback.ScoringMonitor { names: ["accuracy"] }
+            let root = sanguine.callback.Task { model: "LogisticRegression", name: "fit", steps: .None }
+            sanguine.callback.with_callbacks<sanguine.callback.ScoringMonitor, bool>(mut monitor, root) { mut k =>
+                try {
+                    m.fit_with(x, y, []) { now =>
+                        try {
+                            k.record(root.part("round", now.rounds, .Some(0)), [sanguine.metrics.accuracy_score(y, now.predict(x)?, [])?], true)?
+                            false
+                        }
+                    }?
+                    true
+                }
+            }?
+            assert m.coef.data == plain.coef.data && m.rounds == plain.rounds
+            let path = monitor.latest()?.path(0, true)
+            assert path.len() == m.rounds && path[path.len() - 1] == sanguine.metrics.accuracy_score(y, m.predict(x)?, [])?
+            let short = sanguine.linear_model.LogisticRegression { tolerance: 1e-9 }
+            short.fit_with(x, y, []) { now => .Ok(now.rounds == 2) }?
+            assert short.rounds == 2 && short.classes == plain.classes
+        }
+        let sharp = sanguine.linear_model.LogisticRegression { l1_ratio: 0.5 }
+        assert (try sharp.fit_with(x, [1.0], []) { _ => .Ok(false) }).is_err() && (try short_of(x)).is_err()
+    }
+}

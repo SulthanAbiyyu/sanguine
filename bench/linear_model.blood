@@ -343,3 +343,15 @@ fn SGDOneClassSVM(mut c: Case) fails { sanguine.Error } {
  model.fit(x, [])?
  model.coef.clone() } }?
 }
+
+fn fit_with(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = classification(20_000, 20, 2)
+    c.run() { let model = sanguine.linear_model.LogisticRegression { tolerance: 1e-8 }
+ let steps: u64 = 0
+ model.fit_with(x, y, []) { _ =>
+     steps += 1
+     .Ok(false)
+ }?
+ if steps == 0 { fail .NotFitted }
+ model.coef.data.clone() }?
+}

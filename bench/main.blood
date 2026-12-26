@@ -553,6 +553,15 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "ValidationCurveDisplay" => ValidationCurveDisplay(mut c)?
             "DecisionBoundaryDisplay" => DecisionBoundaryDisplay(mut c)?
             "PartialDependenceDisplay" => PartialDependenceDisplay(mut c)?
+            "CallbackContext" => CallbackContext(mut c)
+            "FitCallback" => FitCallback(mut c)
+            "AutoPropagatedCallbackMixin" => AutoPropagatedCallbackMixin(mut c)
+            "ProgressBar" => ProgressBar(mut c)?
+            "ScoringMonitorLog" => ScoringMonitorLog(mut c)
+            "ScoringMonitor" => ScoringMonitor(mut c)?
+            "with_callbacks" => with_callbacks(mut c)?
+            "fit_with" => fit_with(mut c)?
+            "FrozenEstimator" => FrozenEstimator(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

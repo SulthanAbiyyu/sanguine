@@ -1,6 +1,7 @@
 namespace sanguine
 
 /// Learns from data, then changes data the same way every time.
+/// sklearn: base.TransformerMixin
 pub trait Transformer {
     /// Forgets anything learned before.
     fn fit(mut m: Self, x: Matrix) fails { Error };

@@ -104,7 +104,7 @@ priv fn carve_classes(x: sanguine.Matrix, p: [f64], share: [f64], alpha: f64, in
 
 /// Fits scores for three or more classes at once. `start` and the result hold the coefficients and the
 /// intercept of the first class, then those of the next.
-priv fn fit_classes(x: sanguine.Matrix, y: [u32], count: u64, weights: [f64], alpha: f64, intercept: bool, start: [f64], goal: sanguine.optimize.Goal) -> sanguine.optimize.Lowest needs { sanguine.linalg.Products } fails { sanguine.Error } {
+priv fn fit_classes(x: sanguine.Matrix, y: [u32], count: u64, weights: [f64], alpha: f64, intercept: bool, start: [f64], goal: sanguine.optimize.Goal, watch: (u64, Vec<f64>) -> bool) -> sanguine.optimize.Lowest needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let (n, p) = (x.rows, x.cols)
     let wide = p + 1
     let total = sanguine.kernel.total_weight(n, weights)
@@ -113,7 +113,7 @@ priv fn fit_classes(x: sanguine.Matrix, y: [u32], count: u64, weights: [f64], al
     let scores: Vec<f64> = Vec.filled(block * count, 0.0)
     let turned: Vec<f64> = Vec.filled(count * p, 0.0)
     let first: Vec<f64> = if start.len() == count * wide { start.to_vec() } else { Vec.filled(count * wide, 0.0) }
-    let found = sanguine.optimize.settle<Bowls, sanguine.Error>(first, goal, { w =>
+    let found = sanguine.optimize.settle_with<Bowls, sanguine.Error>(first, goal, { w =>
         let out: Vec<f64> = Vec.filled(count * wide, 0.0)
         let coef = Vec.with_capacity<f64>(count * p)
         for c in 0..count {
@@ -156,7 +156,7 @@ priv fn fit_classes(x: sanguine.Matrix, y: [u32], count: u64, weights: [f64], al
             }
         }
         out
-    })?
+    }, { round, w => watch(round, w) })?
     if !sanguine.kernel.all_finite(found.at) { fail .NonFinite }
     // Adding the same to every class changes nothing, so make them add up to zero.
     let at = found.at.clone()
@@ -192,6 +192,11 @@ pub fn LogisticRegression.fit(mut m: LogisticRegression, x: sanguine.Matrix, y: 
 
 /// `start` holds the coefficients and the intercept of each class of a similar model. It only saves time.
 priv fn LogisticRegression.fit_from(mut m: LogisticRegression, x: sanguine.Matrix, y: [f64], weights: [f64], start: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    m.fit_watched(x, y, weights, start, { _ => false })?
+}
+
+/// Hands over the model after each step, unless it has an L1 penalty.
+priv fn LogisticRegression.fit_watched(mut m: LogisticRegression, x: sanguine.Matrix, y: [f64], weights: [f64], start: [f64], each: (LogisticRegression) -> bool) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     sanguine.check_paired(x.rows, y.len())?
     if x.cols == 0 { fail .Empty }
     check_penalty(m.alpha, m.l1_ratio, m.tolerance)?
@@ -203,15 +208,17 @@ priv fn LogisticRegression.fit_from(mut m: LogisticRegression, x: sanguine.Matri
     let goal = sanguine.optimize.Goal { tolerance: m.tolerance, max_rounds: m.max_rounds }
     if classes.len() == 2 {
         let target: Vec<f64> = [if v == classes[1] { 1.0 } else { 0.0 } for v in y]
-        let found = fit_curve(x, target, share, .Odds, alpha * (1.0 - m.l1_ratio), alpha * m.l1_ratio, m.fit_intercept, start, goal)?
+        let found = fit_curve(x, target, share, .Odds, alpha * (1.0 - m.l1_ratio), alpha * m.l1_ratio, m.fit_intercept, start, goal, { round, w => each(LogisticRegression { alpha: m.alpha, classes: classes.clone(), coef: sanguine.Matrix { rows: 1, cols: x.cols, data: w[..x.cols].to_vec() }, intercept: [w[x.cols]], rounds: round }) })?
         m.coef = sanguine.Matrix { rows: 1, cols: x.cols, data: found.coef.clone() }
         m.intercept = [found.intercept]
         m.rounds = found.rounds
     } else {
         if m.l1_ratio != 0.0 { fail .InvalidParameter { name: "l1_ratio" } }
         x.check_finite()?
-        let found = fit_classes(x, sanguine.labels.Encoder.new(classes.clone()).encode(y)?, classes.len(), share, alpha, m.fit_intercept, start, goal)?
         let wide = x.cols + 1
+        let found = fit_classes(x, sanguine.labels.Encoder.new(classes.clone()).encode(y)?, classes.len(), share, alpha, m.fit_intercept, start, goal, { round, w =>
+            each(LogisticRegression { alpha: m.alpha, classes: classes.clone(), coef: sanguine.Matrix { rows: classes.len(), cols: x.cols, data: [w[k / x.cols * wide + k % x.cols] for k in 0..classes.len() * x.cols] }, intercept: [w[c * wide + x.cols] for c in 0..classes.len()], rounds: round })
+        })?
         m.coef = sanguine.Matrix { rows: classes.len(), cols: x.cols, data: [found.at[k / x.cols * wide + k % x.cols] for k in 0..classes.len() * x.cols] }
         m.intercept = [found.at[c * wide + x.cols] for c in 0..classes.len()]
         m.rounds = found.rounds
@@ -324,3 +331,21 @@ pub fn LogisticRegressionCV.fit(mut m: LogisticRegressionCV, x: sanguine.Matrix,
 pub fn LogisticRegressionCV.predict(m: LogisticRegressionCV, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } { m.best.predict(x)? }
 
 pub fn LogisticRegressionCV.predict_proba(m: LogisticRegressionCV, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } { m.best.predict_proba(x)? }
+
+/// Like `fit`, and hands over the model as it stands after every step. `true` stops there. `rounds` tells which step it is. An error ends the fit and comes back.
+/// Not for `l1_ratio` above 0.
+/// sklearn: callback.CallbackSupportMixin
+pub fn LogisticRegression.fit_with(mut m: LogisticRegression, x: sanguine.Matrix, y: [f64], weights: [f64], each: (LogisticRegression) -> Result<bool, sanguine.Error>) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if m.l1_ratio != 0.0 { fail .InvalidParameter { name: "l1_ratio" } }
+    let trouble: Option<sanguine.Error> = .None
+    m.fit_watched(x, y, weights, [], { now =>
+        match each(now) {
+            .Ok(stop) => stop
+            .Err(e) => {
+                trouble = .Some(e.clone())
+                true
+            }
+        }
+    })?
+    if trouble is .Some(e) { fail e }
+}

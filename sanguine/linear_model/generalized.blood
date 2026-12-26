@@ -212,7 +212,7 @@ priv fn fit_sharp(x: sanguine.Matrix, y: [f64], share: [f64], curve: Curve, l2: 
 
 /// Minimizes the weighted mean loss plus `l1 |coef| + l2 |coef|^2 / 2`. `start` holds the coefficients and
 /// the intercept to begin with, or nothing.
-priv fn fit_curve(x: sanguine.Matrix, y: [f64], weights: [f64], curve: Curve, l2: f64, l1: f64, intercept: bool, start: [f64], goal: sanguine.optimize.Goal) -> Bent needs { sanguine.linalg.Products } fails { sanguine.Error } {
+priv fn fit_curve(x: sanguine.Matrix, y: [f64], weights: [f64], curve: Curve, l2: f64, l1: f64, intercept: bool, start: [f64], goal: sanguine.optimize.Goal, watch: (u64, Vec<f64>) -> bool) -> Bent needs { sanguine.linalg.Products } fails { sanguine.Error } {
     sanguine.check_paired(x.rows, y.len())?
     if x.cols == 0 { fail .Empty }
     if !sanguine.kernel.all_finite(y) { fail .NonFinite }
@@ -240,7 +240,7 @@ priv fn fit_curve(x: sanguine.Matrix, y: [f64], weights: [f64], curve: Curve, l2
     let block = std.num.max(8_000 / p, 64) & ~3
     let height: Vec<f64> = Vec.filled(block, 0.0)
     let (slope, turn) = (Vec.filled(block, 0.0f64), Vec.filled(block, 0.0f64))
-    let found = sanguine.optimize.settle<Bowl, sanguine.Error>(first, goal, { w =>
+    let found = sanguine.optimize.settle_with<Bowl, sanguine.Error>(first, goal, { w =>
         let out: Vec<f64> = Vec.filled(p + 1, 0.0)
         let at: u64 = 0
         // Few enough rows at a time that they stay in the fastest cache for the second product.
@@ -265,7 +265,7 @@ priv fn fit_curve(x: sanguine.Matrix, y: [f64], weights: [f64], curve: Curve, l2
         // Rows far out on the curve have almost no curvature left. This keeps the total above zero.
         for i in 0..x.rows { sizes[i] = share[i] * std.f64.max(sizes[i], 1e-12) }
         carve(x, sizes, l2, intercept, careful)?
-    }, { bowl, v => climb(bowl, v) })?
+    }, { bowl, v => climb(bowl, v) }, { round, w => watch(round, w) })?
     if !sanguine.kernel.all_finite(found.at) { fail .NonFinite }
     Bent { coef: found.at[..p].to_vec(), intercept: found.at[p], rounds: found.rounds }
 }
@@ -309,7 +309,7 @@ pub struct PoissonRegressor {
 
 pub fn PoissonRegressor.fit(mut m: PoissonRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     check_spread(y, 1.0)?
-    let found = fit_curve(x, y, weights, .Log(1.0), m.alpha, 0.0, m.fit_intercept, [], sanguine.optimize.Goal { tolerance: m.tolerance, max_rounds: m.max_rounds })?
+    let found = fit_curve(x, y, weights, .Log(1.0), m.alpha, 0.0, m.fit_intercept, [], sanguine.optimize.Goal { tolerance: m.tolerance, max_rounds: m.max_rounds }, { _, _ => false })?
     m.coef = found.coef.clone()
     m.intercept = found.intercept
     m.rounds = found.rounds
@@ -333,7 +333,7 @@ pub struct GammaRegressor {
 
 pub fn GammaRegressor.fit(mut m: GammaRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     check_spread(y, 2.0)?
-    let found = fit_curve(x, y, weights, .Log(2.0), m.alpha, 0.0, m.fit_intercept, [], sanguine.optimize.Goal { tolerance: m.tolerance, max_rounds: m.max_rounds })?
+    let found = fit_curve(x, y, weights, .Log(2.0), m.alpha, 0.0, m.fit_intercept, [], sanguine.optimize.Goal { tolerance: m.tolerance, max_rounds: m.max_rounds }, { _, _ => false })?
     m.coef = found.coef.clone()
     m.intercept = found.intercept
     m.rounds = found.rounds
@@ -373,7 +373,7 @@ priv fn TweedieRegressor.logs(m: TweedieRegressor) -> bool { m.link == .Log || (
 
 pub fn TweedieRegressor.fit(mut m: TweedieRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     check_spread(y, m.power)?
-    let found = fit_curve(x, y, weights, if m.logs() { .Log(m.power) } else { .Direct(m.power) }, m.alpha, 0.0, m.fit_intercept, [], sanguine.optimize.Goal { tolerance: m.tolerance, max_rounds: m.max_rounds })?
+    let found = fit_curve(x, y, weights, if m.logs() { .Log(m.power) } else { .Direct(m.power) }, m.alpha, 0.0, m.fit_intercept, [], sanguine.optimize.Goal { tolerance: m.tolerance, max_rounds: m.max_rounds }, { _, _ => false })?
     m.coef = found.coef.clone()
     m.intercept = found.intercept
     m.rounds = found.rounds

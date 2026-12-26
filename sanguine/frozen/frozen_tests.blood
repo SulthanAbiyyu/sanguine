@@ -1,0 +1,17 @@
+namespace sanguine.frozen
+
+test "FrozenEstimator does not learn again" {
+    let (x, other) = (sanguine.Matrix { rows: 2, cols: 1, data: [1.0, 3.0] }, sanguine.Matrix { rows: 2, cols: 1, data: [10.0, 50.0] })
+    let scaler = sanguine.preprocessing.StandardScaler {}
+    scaler.fit(x)?
+    let m = Estimator { inner: scaler }
+    m.fit(other)?
+    assert m.transform(x)?.data == [-1.0, 1.0]
+    let p = sanguine.pipeline.Pipeline.new(m, sanguine.preprocessing.StandardScaler {})
+    p.fit(other)?
+    assert p.transform(other)?.data == [-1.0, 1.0] && p.first.transform(x)?.data == [-1.0, 1.0]
+    // Freezing what never learned does not help it.
+    let raw = Estimator { inner: sanguine.preprocessing.StandardScaler {} }
+    raw.fit(x)?
+    assert (try raw.transform(x)).is_err()
+}

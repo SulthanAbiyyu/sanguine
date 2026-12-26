@@ -1,0 +1,127 @@
+namespace sanguine.callback
+
+test "CallbackContext numbers tasks inside tasks" {
+    let root = Task { model: "Grid", name: "fit", steps: .Some(2) }
+    let one = root.part("candidate", 1, .None)
+    assert one.path == [0, 1] && one.model == "Grid" && one.depth == 0 && one.steps == .None
+    let inner = one.handed_to("Ridge", .Some(3))
+    assert inner.path == [0, 1] && inner.model == "Ridge" && inner.depth == 1 && inner.part("round", 2, .Some(0)).path == [0, 1, 2]
+}
+
+/// Counts what it hears, and asks to stop after some tasks.
+struct Counter {
+    setups: u64 = 0
+    begins: u64 = 0
+    ends: u64 = 0
+    teardowns: u64 = 0
+    limit: u64 = 1_000_000
+}
+
+impl FitCallback for Counter {
+    fn setup(mut c: Self, _: Task) fails { sanguine.Error } { c.setups += 1 }
+
+    fn begin(mut c: Self, _: Task) { c.begins += 1 }
+
+    fn end(mut c: Self, _: Task) -> bool {
+        c.ends += 1
+        c.ends >= c.limit
+    }
+
+    fn teardown(mut c: Self, _: Task) fails { sanguine.Error } { c.teardowns += 1 }
+}
+
+test "FitCallback is told of everything, also in pairs" {
+    let root = Task { model: "Model", name: "fit" }
+    let both = Both { first: Counter {}, second: Both { first: Counter { limit: 2 }, second: Counter {} } }
+    both.setup(root)?
+    both.begin(root)
+    assert !both.end(root) && both.end(root)
+    both.teardown(root)?
+    let c = both.second.first
+    assert both.first.setups == 1 && both.first.begins == 1 && both.first.ends == 2 && c.ends == 2 && c.teardowns == 1 && both.second.second.teardowns == 1
+}
+
+test "AutoPropagatedCallbackMixin becomes a limit on the depth" {
+    let root = Task { model: "Grid", name: "fit", steps: .Some(1) }
+    let inner = root.part("candidate", 0, .None).handed_to("Pipeline", .None)
+    let deep = inner.part("step", 0, .None).handed_to("Ridge", .Some(0))
+    let counts: Vec<u64> = []
+    let limits: Vec<Option<u64>> = [.Some(0), .Some(1), .Some(2), .None]
+    for most in limits {
+        let c = Nested { inner: Counter { limit: 1 }, max_depth: most }
+        c.setup(root)?
+        for t in [root.clone(), inner.clone(), deep.clone()] {
+            c.begin(t)
+            c.end(t)
+        }
+        c.teardown(root)?
+        assert c.inner.begins == c.inner.ends && c.inner.teardowns == 1
+        counts.push(c.inner.ends)
+    }
+    assert counts == [1, 2, 3, 3]
+}
+
+test "ProgressBar adds up the shares of tasks inside tasks" {
+    let root = Task { model: "Grid", name: "fit", steps: .Some(2) }
+    let b = ProgressBar { width: 4 }
+    assert b.progress() == 0.0 && b.text() == ""
+    b.end(root)
+    b.setup(root)?
+    b.begin(root)
+    let one = root.part("candidate", 0, .None)
+    b.begin(one)
+    assert b.progress() == 0.0
+    let inner = one.handed_to("Ridge", .Some(4))
+    b.begin(inner)
+    for i in 0u64..3 {
+        let step = inner.part("round", i, .Some(0))
+        b.begin(step)
+        b.end(step)
+    }
+    // Three quarters of the first half.
+    assert b.progress() == 0.375 && b.text() == "Grid - fit ━    38%\n  Grid - candidate #0 ━━━  75%\n"
+    b.end(one)
+    // A task that never began does not count.
+    b.end(root.part("candidate", 9, .None))
+    assert b.progress() == 0.5
+    b.end(root)
+    assert b.progress() == 1.0
+    b.teardown(root)?
+}
+
+test "ScoringMonitorLog gives one score in order" {
+    let t = Task { model: "Model", name: "fit" }
+    let log = ScoringMonitorLog { model: "Model", names: ["a", "b"], train: [Scored { task: t.clone(), scores: [1.0, 2.0] }, Scored { task: t.clone(), scores: [3.0, 4.0] }] }
+    assert log.path(1, true) == [2.0, 4.0] && log.path(0, false).is_empty()
+    assert earlier(log.train[0], log.train[1]) == .Equal && earlier(Scored { task: t.part("x", 1, .None), scores: [] }, log.train[0]) == .Greater
+    assert earlier(Scored { task: t.part("x", 1, .None), scores: [] }, Scored { task: t.part("x", 2, .None), scores: [] }) == .Less
+}
+
+test "ScoringMonitor keeps a log for each fit" {
+    let root = Task { model: "Model", name: "fit" }
+    let m = ScoringMonitor { names: ["loss"] }
+    assert (try m.latest()).is_err() && (try m.record(root, [1.0], true)) == .Err(.NotFitted)
+    for run in 0u64..2 {
+        m.setup(root)?
+        m.record(root, [9.0 + run.to_f64()], true)?
+        for i in [2u64, 0, 1] { m.record(root.part("round", i, .Some(0)), [i.to_f64()], i != 1)? }
+        m.teardown(root)?
+    }
+    let log = m.latest()?
+    assert m.logs.len() == 2 && log.model == "Model" && log.path(0, true) == [10.0, 0.0, 2.0] && log.path(0, false) == [1.0]
+    assert (try m.record(root, [], true)) == .Err(.Shape { expected: 1, actual: 0 })
+    let empty = ScoringMonitor { names: [] }
+    assert (try empty.setup(root)).is_err()
+}
+
+test "with_callbacks tears down after a failure too" {
+    let root = Task { model: "Model", name: "fit" }
+    let c = Counter {}
+    let got = with_callbacks<Counter, u64>(mut c, root) { mut k =>
+        k.begin(root.part("round", 0, .Some(0)))
+        .Ok(7)
+    }?
+    assert got == 7 && c.setups == 1 && c.begins == 2 && c.ends == 1 && c.teardowns == 1
+    let bad = try with_callbacks<Counter, u64>(mut c, root) { mut _ => .Err(.Empty) }
+    assert bad == .Err(.Empty) && c.setups == 2 && c.ends == 1 && c.teardowns == 2
+}

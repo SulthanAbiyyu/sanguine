@@ -1,0 +1,12 @@
+namespace bench
+
+
+fn FrozenEstimator(mut c: Case) fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 100_000, cols: 10, data: r.normals(1_000_000) }
+    let scaler = sanguine.preprocessing.StandardScaler {}
+    scaler.fit(x)?
+    let m = sanguine.frozen.Estimator { inner: scaler }
+    c.run() { m.fit(x)?
+ m.transform(x)?.data }?
+}

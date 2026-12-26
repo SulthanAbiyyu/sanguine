@@ -76,6 +76,11 @@ priv fn Memory.way(m: Memory, slope: [f64], first: f64, scale: (Vec<f64>) -> Vec
 /// `carve` measures the curvature at a point, only roughly unless told to be careful, and `scale` uses it
 /// to turn a slope into a step. The curvature is measured again when progress slows down.
 pub fn settle<B, E>(start: Vec<f64>, goal: Goal, slope_at: (Vec<f64>) -> Vec<f64> fails E, carve: (Vec<f64>, bool) -> B fails E, scale: (B, Vec<f64>) -> Vec<f64>) -> Lowest fails E {
+    settle_with<B, E>(start, goal, { w => slope_at(w)? }, { w, careful => carve(w, careful)? }, { b, v => scale(b, v) }, { _, _ => false })?
+}
+
+/// Like `settle`, and tells `watch` the number of each round and where it led. `true` stops there.
+pub fn settle_with<B, E>(start: Vec<f64>, goal: Goal, slope_at: (Vec<f64>) -> Vec<f64> fails E, carve: (Vec<f64>, bool) -> B fails E, scale: (B, Vec<f64>) -> Vec<f64>, watch: (u64, Vec<f64>) -> bool) -> Lowest fails E {
     let at = start.clone()
     let slope = slope_at(at)?
     let worst = steepest(slope)
@@ -112,6 +117,7 @@ pub fn settle<B, E>(start: Vec<f64>, goal: Goal, slope_at: (Vec<f64>) -> Vec<f64
         worst = steepest(slope)
         rounds += 1
         since += 1
+        if watch(rounds, at) { break }
     }
     Lowest { at, value: std.f64.NAN, rounds, settled: worst <= goal.tolerance }
 }

@@ -1,0 +1,13 @@
+/// Models that no longer learn.
+namespace sanguine.frozen
+
+/// A fitted transformer that `fit` leaves alone, such as inside a pipeline. A frozen model needs no such type: hand the
+/// fitted model to what comes next.
+/// sklearn: frozen.FrozenEstimator
+pub struct Estimator<T> { pub inner: T }
+
+impl<T: sanguine.Transformer> sanguine.Transformer for Estimator<T> {
+    fn fit(mut m: Self, _: sanguine.Matrix) fails { sanguine.Error } { }
+
+    fn transform(m: Self, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } { m.inner.transform(x)? }
+}
