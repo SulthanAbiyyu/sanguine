@@ -1,0 +1,91 @@
+/// Class labels: finding the distinct ones and turning them into indices.
+namespace sanguine.labels
+
+/// Labels that are whole numbers below this use a lookup table instead of a search.
+const TABLE_LEN: u64 = 4096
+/// The index of a value that is not one of the classes.
+pub const MISSING: u32 = 0xffff_ffff
+
+/// The distinct values, sorted. Fails when one is NaN or infinite.
+pub fn distinct(xs: [f64]) -> Vec<f64> fails { sanguine.Error } { distinct_pair(xs, [])? }
+
+/// The distinct values of both inputs together, sorted.
+pub fn distinct_pair(a: [f64], b: [f64]) -> Vec<f64> fails { sanguine.Error } {
+    let seen: Vec<bool> = Vec.filled(TABLE_LEN, false)
+    if mark_seen(a, mut seen) && mark_seen(b, mut seen) {
+        return [i.to_f64() for i in 0..TABLE_LEN if seen[i]]
+    }
+    if !(sanguine.kernel.all_finite(a) && sanguine.kernel.all_finite(b)) { fail .NonFinite }
+    let sorted = Vec.with_capacity<f64>(a.len() + b.len())
+    // Adding zero turns -0.0 into 0.0, so the two count as one label.
+    for x in a { sorted.push(x + 0.0) }
+    for x in b { sorted.push(x + 0.0) }
+    std.slice.sort_f64(mut sorted)
+    [sorted[i] for i in 0..sorted.len() if i == 0 || sorted[i] != sorted[i - 1]]
+}
+
+/// Marks each value in `seen`, or stops and returns false at one that has no place there.
+priv fn mark_seen(xs: [f64], mut seen: [bool]) -> bool {
+    for x in xs {
+        let i = x.to_u64()
+        if i >= seen.len() || i.to_f64() != x { return false }
+        seen[i] = true
+    }
+    true
+}
+
+/// Maps each class to its position in `classes`.
+pub struct Encoder {
+    pub classes: Vec<f64>
+    priv table: Vec<u32>
+    priv order: Vec<u32>
+}
+
+/// `classes` must be finite and distinct, in any order.
+pub fn Encoder.new(move classes: Vec<f64>) -> Encoder {
+    let table = []
+    let top = 0.0
+    let whole = true
+    for c in classes {
+        top = std.f64.max(top, c)
+        whole = whole && c >= 0.0 && c.fract() == 0.0
+    }
+    if whole && top < TABLE_LEN.to_f64() {
+        table = Vec.filled(top.to_u64() + 1, MISSING)
+        for i in 0..classes.len() { table[classes[i].to_u64()] = i.to_u32() }
+    }
+    let order = [i.to_u32() for i in 0..classes.len()]
+    order.sort_unstable_by { a, b => if classes[a.to_u64()] < classes[b.to_u64()] { .Less } else { .Greater } }
+    Encoder { classes, table, order }
+}
+
+/// The position of `x` in `classes`, or `MISSING`.
+@inline
+pub fn Encoder.index(e: Encoder, x: f64) -> u32 {
+    if !e.table.is_empty() {
+        let i = x.to_u64()
+        return if i < e.table.len() && i.to_f64() == x { e.table[i] } else { MISSING }
+    }
+    e.search(x)
+}
+
+priv fn Encoder.search(e: Encoder, x: f64) -> u32 {
+    let low: u64 = 0
+    let high = e.order.len()
+    while low < high {
+        let middle = (low + high) / 2
+        if e.classes[e.order[middle].to_u64()] < x { low = middle + 1 } else { high = middle }
+    }
+    if low < e.order.len() && e.classes[e.order[low].to_u64()] == x { e.order[low] } else { MISSING }
+}
+
+/// The index of every value. Fails when one is not a class.
+pub fn Encoder.encode(e: Encoder, xs: [f64]) -> Vec<u32> fails { sanguine.Error } {
+    let out = Vec.with_capacity<u32>(xs.len())
+    for x in xs {
+        let i = e.index(x)
+        if i == MISSING { fail .InvalidTarget }
+        out.push(i)
+    }
+    out
+}

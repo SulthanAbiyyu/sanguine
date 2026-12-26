@@ -1,0 +1,27 @@
+namespace sanguine.labels
+
+test "distinct sorts and drops repeats for whole, negative and fractional labels" {
+    assert distinct([2.0, 0.0, 2.0, 1.0])? == [0.0, 1.0, 2.0]
+    assert distinct([1.5, -1.0, 1.5, 5000.0])? == [-1.0, 1.5, 5000.0]
+    assert distinct([-1.0, 0.0, -0.0])? == [-1.0, 0.0]
+    assert distinct_pair([1.0], [3.0, 1.0])? == [1.0, 3.0]
+    assert distinct([])?.is_empty()
+    assert try { distinct([1.0, 0.0 / 0.0])? } is .Err(.NonFinite)
+}
+
+test "encoding round-trips through the table and the search" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    for scale in [1.0f64, 0.5, -3.0] {
+        let xs = [r.below(50).to_f64() * scale for _ in 0..200]
+        let e = Encoder.new(distinct(xs)?)
+        let codes = e.encode(xs)?
+        for i in 0..xs.len() { assert e.classes[codes[i].to_u64()] == xs[i] }
+        assert e.index(1e6) == MISSING && e.index(0.25) == MISSING && e.index(0.0 / 0.0) == MISSING
+    }
+}
+
+test "encoding keeps the caller's class order" {
+    let e = Encoder.new([3.0, 1.0])
+    assert e.index(3.0) == 0 && e.index(1.0) == 1
+    assert try { e.encode([2.0])? } is .Err(.InvalidTarget)
+}
