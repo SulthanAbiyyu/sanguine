@@ -30,3 +30,18 @@ test "KNeighborsRegressor matches scikit-learn" {
         assert near(by_distance.predict(q)?, [3.8732115481562928, -1.6852185756949298, -1.554395820007316, -1.6310643223455912, -0.2151213395027731, 0.045428133772093766, -0.8506924527039141, 0.11463919393250625, 0.45433843338139296], 1e-12) && near(by_distance.predict(x)?, y, 1e-12)
     }
 }
+
+test "RadiusNeighborsClassifier matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, q) = clouds(60, 3, 3)
+        let (y, _) = marked(x)
+        let m = RadiusNeighborsClassifier { radius: 1.1, outliers: .Common }
+        m.fit(x, y)?
+        assert m.predict(q)? == [3.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0] && near(m.predict_proba(q)?.data, [0.0, 0.5, 0.5, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.8888888888888888, 0.1111111111111111, 0.0, 0.9, 0.1, 0.0, 1.0, 0.0, 0.0], 1e-12)
+        m.outliers = .Label(9.0)
+        m.radius = 0.6
+        assert m.predict(q)? == [9.0, 1.0, 1.0, 1.0, 1.0, 9.0, 1.0, 1.0, 9.0]
+        m.outliers = .Fail
+        assert try { m.predict(q)? } is .Err(.InvalidParameter { .. })
+    }
+}

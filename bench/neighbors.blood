@@ -80,3 +80,10 @@ fn KNeighborsRegressor(mut c: Case) needs { sanguine.linalg.Products, std.tasks.
  m.fit(x, y)?
  m.predict(x)? }?
 }
+
+fn RadiusNeighborsClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = labelled(20_000, 5)
+    c.run() { let m = sanguine.neighbors.RadiusNeighborsClassifier { radius: 0.8, outliers: .Common }
+ m.fit(x, y)?
+ m.predict_proba(x)?.data.clone() }?
+}

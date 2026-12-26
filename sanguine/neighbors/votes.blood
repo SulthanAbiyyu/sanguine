@@ -85,3 +85,74 @@ priv fn average(targets: [f64], places: [u64], weights: [f64]) -> f64 {
     for c in 0..places.len() { sum += weights[c] * targets[places[c]] }
     sum / sanguine.kernel.sum(weights)
 }
+
+/// What to say about a row without neighbours.
+pub enum Outliers {
+    /// Refuse to predict.
+    Fail
+    /// The most common class of the training rows.
+    Common
+    /// This class, which may be one that never came up in training.
+    Label(f64)
+}
+
+/// The class that most rows within reach have.
+/// sklearn: neighbors.RadiusNeighborsClassifier
+pub struct RadiusNeighborsClassifier {
+    pub radius: f64 = 1.0
+    pub voting: Voting = .Equal
+    pub outliers: Outliers = .Fail
+    pub finder: NearestNeighbors = NearestNeighbors {}
+    pub classes: Vec<f64> = []
+    pub codes: Vec<u64> = []
+}
+
+pub fn RadiusNeighborsClassifier.fit(mut m: RadiusNeighborsClassifier, x: sanguine.Matrix, y: [f64]) fails { sanguine.Error } {
+    let (classes, codes) = encode(x, y)?
+    m.finder.fit(x)?
+    m.classes = classes
+    m.codes = codes
+}
+
+/// The class for rows without neighbours.
+priv fn RadiusNeighborsClassifier.fallback(m: RadiusNeighborsClassifier) -> Option<f64> {
+    match m.outliers {
+        .Fail => .None
+        .Label(v) => .Some(v)
+        .Common => {
+            let counts: Vec<u64> = Vec.filled(m.classes.len(), 0)
+            for c in m.codes { counts[c] += 1 }
+            let best: u64 = 0
+            for g in 1..counts.len() { if counts[g] > counts[best] { best = g } }
+            .Some(m.classes[best])
+        }
+    }
+}
+
+/// The share of each class among the neighbours, with a row per sample. All are 0 for a row without
+/// neighbours whose label is not one of the classes.
+pub fn RadiusNeighborsClassifier.predict_proba(m: RadiusNeighborsClassifier, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let near = m.finder.radius_neighbors(x, m.radius)?
+    let out = sanguine.Matrix.zeros(x.rows, m.classes.len())
+    let spare = m.fallback()
+    for i in 0..x.rows {
+        let (places, weights) = (near.row_places(i), m.voting.weights(near.row_values(i)))
+        if places.is_empty() {
+            if spare is .Some(label) { for g in 0..out.cols { if m.classes[g] == label { out.set(i, g, 1.0) } } } else { fail .InvalidParameter { name: "radius" } }
+            continue
+        }
+        let total = sanguine.kernel.sum(weights)
+        for c in 0..places.len() { out.data[i * out.cols + m.codes[places[c]]] += weights[c] }
+        for g in 0..out.cols { out.data[i * out.cols + g] = out.data[i * out.cols + g] / total }
+    }
+    out
+}
+
+pub fn RadiusNeighborsClassifier.predict(m: RadiusNeighborsClassifier, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let shares = m.predict_proba(x)?
+    let out = sanguine.scores.leaders(shares, m.classes)
+    if m.fallback() is .Some(label) {
+        for i in 0..x.rows { if sanguine.kernel.sum(shares.row(i)) == 0.0 { out[i] = label } }
+    }
+    out
+}

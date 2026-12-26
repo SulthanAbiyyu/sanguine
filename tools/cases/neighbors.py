@@ -59,3 +59,8 @@ def KNeighborsClassifier():
 def KNeighborsRegressor():
     x, y = labelled(20_000, 5)
     return lambda: neighbors.KNeighborsRegressor().fit(x, y).predict(x)
+
+@case("20000 rows, 5 columns, 3 classes, radius 0.8", features=['neighbors.RadiusNeighborsClassifier'], tolerance=1e-12)
+def RadiusNeighborsClassifier():
+    x, y = labelled(20_000, 5)
+    return lambda: neighbors.RadiusNeighborsClassifier(0.8, outlier_label='most_frequent').fit(x, y).predict_proba(x)

@@ -316,6 +316,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "RadiusNeighborsTransformer" => RadiusNeighborsTransformer(mut c)?
             "KNeighborsClassifier" => KNeighborsClassifier(mut c)?
             "KNeighborsRegressor" => KNeighborsRegressor(mut c)?
+            "RadiusNeighborsClassifier" => RadiusNeighborsClassifier(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2
