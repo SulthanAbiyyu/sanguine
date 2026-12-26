@@ -75,3 +75,12 @@ def graphical_lasso():
 def GraphicalLassoCV():
     x = chained(500, 30)
     return lambda: covariance.GraphicalLassoCV(tol=1e-8,enet_tol=1e-10,max_iter=1000).fit(x).precision_
+
+def spoiled(rows, cols):
+    x = chained(rows, cols)
+    x[: rows // 10 * 10 : 10] = 3.0 * x[: rows // 10 * 10 : 10] + 8.0
+    return x
+@case("2000 rows, 10 columns, a tenth of the rows far away", features=['covariance.MinCovDet'], tolerance=1e-6)
+def MinCovDet():
+    x = spoiled(2000, 10)
+    return lambda: covariance.MinCovDet(random_state=0).fit(x).dist_

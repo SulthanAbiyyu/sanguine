@@ -93,3 +93,16 @@ fn GraphicalLassoCV(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tas
  m.fit(x, plan)?
  m.precision.data.clone() }?
 }
+
+/// `chained` rows, of which one in ten lies far away.
+fn spoiled(rows: u64, cols: u64) -> sanguine.Matrix {
+    let x = chained(rows, cols)
+    for i in 0..rows / 10 { for j in 0..cols { x.set(i * 10, j, 3.0 * x.at(i * 10, j) + 8.0) } }
+    x
+}
+fn MinCovDet(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = spoiled(2000, 10)
+    c.run() { let m = sanguine.covariance.MinCovDet {}
+ m.fit(x)?
+ m.distances.clone() }?
+}

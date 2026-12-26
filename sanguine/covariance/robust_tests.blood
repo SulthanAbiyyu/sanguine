@@ -1,0 +1,53 @@
+namespace sanguine.covariance
+
+/// Rows of which every fifth is far away.
+fn dirty(rows: u64, cols: u64) -> sanguine.Matrix {
+    let r = sanguine.random.State.seeded(8)
+    let x = sanguine.Matrix { rows, cols, data: r.normals(rows * cols) }
+    for i in 0..rows {
+        for j in 1..cols { x.set(i, j, x.at(i, j) + 0.5 * x.at(i, j - 1)) }
+        if i % 5 == 0 { for j in 0..cols { x.set(i, j, 2.0 * x.at(i, j) + 7.0) } }
+    }
+    x
+}
+
+fn count_of(support: [bool]) -> f64 {
+    let n: f64 = 0.0
+    for v in support { if v { n += 1.0 } }
+    n
+}
+
+test "fast_mcd matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        // One size for each way to split up the search.
+        let cases: Vec<(u64, u64, Vec<f64>, Vec<f64>, Vec<f64>)> = [
+            (80, 3, [-0.20477238009974372, -0.18790976412754992, -0.0907789368943599], [0.4879752003495598, 0.32426294588809573, 0.2033611429235512, 0.32426294588809573, 0.7015855722977656, 0.41633134271630745, 0.2033611429235512, 0.41633134271630745, 0.7616162922460051], [42.0, 3216.733753667985, 25.03582786405605]), (700, 2, [-0.14620514783661231, -0.13249271509574964], [0.4812523435005406, 0.32455909091877555, 0.32455909091877555, 0.6187214631006956], [352.0, 23038.104729624232, 9.30410316662758]), (1800, 2, [-0.07144394476652861, -0.07308281954584371], [0.3721805268768551, 0.20198357471162828, 0.20198357471162828, 0.5796219113819849], [902.0, 71502.04331830746, 12.877037602657964])
+        ]
+        for (rows, cols, mean, covariance, rest) in cases {
+            let core = fast_mcd(dirty(rows, cols), .None, 0)?
+            assert near(core.mean, mean, 1e-9) && near(core.covariance.data, covariance, 1e-9)
+            assert near([count_of(core.support), sanguine.kernel.sum(core.distances), core.distances[1]], rest, 1e-9)
+        }
+        // Two rows are equally far from the middle of a single column, and scikit-learn picks either.
+        let single = fast_mcd(dirty(41, 1), .None, 0)?
+        assert near(single.mean, [0.24665327965008382], 1e-12) && count_of(single.support) == 22.0
+        let core = fast_mcd(dirty(60, 2), .Some(0.7), 1)?
+        assert near(core.mean, [0.007878539445445757, -0.11370440680872355], 1e-9) && count_of(core.support) == 42.0
+        assert try { fast_mcd(dirty(20, 2), .Some(1.5), 0)? } is .Err(.InvalidParameter { .. })
+        assert try { fast_mcd(sanguine.Matrix.zeros(20, 2), .None, 0)? } is .Err(.Singular)
+    }
+}
+
+test "MinCovDet matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = dirty(80, 3)
+        let m = MinCovDet {}
+        m.fit(x)?
+        assert near(m.gauss.mean, [-0.10935434154650596, 0.013861218943552378, -0.04775307530322295], 1e-9) && near(m.gauss.covariance.data, [0.9234995287470807, 0.5990200605255586, 0.34553525243078437, 0.5990200605255586, 1.5821299617533264, 0.8325575090345059, 0.34553525243078437, 0.8325575090345059, 1.3586550167608658], 1e-9) && near(m.distances[..6], [75.3750594150874, 12.800399920979046, 7.157902021548008, 7.005403171925778, 1.4747811124076746, 57.14989711235694], 1e-9)
+        assert near([count_of(m.support), m.gauss.score(x)?], [61.0, -13.061835297824718], 1e-9)
+        m.centered = false
+        m.share = .Some(0.8)
+        m.fit(x)?
+        assert near(m.gauss.covariance.data, [1.1208196307277105, 0.7342110995433575, 0.4179953823909817, 0.7342110995433575, 1.8346460856812246, 0.7488553499316281, 0.4179953823909817, 0.7488553499316281, 1.385556368414192], 1e-9) && near(m.raw.covariance.data, [1.0392598496861896, 0.6807840405631975, 0.38757870255281657, 0.6807840405631975, 1.7011425950797152, 0.6943626584246635, 0.38757870255281657, 0.6943626584246635, 1.2847322296050105], 1e-9) && near([count_of(m.support)], [64.0], 0.0)
+    }
+}
