@@ -116,3 +116,8 @@ def cluster_optics_xi():
 def OPTICS():
     x = clumps(3000, 3, 8)
     return lambda: cluster.OPTICS(metric='manhattan').fit(x).labels_
+
+@case("10000 rows, 5 columns", features=['cluster.HDBSCAN'], tolerance=0)
+def HDBSCAN():
+    x = clumps(10_000, 5, 8)
+    return lambda: cluster.HDBSCAN(copy=True).fit(x).labels_
