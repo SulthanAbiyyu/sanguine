@@ -60,3 +60,8 @@ def SelectorMixin():
 
     m = Own()
     return lambda: m.inverse_transform(m.transform(x))
+
+@case("20000 rows, 100 columns", features=['feature_selection.VarianceThreshold'], tolerance=1e-9)
+def VarianceThreshold():
+    x, y = kinds(20_000, 100)
+    return lambda: feature_selection.VarianceThreshold().fit(x).variances_

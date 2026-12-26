@@ -8,3 +8,19 @@ test "SelectorMixin takes columns out and puts them back" {
     assert m.inverse_transform(less)?.data == [1.0, 0.0, 3.0, 4.0, 0.0, 6.0]
     assert (try m.transform(less)).is_err() && (try m.inverse_transform(x)).is_err() && (try SelectorMixin {}.transform(x)).is_err()
 }
+
+test "VarianceThreshold matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, _, _) = told()
+        let plain_table = VarianceThreshold {}
+        plain_table.fit(x)?
+        assert near(plain_table.variances, [1.1174719544518663, 1.4411336247967619, 0.6839985720277241, 1.25, 0.0], 1e-10) && plain_table.selection.kept == [true, true, true, true, false]
+        x.set(3, 0, std.f64.NAN)
+        x.set(5, 2, std.f64.NAN)
+        let m = VarianceThreshold { threshold: 0.9 }
+        m.fit(x)?
+        assert near(m.variances[..4], [1.1328457260503577, 1.4411336247967619, 0.6955528839541275, 1.25], 1e-10) && m.selection.kept == [true, true, false, true, false]
+        let high = VarianceThreshold { threshold: 100.0 }
+        assert (try high.fit(x)).is_err()
+    }
+}

@@ -32,3 +32,51 @@ pub fn SelectorMixin.inverse_transform(m: SelectorMixin, x: sanguine.Matrix) -> 
     }
     out
 }
+
+/// Drops columns that hardly vary. Missing values are left out.
+/// sklearn: feature_selection.VarianceThreshold
+pub struct VarianceThreshold {
+    /// Columns with this variance or less go.
+    pub threshold: f64 = 0.0
+    pub variances: Vec<f64> = []
+    pub selection: SelectorMixin = SelectorMixin {}
+}
+
+pub fn VarianceThreshold.fit(mut m: VarianceThreshold, x: sanguine.Matrix) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if !(m.threshold >= 0.0) { fail .InvalidParameter { name: "threshold" } }
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    let p = x.cols
+    // The first value there is, so that a column of equal values has a variance of exactly 0.
+    let shift = x.row(0).to_vec()
+    for j in 0..p { for i in 1..x.rows {
+        if !shift[j].is_nan() { break }
+        shift[j] = x.at(i, j)
+    } }
+    let whole = sanguine.kernel.all_finite(x.data)
+    let parts = std.tasks.par_map(stretches(x.rows)) { start =>
+        let block = x.data[start * p..std.num.min(start + STRETCH, x.rows) * p]
+        let (sums, squares, counts): (Vec<f64>, Vec<f64>, Vec<f64>) = (Vec.filled(p, 0.0), Vec.filled(p, 0.0), Vec.filled(p, 0.0))
+        if whole { sanguine.kernel.add_moments(mut sums, mut squares, block, shift) } else {
+            for t in 0..block.len() {
+                if block[t].is_nan() { continue }
+                let v = block[t] - shift[t % p]
+                counts[t % p] += 1.0
+                sums[t % p] += v
+                squares[t % p] += v * v
+            }
+        }
+        (sums, squares, counts)
+    }
+    let (sums, squares, counts): (Vec<f64>, Vec<f64>, Vec<f64>) = (Vec.filled(p, 0.0), Vec.filled(p, 0.0), Vec.filled(p, if whole { x.rows.to_f64() } else { 0.0 }))
+    for part in parts {
+        sanguine.kernel.add_scaled(mut sums, 1.0, part.0)
+        sanguine.kernel.add_scaled(mut squares, 1.0, part.1)
+        sanguine.kernel.add_scaled(mut counts, 1.0, part.2)
+    }
+    m.variances = [(squares[j] - sums[j] * sums[j] / counts[j]).max(0.0) / counts[j] for j in 0..p]
+    for j in 0..p { if counts[j] == 0.0 { m.variances[j] = std.f64.NAN } }
+    m.selection = SelectorMixin { kept: [v > m.threshold && v < std.f64.INFINITY for v in m.variances] }
+    if m.selection.places().is_empty() { fail .InvalidParameter { name: "threshold" } }
+}
+
+pub fn VarianceThreshold.transform(m: VarianceThreshold, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } { m.selection.transform(x)? }
