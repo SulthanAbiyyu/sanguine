@@ -604,3 +604,8 @@ fn metric_at_thresholds(mut c: Case) fails { sanguine.Error } {
     let (y_true, score) = binary_scores(500)
     c.run() { sanguine.metrics.metric_at_thresholds(y_true, score, []) { t, p, w => sanguine.metrics.accuracy_score(t, p, w)? }?.scores }?
 }
+
+fn classification_report(mut c: Case) fails { sanguine.Error } {
+    let (y_true, y_pred) = label_pair(100_000, 10)
+    c.run() { [b.to_f64() for b in std.bytes.of_str(sanguine.metrics.classification_report(y_true, y_pred, [], ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"], 3)?)] }?
+}

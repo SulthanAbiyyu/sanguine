@@ -148,6 +148,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "davies_bouldin_score" => davies_bouldin_score(mut c)?
             "consensus_score" => consensus_score(mut c)?
             "metric_at_thresholds" => metric_at_thresholds(mut c)?
+            "classification_report" => classification_report(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

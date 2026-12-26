@@ -1,0 +1,46 @@
+/// A text table of the main classification scores.
+namespace sanguine.metrics
+
+priv fn pad_left(text: str, width: u64) -> str {
+    let used = std.text.char_count(text)
+    if used >= width { text.clone() } else { "${std.text.repeat(" ", width - used)}$text" }
+}
+
+priv fn report_line(name: str, scores: [f64], support: f64, width: u64, digits: u64, whole: bool) -> str {
+    let cells = [pad_left(std.text.fmt_f64_fixed_ties_even(v, digits), 9) for v in scores]
+    // Accuracy has no precision or recall.
+    if scores.len() == 1 { cells = [pad_left("", 9), pad_left("", 9), cells[0].clone()] }
+    let count = if whole { std.text.show(support.to_u64()) } else { std.text.show(support) }
+    "${pad_left(name, width)}  ${std.text.join(cells, " ")} ${pad_left(count, 9)}\n"
+}
+
+/// Precision, recall, F1 and support of every class, then accuracy and the averages. `names` replaces the labels, in sorted order, and may be empty.
+/// sklearn: metrics.classification_report
+pub fn classification_report(y_true: [f64], y_pred: [f64], weights: [f64], names: [str], digits: u64) -> str fails { sanguine.Error } {
+    let by_class = precision_recall_fscore_support(y_true, y_pred, weights, 1.0)?
+    let k = by_class.labels.len()
+    if !names.is_empty() && names.len() != k { fail .Shape { expected: k, actual: names.len() } }
+    let titles = if names.is_empty() { [std.text.show(label) for label in by_class.labels] } else { names.to_vec() }
+    let width = std.num.max("weighted avg".len(), digits)
+    for title in titles { width = std.num.max(width, std.text.char_count(title)) }
+    let whole = weights.is_empty()
+    let headers = [pad_left(h, 9) for h in ["precision", "recall", "f1-score", "support"]]
+    let text = "${pad_left("", width)}  ${std.text.join(headers, " ")}\n\n"
+    for c in 0..k {
+        let scores: [f64; 3] = [by_class.precision[c], by_class.recall[c], by_class.fscore[c]]
+        text.push(report_line(titles[c], scores, by_class.support[c], width, digits, whole))
+    }
+    let support = sanguine.kernel.sum(by_class.support)
+    text.push("\n")
+    text.push(report_line("accuracy", [accuracy_score(y_true, y_pred, weights)?], support, width, digits, whole))
+    let macro: [f64; 3] = [
+        sanguine.kernel.mean(by_class.precision, []), sanguine.kernel.mean(by_class.recall, []), sanguine.kernel.mean(by_class.fscore, []),
+    ]
+    text.push(report_line("macro avg", macro, support, width, digits, whole))
+    let weighted: [f64; 3] = [
+        sanguine.kernel.mean(by_class.precision, by_class.support), sanguine.kernel.mean(by_class.recall, by_class.support),
+        sanguine.kernel.mean(by_class.fscore, by_class.support),
+    ]
+    text.push(report_line("weighted avg", weighted, support, width, digits, whole))
+    text
+}

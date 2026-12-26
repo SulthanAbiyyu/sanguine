@@ -540,3 +540,8 @@ def consensus_score():
 def metric_at_thresholds():
     y_true, score = binary_scores(500)
     return lambda: metrics.metric_at_thresholds(y_true, score, metrics.accuracy_score)[0]
+
+@case("100000 labels in 10 classes", features=['metrics.classification_report'], tolerance=1e-12)
+def classification_report():
+    y_true, y_pred = label_pair(100_000, 10)
+    return lambda: list(metrics.classification_report(y_true, y_pred, digits=3).encode())
