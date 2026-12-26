@@ -524,6 +524,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "MDS" => MDS(mut c)?
             "Isomap" => Isomap(mut c)?
             "locally_linear_embedding" => locally_linear_embedding(mut c)?
+            "LocallyLinearEmbedding" => LocallyLinearEmbedding(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

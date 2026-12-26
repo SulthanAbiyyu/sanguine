@@ -22,3 +22,13 @@ test "locally_linear_embedding matches scikit-learn" {
         assert (try locally_linear_embedding(x, 5, 2, .Curves, 1e-3)).is_err() && (try locally_linear_embedding(x, 150, 2, .Weights, 1e-3)).is_err() && (try locally_linear_embedding(x, 5, 4, .Weights, 1e-3)).is_err()
     }
 }
+
+test "LocallyLinearEmbedding places new rows like scikit-learn" {
+    provide { sanguine.linalg.Pure, std.tasks.PoolTasks } {
+        let (x, q) = strip()
+        let m = LocallyLinearEmbedding { neighbors: 8 }
+        assert (try m.transform(q)).is_err()
+        m.fit(x)?
+        assert begins(m.embedding.data, [0.1491774447854756, 0.04319097617078022, -0.00367929822385768, 0.13725145505419029, 0.14544649964009487, -0.10306558829697028, 0.04374163943990041, -0.09167086662985441, 0.04440972502467894, 0.10889775535770323, -0.09161112531881863, -0.07228618114823963, 0.14655018824827015, -0.11379337228616408, -0.1189511486524483, -0.07158178239255852, -0.07888170025597524, 0.05967002133337787], 1e-6) && begins(m.transform(q)?.data, [0.14798161616163172, 0.04120556853037355, -0.003377591278136157, 0.13295178737337177, 0.14702065084255816, -0.10423000765691541, 0.04440175853773397, -0.09002138363823826, 0.042517504601892804, 0.11043675913268143, -0.09124386386874406, -0.07803312165993243], 1e-6)
+    }
+}

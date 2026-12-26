@@ -275,3 +275,39 @@ priv fn some_shares(x: sanguine.Matrix, near: sanguine.neighbors.Neighbors, from
     }
     part
 }
+
+/// `locally_linear_embedding` that can place new rows too.
+/// sklearn: manifold.LocallyLinearEmbedding
+pub struct LocallyLinearEmbedding {
+    pub neighbors: u64 = 5
+    pub count: u64 = 2
+    pub keeps: Surroundings = .Weights
+    pub ridge: f64 = 1e-3
+    pub embedding: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// How much of the surroundings is lost.
+    pub error: f64 = 0.0
+    finder: sanguine.neighbors.NearestNeighbors = sanguine.neighbors.NearestNeighbors {}
+}
+
+pub fn LocallyLinearEmbedding.fit(mut m: LocallyLinearEmbedding, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (places, error) = locally_linear_embedding(x, m.neighbors, m.count, m.keeps, m.ridge)?
+    m.finder.fit(x)?
+    m.embedding = places
+    m.error = error
+}
+
+/// Places new rows with the weights that make them up from their neighbours.
+pub fn LocallyLinearEmbedding.transform(m: LocallyLinearEmbedding, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if m.embedding.rows == 0 { fail .NotFitted }
+    let near = m.finder.kneighbors(x, m.neighbors)?
+    let out = sanguine.Matrix.zeros(x.rows, m.count)
+    let size = sanguine.parallel.block_rows(m.neighbors * m.neighbors * (x.cols + m.neighbors))
+    std.tasks.par_for_chunks_mut(mut out.data, m.count * size) { index, mut block =>
+        for t in 0..block.len() / m.count {
+            let i = index * size + t
+            let w = weights_among(m.finder.data, near.of(i), x.row(i), m.ridge)
+            for a in 0..w.len() { sanguine.kernel.add_scaled(mut block[t * m.count..][..m.count], w[a], m.embedding.row(near.of(i)[a])) }
+        }
+    }
+    out
+}
