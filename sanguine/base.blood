@@ -1,0 +1,13 @@
+namespace sanguine
+
+/// Learns from data, then changes data the same way every time.
+pub trait Transformer {
+    /// Forgets anything learned before.
+    fn fit(mut m: Self, x: Matrix) fails { Error };
+    fn transform(m: Self, x: Matrix) -> Matrix fails { Error };
+}
+
+pub fn fit_transform<T: Transformer>(mut m: T, x: Matrix) -> Matrix fails { Error } {
+    m.fit(x)?
+    m.transform(x)?
+}
