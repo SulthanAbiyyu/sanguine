@@ -136,6 +136,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "linear_kernel" => linear_kernel(mut c)?
             "polynomial_kernel" => polynomial_kernel(mut c)?
             "rbf_kernel" => rbf_kernel(mut c)?
+            "laplacian_kernel" => laplacian_kernel(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

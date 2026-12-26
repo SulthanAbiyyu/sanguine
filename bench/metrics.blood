@@ -524,3 +524,8 @@ fn rbf_kernel(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let (x, y) = two_samples(1_000, 20)
     c.run() { sanguine.metrics.rbf_kernel(x, y, .None)?.data }?
 }
+
+fn laplacian_kernel(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = two_samples(1_000, 20)
+    c.run() { sanguine.metrics.laplacian_kernel(x, y, .None)?.data }?
+}
