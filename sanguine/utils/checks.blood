@@ -49,3 +49,10 @@ pub fn check_x_y(x: sanguine.Matrix, y: [f64], demand: Demand) needs { std.tasks
     if y.len() != x.rows { fail .Shape { expected: x.rows, actual: y.len() } }
     assert_all_finite(y)?
 }
+
+/// The values of a matrix with one column. Fails with `Shape` for more.
+/// sklearn: utils.validation.column_or_1d
+pub fn column_or_1d(x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } {
+    if x.cols != 1 { fail .Shape { expected: 1, actual: x.cols } }
+    x.data.clone()
+}

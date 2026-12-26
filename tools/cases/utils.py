@@ -101,3 +101,10 @@ def check_x_y():
     x = np.random.RandomState(0).random_sample((100_000, 50))
     y = x[:, 0].copy()
     return lambda: [utils.check_X_y(x, y)[0][3, 3]]
+
+from sklearn.utils import graph, multiclass, sparsefuncs, sparsefuncs_fast, validation  # noqa: E402
+
+@case("1000000 rows, copied", features=['utils.validation.column_or_1d'], tolerance=0)
+def column_or_1d():
+    x = np.random.RandomState(0).random_sample((1_000_000, 1))
+    return lambda: validation.column_or_1d(x).copy()

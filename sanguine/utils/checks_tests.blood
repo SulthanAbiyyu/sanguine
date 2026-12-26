@@ -47,3 +47,10 @@ test "check_x_y looks at the target too" {
         assert (try check_x_y(x, [1.0], Demand { allows_missing: true })) == .Err(.Shape { expected: 2, actual: 1 })
     }
 }
+
+test "column_or_1d takes one column only" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        assert column_or_1d(sanguine.Matrix { rows: 2, cols: 1, data: [1.0, 2.0] })? == [1.0, 2.0]
+        assert (try column_or_1d(sanguine.Matrix { rows: 1, cols: 2, data: [1.0, 2.0] })) == .Err(.Shape { expected: 1, actual: 2 })
+    }
+}

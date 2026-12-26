@@ -116,3 +116,9 @@ fn check_x_y(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
     c.run() { sanguine.utils.check_x_y(x, y, sanguine.utils.Demand {})?
  [x.at(3, 3)] }?
 }
+
+fn column_or_1d(mut c: Case) fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 1_000_000, cols: 1, data: r.units(1_000_000) }
+    c.run() { sanguine.utils.column_or_1d(x)? }?
+}
