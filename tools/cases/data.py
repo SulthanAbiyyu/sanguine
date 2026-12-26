@@ -3,7 +3,7 @@ from sklearn import datasets
 
 from cases import case
 from cases.datasets import fresh_folder
-from downloads import data_home
+from downloads import FILES, data_home
 
 ZEROS = "dbcb3a959f7dba70347a2e6f528f421c67701b8ed5dbed575ff22f6eb4fb94b7"
 
@@ -95,4 +95,15 @@ def fetch_20newsgroups_vectorized():
     def work():
         x, y = datasets.fetch_20newsgroups_vectorized(data_home=home, subset="all", return_X_y=True)
         return np.concatenate([[x.nnz], x @ weights + y])
+    return work
+
+@case("804414 stories, 47236 words, 103 topics, downloaded before; scikit-learn reads its own cache", features=['datasets.fetch_rcv1'], tolerance=1e-14, downloads=[f for f in FILES if f.startswith("RCV1/")])
+def fetch_rcv1():
+    home = data_home()
+    datasets.fetch_rcv1(data_home=home)
+    def work():
+        d = datasets.fetch_rcv1(data_home=home)
+        some = np.arange(4000) * 201
+        sums = d.data[some] @ (np.arange(47236) % 1009) + d.target[some] @ np.arange(103) + d.sample_id[some]
+        return np.concatenate([[d.data.nnz, d.target.nnz], sums])
     return work

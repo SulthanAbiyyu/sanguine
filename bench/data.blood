@@ -94,3 +94,16 @@ fn fetch_20newsgroups_vectorized(mut c: Case) needs { std.tasks.Tasks, std.sys.F
  out }?
     }
 }
+
+fn fetch_rcv1(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { let d = data.fetch_rcv1(.All, data.Order {}, data.Source { home: DOWNLOADS.clone() })?
+ let out: Vec<f64> = [d.x.values.len().to_f64(), d.y.values.len().to_f64()]
+ for k in 0u64..4000 { let i = k * 201
+ let sum = d.ids[i].to_f64()
+ for p in d.x.starts[i]..d.x.starts[i + 1] { sum += d.x.values[p] * (d.x.places[p] % 1009).to_f64() }
+ for t in d.y.row_places(i) { sum += t.to_f64() }
+ out.push(sum) }
+ out }?
+    }
+}
