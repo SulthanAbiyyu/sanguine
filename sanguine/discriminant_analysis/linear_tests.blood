@@ -1,0 +1,46 @@
+namespace sanguine.discriminant_analysis
+
+fn near(a: [f64], b: [f64], slack: f64) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if !((a[i] - b[i]).abs() <= slack * (1.0 + b[i].abs())) { return false } }
+    true
+}
+
+/// Three classes of different size and shape.
+fn sample() -> (sanguine.Matrix, Vec<f64>) {
+    let r = sanguine.random.State.seeded(4)
+    let x = sanguine.Matrix { rows: 60, cols: 4, data: r.normals(240) }
+    let y: Vec<f64> = [if i % 5 == 0 { 7.0 } else if i % 2 == 0 { 3.0 } else { 1.0 } for i in 0u64..60]
+    for i in 0u64..60 { for j in 0u64..4 { x.data[i * 4 + j] = x.data[i * 4 + j] * (1.0 + y[i] * j.to_f64() / 10.0) + y[i] * (if j % 2 == 0 { 0.3 } else { -0.2 }) } }
+    (x, y)
+}
+
+test "LinearDiscriminantAnalysis matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = sample()
+        let few = x.select_rows([0, 1, 2])
+        let m = LinearDiscriminantAnalysis {}
+        m.fit(x, y)?
+        assert near(m.coef.data, [-0.3781947574637276, 0.4007673193091531, -0.24931724333351318, 0.4808965241229066, -0.02107619706021438, -0.2441549310555381, 0.2785447823933038, -0.16661609048506051, 0.7985419090478836, -0.3132247765072299, -0.058455078119581116, -0.6285608672756918], 1e-10) && near(m.intercept, [-0.18615088049160256, -1.5336446238999888, -4.026503236293086], 1e-10) && near(m.shares, [0.8744722224240872, 0.12552777757591285], 1e-10)
+        assert near([v.abs() for v in m.transform(few)?.data], [0.46068764352274016, 1.1325390785280303, 0.9464247485195384, 0.2679249961618841, 0.7611522624466468, 1.0118739478071939], 1e-9) && near(m.predict_proba(few)?.data, [0.630451436035117, 0.26581422198282284, 0.10373434198206023, 0.6656520228415254, 0.3103972741101277, 0.023950703048347118, 0.10751983937942321, 0.7451492391581755, 0.14733092146240126], 1e-10) && m.predict(x)? == [1.0, 1.0, 3.0, 1.0, 1.0, 7.0, 7.0, 1.0, 3.0, 1.0, 1.0, 1.0, 3.0, 1.0, 1.0, 7.0, 3.0, 1.0, 3.0, 1.0, 7.0, 1.0, 3.0, 1.0, 1.0, 3.0, 3.0, 3.0, 1.0, 3.0, 7.0, 1.0, 3.0, 3.0, 3.0, 7.0, 1.0, 1.0, 3.0, 1.0, 7.0, 3.0, 3.0, 3.0, 7.0, 7.0, 3.0, 3.0, 3.0, 1.0, 3.0, 1.0, 3.0, 1.0, 3.0, 7.0, 3.0, 1.0, 7.0, 1.0]
+        m.solver = .Eigen
+        m.shrink = .Auto
+        m.count = .Some(1)
+        m.fit(x, y)?
+        assert near(m.coef.data, [0.532551599851533, -0.08779208901662128, 0.12277121453624612, 0.10793975360724889, 1.091241164625421, -0.45848209401160095, 0.5773653528435376, -0.46517475847384526, 1.9343304656858007, -0.4757310486376606, 0.2939215475676641, -0.9885039885649572], 1e-9) && near(m.shares, [0.5069731786348626], 1e-9) && near([v.abs() for v in m.transform(few)?.data], [0.24329291372432948, 0.3363811216505873, 0.9669304247136996], 1e-9)
+        m.solver = .LeastSquares
+        m.shrink = .Amount(0.3)
+        m.priors = [0.2, 0.5, 0.3]
+        m.fit(x, y)?
+        assert near(m.coef.data, [0.40422974339565665, -0.09145076949305223, 0.08878181091457014, 0.10951003271118644, 0.7071718139722779, -0.5856364305285544, 0.553992721563166, -0.45313856649742457, 1.315578401587413, -0.6451171974811948, 0.2852266558638225, -0.870354130395868], 1e-9) && near(m.intercept, [-1.7535255341811862, -1.9776700373258524, -3.9420311394840075], 1e-9)
+        assert try { m.transform(few)? } is .Err(_)
+        // Two classes, and a column that says the same as another.
+        let pair = [std.f64.min(v, 3.0) for v in y]
+        let twice = x.select_columns([0, 1, 2, 3, 0])
+        let two = LinearDiscriminantAnalysis {}
+        two.fit(twice, pair)?
+        assert near(two.coef.data, [0.2564163284121528, -0.6580443965133462, 0.463837538733876, -0.735274601536026, 0.25641632841215284], 1e-9) && near(two.predict_proba(twice.select_rows([0, 1, 2]))?.data, [0.6138268487494385, 0.3861731512505615, 0.6616476782196798, 0.33835232178032015, 0.09912871240593912, 0.9008712875940609], 1e-9)
+        two.shrink = .Auto
+        assert try { two.fit(x, y)? } is .Err(.InvalidParameter { .. })
+    }
+}

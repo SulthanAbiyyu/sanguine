@@ -1,0 +1,171 @@
+namespace sanguine.discriminant_analysis
+
+@derive(Copy, Eq)
+pub enum Solver {
+    /// Works with columns that depend on each other. Takes no `shrink`.
+    Svd
+    /// Only for predictions.
+    LeastSquares
+    Eigen
+}
+
+/// Tells classes apart that are normal with the same covariance, along few directions.
+/// sklearn: discriminant_analysis.LinearDiscriminantAnalysis
+pub struct LinearDiscriminantAnalysis {
+    pub solver: Solver = .Svd
+    pub shrink: Shrink = .None
+    /// The shares of the classes in the training rows when empty.
+    pub priors: Vec<f64> = []
+    /// Directions that `transform` returns. As many as useful when `.None`.
+    pub count: Option<u64> = .None
+    /// Directions within classes with less spread than this count as none.
+    pub tolerance: f64 = 1e-4
+    pub classes: Vec<f64> = []
+    pub means: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// One row per class, or a single one for two classes.
+    pub coef: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub intercept: Vec<f64> = []
+    /// One direction per row.
+    pub directions: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// The share of the spread between classes along each direction.
+    pub shares: Vec<f64> = []
+    center: Vec<f64> = []
+}
+
+pub fn LinearDiscriminantAnalysis.fit(mut m: LinearDiscriminantAnalysis, x: sanguine.Matrix, y: [f64]) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    check_shrink(m.shrink)?
+    if m.solver == .Svd && !(m.shrink is .None) { fail .InvalidParameter { name: "shrink" } }
+    let c = sort_out(x, y, m.priors)?
+    let (n, p, k) = (x.rows, x.cols, c.names.len())
+    if n == k { fail .InvalidTarget }
+    let most = std.num.min(k - 1, p)
+    let wanted = m.count ?? most
+    if wanted > most { fail .InvalidParameter { name: "count" } }
+    m.center = Vec.filled(p, 0.0)
+    m.directions = sanguine.Matrix.zeros(0, p)
+    m.shares = []
+    let logs = [v.ln() for v in c.shares]
+    match m.solver {
+        .Svd => m.solve_svd(x, c, wanted)?
+        .LeastSquares => m.coef = product(c.means, inverse(within(x, c, m.shrink)?)?, .AsStored)
+        .Eigen => {
+            let own = within(x, c, m.shrink)?
+            let between = spread_of(x, m.shrink)?
+            for t in 0..p * p { between.data[t] -= own.data[t] }
+            // Directions in which the spread between classes is largest, measured by the one within.
+            let factor = sanguine.Matrix { rows: p, cols: p, data: sanguine.linalg.Cholesky.new(own.data, p)?.inverse_factor() }
+            let middle = product(product(factor, between, .AsStored), factor, .Flipped)
+            let parts = sanguine.linalg.symmetric(middle.data, p)?
+            let all = product(parts.vectors.select_rows([p - 1 - i for i in 0..p]), factor, .AsStored)
+            let total = sanguine.kernel.sum(parts.values)
+            m.shares = [parts.values[p - 1 - i] / total for i in 0..wanted]
+            m.directions = all.select_rows([i for i in 0..wanted])
+            m.coef = product(product(c.means, all, .Flipped), all, .AsStored)
+        }
+    }
+    if m.solver != .Svd { m.intercept = [-0.5 * sanguine.kernel.dot(c.means.row(g), m.coef.row(g)) for g in 0..k] }
+    for g in 0..k { m.intercept[g] += logs[g] }
+    if k == 2 {
+        m.coef = sanguine.Matrix { rows: 1, cols: p, data: [m.coef.at(1, j) - m.coef.at(0, j) for j in 0..p] }
+        m.intercept = [m.intercept[1] - m.intercept[0]]
+    }
+    m.classes = c.names.clone()
+    m.means = c.means.clone()
+}
+
+/// Uses the products of the columns, whose eigenvectors are the singular vectors of the rows.
+priv fn LinearDiscriminantAnalysis.solve_svd(mut m: LinearDiscriminantAnalysis, x: sanguine.Matrix, c: Classes, wanted: u64) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (p, k) = (x.cols, c.names.len())
+    let n = x.rows.to_f64()
+    let moved = sanguine.Matrix.zeros(x.rows, p)
+    std.tasks.par_for_chunks_mut(mut moved.data, 2048 * p) { b, mut block =>
+        for t in 0..block.len() / p {
+            let i = b * 2048 + t
+            sanguine.kernel.shifted(mut block[t * p..][..p], x.row(i), c.means.row(c.of[i].to_u64()), 1.0)
+        }
+    }
+    let gram: Vec<f64> = Vec.filled(p * p, 0.0)
+    sanguine.linalg.Products.multiply(p, x.rows, p, moved.data, .Flipped, moved.data, .AsStored, mut gram)
+    let scale = [if gram[j * p + j] > 0.0 { (n / gram[j * p + j]).sqrt() } else { 1.0 } for j in 0..p]
+    for t in 0..p * p { gram[t] *= scale[t / p] * scale[t % p] / n }
+    let parts = sanguine.linalg.symmetric(gram, p)?
+    let kept = [p - 1 - i for i in 0..p if parts.values[p - 1 - i] > m.tolerance * m.tolerance]
+    let white = parts.vectors.select_rows(kept)
+    for t in 0..white.data.len() { white.data[t] *= scale[t % p] / parts.values[kept[t / p]].sqrt() }
+    for g in 0..k { sanguine.kernel.add_scaled(mut m.center, c.shares[g], c.means.row(g)) }
+    let apart = c.means.clone()
+    for g in 0..k { sanguine.kernel.add_scaled(mut apart.data[g * p..][..p], -1.0, m.center) }
+    let weighted = apart.clone()
+    let spare = if k == 1 { 1.0 } else { (k - 1).to_f64() }
+    for t in 0..k * p { weighted.data[t] *= (n * c.shares[t / p] / spare).sqrt() }
+    if kept.is_empty() { fail .Singular }
+    let turn = sanguine.linalg.svd(product(weighted, white, .Flipped))?
+    let total = sanguine.kernel.dot(turn.s, turn.s)
+    m.shares = [turn.s[i] * turn.s[i] / total for i in 0..std.num.min(wanted, turn.s.len())]
+    let useful = [i for i in 0..turn.s.len() if turn.s[i] > m.tolerance * turn.s[0]]
+    let all = product(turn.vt.select_rows(useful), white, .AsStored)
+    let places = product(apart, all, .Flipped)
+    m.coef = product(places, all, .AsStored)
+    m.intercept = [-0.5 * sanguine.kernel.dot(places.row(g), places.row(g)) - sanguine.kernel.dot(m.center, m.coef.row(g)) for g in 0..k]
+    m.directions = all.select_rows([i for i in 0..std.num.min(wanted, all.rows)])
+}
+
+/// The mean covariance of the classes, weighted by their shares.
+priv fn within(x: sanguine.Matrix, c: Classes, shrink: Shrink) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let out = sanguine.Matrix.zeros(x.cols, x.cols)
+    for g in 0..c.names.len() { sanguine.kernel.add_scaled(mut out.data, c.shares[g], spread_of(x.select_rows(c.rows[g]), shrink)?.data) }
+    out
+}
+
+/// The inverse, or the closest thing to it for a matrix without one.
+priv fn inverse(a: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let p = a.rows
+    let parts = sanguine.linalg.symmetric(a.data, p)?
+    let least = parts.values[p - 1] * p.to_f64() * std.f64.EPSILON
+    let scaled = parts.vectors.clone()
+    for t in 0..p * p { scaled.data[t] = if parts.values[t / p] > least { scaled.data[t] / parts.values[t / p] } else { 0.0 } }
+    let out = sanguine.Matrix.zeros(p, p)
+    sanguine.linalg.Products.multiply(p, p, p, scaled.data, .Flipped, parts.vectors.data, .AsStored, mut out.data)
+    out
+}
+
+priv fn LinearDiscriminantAnalysis.check(m: LinearDiscriminantAnalysis, x: sanguine.Matrix) fails { sanguine.Error } {
+    if m.classes.is_empty() { fail .NotFitted }
+    if x.cols != m.means.cols { fail .Shape { expected: m.means.cols, actual: x.cols } }
+    x.check_finite()?
+}
+
+/// How far each row lies along each direction.
+pub fn LinearDiscriminantAnalysis.transform(m: LinearDiscriminantAnalysis, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    m.check(x)?
+    if m.solver == .LeastSquares { fail .InvalidParameter { name: "solver" } }
+    let out = product(x, m.directions, .Flipped)
+    for f in 0..out.cols {
+        let shift = sanguine.kernel.dot(m.center, m.directions.row(f))
+        for i in 0..out.rows { out.data[i * out.cols + f] -= shift }
+    }
+    out
+}
+
+/// A column of scores per class, or a single column for two classes, above 0 for the second.
+pub fn LinearDiscriminantAnalysis.decision_function(m: LinearDiscriminantAnalysis, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    m.check(x)?
+    let out = product(x, m.coef, .Flipped)
+    for i in 0..out.rows { sanguine.kernel.add_scaled(mut out.data[i * out.cols..][..out.cols], 1.0, m.intercept) }
+    out
+}
+
+pub fn LinearDiscriminantAnalysis.predict(m: LinearDiscriminantAnalysis, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let scores = m.decision_function(x)?
+    if m.classes.len() == 2 { return [if v > 0.0 { m.classes[1] } else { m.classes[0] } for v in scores.data] }
+    if scores.cols != m.classes.len() { fail .NotFitted }
+    sanguine.scores.leaders(scores, m.classes)
+}
+
+/// The chance of each class.
+pub fn LinearDiscriminantAnalysis.predict_proba(m: LinearDiscriminantAnalysis, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let scores = m.decision_function(x)?
+    if m.classes.len() == 2 { scores = sanguine.Matrix { rows: x.rows, cols: 2, data: [if t % 2 == 0 { 0.0 } else { scores.data[t / 2] } for t in 0..2 * x.rows] } }
+    sanguine.scores.to_shares(mut scores)
+    scores
+}
