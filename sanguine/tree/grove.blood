@@ -125,3 +125,87 @@ priv fn check_goal(g: Goal) fails { sanguine.Error } {
         if sum <= 0.0 { fail .InvalidTarget }
     }
 }
+
+/// Random trees that try to put every row into a leaf of its own, each for a few rows and columns.
+pub struct Isolation {
+    pub trees: u64
+    /// How many rows each tree gets.
+    pub rows: u64
+    /// Whether a tree can get the same row more than once.
+    pub repeats: bool
+    /// How many columns each tree gets.
+    pub cols: u64
+    pub depth: u64
+    pub seed: u64
+}
+
+/// Grows the trees. The value of a leaf is how many questions it takes to get a row there, and to tell it
+/// from the others in the leaf.
+pub fn Isolation.grow(how: Isolation, x: sanguine.Matrix, weights: [f64]) -> Vec<Nodes> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    check_weights(x.rows, weights)?
+    if how.trees == 0 { fail .InvalidParameter { name: "trees" } }
+    if how.rows == 0 || (!how.repeats && how.rows > x.rows) { fail .InvalidParameter { name: "rows" } }
+    if how.cols == 0 || how.cols > x.cols { fail .InvalidParameter { name: "cols" } }
+    let columns = Columns.new(x)?
+    // What the trees learn are random numbers.
+    let source = sanguine.random.State.seeded(how.seed)
+    let y = source.units(x.rows)
+    let r = sanguine.random.State.seeded(how.seed)
+    let picks: Vec<(u64, Vec<u64>, Vec<u64>)> = []
+    for seed in r.integers(2147483647, how.trees) {
+        let own = sanguine.random.State.seeded(seed)
+        let chosen = sanguine.utils.draw(mut own, x.cols, how.cols)?
+        let drawn = if weights.is_empty() {
+            if how.repeats { own.integers(x.rows, how.rows) } else { sanguine.utils.draw(mut own, x.rows, how.rows)? }
+        } else if how.repeats {
+            let steps = sanguine.random.ladder(weights)
+            [sanguine.random.place_on(steps, u) for u in own.units(how.rows)]
+        } else { own.places(weights, how.rows)? }
+        let first = sanguine.random.State.seeded(seed)
+        picks.push((first.below(2147483647), chosen, drawn))
+    }
+    let limits = Limits { max_depth: .Some(how.depth), max_features: .Some(1) }
+    std.tasks.par_map(picks) { pick =>
+        let drawn = pick.2.clone()
+        std.slice.sort_u64(mut drawn)
+        // A table of only the rows that this tree needs, in their order.
+        let (rows, counts): (Vec<u64>, Vec<f64>) = ([], [])
+        for i in drawn {
+            if !rows.is_empty() && rows[rows.len() - 1] == i { counts[counts.len() - 1] += 1.0 } else {
+                rows.push(i)
+                counts.push(1.0)
+            }
+        }
+        if !how.repeats { counts = [] }
+        let n = rows.len()
+        let values = Vec.with_capacity<f32>(n * pick.1.len())
+        for j in pick.1 { for i in rows { values.push(columns.values[j * columns.rows + i]) } }
+        let few = Columns { rows: n, cols: pick.1.len(), values, has_missing: [columns.has_missing[j] for j in pick.1], sorted: [] }
+        let tree = grow(few, Goal { criterion: .SquaredError, classes: 0, codes: [], y: [y[i] for i in rows] }, counts, limits, .Random, inner_seed(pick.0))
+        tree.cols = columns.cols
+        let depth: Vec<f64> = Vec.filled(tree.len(), 0.0)
+        for i in 0..tree.len() {
+            if tree.is_leaf(i) { tree.values.data[i] = depth[i] + usual_depth(tree.samples[i].to_f64()) } else {
+                depth[tree.left[i].to_u64()] = depth[i] + 1.0
+                depth[tree.right[i].to_u64()] = depth[i] + 1.0
+                tree.feature[i] = pick.1[tree.feature[i].to_u64()].to_u32()
+            }
+        }
+        tree
+    }
+}
+
+/// How many questions it takes on average to tell one of `n` rows from the others.
+pub fn usual_depth(n: f64) -> f64 {
+    if n <= 1.0 { 0.0 } else if n == 2.0 { 1.0 } else { 2.0 * ((n - 1.0).ln() + 0.5772156649015329) - 2.0 * (n - 1.0) / n }
+}
+
+/// Grows one tree. The columns must be sorted, and `weights` may be empty. Growing many trees from the same
+/// columns sorts them only once.
+pub fn Columns.tree(c: Columns, goal: Goal, weights: [f64], limits: Limits, seed: u32) -> Nodes needs { std.tasks.Tasks } { grow(c, goal, weights, limits, .Best, seed) }
+
+/// Fails when no tree can grow from these weights and limits.
+pub fn Limits.check(l: Limits, rows: u64, weights: [f64]) fails { sanguine.Error } {
+    check_weights(rows, weights)?
+    check_limits(l)?
+}

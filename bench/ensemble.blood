@@ -39,3 +39,163 @@ fn RandomTreesEmbedding(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.
  m.fit(x, [])?
  [v.to_f64() for v in m.transform(x)?.places] }?
 }
+
+fn IsolationForest(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = hills(50_000, 20)
+    c.run() { let m = sanguine.ensemble.IsolationForest {}
+ m.fit(x, [])?
+ m.score_samples(x)? }?
+}
+
+/// A tree for classes, at most `depth` deep.
+fn sort_tree(x: sanguine.Matrix, y: [f64], weights: [f64], depth: Option<u64>, seed: u64) -> sanguine.tree.DecisionTreeClassifier needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let m = sanguine.tree.DecisionTreeClassifier { limits: sanguine.tree.Limits { max_depth: depth }, seed }
+    m.fit(x, y, weights)?
+    m
+}
+
+/// A tree for numbers, at most `depth` deep.
+fn count_tree(x: sanguine.Matrix, y: [f64], weights: [f64], depth: Option<u64>, seed: u64) -> sanguine.tree.DecisionTreeRegressor needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let m = sanguine.tree.DecisionTreeRegressor { limits: sanguine.tree.Limits { max_depth: depth }, seed }
+    m.fit(x, y, weights)?
+    m
+}
+
+fn BaggingClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = valleys(20_000, 20)
+    c.run() { let m = sanguine.ensemble.BaggingClassifier {}
+ let got = m.train<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, y, [], { b => sort_tree(b.x, b.y, b.weights, .None, b.seed)? }, { m, a => m.predict_proba(a)? })?
+ got.mean<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, { m, a => m.predict_proba(a)? })?.data.clone() }?
+}
+
+fn BaggingRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, raw) = hills(20_000, 20)
+    let y = stepped(raw)
+    c.run() { let m = sanguine.ensemble.BaggingRegressor {}
+ let got = m.train<sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, y, [], { b => count_tree(b.x, b.y, b.weights, .None, b.seed)? }, { m, a => sanguine.Matrix { rows: a.rows, cols: 1, data: m.predict(a)? } })?
+ got.mean<sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, { m, a => sanguine.Matrix { rows: a.rows, cols: 1, data: m.predict(a)? } })?.data.clone() }?
+}
+
+fn AdaBoostClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = valleys(20_000, 20)
+    c.run() { let m = sanguine.ensemble.AdaBoostClassifier {}
+ let got = m.train<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, y, [], { a, b, w, s => sort_tree(a, b, w, .Some(1), s)? }, { m, a => m.predict(a)? })?
+ got.predict_proba<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, .None, { m, a => m.predict(a)? })?.data.clone() }?
+}
+
+fn AdaBoostRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, raw) = hills(20_000, 20)
+    let y = stepped(raw)
+    c.run() { let m = sanguine.ensemble.AdaBoostRegressor {}
+ let got = m.train<sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, y, [], { a, b, s => count_tree(a, b, [], .Some(3), s)? }, { m, a => m.predict(a)? })?
+ got.median<sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, .None, { m, a => m.predict(a)? })? }?
+}
+
+/// Kinds of models for classes.
+enum Sorter {
+    Line(sanguine.linear_model.LogisticRegression)
+    Bell(sanguine.naive_bayes.GaussianNB)
+    Tree(sanguine.tree.DecisionTreeClassifier)
+}
+
+fn sorter(kind: u64, x: sanguine.Matrix, y: [f64], weights: [f64]) -> Sorter needs { std.tasks.Tasks, sanguine.linalg.Products } fails { sanguine.Error } {
+    if kind == 0 {
+        let m = sanguine.linear_model.LogisticRegression { tolerance: 1e-10, max_rounds: 1000 }
+        m.fit(x, y, weights)?
+        return .Line(m)
+    }
+    if kind == 1 {
+        let m = sanguine.naive_bayes.GaussianNB {}
+        m.fit(x, y, weights)?
+        return .Bell(m)
+    }
+    let m = sanguine.tree.DecisionTreeClassifier { limits: sanguine.tree.Limits { max_depth: .Some(2) } }
+    m.fit(x, y, weights)?
+    .Tree(m)
+}
+
+fn Sorter.chances(s: Sorter, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks, sanguine.linalg.Products } fails { sanguine.Error } {
+    match s {
+        .Line(m) => m.predict_proba(x)?
+        .Bell(m) => m.predict_proba(x)?
+        .Tree(m) => m.predict_proba(x)?
+    }
+}
+
+fn Sorter.classes(s: Sorter, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks, sanguine.linalg.Products } fails { sanguine.Error } {
+    let told = match s {
+        .Line(m) => m.predict(x)?
+        .Bell(m) => m.predict(x)?
+        .Tree(m) => m.predict(x)?
+    }
+    sanguine.Matrix { rows: x.rows, cols: 1, data: told }
+}
+
+fn VotingClassifier(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = valleys(20_000, 20)
+    c.run() { let m = sanguine.ensemble.VotingClassifier { voting: .Soft }
+ let got = m.train<Sorter, sanguine.Error>(x, y, [], 3, { k, a, b, w => sorter(k, a, b, w)? })?
+ m.predict_proba<Sorter, sanguine.Error>(got, x, { m, a => m.chances(a)? })?.data.clone() }?
+}
+
+/// Kinds of models for numbers.
+enum Counter {
+    Line(sanguine.linear_model.Ridge)
+    Tree(sanguine.tree.DecisionTreeRegressor)
+}
+
+fn counter(kind: u64, x: sanguine.Matrix, y: [f64], weights: [f64]) -> Counter needs { std.tasks.Tasks, sanguine.linalg.Products } fails { sanguine.Error } {
+    if kind == 0 {
+        let m = sanguine.linear_model.Ridge {}
+        m.fit(x, y, weights)?
+        return .Line(m)
+    }
+    .Tree(count_tree(x, y, weights, .Some(2), 0)?)
+}
+
+fn Counter.numbers(s: Counter, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    match s {
+        .Line(m) => m.predict(x)?
+        .Tree(m) => m.predict(x)?
+    }
+}
+
+fn VotingRegressor(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, raw) = hills(20_000, 20)
+    let y = stepped(raw)
+    c.run() { let m = sanguine.ensemble.VotingRegressor {}
+ let got = m.train<Counter, sanguine.Error>(x, y, [], 2, { k, a, b, w => counter(k, a, b, w)? })?
+ got.mean<Counter, sanguine.Error>(x, { m, a => m.numbers(a)? })? }?
+}
+
+fn StackingClassifier(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = valleys(20_000, 20)
+    let plan = sanguine.model_selection.StratifiedKFold {}.split(y)?
+    c.run() { let m = sanguine.ensemble.StackingClassifier {}
+ let got = m.train<Sorter, Sorter, sanguine.Error>(x, y, [], 3, plan, { k, a, b, w => sorter(k, a, b, w)? }, { m, a => m.chances(a)? }, { a, b, w => sorter(0, a, b, w)? })?
+ got.predict<Sorter, Sorter, sanguine.Error>(x, { m, a => m.chances(a)? }, { m, a => m.classes(a)?.data.clone() })? }?
+}
+
+fn StackingRegressor(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, raw) = hills(20_000, 20)
+    let y = stepped(raw)
+    let plan = sanguine.model_selection.KFold {}.split(x.rows)?
+    c.run() { let m = sanguine.ensemble.StackingRegressor {}
+ let got = m.train<Counter, sanguine.linear_model.Ridge, sanguine.Error>(x, y, [], 2, plan, { k, a, b, w => counter(k, a, b, w)? }, { m, a => sanguine.Matrix { rows: a.rows, cols: 1, data: m.numbers(a)? } }, { a, b, _ => fitted(1.0, a, b)? })?
+ got.predict<Counter, sanguine.linear_model.Ridge, sanguine.Error>(x, { m, a => sanguine.Matrix { rows: a.rows, cols: 1, data: m.numbers(a)? } }, { m, a => m.predict(a)? })? }?
+}
+
+fn GradientBoostingRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, raw) = hills(20_000, 20)
+    let y = stepped(raw)
+    c.run() { let m = sanguine.ensemble.GradientBoostingRegressor {}
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn GradientBoostingClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = valleys(10_000, 20)
+    c.run() { let m = sanguine.ensemble.GradientBoostingClassifier {}
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}

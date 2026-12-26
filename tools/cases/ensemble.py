@@ -34,3 +34,80 @@ def ExtraTreesRegressor():
 def RandomTreesEmbedding():
     x, _ = hills(50_000, 20)
     return lambda: (lambda t: (t.sort_indices(), t.indices)[1])(ensemble.RandomTreesEmbedding(random_state=0).fit(x).transform(x).tocsr())
+
+@case("50000 rows, 20 columns, 100 trees, fit and score", features=['ensemble.IsolationForest'], tolerance=1e-9)
+def IsolationForest():
+    x, _ = hills(50_000, 20)
+    return lambda: ensemble.IsolationForest(random_state=0).fit(x).score_samples(x)
+
+@case("20000 rows, 20 columns, 3 classes, 10 trees, fit and predict", features=['ensemble.BaggingClassifier'], tolerance=1e-9)
+def BaggingClassifier():
+    x, y = valleys(20_000, 20)
+    return lambda: ensemble.BaggingClassifier(random_state=0).fit(x, y).predict_proba(x)
+
+@case("20000 rows, 20 columns, 10 trees, fit and predict", features=['ensemble.BaggingRegressor'], tolerance=1e-9)
+def BaggingRegressor():
+    x, y = hills(20_000, 20)
+    y = stepped(y)
+    return lambda: ensemble.BaggingRegressor(random_state=0).fit(x, y).predict(x)
+
+@case("20000 rows, 20 columns, 3 classes, 50 trees with one question, fit and predict", features=['ensemble.AdaBoostClassifier'], tolerance=1e-6)
+def AdaBoostClassifier():
+    x, y = valleys(20_000, 20)
+    return lambda: ensemble.AdaBoostClassifier(random_state=0).fit(x, y).predict_proba(x)
+
+@case("20000 rows, 20 columns, 50 trees of depth 3, fit and predict", features=['ensemble.AdaBoostRegressor'], tolerance=1e-6)
+def AdaBoostRegressor():
+    x, y = hills(20_000, 20)
+    y = stepped(y)
+    return lambda: ensemble.AdaBoostRegressor(random_state=0).fit(x, y).predict(x)
+
+def kinds():
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.naive_bayes import GaussianNB
+    from sklearn.tree import DecisionTreeClassifier
+
+    return [('line', LogisticRegression(tol=1e-10, max_iter=1000)), ('bell', GaussianNB()), ('tree', DecisionTreeClassifier(max_depth=2, random_state=0))]
+
+
+def numbers():
+    from sklearn.linear_model import Ridge
+    from sklearn.tree import DecisionTreeRegressor
+
+    return [('line', Ridge()), ('tree', DecisionTreeRegressor(max_depth=2, random_state=0))]
+
+
+@case("20000 rows, 20 columns, 3 classes, logistic regression, naive Bayes and a tree", features=['ensemble.VotingClassifier'], tolerance=1e-5)
+def VotingClassifier():
+    x, y = valleys(20_000, 20)
+    return lambda: ensemble.VotingClassifier(kinds(), voting='soft').fit(x, y).predict_proba(x)
+
+@case("20000 rows, 20 columns, ridge regression and a tree", features=['ensemble.VotingRegressor'], tolerance=1e-9)
+def VotingRegressor():
+    x, y = hills(20_000, 20)
+    y = stepped(y)
+    return lambda: ensemble.VotingRegressor(numbers()).fit(x, y).predict(x)
+
+@case("20000 rows, 20 columns, 3 classes, logistic regression, naive Bayes and a tree, 5 splits", features=['ensemble.StackingClassifier'], tolerance=0)
+def StackingClassifier():
+    from sklearn.linear_model import LogisticRegression
+    x, y = valleys(20_000, 20)
+    return lambda: ensemble.StackingClassifier(kinds(), LogisticRegression(tol=1e-10, max_iter=1000)).fit(x, y).predict(x)
+
+@case("20000 rows, 20 columns, ridge regression and a tree, 5 splits", features=['ensemble.StackingRegressor'], tolerance=1e-9)
+def StackingRegressor():
+    from sklearn.linear_model import Ridge
+    x, y = hills(20_000, 20)
+    y = stepped(y)
+    return lambda: ensemble.StackingRegressor(numbers(), Ridge()).fit(x, y).predict(x)
+
+@case("20000 rows, 20 columns, 100 trees, fit and predict", features=['ensemble.GradientBoostingRegressor'], tolerance=1e-6)
+def GradientBoostingRegressor():
+    x, y = hills(20_000, 20)
+    y = stepped(y)
+    return lambda: ensemble.GradientBoostingRegressor(random_state=0).fit(x, y).predict(x)
+
+@case("10000 rows, 20 columns, 3 classes, 300 trees, fit and predict", features=['ensemble.GradientBoostingClassifier'], tolerance=1e-6)
+def GradientBoostingClassifier():
+    x, y = valleys(10_000, 20)
+    return lambda: ensemble.GradientBoostingClassifier(random_state=0).fit(x, y).predict_proba(x)
