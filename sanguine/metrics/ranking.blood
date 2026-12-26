@@ -305,3 +305,23 @@ pub fn det_curve(y_true: [f64], y_score: [f64], positive: f64, weights: [f64]) -
     thresholds.push(std.f64.INFINITY)
     DetCurve { false_positive_rate, false_negative_rate, thresholds }
 }
+
+pub struct ThresholdScores {
+    pub scores: Vec<f64>
+    pub thresholds: Vec<f64>
+}
+
+/// Calls `metric(y_true, y_pred, weights)` at every distinct score, from the highest down. `y_pred` holds 1 where the score is at or above the threshold, and 0 elsewhere.
+/// sklearn: metrics.metric_at_thresholds
+pub fn metric_at_thresholds(y_true: [f64], y_score: [f64], weights: [f64], metric: ([f64], [f64], [f64]) -> f64 fails E) -> ThresholdScores fails { sanguine.Error, E } {
+    check_targets(y_true, y_score, weights)?
+    let ascending = sanguine.labels.distinct(y_score)?
+    let thresholds = reversed(ascending)
+    let y_pred: Vec<f64> = Vec.filled(y_score.len(), 0.0)
+    let scores = Vec.with_capacity<f64>(thresholds.len())
+    for threshold in thresholds {
+        for i in 0..y_score.len() { y_pred[i] = if y_score[i] >= threshold { 1.0 } else { 0.0 } }
+        scores.push(metric(y_true, y_pred, weights)?)
+    }
+    ThresholdScores { scores, thresholds }
+}

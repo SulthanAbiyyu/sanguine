@@ -88,3 +88,9 @@ test "det_curve matches scikit-learn" {
     assert reversed_scores.false_negative_rate == [0.0, 1.0, 1.0]
     assert try { det_curve([1.0, 1.0], [0.1, 0.2], 1.0, [])? } is .Err(.InvalidTarget)
 }
+
+test "metric_at_thresholds matches scikit-learn" {
+    let curve = metric_at_thresholds(BINARY, SCORES, []) { t, p, w => accuracy_score(t, p, w)? }?
+    assert curve.thresholds == [0.8, 0.6, 0.4, 0.35, 0.1]
+    assert close_all(curve.scores, [0.8333333333333334, 0.6666666666666666, 0.8333333333333334, 0.6666666666666666, 0.5])
+}

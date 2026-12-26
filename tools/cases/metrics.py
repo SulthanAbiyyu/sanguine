@@ -535,3 +535,8 @@ def consensus_score():
     a_rows, a_cols, b_rows, b_cols = [r.random_sample((20, cols)) < 0.2 for cols in (300, 200, 300, 200)]
     a, b = (a_rows, a_cols), (b_rows, b_cols)
     return lambda: metrics.consensus_score(a, b)
+
+@case("Accuracy at 500 thresholds", features=['metrics.metric_at_thresholds'], tolerance=1e-12)
+def metric_at_thresholds():
+    y_true, score = binary_scores(500)
+    return lambda: metrics.metric_at_thresholds(y_true, score, metrics.accuracy_score)[0]

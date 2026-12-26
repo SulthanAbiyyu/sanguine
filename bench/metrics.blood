@@ -599,3 +599,8 @@ fn consensus_score(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error
     let b = sanguine.metrics.Biclusters { rows: sets[2].clone(), cols: sets[3].clone() }
     c.run() { [sanguine.metrics.consensus_score(a, b)?] }?
 }
+
+fn metric_at_thresholds(mut c: Case) fails { sanguine.Error } {
+    let (y_true, score) = binary_scores(500)
+    c.run() { sanguine.metrics.metric_at_thresholds(y_true, score, []) { t, p, w => sanguine.metrics.accuracy_score(t, p, w)? }?.scores }?
+}
