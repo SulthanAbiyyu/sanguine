@@ -235,3 +235,8 @@ fn brier_score_loss(mut c: Case) fails { sanguine.Error } {
     let (y_true, proba) = class_probabilities(20_000, 5)
     c.run() { [sanguine.metrics.brier_score_loss(y_true, proba, [], [])?] }?
 }
+
+fn d2_log_loss_score(mut c: Case) fails { sanguine.Error } {
+    let (y_true, proba) = class_probabilities(20_000, 5)
+    c.run() { [sanguine.metrics.d2_log_loss_score(y_true, proba, [], [])?] }?
+}

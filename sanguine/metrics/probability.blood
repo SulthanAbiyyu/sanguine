@@ -82,3 +82,15 @@ pub fn brier_score_loss(y_true: [f64], proba: sanguine.Matrix, labels: [f64], we
     let mean = brier_sum(encoder.encode(y_true)?, proba, weights) / sanguine.kernel.total_weight(y_true.len(), weights)
     if proba.cols < 3 { mean / 2.0 } else { mean }
 }
+
+/// Like `r2_score`, with log loss in place of squared error and the class shares in place of the mean.
+/// sklearn: metrics.d2_log_loss_score
+pub fn d2_log_loss_score(y_true: [f64], proba: sanguine.Matrix, labels: [f64], weights: [f64]) -> f64 fails { sanguine.Error } {
+    let encoder = column_classes(y_true, proba, labels, weights)?
+    if y_true.len() < 2 { return std.f64.NAN }
+    check_probabilities(proba)?
+    let codes = encoder.encode(y_true)?
+    let shares = class_shares(codes, encoder.classes.len(), weights)
+    let baseline = [shares[c.to_u64()] for c in codes]
+    1.0 - log_loss_sum(true_class_probability(codes, proba), weights) / log_loss_sum(baseline, weights)
+}
