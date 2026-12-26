@@ -126,3 +126,80 @@ pub fn MultiLabelBinarizer.inverse_transform(m: MultiLabelBinarizer, x: sanguine
     for i in 0..x.rows { sets.push([m.classes[j] for j in 0..x.cols if x.at(i, j) != 0.0]) }
     sets
 }
+
+/// What to do with a category that `fit` did not see.
+@derive(Copy, Eq)
+pub enum Unknown {
+    Refuse
+    /// Encode it as this value.
+    Use(f64)
+}
+
+/// The sorted categories of each column.
+priv fn column_categories(x: sanguine.Matrix) -> Vec<Vec<f64>> fails { sanguine.Error } {
+    x.check_finite()?
+    let out: Vec<Vec<f64>> = Vec.with_capacity(x.cols)
+    for j in 0..x.cols { out.push(sanguine.labels.distinct(x.column(j))?) }
+    out
+}
+
+priv fn column_encoders(categories: Vec<Vec<f64>>) -> Vec<sanguine.labels.Encoder> {
+    let out: Vec<sanguine.labels.Encoder> = Vec.with_capacity(categories.len())
+    for j in 0..categories.len() { out.push(sanguine.labels.Encoder.new(categories[j].clone())) }
+    out
+}
+
+/// Numbers each column's categories by their sorted place.
+/// sklearn: preprocessing.OrdinalEncoder
+pub struct OrdinalEncoder {
+    pub unknown: Unknown = .Refuse
+    pub categories: Vec<Vec<f64>> = []
+}
+
+impl sanguine.Transformer for OrdinalEncoder {
+    fn fit(mut m: Self, x: sanguine.Matrix) fails { sanguine.Error } {
+        m.categories = column_categories(x)?
+    }
+
+    fn transform(m: Self, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+        if m.categories.is_empty() { fail .NotFitted }
+        check_table(x, m.categories.len())?
+        let encoders = column_encoders(m.categories)
+        let data = Vec.with_capacity<f64>(x.data.len())
+        for i in 0..x.rows {
+            let row = x.row(i)
+            for j in 0..row.len() {
+                let code = encoders[j].index(row[j])
+                if code != sanguine.labels.MISSING {
+                    data.push(code.to_f64())
+                } else if m.unknown is .Use(value) {
+                    data.push(value)
+                } else {
+                    fail .InvalidTarget
+                }
+            }
+        }
+        sanguine.Matrix { rows: x.rows, cols: x.cols, data }
+    }
+}
+
+/// Undoes `transform`. NaN where the category was unknown.
+pub fn OrdinalEncoder.inverse_transform(m: OrdinalEncoder, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    if m.categories.is_empty() { fail .NotFitted }
+    check_table(x, m.categories.len())?
+    let data = Vec.with_capacity<f64>(x.data.len())
+    for i in 0..x.rows {
+        for j in 0..x.cols {
+            let v = x.at(i, j)
+            let known = v >= 0.0 && v < m.categories[j].len().to_f64()
+            if known {
+                data.push(m.categories[j][v.to_u64()])
+            } else if m.unknown == .Use(v) || v.is_nan() {
+                data.push(std.f64.NAN)
+            } else {
+                fail .InvalidTarget
+            }
+        }
+    }
+    sanguine.Matrix { rows: x.rows, cols: x.cols, data }
+}

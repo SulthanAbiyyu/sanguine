@@ -36,3 +36,17 @@ test "MultiLabelBinarizer marks sets and goes back" {
     assert out.data == [1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]
     assert encoder.inverse_transform(out)? == [[1.0, 3.0], [], [2.0]]
 }
+
+test "OrdinalEncoder numbers each column and handles unknown categories" {
+    let x = sanguine.Matrix { rows: 3, cols: 2, data: [5.0, 0.5, 2.0, 0.1, 5.0, 0.1] }
+    let encoder = OrdinalEncoder {}
+    let out = sanguine.fit_transform(mut encoder, x)?
+    assert out.data == [1.0, 1.0, 0.0, 0.0, 1.0, 0.0]
+    assert encoder.inverse_transform(out)? == x
+    let strange = sanguine.Matrix { rows: 1, cols: 2, data: [9.0, 0.5] }
+    assert try { encoder.transform(strange)? } is .Err(.InvalidTarget)
+    encoder.unknown = .Use(-1.0)
+    let coded = encoder.transform(strange)?
+    assert coded.data == [-1.0, 1.0]
+    assert near(encoder.inverse_transform(coded)?.data, [HOLE, 0.5])
+}

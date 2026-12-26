@@ -100,3 +100,8 @@ def label_binarizer():
 def multi_label_binarizer():
     sets = categories(10_000, 3, 20).astype(int).tolist()
     return lambda: preprocessing.MultiLabelBinarizer().fit_transform(sets)
+
+@case("20000 rows, 10 columns, 8 categories", features=['preprocessing.OrdinalEncoder'], tolerance=1e-12)
+def ordinal_encoder():
+    x = categories(20_000, 10, 8)
+    return lambda: preprocessing.OrdinalEncoder().fit_transform(x)

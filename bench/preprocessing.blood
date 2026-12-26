@@ -116,3 +116,9 @@ fn multi_label_binarizer(mut c: Case) fails { sanguine.Error } {
  encoder.fit(sets)?
  encoder.transform(sets)?.data } }?
 }
+
+fn ordinal_encoder(mut c: Case) fails { sanguine.Error } {
+    let x = categories(20_000, 10, 8)
+    c.run() { { let encoder = sanguine.preprocessing.OrdinalEncoder {}
+ sanguine.fit_transform(mut encoder, x)?.data } }?
+}
