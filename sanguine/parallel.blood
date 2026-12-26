@@ -1,0 +1,13 @@
+/// Splits loops over rows across the CPU cores.
+///
+/// Functions that do this say `needs { std.tasks.Tasks }`. The program picks the threads, usually
+/// with `provide { std.tasks.PoolTasks }` in `main`.
+namespace sanguine.parallel
+
+/// Work per block, in units of about one floating-point operation. Smaller blocks spend a
+/// noticeable share of their time on being handed out.
+const BLOCK_WORK: u64 = 60_000
+
+/// How many rows to give a thread at once, for `std.tasks.par_for_chunks_mut`. `row_work` estimates
+/// the work behind one row. The count is even, because `pairs.each_pair` takes rows two at a time.
+pub fn block_rows(row_work: u64) -> u64 { (BLOCK_WORK / (row_work + 1) + 2) & ~1 }

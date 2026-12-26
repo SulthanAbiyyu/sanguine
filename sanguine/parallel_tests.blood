@@ -1,0 +1,10 @@
+namespace sanguine.parallel
+
+test "block_rows is even, never zero, and shrinks as rows get heavier" {
+    let last = std.u64.MAX
+    for row_work in [0u64, 1, 999, 50_000, 10_000_000] {
+        let rows = block_rows(row_work)
+        assert rows >= 2 && rows % 2 == 0 && rows <= last
+        last = rows
+    }
+}
