@@ -74,3 +74,8 @@ fn made_checkerboard(mut c: Case) fails { sanguine.Error } {
     c.run() { let (x, _) = sanguine.datasets.checkerboard(sanguine.datasets.Tiles { rows: 1000, cols: 1000 }, 5, 5)?
  x.data.clone() }?
 }
+
+fn made_sparse_coded_signal(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    c.run() { let (y, _, _) = sanguine.datasets.sparse_coded_signal(5000, 50, 20, 5, 0)?
+ y.data.clone() }?
+}

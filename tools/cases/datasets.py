@@ -87,3 +87,8 @@ def make_biclusters():
 def make_checkerboard():
     pass
     return lambda: datasets.make_checkerboard((1000, 1000), 5, random_state=0)[0]
+
+@case("5000 rows, 50 parts, 20 columns", features=['datasets.make_sparse_coded_signal'], tolerance=1e-9)
+def make_sparse_coded_signal():
+    pass
+    return lambda: next(datasets.make_sparse_coded_signal(5000, n_components=50, n_features=20, n_nonzero_coefs=5, random_state=0))

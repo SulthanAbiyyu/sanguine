@@ -599,3 +599,25 @@ pub fn checkerboard(m: Tiles, row_count: u64, col_count: u64) -> (sanguine.Matri
     let blocks = row_count * col_count
     (x, sanguine.metrics.Biclusters { rows: members(rows, row_count, blocks) { b => b / col_count }, cols: members(cols, col_count, blocks) { b => b } })
 }
+
+/// Signals made of a few parts each: the signals, one per row, the parts, and how much of each part is in
+/// each signal.
+/// sklearn: datasets.make_sparse_coded_signal
+pub fn sparse_coded_signal(rows: u64, parts: u64, cols: u64, used: u64, seed: u64) -> (sanguine.Matrix, sanguine.Matrix, sanguine.Matrix) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if used > parts { fail .InvalidParameter { name: "used" } }
+    let r = sanguine.random.State.seeded(seed)
+    let book = sanguine.Matrix { rows: cols, cols: parts, data: r.normals(cols * parts) }.transpose()
+    for k in 0..parts {
+        let size = sanguine.kernel.dot(book.row(k), book.row(k)).sqrt()
+        for j in 0..cols { book.data[k * cols + j] = book.data[k * cols + j] / size }
+    }
+    let code = sanguine.Matrix.zeros(rows, parts)
+    for i in 0..rows {
+        let order = r.permutation(parts)
+        let sizes = r.normals(used)
+        for k in 0..used { code.data[i * parts + order[k]] = sizes[k] }
+    }
+    let y = sanguine.Matrix.zeros(rows, cols)
+    sanguine.linalg.Products.multiply(rows, parts, cols, code.data, .AsStored, book.data, .AsStored, mut y.data)
+    (y, book, code)
+}
