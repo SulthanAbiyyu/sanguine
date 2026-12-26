@@ -226,6 +226,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "cross_validate" => cross_validate(mut c)?
             "cross_val_predict" => cross_val_predict(mut c)?
             "learning_curve" => learning_curve(mut c)?
+            "validation_curve" => validation_curve(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

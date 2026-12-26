@@ -76,3 +76,12 @@ test "learning_curve matches scikit-learn" {
         assert try { learning_curve<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, [31], { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })? } is .Err(.InvalidParameter { .. })
     }
 }
+
+test "validation_curve matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = table()
+        let plan = KFold { splits: 4 }.split(40)?
+        let got = validation_curve<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, [0.1, 10.0], { v, a, b => fitted(v, a, b)? }, { m, a, b => r2(m, a, b)? })?
+        assert close(got.train_scores.data, [0.8778312623909664, 0.8727540369652868, 0.9105294741642708, 0.8937158396825489, 0.8240006288081617, 0.824947305080513, 0.8672844668370153, 0.8437836593661876]) && close(got.test_scores.data, [0.835765832835038, 0.9220416951120856, 0.8148628218206639, 0.8653215099083785, 0.7165768518425986, 0.8962801786378286, 0.7496217629401067, 0.8269510774046649])
+    }
+}

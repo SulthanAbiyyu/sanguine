@@ -109,3 +109,22 @@ pub fn train_counts(plan: Plan, shares: [f64]) -> Vec<u64> fails { sanguine.Erro
     out.dedup()
     out
 }
+
+/// How the scores change with one setting of the model.
+/// sklearn: model_selection.validation_curve
+pub fn validation_curve<M, E>(x: sanguine.Matrix, y: [f64], plan: Plan, values: [f64], fit: (f64, sanguine.Matrix, Vec<f64>) -> M fails E, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> Curve fails { sanguine.Error, E } {
+    sanguine.check_paired(x.rows, y.len())?
+    let sides = [sanguine.Matrix.zeros(values.len(), plan.len()), sanguine.Matrix.zeros(values.len(), plan.len())]
+    for k in 0..plan.len() {
+        let rows = plan.at(k)
+        let (x_train, y_train) = (rows.train.take(x), rows.train.pick(y))
+        let (x_held, y_held) = (rows.held.take(x), rows.held.pick(y))
+        for v in 0..values.len() {
+            let model = fit(values[v], x_train, y_train)?
+            for side in 0u64..2 {
+                sides[side].set(v, k, if side == 0 { score(model, x_train, y_train)? } else { score(model, x_held, y_held)? })
+            }
+        }
+    }
+    Curve { train_scores: sides[0].clone(), test_scores: sides[1].clone() }
+}

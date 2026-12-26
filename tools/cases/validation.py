@@ -24,3 +24,8 @@ def cross_val_predict():
 def learning_curve():
     x, y = regression(20_000, 20)
     return lambda: model_selection.learning_curve(linear_model.Ridge(), x, y)[2]
+
+@case("20000 rows, 20 columns, 5 splits, ridge", features=['model_selection.validation_curve'], tolerance=1e-9)
+def validation_curve():
+    x, y = regression(20_000, 20)
+    return lambda: model_selection.validation_curve(linear_model.Ridge(), x, y, param_name="alpha", param_range=[0.1, 1.0, 10.0])[1]
