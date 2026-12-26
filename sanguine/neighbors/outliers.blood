@@ -1,0 +1,73 @@
+/// Rows that do not belong.
+namespace sanguine.neighbors
+
+/// Finds rows whose surroundings are emptier than those of their neighbours.
+/// sklearn: neighbors.LocalOutlierFactor
+pub struct LocalOutlierFactor {
+    pub count: u64 = 20
+    /// Share of the training rows to call outliers. `.None` takes those with a factor above 1.5.
+    pub contamination: Option<f64> = .None
+    pub finder: NearestNeighbors = NearestNeighbors {}
+    /// How many neighbours it used, which is less than `count` with few rows.
+    pub used: u64 = 0
+    /// The negative factor of each training row. About -1 for ordinary rows, and lower for outliers.
+    pub factors: Vec<f64> = []
+    /// Rows below this are outliers.
+    pub offset: f64 = -1.5
+    /// How crowded it is around each training row.
+    pub density: Vec<f64> = []
+    /// Distance from each training row to its furthest neighbour.
+    pub reach: Vec<f64> = []
+}
+
+pub fn LocalOutlierFactor.fit(mut m: LocalOutlierFactor, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if m.count == 0 { fail .InvalidParameter { name: "count" } }
+    if x.rows < 2 { fail .Empty }
+    if m.contamination is .Some(share) { if !(share > 0.0 && share <= 0.5) { fail .InvalidParameter { name: "contamination" } } }
+    m.finder.fit(x)?
+    m.used = std.num.min(m.count, x.rows - 1)
+    let near = m.finder.kneighbors_within(m.used)?
+    m.reach = [near.distances.at(i, m.used - 1) for i in 0..x.rows]
+    m.density = density(near, m.reach)
+    m.factors = factors(near, m.density, m.density)
+    m.offset = if m.contamination is .Some(share) { sanguine.stats.interpolated(m.factors, share)? } else { -1.5 }
+}
+
+/// One over the mean distance to the neighbours, where none counts as closer than its own neighbours are.
+priv fn density(near: Neighbors, reach: [f64]) -> Vec<f64> {
+    let k = near.distances.cols
+    let out = Vec.with_capacity<f64>(near.distances.rows)
+    for i in 0..near.distances.rows {
+        let (places, far) = (near.of(i), near.distances.row(i))
+        let sum: f64 = 0.0
+        for c in 0..k { sum += std.f64.max(far[c], reach[places[c]]) }
+        out.push(1.0 / (sum / k.to_f64() + 1e-10))
+    }
+    out
+}
+
+/// How dense it is around the neighbours compared to around each row, negated.
+priv fn factors(near: Neighbors, density: [f64], own: [f64]) -> Vec<f64> {
+    let k = near.distances.cols
+    let out = Vec.with_capacity<f64>(own.len())
+    for i in 0..own.len() {
+        let sum: f64 = 0.0
+        for j in near.of(i) { sum += density[j] }
+        out.push(-(sum / own[i]) / k.to_f64())
+    }
+    out
+}
+
+/// 1 for each ordinary training row and -1 for each outlier.
+pub fn LocalOutlierFactor.labels(m: LocalOutlierFactor) -> Vec<f64> { [if f < m.offset { -1.0 } else { 1.0 } for f in m.factors] }
+
+/// The negative factor of new rows.
+pub fn LocalOutlierFactor.score_samples(m: LocalOutlierFactor, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let near = m.finder.kneighbors(x, m.used)?
+    factors(near, m.density, density(near, m.reach))
+}
+
+/// 1 for each ordinary new row and -1 for each outlier.
+pub fn LocalOutlierFactor.predict(m: LocalOutlierFactor, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    [if s < m.offset { -1.0 } else { 1.0 } for s in m.score_samples(x)?]
+}

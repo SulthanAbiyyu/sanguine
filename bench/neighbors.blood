@@ -101,3 +101,11 @@ fn NearestCentroid(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error
  m.fit(x, y)?
  m.predict_proba(x)?.data.clone() }?
 }
+
+fn LocalOutlierFactor(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 20_000, cols: 3, data: r.normals(60_000) }
+    c.run() { let m = sanguine.neighbors.LocalOutlierFactor {}
+ m.fit(x)?
+ m.factors.clone() }?
+}

@@ -74,3 +74,8 @@ def RadiusNeighborsRegressor():
 def NearestCentroid():
     x, y = labelled(100_000, 20)
     return lambda: neighbors.NearestCentroid().fit(x, y).predict_proba(x)
+
+@case("20000 rows, 3 columns, 20 neighbours", features=['neighbors.LocalOutlierFactor'], tolerance=1e-10)
+def LocalOutlierFactor():
+    x = np.random.RandomState(0).standard_normal((20_000, 3))
+    return lambda: neighbors.LocalOutlierFactor().fit(x).negative_outlier_factor_
