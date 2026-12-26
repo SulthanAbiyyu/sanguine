@@ -152,3 +152,8 @@ def counts(rows, cols):
 def PoissonRegressor():
     x, y = counts(20_000, 20)
     return lambda: linear_model.PoissonRegressor(alpha=0.1, tol=1e-8).fit(x, y).coef_
+
+@case("20000 rows, 20 columns, tolerance 1e-8", features=['linear_model.GammaRegressor'], tolerance=1e-5)
+def GammaRegressor():
+    x, y = counts(20_000, 20)
+    return lambda: linear_model.GammaRegressor(alpha=0.1, tol=1e-8).fit(x, y).coef_

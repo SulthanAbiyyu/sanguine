@@ -316,3 +316,27 @@ pub fn PoissonRegressor.fit(mut m: PoissonRegressor, x: sanguine.Matrix, y: [f64
 }
 
 pub fn PoissonRegressor.predict(m: PoissonRegressor, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { grow(x, m.coef, m.intercept)? }
+
+/// For amounts above zero whose spread grows with their size: the logarithm of the mean is a line.
+/// sklearn: linear_model.GammaRegressor
+pub struct GammaRegressor {
+    /// Weight of `|coef|^2 / 2` against the mean loss.
+    pub alpha: f64 = 1.0
+    pub fit_intercept: bool = true
+    /// Largest slope of the objective at which `fit` stops.
+    pub tolerance: f64 = 1e-4
+    pub max_rounds: u64 = 100
+    pub coef: Vec<f64> = []
+    pub intercept: f64 = 0.0
+    pub rounds: u64 = 0
+}
+
+pub fn GammaRegressor.fit(mut m: GammaRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    check_spread(y, 2.0)?
+    let found = fit_curve(x, y, weights, .Log(2.0), m.alpha, 0.0, m.fit_intercept, [], sanguine.optimize.Goal { tolerance: m.tolerance, max_rounds: m.max_rounds })?
+    m.coef = found.coef.clone()
+    m.intercept = found.intercept
+    m.rounds = found.rounds
+}
+
+pub fn GammaRegressor.predict(m: GammaRegressor, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { grow(x, m.coef, m.intercept)? }
