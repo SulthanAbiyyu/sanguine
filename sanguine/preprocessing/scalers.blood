@@ -383,3 +383,19 @@ pub fn binarize(x: sanguine.Matrix, threshold: f64) -> sanguine.Matrix fails { s
     x.check_finite()?
     sanguine.Matrix { rows: x.rows, cols: x.cols, data: [if v > threshold { 1.0 } else { 0.0 } for v in x.data] }
 }
+
+/// `binarize` as a transformer. It learns nothing.
+/// sklearn: preprocessing.Binarizer
+pub struct Binarizer {
+    pub threshold: f64 = 0.0
+}
+
+impl sanguine.Transformer for Binarizer {
+    fn fit(mut m: Self, x: sanguine.Matrix) fails { sanguine.Error } {
+        x.check_finite()?
+    }
+
+    fn transform(m: Self, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+        binarize(x, m.threshold)?
+    }
+}

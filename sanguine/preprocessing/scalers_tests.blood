@@ -128,3 +128,8 @@ test "Normalizer gives rows of length one" {
 test "binarize leaves the threshold itself at zero" {
     assert binarize(sanguine.Matrix { rows: 1, cols: 3, data: [0.5, 1.0, 1.5] }, 1.0)?.data == [0.0, 0.0, 1.0]
 }
+
+test "Binarizer splits at zero by default" {
+    let scaler = Binarizer {}
+    assert sanguine.fit_transform(mut scaler, sanguine.Matrix { rows: 1, cols: 2, data: [-3.0, 4.0] })?.data == [0.0, 1.0]
+}

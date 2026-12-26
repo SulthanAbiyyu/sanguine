@@ -61,3 +61,8 @@ def normalizer():
 def binarize():
     x = samples(20_000, 20)
     return lambda: preprocessing.binarize(x, threshold=0.5)
+
+@case("20000 rows, 20 columns", features=['preprocessing.Binarizer'], tolerance=1e-12)
+def binarizer():
+    x = samples(20_000, 20)
+    return lambda: preprocessing.Binarizer().fit_transform(x)

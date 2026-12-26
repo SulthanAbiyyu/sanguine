@@ -65,3 +65,9 @@ fn binarize(mut c: Case) fails { sanguine.Error } {
     let x = samples(20_000, 20)
     c.run() { sanguine.preprocessing.binarize(x, 0.5)?.data }?
 }
+
+fn binarizer(mut c: Case) fails { sanguine.Error } {
+    let x = samples(20_000, 20)
+    c.run() { { let scaler = sanguine.preprocessing.Binarizer {}
+ sanguine.fit_transform(mut scaler, x)?.data } }?
+}
