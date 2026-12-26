@@ -1,0 +1,36 @@
+import numpy as np
+from sklearn import ensemble
+
+from cases import case
+from cases.tree import hills, valleys
+
+
+def stepped(y):
+    return np.floor(y * 1024) / 1024
+
+@case("10000 rows, 20 columns, 3 classes, 100 trees, fit and predict", features=['ensemble.RandomForestClassifier'], tolerance=1e-9)
+def RandomForestClassifier():
+    x, y = valleys(10_000, 20)
+    return lambda: ensemble.RandomForestClassifier(random_state=0).fit(x, y).predict_proba(x)
+
+@case("10000 rows, 20 columns, 100 trees, fit and predict", features=['ensemble.RandomForestRegressor'], tolerance=1e-9)
+def RandomForestRegressor():
+    x, y = hills(10_000, 20)
+    y = stepped(y)
+    return lambda: ensemble.RandomForestRegressor(random_state=0).fit(x, y).predict(x)
+
+@case("10000 rows, 20 columns, 3 classes, 100 trees, fit and predict", features=['ensemble.ExtraTreesClassifier'], tolerance=1e-9)
+def ExtraTreesClassifier():
+    x, y = valleys(10_000, 20)
+    return lambda: ensemble.ExtraTreesClassifier(random_state=0).fit(x, y).predict_proba(x)
+
+@case("10000 rows, 20 columns, 100 trees, fit and predict", features=['ensemble.ExtraTreesRegressor'], tolerance=1e-9)
+def ExtraTreesRegressor():
+    x, y = hills(10_000, 20)
+    y = stepped(y)
+    return lambda: ensemble.ExtraTreesRegressor(random_state=0).fit(x, y).predict(x)
+
+@case("50000 rows, 20 columns, 100 trees of depth 5, fit and transform", features=['ensemble.RandomTreesEmbedding'], tolerance=0)
+def RandomTreesEmbedding():
+    x, _ = hills(50_000, 20)
+    return lambda: (lambda t: (t.sort_indices(), t.indices)[1])(ensemble.RandomTreesEmbedding(random_state=0).fit(x).transform(x).tocsr())
