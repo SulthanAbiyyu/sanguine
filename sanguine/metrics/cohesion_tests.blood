@@ -49,3 +49,8 @@ test "calinski_harabasz_score matches scikit-learn" {
     assert close(calinski_harabasz_score(points(), CLUSTERS)?, 51.63265306122449)
     assert calinski_harabasz_score(repeated_points(), [0.0, 0.0, 1.0, 1.0])? == 1.0
 }
+
+test "davies_bouldin_score matches scikit-learn" {
+    assert close(davies_bouldin_score(points(), CLUSTERS)?, 0.2031521330791739)
+    assert davies_bouldin_score(repeated_points(), [0.0, 0.0, 1.0, 1.0])? == 0.0
+}

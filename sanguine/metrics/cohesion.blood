@@ -107,3 +107,28 @@ pub fn calinski_harabasz_score(x: sanguine.Matrix, labels: [f64]) -> f64 fails {
     for c in 0..sizes.len() { between += sizes[c].to_f64() * square_gap(centers.row(c), mean.data) }
     between * (x.rows - sizes.len()).to_f64() / (within * (sizes.len() - 1).to_f64())
 }
+
+/// Mean over clusters of the worst `(spread_i + spread_j) / distance(center_i, center_j)`. Lower is better, and 0 is the best.
+/// sklearn: metrics.davies_bouldin_score
+pub fn davies_bouldin_score(x: sanguine.Matrix, labels: [f64]) -> f64 fails { sanguine.Error } {
+    x.check_finite()?
+    let (codes, sizes) = cluster_codes(x, labels)?
+    let k = sizes.len()
+    let centers = centroids(x, codes, sizes)
+    let spread: Vec<f64> = Vec.filled(k, 0.0)
+    for i in 0..x.rows {
+        let c = codes[i].to_u64()
+        spread[c] += square_gap(x.row(i), centers.row(c)).sqrt() / sizes[c].to_f64()
+    }
+    let sum = 0.0
+    for a in 0..k {
+        let worst = 0.0
+        for b in 0..k {
+            // Clusters that share a centre are left out, like a cluster and itself.
+            let gap = square_gap(centers.row(a), centers.row(b)).sqrt()
+            if gap > 0.0 { worst = std.f64.max(worst, (spread[a] + spread[b]) / gap) }
+        }
+        sum += worst
+    }
+    sum / k.to_f64()
+}

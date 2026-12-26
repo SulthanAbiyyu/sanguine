@@ -523,3 +523,8 @@ def silhouette_score():
 def calinski_harabasz_score():
     x, labels = labelled_points(20_000, 10, 5)
     return lambda: metrics.calinski_harabasz_score(x, labels)
+
+@case("20000 samples, 10 columns, 5 clusters", features=['metrics.davies_bouldin_score'], tolerance=1e-12)
+def davies_bouldin_score():
+    x, labels = labelled_points(20_000, 10, 5)
+    return lambda: metrics.davies_bouldin_score(x, labels)

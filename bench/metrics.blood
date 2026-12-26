@@ -586,3 +586,8 @@ fn calinski_harabasz_score(mut c: Case) fails { sanguine.Error } {
     let (x, labels) = labelled_points(20_000, 10, 5)
     c.run() { [sanguine.metrics.calinski_harabasz_score(x, labels)?] }?
 }
+
+fn davies_bouldin_score(mut c: Case) fails { sanguine.Error } {
+    let (x, labels) = labelled_points(20_000, 10, 5)
+    c.run() { [sanguine.metrics.davies_bouldin_score(x, labels)?] }?
+}
