@@ -49,3 +49,8 @@ def FactorAnalysis():
 def FastICA_model():
     x = signals(20_000, 10)
     return lambda: decomposition.FastICA(fun='exp', random_state=0).fit_transform(x)
+
+@case("20000 rows, 10 signals", features=['decomposition.fastica'], tolerance=1e-6)
+def fastica():
+    x = signals(20_000, 10)
+    return lambda: decomposition.fastica(x, random_state=0)[2]

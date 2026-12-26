@@ -218,3 +218,11 @@ pub fn FastICA.inverse_transform(m: FastICA, signals: sanguine.Matrix) -> sangui
     for i in 0..out.rows { sanguine.kernel.add_scaled(mut out.data[i * out.cols..][..out.cols], 1.0, m.mean) }
     out
 }
+
+/// `FastICA` in one call: the whitening, the unmixing of white columns, and the signals.
+/// sklearn: decomposition.fastica
+pub fn fastica(x: sanguine.Matrix, count: Option<u64>, seed: u64) -> (sanguine.Matrix, sanguine.Matrix, sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let m = FastICA { count, seed }
+    let signals = m.fit_transform(x)?
+    (m.whitening.clone(), m.unmixing.clone(), signals)
+}

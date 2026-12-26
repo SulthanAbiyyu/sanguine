@@ -27,3 +27,10 @@ test "FastICA matches scikit-learn" {
         assert try { bad.fit_transform(x)? } is .Err(.InvalidParameter { .. })
     }
 }
+
+test "fastica matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (white, turn, signals) = fastica(spiky(200, 3), .Some(2), 0)?
+        assert near(white.data, [0.002870627734466927, 0.004812097426464911, 0.005022084908781314, 0.004358389757073282, 0.00415666599978712, -0.006474123170970213], 1e-9) && near(turn.data, [-12.341916406755082, -6.9048605640280245, 6.90486056402803, -12.341916406755091], 1e-8) && near(signals.data[..6], [1.8332450290408235, 0.4182535435824539, 0.5156858020164844, 0.08954336678401868, -0.06030984255491184, -0.193755391358025], 1e-8)
+    }
+}

@@ -67,3 +67,9 @@ fn FastICA_model(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks 
     c.run() { let m = sanguine.decomposition.FastICA { contrast: .Exp }
  m.fit_transform(x)?.data.clone() }?
 }
+
+fn fastica(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = signals(20_000, 10)
+    c.run() { let (_, _, signals) = sanguine.decomposition.fastica(x, .None, 0)?
+ signals.data.clone() }?
+}
