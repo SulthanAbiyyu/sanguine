@@ -468,3 +468,11 @@ pub fn Tree.two_point_correlation(t: Tree, x: sanguine.Matrix, radii: [f64]) -> 
     for i in 0..out.len() { sums[i % radii.len()] += out[i].to_u64() }
     sums
 }
+
+/// A tree of balls. Also works for the Canberra, Hamming and haversine distances, and copes better with
+/// many columns.
+/// sklearn: neighbors.BallTree
+pub fn Tree.balls(x: sanguine.Matrix, metric: sanguine.distance.Metric) -> Tree fails { sanguine.Error } {
+    if !is_true_metric(metric) { fail .InvalidParameter { name: "metric" } }
+    grow(x, metric, false)?
+}

@@ -57,3 +57,23 @@ test "KDTree counts pairs like scikit-learn" {
         assert try { Tree.boxes(x, .Euclidean)?.query(q, 201)? } is .Err(.InvalidParameter { .. })
     }
 }
+
+test "BallTree finds what a full search finds" (seed: u64) {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let metrics: Vec<sanguine.distance.Metric> = [.Euclidean, .Manhattan, .Chebyshev, .Minkowski(3.0), .Canberra, .Hamming, .Haversine]
+        for metric in metrics {
+            for rows in [1u64, 16, 17, 200] {
+                let (x, q) = clouds(rows, 2, seed)
+                let k = std.num.min(rows, 7)
+                let tree = Tree.balls(x, metric)?
+                let found = tree.query(q, k)?
+                for i in 0..q.rows {
+                    let right = plainly(x, q.row(i), k, metric)
+                    assert near(found.distances.row(i), [r.0 for r in right], 1e-12)
+                }
+                assert tree.two_point_correlation(q, [1.0])?[0] == tree.query_radius(q, 1.0)?.places.len()
+            }
+        }
+        assert try { Tree.balls(sanguine.Matrix.zeros(2, 2), .Cosine)? } is .Err(.InvalidParameter { .. })
+    }
+}
