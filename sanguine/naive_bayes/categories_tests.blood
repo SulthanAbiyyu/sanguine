@@ -1,0 +1,19 @@
+namespace sanguine.naive_bayes
+
+test "CategoricalNB matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y, w) = counted(30, 4, 3)
+        let part = x.select_rows([0, 1, 7])
+        let m = CategoricalNB {}
+        m.fit(x, y, w)?
+        assert near(m.predict_joint_log_proba(part)?.data, [-5.160331623574132, -9.667692883668359, -7.307501685489715, -8.435965782260944, -4.956162681689358, -6.747885897554292, -8.792640726199675, -4.956162681689358, -6.391210953615561], 1e-10)
+        assert near(m.predict_log_proba(part)?.data, [-0.12030588453197844, -4.627667144626205, -2.2674759464475613, -3.660027615605471, -0.1802245150338857, -1.9719477308988198, -4.067330449567694, -0.23085240505737747, -1.66590067698358], 1e-10)
+        let other = CategoricalNB { alpha: 0.5, least: [6] }
+        other.partial_fit(part, [0.0, 2.0, 2.0], [], [0.0, 2.0, 4.0])?
+        other.partial_fit(x, y, [], [])?
+        assert near(other.predict_proba(part)?.data, [0.9737460683591337, 0.0021818869478910023, 0.024072044692975417, 0.012549285851993148, 0.9353537117509104, 0.05209700239709675, 0.006867025459026577, 0.9212935373038024, 0.0718394372371709], 1e-10) && other.predict(x)? == [0.0, 2.0, 4.0, 0.0, 2.0, 4.0, 4.0, 2.0, 2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 4.0, 0.0, 2.0, 4.0, 0.0, 2.0, 4.0, 0.0, 2.0, 0.0, 0.0, 2.0, 4.0, 0.0, 2.0, 4.0]
+        assert try { m.predict(sanguine.Matrix.from_vec(1, 4, [0.0, 0.0, 9.0, 0.0])?)? } is .Err(.InvalidParameter { .. })
+        assert try { m.fit(sanguine.Matrix.from_vec(1, 1, [0.5])?, [0.0], [])? } is .Err(.InvalidParameter { .. })
+        assert try { CategoricalNB {}.predict(x)? } is .Err(.NotFitted)
+    }
+}

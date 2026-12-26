@@ -37,3 +37,10 @@ fn BernoulliNB(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.
  m.fit(x, y, [])?
  m.predict_proba(x)?.data.clone() }?
 }
+
+fn CategoricalNB(mut c: Case) fails { sanguine.Error } {
+    let (x, y) = groups(50_000, 20, 5)
+    c.run() { let m = sanguine.naive_bayes.CategoricalNB {}
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}

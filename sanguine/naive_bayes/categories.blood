@@ -1,0 +1,116 @@
+/// Naive Bayes for categories.
+namespace sanguine.naive_bayes
+
+/// Classes that differ in how often each category comes up in each column. Categories are 0, 1, 2 and so on.
+/// sklearn: naive_bayes.CategoricalNB
+pub struct CategoricalNB {
+    pub alpha: f64 = 1.0
+    pub priors: Priors = .Learned
+    /// Fewest categories to expect, for each column or a single number for all. Empty goes by the data.
+    pub least: Vec<u64> = []
+    pub classes: Vec<f64> = []
+    /// Weight of the rows of each class.
+    pub mass: Vec<f64> = []
+    /// For each column, the weight of each category with a column per class.
+    pub counts: Vec<sanguine.Matrix> = []
+}
+
+/// The largest category of each column. Fails unless all are whole numbers from 0.
+priv fn highest(x: sanguine.Matrix) -> Vec<u64> fails { sanguine.Error } {
+    let top: Vec<f64> = Vec.filled(x.cols, 0.0)
+    for i in 0..x.rows { sanguine.kernel.blend(mut top, x.row(i)) { a, b => std.simd.f64x4.max(a, b) } }
+    // The largest table that is worth trying to make.
+    for t in top { if !(t < 1e8) { fail .InvalidParameter { name: "x" } } }
+    let whole = true
+    for v in x.data { whole = whole && v >= 0.0 && v.to_u64().to_f64() == v }
+    if !whole { fail .InvalidParameter { name: "x" } }
+    [t.to_u64() for t in top]
+}
+
+/// `weights` may be empty, for equal ones.
+pub fn CategoricalNB.fit(mut m: CategoricalNB, x: sanguine.Matrix, y: [f64], weights: [f64]) fails { sanguine.Error } {
+    m.classes = []
+    m.partial_fit(x, y, weights, y)?
+}
+
+/// Learns from more rows. The first call needs all `classes` that will ever come.
+pub fn CategoricalNB.partial_fit(mut m: CategoricalNB, x: sanguine.Matrix, y: [f64], weights: [f64], classes: [f64]) fails { sanguine.Error } {
+    check_alpha(m.alpha)?
+    check_rows(x, y, weights)?
+    let p = x.cols
+    if m.least.len() > 1 && m.least.len() != p { fail .InvalidParameter { name: "least" } }
+    let top = highest(x)?
+    if m.classes.is_empty() {
+        let found = sanguine.labels.distinct(classes)?
+        if found.is_empty() { fail .InvalidParameter { name: "classes" } }
+        m.mass = Vec.filled(found.len(), 0.0)
+        m.counts = [sanguine.Matrix.zeros(0, found.len()) for _ in 0..p]
+        m.classes = found
+    }
+    if m.counts.len() != p { fail .Shape { expected: m.counts.len(), actual: p } }
+    let places = places(y, m.classes)?
+    let k = m.classes.len()
+    for j in 0..p {
+        let least = if m.least.is_empty() { 0 } else if m.least.len() == 1 { m.least[0] } else { m.least[j] }
+        let rows = std.num.max(std.num.max(top[j] + 1, least), m.counts[j].rows)
+        while m.counts[j].data.len() < rows * k { m.counts[j].data.push(0.0) }
+        m.counts[j].rows = rows
+    }
+    for i in 0..x.rows {
+        let (g, w) = (places[i], if weights.is_empty() { 1.0 } else { weights[i] })
+        m.mass[g] += w
+        for j in 0..p { m.counts[j].data[x.data[i * p + j].to_u64() * k + g] += w }
+    }
+}
+
+/// Logarithm of the chance of each row together with each class. Fails at a category that is new.
+pub fn CategoricalNB.predict_joint_log_proba(m: CategoricalNB, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    let (k, p) = (m.classes.len(), x.cols)
+    if k == 0 { fail .NotFitted }
+    if m.counts.len() != p { fail .Shape { expected: m.counts.len(), actual: p } }
+    let base = prior_logs(m.priors, m.mass)?
+    let top = highest(x)?
+    // One table for all columns, whose categories start at `starts`.
+    let (table, starts): (Vec<f64>, Vec<u64>) = ([], [])
+    for j in 0..p {
+        let own = m.counts[j]
+        if x.rows > 0 && top[j] >= own.rows { fail .InvalidParameter { name: "x" } }
+        let totals: Vec<f64> = Vec.filled(k, m.alpha * own.rows.to_f64())
+        for c in 0..own.rows {
+            for g in 0..k { totals[g] += own.at(c, g) }
+        }
+        starts.push(table.len())
+        for c in 0..own.rows {
+            for g in 0..k { table.push((own.at(c, g) + m.alpha).ln() - totals[g].ln()) }
+        }
+    }
+    let out = sanguine.Matrix { rows: x.rows, cols: k, data: Vec.with_capacity<f64>(x.rows * k) }
+    let sums: Vec<f64> = Vec.filled(k, 0.0)
+    for i in 0..x.rows {
+        for g in 0..k { sums[g] = base[g] }
+        for j in 0..p {
+            let from = starts[j] + x.data[i * p + j].to_u64() * k
+            let logs = table[from..][..k]
+            for g in 0..k { sums[g] += logs[g] }
+        }
+        for v in sums { out.data.push(v) }
+    }
+    out
+}
+
+pub fn CategoricalNB.predict(m: CategoricalNB, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } {
+    sanguine.scores.leaders(m.predict_joint_log_proba(x)?, m.classes)
+}
+
+/// The chance of each class, with a row per sample.
+pub fn CategoricalNB.predict_proba(m: CategoricalNB, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    let out = m.predict_joint_log_proba(x)?
+    sanguine.scores.to_shares(mut out)
+    out
+}
+
+pub fn CategoricalNB.predict_log_proba(m: CategoricalNB, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    let out = m.predict_joint_log_proba(x)?
+    sanguine.scores.to_log_shares(mut out)
+    out
+}

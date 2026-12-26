@@ -29,3 +29,8 @@ def ComplementNB():
 def BernoulliNB():
     x, y = groups(50_000, 20, 5)
     return lambda: naive_bayes.BernoulliNB().fit(x, y).predict_proba(x)
+
+@case("50000 rows, 20 columns, 5 classes", features=['naive_bayes.CategoricalNB'], tolerance=1e-10)
+def CategoricalNB():
+    x, y = groups(50_000, 20, 5)
+    return lambda: naive_bayes.CategoricalNB().fit(x, y).predict_proba(x)
