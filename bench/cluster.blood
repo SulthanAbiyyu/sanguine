@@ -117,3 +117,9 @@ fn Birch(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails 
  m.fit(x)?
  sorted_first(m.centers) }?
 }
+
+fn compute_optics_graph(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = clumps(3000, 3, 8)
+    c.run() { let w = sanguine.cluster.compute_optics_graph(x, 5, std.f64.INFINITY, .Manhattan)?
+ [v.to_f64() for v in w.order] }?
+}

@@ -89,3 +89,8 @@ def FeatureAgglomeration():
 def Birch():
     x = clumps(20_000, 3, 8)
     return lambda: np.sort(cluster.Birch(threshold=1.0, n_clusters=None).fit(x).subcluster_centers_[:, 0])
+
+@case("3000 rows, 3 columns, Manhattan distance", features=['cluster.compute_optics_graph'], tolerance=1e-12)
+def compute_optics_graph():
+    x = clumps(3000, 3, 8)
+    return lambda: cluster.compute_optics_graph(x, min_samples=5, max_eps=np.inf, metric='manhattan', p=2, metric_params=None, algorithm='auto', leaf_size=30, n_jobs=None)[0]

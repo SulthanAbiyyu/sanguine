@@ -1,0 +1,63 @@
+/// Clusters of different density, read off a walk through the rows.
+namespace sanguine.cluster
+
+/// A walk that goes to the row closest to those visited so far, each time.
+/// sklearn: cluster.compute_optics_graph
+pub struct Walk {
+    /// Rows in the order they were visited.
+    pub order: Vec<u64> = []
+    /// For each row, how far its neighbour is that makes it dense enough, or infinity.
+    pub core: Vec<f64> = []
+    /// For each row, how far it was from the rows before it, or infinity.
+    pub reach: Vec<f64> = []
+    /// The row that each one was reached from, or none.
+    pub before: Vec<Option<u64>> = []
+}
+
+/// To 15 decimals, which hides that a distance depends on the order of the rows.
+priv fn trimmed(v: f64) -> f64 { if v == std.f64.INFINITY { v } else { round_even(v * 1e15) / 1e15 } }
+
+/// Rows count as dense with `least` rows around them, with themselves. Steps longer than `radius` are
+/// never taken.
+pub fn compute_optics_graph(x: sanguine.Matrix, least: u64, radius: f64, metric: sanguine.distance.Metric) -> Walk needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if least < 2 || least > x.rows { fail .InvalidParameter { name: "least" } }
+    if !(radius >= 0.0) { fail .InvalidParameter { name: "radius" } }
+    let n = x.rows
+    let finder = sanguine.neighbors.NearestNeighbors { metric }
+    finder.fit(x)?
+    let close = finder.kneighbors(x, least)?
+    let core = [close.distances.at(i, least - 1) for i in 0..n]
+    for v in mut core { v = if v > radius { std.f64.INFINITY } else { trimmed(v) } }
+    let reference = sanguine.distance.Reference.new(x, metric)?
+    reference.check(x)?
+    let out = Walk { reach: Vec.filled(n, std.f64.INFINITY), before: Vec.filled(n, .None), core, order: [] }
+    // How far rows are that were not visited yet.
+    let open: Vec<f64> = Vec.filled(n, std.f64.INFINITY)
+    let (visited, far, next) = (Vec.filled(n, false), Vec.filled(n, 0.0f64), 0u64)
+    for _ in 0..n {
+        let at = sanguine.kernel.min_index(open)
+        if open[at] == std.f64.INFINITY {
+            while visited[next] { next += 1 }
+            at = next
+        }
+        visited[at] = true
+        out.order.push(at)
+        out.reach[at] = open[at]
+        open[at] = std.f64.INFINITY
+        let own = out.core[at]
+        if own == std.f64.INFINITY { continue }
+        reference.measure(x, at, 1, mut far)
+        for j in 0..n {
+            if far[j] > radius || visited[j] { continue }
+            let step = std.f64.max(far[j], own)
+            // Rounding cannot make a longer step the shorter one by more than this.
+            if step >= open[j] + 1e-14 { continue }
+            step = trimmed(step)
+            if step < open[j] {
+                open[j] = step
+                out.before[j] = .Some(at)
+            }
+        }
+    }
+    out
+}
