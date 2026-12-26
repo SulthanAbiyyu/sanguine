@@ -66,3 +66,8 @@ def MultiTaskElasticNet():
 def MultiTaskLasso():
     x, y = targets(20_000, 50, 4)
     return lambda: linear_model.MultiTaskLasso(alpha=0.1, tol=1e-10).fit(x, y).coef_
+
+@case("5000 rows, 50 columns, 5 splits, 100 penalties, tolerance 1e-8", features=['linear_model.ElasticNetCV'], tolerance=1e-5)
+def ElasticNetCV():
+    x, y = regression(5_000, 50)
+    return lambda: linear_model.ElasticNetCV(tol=1e-8).fit(x, y).coef_

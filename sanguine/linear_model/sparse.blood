@@ -369,3 +369,78 @@ pub fn MultiTaskLasso.fit(mut m: MultiTaskLasso, x: sanguine.Matrix, y: sanguine
 pub fn MultiTaskLasso.predict(m: MultiTaskLasso, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     scores(x, m.coef, m.intercept)?
 }
+
+/// The penalty that did best on rows not seen.
+priv struct Choice {
+    alpha: f64
+    ratio: f64
+    /// Penalties for every ratio.
+    alphas: Vec<Vec<f64>>
+    /// Mean squared error for every ratio, with a row per penalty and a column per division.
+    errors: Vec<sanguine.Matrix>
+}
+
+priv fn choose(x: sanguine.Matrix, y: Vec<Vec<f64>>, plan: sanguine.model_selection.Plan, ratios: [f64], options: PathOptions, intercept: bool) -> Choice needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if ratios.is_empty() { fail .InvalidParameter { name: "l1_ratios" } }
+    if plan.len() == 0 { fail .Empty }
+    let limits = Limits { tolerance: options.tolerance, rounds: options.max_rounds, positive: options.positive }
+    let whole = Quadratic.new(x, y, [], intercept)?
+    let alphas: Vec<Vec<f64>> = []
+    for ratio in ratios {
+        let given = options.alphas.clone()
+        std.slice.sort_f64(mut given)
+        given.reverse()
+        alphas.push(if given.is_empty() { penalties(whole, ratio, options.least, options.count)? } else { given })
+    }
+    let errors = [sanguine.Matrix.zeros(list.len(), plan.len()) for list in alphas]
+    for k in 0..plan.len() {
+        let rows = plan.at(k)
+        let q = Quadratic.new(rows.train.take(x), [rows.train.pick(target) for target in y], [], intercept)?
+        let held = Quadratic.new(rows.held.take(x), [rows.held.pick(target) for target in y], [], intercept)?
+        for r in 0..ratios.len() {
+            let coefs = follow(q, alphas[r], ratios[r], limits)?
+            for a in 0..coefs.rows { errors[r].set(a, k, held.error(coefs.row(a), q)) }
+        }
+    }
+    let (alpha, ratio, least) = (alphas[0][0], ratios[0], std.f64.INFINITY)
+    for r in 0..ratios.len() {
+        for a in 0..alphas[r].len() {
+            let mean = sanguine.kernel.sum(errors[r].row(a)) / plan.len().to_f64()
+            if mean < least {
+                least = mean
+                alpha = alphas[r][a]
+                ratio = ratios[r]
+            }
+        }
+    }
+    Choice { alpha, ratio, alphas, errors }
+}
+
+/// `ElasticNet` that picks its own penalty, by the squared error on rows not seen.
+/// sklearn: linear_model.ElasticNetCV
+pub struct ElasticNetCV {
+    pub l1_ratios: Vec<f64> = [0.5]
+    pub path: PathOptions = PathOptions {}
+    pub fit_intercept: bool = true
+    pub alpha: f64 = 0.0
+    pub l1_ratio: f64 = 0.0
+    pub coef: Vec<f64> = []
+    pub intercept: f64 = 0.0
+    pub alphas: Vec<Vec<f64>> = []
+    /// Mean squared error for every ratio, with a row per penalty and a column per division.
+    pub errors: Vec<sanguine.Matrix> = []
+}
+
+pub fn ElasticNetCV.fit(mut m: ElasticNetCV, x: sanguine.Matrix, y: [f64], plan: sanguine.model_selection.Plan) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let best = choose(x, [y.to_vec()], plan, m.l1_ratios, m.path, m.fit_intercept)?
+    let limits = Limits { tolerance: m.path.tolerance, rounds: m.path.max_rounds, positive: m.path.positive }
+    let found = fit_sparse(x, [y.to_vec()], [], best.alpha, best.ratio, m.fit_intercept, limits)?
+    m.alpha = best.alpha
+    m.l1_ratio = best.ratio
+    m.alphas = best.alphas.clone()
+    m.errors = best.errors.clone()
+    m.coef = found.coef.data.clone()
+    m.intercept = found.intercept[0]
+}
+
+pub fn ElasticNetCV.predict(m: ElasticNetCV, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
