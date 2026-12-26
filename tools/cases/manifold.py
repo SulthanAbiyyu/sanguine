@@ -60,3 +60,9 @@ def trustworthiness():
     r = np.random.RandomState(0); t = 4.7 * (1 + 2 * r.uniform(size=3000)); z = 21 * r.uniform(size=3000)
     x = np.c_[t * np.cos(t), z, t * np.sin(t)]
     return lambda: [manifold.trustworthiness(x, x[:, :2])]
+
+@case("2000 rows on a rolled up strip", features=['manifold.TSNE'], tolerance=5e-3)
+def TSNE():
+    r = np.random.RandomState(0); t = 4.7 * (1 + 2 * r.uniform(size=2000)); z = 21 * r.uniform(size=2000)
+    x = np.c_[t * np.cos(t), z, t * np.sin(t)]
+    return lambda: [manifold.trustworthiness(x, manifold.TSNE(random_state=0).fit_transform(x))]

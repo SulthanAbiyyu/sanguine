@@ -8,3 +8,64 @@ test "trustworthiness matches scikit-learn" {
         assert trustworthiness(x, x, 5, .By(.Euclidean))? == 1.0 && (try trustworthiness(few, few, 20, .By(.Euclidean))).is_err()
     }
 }
+
+test "TSNE matches scikit-learn when every pair counts" {
+    provide { sanguine.linalg.Pure, std.tasks.PoolTasks } {
+        let (x, _) = strip()
+        let few = x.select_rows([0u64 + i for i in 0..40])
+        {
+            let m = TSNE { rate: .Some(2.0), exaggeration: 1.0, max_rounds: 500, push: .EveryPair, perplexity: 8.0, start: .At(sanguine.Matrix { rows: 40, cols: 2, data: [0.5 * v for v in few.select_columns([0u64 + i for i in 0..2]).data] }) }
+            m.fit(few)?
+            assert begins(m.embedding.data, [-1.0484308230679507, -15.143670176876284, -4.827558648121319, -0.885301926522229, -3.362351570141409, -14.628715080127385, -2.1283029393383845, -6.605388656558841, -4.900738811098872, -6.56672383102705, 2.117508951839708, 11.365827926849946], 0.0001) && (m.divergence - 0.13718320484566762).abs() < 1e-5 && m.rounds == 500
+        }
+        {
+            let m = TSNE { count: 3, apart: .By(.Manhattan), rate: .Some(2.0), exaggeration: 1.0, max_rounds: 500, push: .EveryPair, perplexity: 8.0, start: .At(sanguine.Matrix { rows: 40, cols: 3, data: [0.5 * v for v in few.select_columns([0u64 + i for i in 0..3]).data] }) }
+            m.fit(few)?
+            assert begins(m.embedding.data, [-0.13561648340186575, -8.317253558385545, -0.34789578910867314, -2.7657442972639834, -0.6733065519762633, -0.358874166778457, -0.05327112321103028, -8.118293205674867, 0.8120908868058769, -2.1131361057111335, -3.388052819087956, 1.302406286160031, -2.3100461544294064, -3.0662599573479534, -0.4165629338089816, 0.47481766058274266, 4.769196243286466, 2.122024962763744], 0.0001) && (m.divergence - 0.11420479980360494).abs() < 1e-5 && m.rounds == 500
+        }
+        {
+            let m = TSNE { rate: .Some(0.3), exaggeration: 3.0, max_rounds: 300, push: .EveryPair, perplexity: 8.0, start: .At(sanguine.Matrix { rows: 40, cols: 2, data: [0.5 * v for v in few.select_columns([0u64 + i for i in 0..2]).data] }) }
+            m.fit(few)?
+            assert begins(m.embedding.data, [-1.7972194099324426, -5.559167455992717, -0.9418937096472257, -0.46639458300641334, -1.777739906687322, -5.506381230247453, -1.120527795593392, -2.5271493666714315, -1.4321190818431049, -2.6362758718787025, 0.031285795042727896, 4.251338874498523], 0.0001) && (m.divergence - 0.3274086675300375).abs() < 1e-5 && m.rounds == 300
+        }
+    }
+}
+test "TSNE finds the same slope by groups as from every pair" {
+    provide { sanguine.linalg.Pure, std.tasks.PoolTasks } {
+        let (x, _) = strip()
+        for cols in 1u64..4 {
+            let r = sanguine.random.State.seeded(cols)
+            let places = [3.0 * v for v in r.normals(150 * cols)]
+            // Two points in the same place.
+            for c in 0..cols { places[cols + c] = places[c] }
+            let cared = cared_near(x, .By(.Euclidean), 10.0)?
+            let (all, some, crowd): (Vec<f64>, Vec<f64>, Vec<u64>) = (Vec.filled(150 * cols, 0.0), Vec.filled(150 * cols, 0.0), [i for i in 0..150])
+            let whole: Cared = .All(cared.to_dense())
+            let a = slope(whole, 1.0, places, cols, mut crowd, 0.0, true, mut all)
+            let exact: Cared = .Near(cared.clone())
+            let b = slope(exact, 1.0, places, cols, mut crowd, 0.0, true, mut some)
+            assert (a - b).abs() < 1e-10 && begins(some, all, 1e-13)
+            let c = slope(exact, 1.0, places, cols, mut crowd, 0.5, true, mut some)
+            assert (a - c).abs() < 1e-2 * a && begins(some, all, 1e-3)
+        }
+    }
+}
+test "TSNE keeps neighbours together" {
+    provide { sanguine.linalg.Pure, std.tasks.PoolTasks } {
+        let (x, _) = strip()
+        let m = TSNE { perplexity: 15.0 }
+        m.fit(x)?
+        assert trustworthiness(x, m.embedding, 5, .By(.Euclidean))? > 0.98 && m.divergence < 0.5
+        let again = TSNE { perplexity: 15.0 }
+        again.fit(x)?
+        assert again.embedding.data == m.embedding.data
+        let line = TSNE { perplexity: 15.0, count: 1, start: .Random }
+        line.fit(x)?
+        assert trustworthiness(x, line.embedding, 5, .By(.Euclidean))? > 0.9
+        line.count = 4
+        assert (try line.fit(x)).is_err()
+        line.count = 2
+        line.perplexity = 150.0
+        assert (try line.fit(x)).is_err()
+    }
+}
