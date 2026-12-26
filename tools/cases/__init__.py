@@ -26,7 +26,8 @@ def case(workload, features=(), tolerance=1e-9):
     """
 
     def register(setup):
-        module = setup.__module__.rsplit(".", 1)[-1]
+        home = setup.__module__.rsplit(".", 1)[-1]
+        module = features[0].split(".")[0] if features else home
         if setup.__name__ in REGISTRY:
             raise ValueError(f"two cases are named {setup.__name__}")
         REGISTRY[setup.__name__] = Case(setup.__name__, module, tuple(features), workload, tolerance, setup)
