@@ -576,3 +576,8 @@ fn silhouette_samples(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Er
     let (x, labels) = labelled_points(2_000, 10, 5)
     c.run() { sanguine.metrics.silhouette_samples(x, labels, .Euclidean)? }?
 }
+
+fn silhouette_score(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, labels) = labelled_points(2_000, 10, 5)
+    c.run() { [sanguine.metrics.silhouette_score(x, labels, .Euclidean)?] }?
+}

@@ -65,3 +65,9 @@ pub fn silhouette_samples(x: sanguine.Matrix, labels: [f64], metric: sanguine.di
     }
     scores
 }
+
+/// Mean of `silhouette_samples`: near 1 for tight, separate clusters and below 0 for wrong assignments.
+/// sklearn: metrics.silhouette_score
+pub fn silhouette_score(x: sanguine.Matrix, labels: [f64], metric: sanguine.distance.Metric) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } {
+    sanguine.kernel.mean(silhouette_samples(x, labels, metric)?, [])
+}

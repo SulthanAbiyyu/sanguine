@@ -38,3 +38,9 @@ test "cluster scores need at least two clusters and fewer than samples" {
         assert try { silhouette_samples(points(), [i.to_f64() for i in 0..7], .Euclidean)? } is .Err(.InvalidTarget)
     }
 }
+
+test "silhouette_score matches scikit-learn" {
+    provide { std.tasks.PoolTasks } {
+        assert close(silhouette_score(points(), CLUSTERS, .Euclidean)?, 0.6800878362396785)
+    }
+}

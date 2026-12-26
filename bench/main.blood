@@ -143,6 +143,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "chi2_kernel" => chi2_kernel(mut c)?
             "kernel_metrics" => kernel_metrics(mut c)?
             "silhouette_samples" => silhouette_samples(mut c)?
+            "silhouette_score" => silhouette_score(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

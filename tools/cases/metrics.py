@@ -513,3 +513,8 @@ def labelled_points(rows, cols, clusters):
 def silhouette_samples():
     x, labels = labelled_points(2_000, 10, 5)
     return lambda: metrics.silhouette_samples(x, labels)
+
+@case("2000 samples, 10 columns, 5 clusters", features=['metrics.silhouette_score'], tolerance=1e-9)
+def silhouette_score():
+    x, labels = labelled_points(2_000, 10, 5)
+    return lambda: metrics.silhouette_score(x, labels)
