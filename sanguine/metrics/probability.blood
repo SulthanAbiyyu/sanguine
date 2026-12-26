@@ -107,3 +107,29 @@ pub fn d2_brier_score(y_true: [f64], proba: sanguine.Matrix, labels: [f64], weig
     let baseline = (1.0 - sanguine.kernel.dot(shares, shares)) * sanguine.kernel.total_weight(y_true.len(), weights)
     1.0 - brier_sum(codes, proba, weights) / baseline
 }
+
+/// Mean of `max(0, 1 - margin)`. The margin is the decision value of the true class minus the best other one, or the signed value when there is a single column.
+/// sklearn: metrics.hinge_loss
+pub fn hinge_loss(y_true: [f64], decision: sanguine.Matrix, labels: [f64], weights: [f64]) -> f64 fails { sanguine.Error } {
+    let encoder = column_classes(y_true, decision, labels, weights)?
+    if !sanguine.kernel.all_finite(decision.data) { fail .NonFinite }
+    let codes = encoder.encode(y_true)?
+    let sum = 0.0
+    for i in 0..codes.len() {
+        let margin = 0.0
+        if decision.cols == 1 {
+            margin = if codes[i] == 1 { decision.data[i] } else { -decision.data[i] }
+        } else {
+            let row = decision.row(i)
+            let own = codes[i].to_u64()
+            let rival = -std.f64.INFINITY
+            for j in 0..row.len() {
+                if j != own && row[j] > rival { rival = row[j] }
+            }
+            margin = row[own] - rival
+        }
+        let loss = if margin < 1.0 { 1.0 - margin } else { 0.0 }
+        sum += if weights.is_empty() { loss } else { loss * weights[i] }
+    }
+    sum / sanguine.kernel.total_weight(codes.len(), weights)
+}

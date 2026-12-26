@@ -40,3 +40,13 @@ test "d2_brier_score matches scikit-learn" {
     assert close(d2_brier_score(OUTCOMES, outcome_probabilities(), [], [])?, 0.418)
     assert close(d2_brier_score(BINARY, binary_probabilities(), [], [])?, 0.42)
 }
+
+test "hinge_loss matches scikit-learn" {
+    let binary = binary_probabilities()
+    let decision = sanguine.Matrix { rows: 6, cols: 1, data: [4.0 * v - 2.0 for v in binary.data] }
+    assert close(hinge_loss(BINARY, decision, [], [])?, 0.5)
+    assert close(hinge_loss(BINARY, decision, [], BINARY_WEIGHTS)?, 0.5777777777777777)
+    let many = outcome_probabilities()
+    let scaled = sanguine.Matrix { rows: 4, cols: 3, data: [3.0 * v for v in many.data] }
+    assert close(hinge_loss(OUTCOMES, scaled, [], [])?, 0.575)
+}
