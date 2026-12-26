@@ -89,3 +89,30 @@ test "RANSACRegressor matches scikit-learn" {
         assert try { unreachable.fit(x, y, [])? } is .Err(.InvalidParameter { .. })
     }
 }
+
+test "TheilSenRegressor matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = spiked()
+        let model = TheilSenRegressor { seed: 2, max_groups: 500 }
+        model.fit(x, y)?
+        assert close(model.coef, [1.0445924365571255, -1.8002979260987662, 0.032098136689175064], 1e-9) && close([model.intercept, model.breakdown, model.rounds.to_f64()], [3.086661909967571, 0.1471708158903141, 7.0], 1e-9)
+        let few = x.select_rows([i for i in 0..9])
+        let other = TheilSenRegressor { fit_intercept: false, sample: 4, tolerance: 1e-8 }
+        other.fit(few, y[..9])?
+        assert close(other.coef, [-2.978939373890442, -1.0196554188761755, 1.7416574365719713], 1e-6) && other.intercept == 0.0
+        let single = TheilSenRegressor { fit_intercept: false }
+        single.fit(x.select_columns([1]), y)?
+        assert close(single.coef, [-1.2412023484283545], 1e-9)
+        let too_few = TheilSenRegressor { sample: 3 }
+        assert try { too_few.fit(x, y)? } is .Err(.InvalidParameter { .. })
+    }
+}
+
+test "TheilSenRegressor survives repeated rows" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = sanguine.Matrix.from_vec(6, 1, [1.0, 1.0, 2.0, 2.0, 3.0, 4.0])?
+        let model = TheilSenRegressor {}
+        model.fit(x, [2.0, 2.0, 4.0, 4.0, 6.0, 8.0])?
+        assert close(model.predict(x)?, [2.000021211857839, 2.000021211857839, 3.9999664694955723, 3.9999664694955723, 5.999911727133306, 7.999856984771039], 1e-6)
+    }
+}

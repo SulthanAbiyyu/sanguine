@@ -518,3 +518,156 @@ priv fn pick_rows(x: sanguine.Matrix, y: [f64], weights: [f64], rows: [u64]) -> 
 }
 
 pub fn RANSACRegressor.predict(m: RANSACRegressor, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { m.best.predict(x)? }
+
+/// Fits a line to every small group of rows, or to many random ones, and takes the point in the middle of
+/// all their coefficients. Draws the same groups as scikit-learn for the same seed.
+/// sklearn: linear_model.TheilSenRegressor
+pub struct TheilSenRegressor {
+    pub fit_intercept: bool = true
+    /// Most groups to look at.
+    pub max_groups: u64 = 10_000
+    /// Rows in a group. 0 stands for as few as a line needs.
+    pub sample: u64 = 0
+    /// Change of the middle at which the search for it stops.
+    pub tolerance: f64 = 1e-3
+    pub max_rounds: u64 = 300
+    pub seed: u64 = 0
+    pub coef: Vec<f64> = []
+    pub intercept: f64 = 0.0
+    pub rounds: u64 = 0
+    /// Share of the rows that can be arbitrarily wrong without ruining the line.
+    pub breakdown: f64 = 0.0
+}
+
+pub fn TheilSenRegressor.fit(mut m: TheilSenRegressor, x: sanguine.Matrix, y: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    sanguine.check_paired(x.rows, y.len())?
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    x.check_finite()?
+    if !sanguine.kernel.all_finite(y) { fail .NonFinite }
+    let (n, extra) = (x.rows, if m.fit_intercept { 1u64 } else { 0u64 })
+    let wide = x.cols + extra
+    let size = if m.sample == 0 { std.num.min(wide, n) } else { m.sample }
+    if size > n || m.max_groups == 0 || (n >= x.cols && size < wide) || (n < x.cols && size != n) { fail .InvalidParameter { name: "sample" } }
+    m.breakdown = 1.0 - ((0.5f64).pow(1.0 / size.to_f64()) * (n - size + 1).to_f64() + size.to_f64() - 1.0) / n.to_f64()
+    let possible = 1.0f64
+    for k in 0..size { possible = possible * (n - k).to_f64() / (k + 1).to_f64() }
+    let all = possible.round() <= m.max_groups.to_f64()
+    let count = if all { possible.round().to_u64() } else { m.max_groups }
+
+    let r = sanguine.random.State.seeded(m.seed)
+    let group = [i for i in 0..size]
+    let lines = Vec.with_capacity<f64>(count * wide)
+    let (table, heights) = (Vec.filled(size * wide, 1.0f64), Vec.filled(size, 0.0f64))
+    for g in 0..count {
+        if !all {
+            let order = r.permutation(n)
+            for k in 0..size { group[k] = order[k] }
+        } else if g > 0 {
+            next_group(mut group, n)
+        }
+        for k in 0..size {
+            sanguine.kernel.place(mut table[k * wide + extra..][..x.cols], x.row(group[k]))
+            if extra == 1 { table[k * wide] = 1.0 }
+            heights[k] = y[group[k]]
+        }
+        if size == wide && eliminate_small(mut table, mut heights) {
+            for v in heights { lines.push(v) }
+        } else {
+            // The rows depend on each other, or there are more of them than needed.
+            for k in 0..size {
+                sanguine.kernel.place(mut table[k * wide + extra..][..x.cols], x.row(group[k]))
+                if extra == 1 { table[k * wide] = 1.0 }
+                heights[k] = y[group[k]]
+            }
+            for v in sanguine.linalg.least_squares(sanguine.Matrix { rows: size, cols: wide, data: table.clone() }, heights, std.f64.EPSILON)? { lines.push(v) }
+        }
+    }
+    let (middle, rounds) = spatial_median(sanguine.Matrix { rows: count, cols: wide, data: lines }, m.tolerance, m.max_rounds)?
+    m.rounds = rounds
+    m.intercept = if m.fit_intercept { middle[0] } else { 0.0 }
+    m.coef = middle[extra..].to_vec()
+}
+
+/// The next choice from `0..n` in alphabetical order.
+priv fn next_group(mut group: [u64], n: u64) {
+    let size = group.len()
+    let k = size
+    while k > 0 {
+        k -= 1
+        if group[k] + (size - k) < n {
+            group[k] += 1
+            for j in k + 1..size { group[j] = group[j - 1] + 1 }
+            return
+        }
+    }
+}
+
+/// Solves `a . w = b` in place. False when the rows of `a` nearly depend on each other. Then both are spoiled.
+priv fn eliminate_small(mut a: [f64], mut b: [f64]) -> bool requires a.len() == b.len() * b.len() {
+    let n = b.len()
+    let most: f64 = 0.0
+    for v in a { most = std.f64.max(most, v.abs()) }
+    for k in 0..n {
+        let top = k
+        for i in k + 1..n { if a[i * n + k].abs() > a[top * n + k].abs() { top = i } }
+        let pivot = a[top * n + k]
+        if !(pivot.abs() > 1e-9 * most) { return false }
+        if top != k {
+            for j in k..n { a.swap(k * n + j, top * n + j) }
+            b.swap(k, top)
+        }
+        for i in k + 1..n {
+            let factor = a[i * n + k] / pivot
+            for j in k + 1..n { a[i * n + j] -= factor * a[k * n + j] }
+            b[i] -= factor * b[k]
+        }
+    }
+    let k = n
+    while k > 0 {
+        k -= 1
+        let left = b[k]
+        for j in k + 1..n { left -= a[k * n + j] * b[j] }
+        b[k] = left / a[k * n + k]
+    }
+    true
+}
+
+/// The point with the least total distance to all rows, by Weiszfeld's method.
+priv fn spatial_median(points: sanguine.Matrix, tolerance: f64, max_rounds: u64) -> (Vec<f64>, u64) fails { sanguine.Error } {
+    let p = points.cols
+    if p == 1 { return ([sanguine.stats.median(points.data.clone())?], 1) }
+    let at = column_means(points, [])
+    for round in 0..max_rounds {
+        let sum: Vec<f64> = Vec.filled(p, 0.0)
+        let (total, on_a_point) = (0.0f64, false)
+        for i in 0..points.rows {
+            let row = points.row(i)
+            let square: f64 = 0.0
+            for j in 0..p { square += (row[j] - at[j]) * (row[j] - at[j]) }
+            let far = square.sqrt()
+            if far < std.f64.EPSILON {
+                on_a_point = true
+                continue
+            }
+            let pull = 1.0 / far
+            for j in 0..p { sum[j] += row[j] * pull }
+            total += pull
+        }
+        let next = at.clone()
+        // The pull of all points together. It has to beat a point that `at` sits on.
+        let force: f64 = 0.0
+        for j in 0..p { force += (sum[j] - at[j] * total) * (sum[j] - at[j] * total) }
+        force = force.sqrt()
+        if total > 0.0 && (!on_a_point || force > 1.0) {
+            let stay = if on_a_point { 1.0 / force } else { 0.0 }
+            next = [(1.0 - stay) * sum[j] / total + stay * at[j] for j in 0..p]
+        }
+        let change: f64 = 0.0
+        for j in 0..p { change += (next[j] - at[j]) * (next[j] - at[j]) }
+        at = next
+        if change < tolerance * tolerance { return (at, round) }
+    }
+    (at, max_rounds)
+}
+
+pub fn TheilSenRegressor.predict(m: TheilSenRegressor, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }

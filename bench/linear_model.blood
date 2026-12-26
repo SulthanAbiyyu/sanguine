@@ -273,3 +273,10 @@ fn RANSACRegressor(mut c: Case) needs { sanguine.linalg.Products } fails { sangu
  model.fit(x, y, [])?
  model.best.coef.clone() } }?
 }
+
+fn TheilSenRegressor(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = regression(1_000, 5)
+    c.run() { { let model = sanguine.linear_model.TheilSenRegressor {}
+ model.fit(x, y)?
+ model.coef.clone() } }?
+}

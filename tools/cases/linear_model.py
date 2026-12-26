@@ -192,3 +192,8 @@ def QuantileRegressor():
 def RANSACRegressor():
     x, y = regression(20_000, 5)
     return lambda: linear_model.RANSACRegressor(random_state=0).fit(x, y).estimator_.coef_
+
+@case("1000 rows, 5 columns, 10000 groups", features=['linear_model.TheilSenRegressor'], tolerance=1e-9)
+def TheilSenRegressor():
+    x, y = regression(1_000, 5)
+    return lambda: linear_model.TheilSenRegressor(random_state=0).fit(x, y).coef_
