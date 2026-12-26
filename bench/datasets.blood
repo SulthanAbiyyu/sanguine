@@ -12,3 +12,8 @@ fn made_circles(mut c: Case) {
 fn made_moons(mut c: Case) {
     c.run() { sanguine.datasets.moons(1_000_000, 0.1, true, 0).x.data.clone() }
 }
+
+fn made_regression(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    c.run() { let (s, _) = sanguine.datasets.regression(sanguine.datasets.Linear { rows: 100_000, cols: 20 })?
+ s.y.clone() }?
+}

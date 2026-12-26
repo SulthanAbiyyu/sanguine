@@ -122,3 +122,64 @@ pub fn moons(rows: u64, noise: f64, mix: bool, seed: u64) -> Sample {
     }
     curves(x, y, outer, mix, noise, seed)
 }
+
+pub struct Linear {
+    pub rows: u64 = 100
+    pub cols: u64 = 100
+    /// Columns that the target depends on.
+    pub useful: u64 = 10
+    pub bias: f64 = 0.0
+    /// About how many directions explain most of `x`. 0 stands for independent columns.
+    pub rank: u64 = 0
+    /// How much the other directions matter then, from 0 to 1.
+    pub tail: f64 = 0.5
+    pub noise: f64 = 0.0
+    pub mix: bool = true
+    pub seed: u64 = 0
+}
+
+/// Targets on a random plane, and the coefficients of that plane.
+/// sklearn: datasets.make_regression
+pub fn regression(m: Linear) -> (Sample, Vec<f64>) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let useful = std.num.min(m.useful, m.cols)
+    let r = sanguine.random.State.seeded(m.seed)
+    let x = if m.rank == 0 { sanguine.Matrix { rows: m.rows, cols: m.cols, data: r.normals(m.rows * m.cols) } } else { low_rank(m.rows, m.cols, m.rank, m.tail, mut r)? }
+    let coef: Vec<f64> = Vec.filled(m.cols, 0.0)
+    let sizes = r.units(useful)
+    for j in 0..useful { coef[j] = 100.0 * sizes[j] }
+    let y: Vec<f64> = Vec.filled(m.rows, m.bias)
+    if m.cols > 0 { sanguine.kernel.add_lines(mut y, x.data, coef) }
+    if m.noise > 0.0 { blur(mut y, m.noise, mut r) }
+    if !m.mix { return (Sample { x, y }, coef) }
+    let order = r.permutation(m.rows)
+    let places = r.permutation(m.cols)
+    (Sample { x: rearranged(x, order, places), y: [y[i] for i in order] }, [coef[j] for j in places])
+}
+
+/// Row `i` and column `j` of the result are row `rows[i]` and column `cols[j]` of `x`.
+priv fn rearranged(x: sanguine.Matrix, rows: [u64], cols: [u64]) -> sanguine.Matrix {
+    let data = Vec.with_capacity<f64>(rows.len() * cols.len())
+    for i in rows {
+        let row = x.row(i)
+        for j in cols { data.push(row[j]) }
+    }
+    sanguine.Matrix { rows: rows.len(), cols: cols.len(), data }
+}
+
+priv fn low_rank(rows: u64, cols: u64, rank: u64, tail: f64, mut r: sanguine.random.State) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if rows == 0 || cols == 0 { fail .Empty }
+    if rank == 0 { fail .InvalidParameter { name: "rank" } }
+    let n = std.num.min(rows, cols)
+    let first = r.normals(rows * n)
+    let u = sanguine.linalg.perpendicular_columns(first, rows, n)
+    let second = r.normals(cols * n)
+    let v = sanguine.linalg.perpendicular_columns(second, cols, n)
+    for k in 0..n {
+        let at = k.to_f64() / rank.to_f64()
+        let size = (1.0 - tail) * (-at * at).exp() + tail * (-0.1 * at).exp()
+        for i in 0..cols { v[i * n + k] *= size }
+    }
+    let out = sanguine.Matrix.zeros(rows, cols)
+    sanguine.linalg.Products.multiply(rows, n, cols, u, .AsStored, v, .Flipped, mut out.data)
+    out
+}

@@ -17,3 +17,8 @@ def make_circles():
 def make_moons():
     pass
     return lambda: datasets.make_moons(1_000_000, noise=0.1, random_state=0)[0]
+
+@case("100000 rows, 20 columns", features=['datasets.make_regression'], tolerance=1e-9)
+def make_regression():
+    pass
+    return lambda: datasets.make_regression(100_000, 20, random_state=0)[1]
