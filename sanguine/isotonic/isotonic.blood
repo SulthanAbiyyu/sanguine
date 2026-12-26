@@ -1,0 +1,35 @@
+/// Fits that may only rise, or only fall.
+namespace sanguine.isotonic
+
+/// Position of each value in sorted order, counting from 1. Equal values share the mean of their
+/// positions.
+priv fn ranks(xs: [f64]) -> Vec<f64> {
+    let order = sanguine.stats.argsort(xs)
+    let out: Vec<f64> = Vec.filled(xs.len(), 0.0)
+    let start: u64 = 0
+    while start < xs.len() {
+        let end = start + 1
+        while end < xs.len() && xs[order[end]] == xs[order[start]] { end += 1 }
+        for i in start..end { out[order[i]] = (start + end + 1).to_f64() / 2.0 }
+        start = end
+    }
+    out
+}
+
+/// Whether `y` tends to rise with `x`, by the correlation of their ranks.
+/// sklearn: isotonic.check_increasing
+pub fn check_increasing(x: [f64], y: [f64]) -> bool fails { sanguine.Error } {
+    sanguine.check_paired(x.len(), y.len())?
+    if !sanguine.kernel.all_finite(x) || !sanguine.kernel.all_finite(y) { fail .NonFinite }
+    let (a, b) = (ranks(x), ranks(y))
+    let middle = (x.len() + 1).to_f64() / 2.0
+    let (cross, spread_a, spread_b) = (0.0f64, 0.0f64, 0.0f64)
+    for i in 0..a.len() {
+        let (u, v) = (a[i] - middle, b[i] - middle)
+        cross += u * v
+        spread_a += u * u
+        spread_b += v * v
+    }
+    // Without any spread the correlation is undefined, which scikit-learn takes for falling.
+    cross >= 0.0 && spread_a > 0.0 && spread_b > 0.0
+}

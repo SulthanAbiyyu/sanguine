@@ -1,0 +1,14 @@
+namespace bench
+
+/// Points along a rising line with plenty of noise.
+fn noisy_rise(rows: u64) -> (Vec<f64>, Vec<f64>) {
+    let r = sanguine.random.State.seeded(0)
+    let x = r.units(rows)
+    let noise = r.normals(rows)
+    (x, [x[i] * 3.0 + noise[i] for i in 0..rows])
+}
+
+fn check_increasing(mut c: Case) fails { sanguine.Error } {
+    let (x, y) = noisy_rise(100_000)
+    c.run() { [if sanguine.isotonic.check_increasing(x, y)? { 1.0 } else { 0.0 }] }?
+}
