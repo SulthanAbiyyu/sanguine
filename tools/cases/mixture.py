@@ -17,3 +17,8 @@ def clouds(rows, cols):
 def GaussianMixture():
     x = clouds(10_000, 10)
     return lambda: mixture.GaussianMixture(4, random_state=0).fit(x).score_samples(x)
+
+@case("10000 rows, 10 columns, at most 4 clouds and 20 rounds, fit and score", features=['mixture.BayesianGaussianMixture'], tolerance=1e-6)
+def BayesianGaussianMixture():
+    x = clouds(10_000, 10)
+    return lambda: mixture.BayesianGaussianMixture(n_components=4, max_iter=20, random_state=0).fit(x).score_samples(x)

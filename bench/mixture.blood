@@ -20,3 +20,10 @@ fn GaussianMixture(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Task
  m.fit(x)?
  m.score_samples(x)? }?
 }
+
+fn BayesianGaussianMixture(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = clouds(10_000, 10)
+    c.run() { let m = sanguine.mixture.BayesianGaussianMixture { count: 4, max_rounds: 20 }
+ m.fit(x)?
+ m.score_samples(x)? }?
+}
