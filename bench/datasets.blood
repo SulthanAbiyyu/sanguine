@@ -4,3 +4,7 @@ fn made_blobs(mut c: Case) fails { sanguine.Error } {
     c.run() { let s = sanguine.datasets.blobs(sanguine.datasets.Blobs { rows: 100_000, cols: 10, count: 5 })?
  s.x.data.clone() }?
 }
+
+fn made_circles(mut c: Case) {
+    c.run() { sanguine.datasets.circles(1_000_000, 0.8, 0.1, true, 0).x.data.clone() }
+}

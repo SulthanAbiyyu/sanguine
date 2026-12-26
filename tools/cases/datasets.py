@@ -7,3 +7,8 @@ from cases import case
 def make_blobs():
     pass
     return lambda: datasets.make_blobs(100_000, 10, centers=5, random_state=0)[0]
+
+@case("1000000 rows, noise", features=['datasets.make_circles'], tolerance=1e-9)
+def make_circles():
+    pass
+    return lambda: datasets.make_circles(1_000_000, noise=0.1, random_state=0)[0]

@@ -63,3 +63,44 @@ pub fn blobs(m: Blobs) -> Sample fails { sanguine.Error } {
     let s = Sample { x, y }
     if m.mix { mixed(s, mut r) } else { s }
 }
+
+/// `factor * sin(a)` and so on for evenly spaced angles.
+priv fn arc(angles: [f64], mut x: [f64], mut y: [f64]) requires x.len() == angles.len() && y.len() == angles.len() {
+    std.slice.copy_from(mut x, angles)
+    std.slice.copy_from(mut y, angles)
+    let quarter = std.simd.f64x4.splat(1.5707963267948966)
+    // The cosine is the sine of what is missing to a right angle.
+    sanguine.kernel.blend(mut x, angles) { a, _ => sanguine.simd_math.sin(quarter - a) }
+    sanguine.kernel.blend(mut y, angles) { a, _ => sanguine.simd_math.sin(a) }
+}
+
+/// Points along two curves, `outer` for target 0 and the rest for target 1.
+priv fn curves(x: [f64], y: [f64], outer: u64, mix: bool, noise: f64, seed: u64) -> Sample {
+    let n = x.len()
+    let r = sanguine.random.State.seeded(seed)
+    let order = if mix { r.permutation(n) } else { [i for i in 0..n] }
+    let data = Vec.with_capacity<f64>(2 * n)
+    for i in order {
+        data.push(x[i])
+        data.push(y[i])
+    }
+    if noise > 0.0 { blur(mut data, noise, mut r) }
+    Sample { x: sanguine.Matrix { rows: n, cols: 2, data }, y: [if i < outer { 0.0 } else { 1.0 } for i in order] }
+}
+
+/// A small circle inside a large one of radius 1. The target is 1 for the small one, whose radius is
+/// `factor`.
+/// sklearn: datasets.make_circles
+pub fn circles(rows: u64, factor: f64, noise: f64, mix: bool, seed: u64) -> Sample {
+    let outer = rows / 2
+    let angles = Vec.with_capacity<f64>(rows)
+    for i in 0..outer { angles.push(i.to_f64() * (6.283185307179586 / outer.to_f64())) }
+    for i in 0..rows - outer { angles.push(i.to_f64() * (6.283185307179586 / (rows - outer).to_f64())) }
+    let (x, y) = (Vec.filled(rows, 0.0f64), Vec.filled(rows, 0.0f64))
+    arc(angles, mut x, mut y)
+    for i in outer..rows {
+        x[i] *= factor
+        y[i] *= factor
+    }
+    curves(x, y, outer, mix, noise, seed)
+}
