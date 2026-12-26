@@ -54,3 +54,29 @@ test "scale centers columns" {
     let out = scale(sanguine.Matrix { rows: 2, cols: 1, data: [1.0, 3.0] })?
     assert out.data == [-1.0, 1.0]
 }
+
+test "MinMaxScaler matches scikit-learn and skips missing values" {
+    let scaler = MinMaxScaler { low: -1.0 }
+    let out = sanguine.fit_transform(mut scaler, table())?
+    assert near(out.data, [-0.2, -1.0, -1.0, 1.0, -0.4285714285714286, -1.0, HOLE, 1.0, -1.0, -1.0, -0.1428571428571429, -1.0])
+    assert near(scaler.inverse_transform(out)?.data, table().data)
+}
+
+test "MinMaxScaler clips later data on request" {
+    let scaler = MinMaxScaler { clip: true }
+    scaler.fit(sanguine.Matrix { rows: 2, cols: 1, data: [0.0, 2.0] })?
+    assert scaler.transform(sanguine.Matrix { rows: 3, cols: 1, data: [-5.0, 1.0, 9.0] })?.data == [0.0, 0.5, 1.0]
+    let backwards = MinMaxScaler { low: 2.0 }
+    assert try { backwards.fit(table())? } is .Err(.InvalidParameter { .. })
+}
+
+test "MinMaxScaler learns the same from batches" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    let x = sanguine.Matrix { rows: 20, cols: 3, data: r.normals(60) }
+    let whole = MinMaxScaler {}
+    whole.fit(x)?
+    let parts = MinMaxScaler {}
+    parts.partial_fit(x.select_rows([i for i in 0..7]))?
+    parts.partial_fit(x.select_rows([i for i in 7..20]))?
+    assert whole.scale == parts.scale && whole.offset == parts.offset
+}

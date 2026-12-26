@@ -16,3 +16,9 @@ fn scale(mut c: Case) fails { sanguine.Error } {
     let x = samples(20_000, 20)
     c.run() { sanguine.preprocessing.scale(x)?.data }?
 }
+
+fn min_max_scaler(mut c: Case) fails { sanguine.Error } {
+    let x = samples(20_000, 20)
+    c.run() { { let scaler = sanguine.preprocessing.MinMaxScaler {}
+ sanguine.fit_transform(mut scaler, x)?.data } }?
+}

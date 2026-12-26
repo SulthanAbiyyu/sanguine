@@ -119,3 +119,91 @@ pub fn scale(x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
     let scaler = StandardScaler {}
     sanguine.fit_transform(mut scaler, x)?
 }
+
+/// Largest and smallest value of each column, skipping NaN. NaN for a column with nothing else.
+priv struct Range {
+    low: Vec<f64>
+    high: Vec<f64>
+}
+
+priv fn column_range(x: sanguine.Matrix) -> Range {
+    let low: Vec<f64> = Vec.filled(x.cols, std.f64.INFINITY)
+    let high: Vec<f64> = Vec.filled(x.cols, -std.f64.INFINITY)
+    for i in 0..x.rows {
+        let row = x.row(i)
+        for j in 0..row.len() {
+            low[j] = if row[j] < low[j] { row[j] } else { low[j] }
+            high[j] = if row[j] > high[j] { row[j] } else { high[j] }
+        }
+    }
+    for j in 0..x.cols {
+        if low[j] > high[j] {
+            low[j] = std.f64.NAN
+            high[j] = std.f64.NAN
+        }
+    }
+    Range { low, high }
+}
+
+/// 1 in place of a width too small to divide by.
+priv fn usable(width: f64) -> f64 { if width < 10.0 * std.f64.EPSILON { 1.0 } else { width } }
+
+priv fn clip(mut data: [f64], low: f64, high: f64) {
+    for v in mut data { v = if v < low { low } else if v > high { high } else { v } }
+}
+
+/// Stretches each column to fill `low..=high`.
+/// sklearn: preprocessing.MinMaxScaler
+pub struct MinMaxScaler {
+    pub low: f64 = 0.0
+    pub high: f64 = 1.0
+    /// Keeps later data inside the range too.
+    pub clip: bool = false
+    pub data_min: Vec<f64> = []
+    pub data_max: Vec<f64> = []
+    pub scale: Vec<f64> = []
+    pub offset: Vec<f64> = []
+}
+
+/// Updates the ranges with more rows.
+pub fn MinMaxScaler.partial_fit(mut m: MinMaxScaler, x: sanguine.Matrix) fails { sanguine.Error } {
+    if !(m.low < m.high) { fail .InvalidParameter { name: "low" } }
+    check_table(x, if m.scale.is_empty() { x.cols } else { m.scale.len() })?
+    let range = column_range(x)
+    if !m.scale.is_empty() {
+        for j in 0..x.cols {
+            range.low[j] = std.f64.min(range.low[j], m.data_min[j])
+            range.high[j] = std.f64.max(range.high[j], m.data_max[j])
+        }
+    }
+    m.scale = [(m.high - m.low) / usable(range.high[j] - range.low[j]) for j in 0..x.cols]
+    m.offset = [m.low - range.low[j] * m.scale[j] for j in 0..x.cols]
+    m.data_min = range.low.clone()
+    m.data_max = range.high.clone()
+}
+
+impl sanguine.Transformer for MinMaxScaler {
+    fn fit(mut m: Self, x: sanguine.Matrix) fails { sanguine.Error } {
+        m.scale = []
+        m.partial_fit(x)?
+    }
+
+    fn transform(m: Self, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+        if m.scale.is_empty() { fail .NotFitted }
+        check_table(x, m.scale.len())?
+        let data = Vec.with_capacity<f64>(x.data.len())
+        for i in 0..x.rows {
+            let row = x.row(i)
+            for j in 0..row.len() { data.push(row[j] * m.scale[j] + m.offset[j]) }
+        }
+        if m.clip { clip(mut data, m.low, m.high) }
+        sanguine.Matrix { rows: x.rows, cols: x.cols, data }
+    }
+}
+
+/// Undoes `transform`, except for values it clipped.
+pub fn MinMaxScaler.inverse_transform(m: MinMaxScaler, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    if m.scale.is_empty() { fail .NotFitted }
+    check_table(x, m.scale.len())?
+    rescale(x, m.offset, m.scale, true)
+}
