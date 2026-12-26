@@ -119,6 +119,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "pairwise_distances_braycurtis" => pairwise_distances_braycurtis(mut c)?
             "pairwise_distances_correlation" => pairwise_distances_correlation(mut c)?
             "pairwise_distances_hamming" => pairwise_distances_hamming(mut c)?
+            "euclidean_distances" => euclidean_distances(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

@@ -23,3 +23,7 @@ test "pairwise_distances matches scikit-learn" {
     let near = sanguine.Matrix { rows: 1, cols: 3, data: [0.0, 2.0, 4.0] }
     assert close_all(pairwise_distances(x, near, .Hamming)?.data, [0.3333333333333333, 1.0])
 }
+
+test "euclidean_distances matches scikit-learn" {
+    assert close_all(euclidean_distances(left_rows(), right_rows())?.data, [1.4142135623730951, 3.605551275463989, 1.4142135623730951, 4.123105625617661, 2.5, 4.272001872658765])
+}
