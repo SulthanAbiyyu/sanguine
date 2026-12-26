@@ -585,3 +585,17 @@ priv fn members(groups: [u64], count: u64, blocks: u64, group_of: u64 -> u64) ->
     }
     out
 }
+
+/// Blocks like those of a checkerboard, each with its own height.
+/// sklearn: datasets.make_checkerboard
+pub fn checkerboard(m: Tiles, row_count: u64, col_count: u64) -> (sanguine.Matrix, sanguine.metrics.Biclusters) fails { sanguine.Error } {
+    if row_count == 0 || col_count == 0 { fail .InvalidParameter { name: "count" } }
+    let r = sanguine.random.State.seeded(m.seed)
+    let row_groups = deal(m.rows, row_count, mut r)
+    let col_groups = deal(m.cols, col_count, mut r)
+    let heights = [m.least + (m.most - m.least) * u for u in r.units(row_count * col_count)]
+    let x = paint(m, row_groups, col_groups, mut r) { a, b => heights[a * col_count + b] }
+    let (rows, cols) = regroup(m, mut x, row_groups, col_groups)
+    let blocks = row_count * col_count
+    (x, sanguine.metrics.Biclusters { rows: members(rows, row_count, blocks) { b => b / col_count }, cols: members(cols, col_count, blocks) { b => b } })
+}

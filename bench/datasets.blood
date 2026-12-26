@@ -69,3 +69,8 @@ fn made_biclusters(mut c: Case) fails { sanguine.Error } {
     c.run() { let (x, _) = sanguine.datasets.biclusters(sanguine.datasets.Tiles { rows: 1000, cols: 1000 }, 5)?
  x.data.clone() }?
 }
+
+fn made_checkerboard(mut c: Case) fails { sanguine.Error } {
+    c.run() { let (x, _) = sanguine.datasets.checkerboard(sanguine.datasets.Tiles { rows: 1000, cols: 1000 }, 5, 5)?
+ x.data.clone() }?
+}

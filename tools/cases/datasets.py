@@ -82,3 +82,8 @@ def make_multilabel_classification():
 def make_biclusters():
     pass
     return lambda: datasets.make_biclusters((1000, 1000), 5, random_state=0)[0]
+
+@case("1000 rows, 1000 columns, 25 blocks", features=['datasets.make_checkerboard'], tolerance=1e-12)
+def make_checkerboard():
+    pass
+    return lambda: datasets.make_checkerboard((1000, 1000), 5, random_state=0)[0]
