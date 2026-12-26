@@ -63,3 +63,21 @@ pub fn load_wine() -> Toy {
 pub fn load_breast_cancer() -> Toy {
     toy(BREAST_CANCER, 30, ["mean radius", "mean texture", "mean perimeter", "mean area", "mean smoothness", "mean compactness", "mean concavity", "mean concave points", "mean symmetry", "mean fractal dimension", "radius error", "texture error", "perimeter error", "area error", "smoothness error", "compactness error", "concavity error", "concave points error", "symmetry error", "fractal dimension error", "worst radius", "worst texture", "worst perimeter", "worst area", "worst smoothness", "worst compactness", "worst concavity", "worst concave points", "worst symmetry", "worst fractal dimension"], ["malignant", "benign"])
 }
+
+/// 442 patients and how far their diabetes got a year later. Every column has mean 0 and squares that
+/// add up to 1, unless `is_scaled` is off.
+/// sklearn: datasets.load_diabetes
+pub fn load_diabetes(is_scaled: bool) -> Toy {
+    let t = toy(DIABETES, 10, ["age", "sex", "bmi", "bp", "s1", "s2", "s3", "s4", "s5", "s6"], [])
+    if is_scaled {
+        let (rows, cols) = (t.x.rows, t.x.cols)
+        for j in 0..cols {
+            let column = t.x.column(j)
+            let mean = sanguine.kernel.mean(column, [])
+            for v in mut column { v -= mean }
+            let size = sanguine.kernel.dot(column, column).sqrt()
+            for i in 0..rows { t.x.data[i * cols + j] = column[i] / size }
+        }
+    }
+    t
+}

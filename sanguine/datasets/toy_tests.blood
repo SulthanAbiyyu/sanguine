@@ -29,3 +29,15 @@ test "load_breast_cancer holds the table of scikit-learn" {
         assert (sanguine.kernel.sum(t.x.data) - 1056474.4596356).abs() < 1e-6 && sanguine.kernel.sum(t.y) == 357.0
     }
 }
+
+test "load_diabetes holds the table of scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let t = load_diabetes(true)
+        assert (t.x.rows, t.x.cols, t.y.len()) == (442, 10, 442) && t.target_names.is_empty()
+        let wanted: Vec<f64> = [-0.045472477940023646, -0.044641636506989144, -0.07303030271641665, -0.08141314376144114, 0.08374011738825825, 0.027808929520208008, 0.17381578478910462, -0.03949338287409329, -0.00422151393810765, 0.0030644094143684884]
+        for j in 0u64..10 { assert (t.x.at(441, j) - wanted[j]).abs() < 1e-14 }
+        let raw = load_diabetes(false)
+        assert raw.x.row(441) == [36.0, 1.0, 19.6, 71.0, 250.0, 133.2, 97.0, 3.0, 4.5951, 92.0] && raw.y[441] == 57.0 && raw.feature_names[2] == "bmi"
+        assert (sanguine.kernel.sum(raw.x.data) - 276404.2336).abs() < 1e-6 && sanguine.kernel.sum(raw.y) == 67243.0
+    }
+}

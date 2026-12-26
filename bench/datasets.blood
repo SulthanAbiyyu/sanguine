@@ -102,3 +102,7 @@ fn load_wine(mut c: Case) {
 fn load_breast_cancer(mut c: Case) {
     c.run() { sanguine.datasets.load_breast_cancer().x.data.clone() }
 }
+
+fn load_diabetes(mut c: Case) {
+    c.run() { sanguine.datasets.load_diabetes(true).x.data.clone() }
+}

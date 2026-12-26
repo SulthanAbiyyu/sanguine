@@ -117,3 +117,8 @@ def load_wine():
 def load_breast_cancer():
     
     return lambda: datasets.load_breast_cancer().data
+
+@case("442 rows, 10 columns, scaled", features=['datasets.load_diabetes'], tolerance=1e-12)
+def load_diabetes():
+    
+    return lambda: datasets.load_diabetes().data

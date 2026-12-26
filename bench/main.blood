@@ -376,6 +376,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "load_iris" => load_iris(mut c)
             "load_wine" => load_wine(mut c)
             "load_breast_cancer" => load_breast_cancer(mut c)
+            "load_diabetes" => load_diabetes(mut c)
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2
