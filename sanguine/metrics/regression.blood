@@ -188,3 +188,9 @@ pub fn mean_tweedie_deviance(y_true: [f64], y_pred: [f64], weights: [f64], power
 pub fn mean_poisson_deviance(y_true: [f64], y_pred: [f64], weights: [f64]) -> f64 fails { sanguine.Error } {
     mean_tweedie_deviance(y_true, y_pred, weights, 1.0)?
 }
+
+/// Gamma deviance. Targets and predictions must be above 0.
+/// sklearn: metrics.mean_gamma_deviance
+pub fn mean_gamma_deviance(y_true: [f64], y_pred: [f64], weights: [f64]) -> f64 fails { sanguine.Error } {
+    mean_tweedie_deviance(y_true, y_pred, weights, 2.0)?
+}

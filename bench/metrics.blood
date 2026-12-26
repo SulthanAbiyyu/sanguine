@@ -84,3 +84,8 @@ fn mean_poisson_deviance(mut c: Case) fails { sanguine.Error } {
     let (y_true, y_pred) = regression_pair(100_000, true)
     c.run() { [sanguine.metrics.mean_poisson_deviance(y_true, y_pred, [])?] }?
 }
+
+fn mean_gamma_deviance(mut c: Case) fails { sanguine.Error } {
+    let (y_true, y_pred) = regression_pair(100_000, true)
+    c.run() { [sanguine.metrics.mean_gamma_deviance(y_true, y_pred, [])?] }?
+}

@@ -85,3 +85,8 @@ def mean_tweedie_deviance():
 def mean_poisson_deviance():
     y_true, y_pred = regression_pair(100_000, positive=True)
     return lambda: metrics.mean_poisson_deviance(y_true, y_pred)
+
+@case("100000 targets and predictions", features=["metrics.mean_gamma_deviance"], tolerance=1e-12)
+def mean_gamma_deviance():
+    y_true, y_pred = regression_pair(100_000, positive=True)
+    return lambda: metrics.mean_gamma_deviance(y_true, y_pred)

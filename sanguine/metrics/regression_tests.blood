@@ -114,3 +114,8 @@ test "mean_poisson_deviance matches scikit-learn" {
     assert close(mean_poisson_deviance(TRUE_POSITIVE, PRED_POSITIVE, [])?, 0.09553686909756143)
     assert close(mean_poisson_deviance(TRUE_POSITIVE, PRED_POSITIVE, WEIGHTS)?, 0.13521289135372866)
 }
+
+test "mean_gamma_deviance matches scikit-learn" {
+    assert close(mean_gamma_deviance(TRUE_POSITIVE, PRED_POSITIVE, [])?, 0.13611184784569552)
+    assert close(mean_gamma_deviance(TRUE_POSITIVE, PRED_POSITIVE, WEIGHTS)?, 0.2576724684091753)
+}
