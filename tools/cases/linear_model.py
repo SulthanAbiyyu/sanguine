@@ -91,3 +91,9 @@ def MultiTaskLassoCV():
 def lars_path():
     x, y = regression(20_000, 100)
     return lambda: linear_model.lars_path(x, y)[2].T
+
+@case("100 columns", features=['linear_model.lars_path_gram'], tolerance=1e-6)
+def lars_path_gram():
+    x, y = regression(1_000, 100)
+    gram, products = x.T @ x, x.T @ y
+    return lambda: linear_model.lars_path_gram(products, gram, n_samples=1_000)[2].T

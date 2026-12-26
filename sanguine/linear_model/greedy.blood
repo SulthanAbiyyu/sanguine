@@ -230,3 +230,18 @@ priv fn angles(q: Quadratic, options: AngleOptions) -> AnglePath fails { sanguin
 pub fn lars_path(x: sanguine.Matrix, y: [f64], options: AngleOptions) -> AnglePath needs { sanguine.linalg.Products } fails { sanguine.Error } {
     angles(describe(x, [y.to_vec()], [], false)?, options)?
 }
+
+/// The same problem given as `x^T x`, `x^T y` and `y^T y`.
+priv fn describe_gram(gram: sanguine.Matrix, products: [f64], y_square: f64, rows: u64) -> Quadratic fails { sanguine.Error } {
+    if gram.cols == 0 { fail .Empty }
+    if gram.rows != gram.cols { fail .Shape { expected: gram.cols, actual: gram.rows } }
+    sanguine.check_paired(gram.cols, products.len())?
+    let zeros: Vec<f64> = Vec.filled(gram.cols, 0.0)
+    Quadratic { lines: gram.data.clone(), len: gram.cols, compact: true, squares: [gram.at(j, j) for j in 0..gram.cols], products: [products.to_vec()], y: [], y_square, x_mean: zeros, y_mean: [0.0], rows: rows.to_f64() }
+}
+
+/// `lars_path` from `x^T x` and `x^T y`, for `x` with this many rows.
+/// sklearn: linear_model.lars_path_gram
+pub fn lars_path_gram(gram: sanguine.Matrix, products: [f64], rows: u64, options: AngleOptions) -> AnglePath fails { sanguine.Error } {
+    angles(describe_gram(gram, products, 0.0, rows)?, options)?
+}

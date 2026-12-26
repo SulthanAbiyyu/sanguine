@@ -54,3 +54,17 @@ test "dropping a column leaves the factor of the others" (seed: u64) {
         for i in 0u64..7 { assert close(a.factor[i], b.factor[i], 1e-9) }
     }
 }
+
+fn gram_of(x: sanguine.Matrix, y: [f64]) -> (sanguine.Matrix, Vec<f64>) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let q = describe(x, [y.to_vec()], [], false)?
+    (sanguine.Matrix { rows: x.cols, cols: x.cols, data: q.lines.clone() }, q.products[0].clone())
+}
+
+test "lars_path_gram agrees with lars_path" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = tangled(20)
+        let (gram, products) = gram_of(x, y)?
+        assert lars_path_gram(gram, products, 20, AngleOptions {})?.coefs.data == lars_path(x, y, AngleOptions {})?.coefs.data
+        assert try { lars_path_gram(gram, [1.0], 20, AngleOptions {})? } is .Err(.Shape { .. })
+    }
+}
