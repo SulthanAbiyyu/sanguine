@@ -4,3 +4,8 @@ test "density counts what is not zero" {
     assert density([0.0, 3.0, -0.0, 1.0, 5.0]) == 0.6
     assert density([]) == 0.0
 }
+
+test "min_pos skips zero and below" {
+    assert min_pos([3.0, 0.0, -2.0, 0.5, 9.0]) == 0.5
+    assert min_pos([-1.0, -2.0]) == std.f64.MAX
+}

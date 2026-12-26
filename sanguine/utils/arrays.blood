@@ -10,3 +10,29 @@ pub fn density(xs: [f64]) -> f64 {
     let zeros = sanguine.kernel.sum_pairs(xs, xs, []) { v, _ => std.simd.f64x4.select(v == zero, one, zero) }
     (xs.len().to_f64() - zeros) / xs.len().to_f64()
 }
+
+/// Smallest value above zero, or the largest `f64` if there is none.
+/// sklearn: utils.arrayfuncs.min_pos
+pub fn min_pos(xs: [f64]) -> f64 {
+    let zero = std.simd.f64x4.splat(0.0)
+    let none = std.simd.f64x4.splat(std.f64.MAX)
+    let best: [simd<f64, 4>; 4] = [none; 4]
+    let full = xs.len() & ~15
+    let i: u64 = 0
+    while i < full {
+        for group in 0..4 {
+            let v = std.simd.f64x4.load_slice(xs, i + group * 4)
+            let kept = std.simd.f64x4.select(v > zero, v, none)
+            best[group] = std.simd.f64x4.select(kept < best[group], kept, best[group])
+        }
+        i += 16
+    }
+    let least = std.f64.MAX
+    for group in best {
+        for v in std.simd.f64x4.to_array(group) { least = std.f64.min(least, v) }
+    }
+    for v in xs[full..] {
+        if v > 0.0 && v < least { least = v }
+    }
+    least
+}

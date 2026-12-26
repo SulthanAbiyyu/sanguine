@@ -44,3 +44,8 @@ def gen_even_slices():
 def density():
     x = np.random.RandomState(0).randn(20_000, 10)
     return lambda: [utils.extmath.density(x)]
+
+@case("20000 rows, 10 columns", features=['utils.arrayfuncs.min_pos'], tolerance=1e-12)
+def min_pos():
+    x = np.random.RandomState(0).randn(20_000, 10)
+    return lambda: [utils.arrayfuncs.min_pos(x.ravel())]

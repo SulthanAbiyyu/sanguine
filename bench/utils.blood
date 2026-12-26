@@ -39,3 +39,9 @@ fn density(mut c: Case) {
     let x = sanguine.Matrix { rows: 20_000, cols: 10, data: r.normals(200_000) }
     c.run() { [sanguine.utils.density(x.data)] }
 }
+
+fn min_pos(mut c: Case) {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 20_000, cols: 10, data: r.normals(200_000) }
+    c.run() { [sanguine.utils.min_pos(x.data)] }
+}
