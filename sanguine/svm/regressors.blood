@@ -107,3 +107,46 @@ pub fn SVR.predict(m: SVR, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tas
 
 /// The slopes of the line, for a linear kernel.
 pub fn SVR.coef(m: SVR) -> Vec<f64> fails { sanguine.Error } { m.support.line(m.dual_coef)? }
+
+/// `SVR` that takes the share of rows to leave outside instead of a distance.
+/// sklearn: svm.NuSVR
+pub struct NuSVR {
+    /// At most this share of the rows is outside of the tube, and at least this share supports it.
+    pub nu: f64 = 0.5
+    /// The price of a mistake. A low one gives a smoother curve.
+    pub c: f64 = 1.0
+    /// How alike two rows are.
+    pub kernel: Kernel = .Rbf(.Scale)
+    pub tolerance: f64 = 1e-3
+    /// Whether to set rows aside that no longer seem to matter. It only changes the speed.
+    pub is_shrinking: bool = true
+    /// Memory for similarities, in megabytes.
+    pub cache_mb: u64 = 200
+    /// At most this many steps for each machine.
+    pub max_steps: Option<u64> = .None
+    pub support: Support = Support {}
+    /// What each support vector adds, for a row just like it.
+    pub dual_coef: Vec<f64> = []
+    pub intercept: f64 = 0.0
+    pub steps: u64 = 0
+    /// Whether it did not run out of steps.
+    pub is_settled: bool = true
+}
+
+pub fn NuSVR.fit(mut m: NuSVR, x: sanguine.Matrix, y: [f64], weights: [f64]) fails { sanguine.Error } {
+    if !(m.nu > 0.0 && m.nu <= 1.0) { fail .InvalidParameter { name: "nu" } }
+    sanguine.check_paired(x.rows, y.len())?
+    if !sanguine.kernel.all_finite(y) { fail .NonFinite }
+    let effort = effort_of(m.tolerance, m.max_steps, m.is_shrinking, m.cache_mb)
+    let (support, found) = tube(x, y, weights, m.c, .Holding(m.nu), m.kernel, effort)?
+    m.support = support.clone()
+    m.dual_coef = found.coef.clone()
+    m.intercept = -found.offset
+    m.steps = found.steps
+    m.is_settled = found.is_settled
+}
+
+pub fn NuSVR.predict(m: NuSVR, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { m.support.sums(x, m.dual_coef, m.intercept)? }
+
+/// The slopes of the line, for a linear kernel.
+pub fn NuSVR.coef(m: NuSVR) -> Vec<f64> fails { sanguine.Error } { m.support.line(m.dual_coef)? }

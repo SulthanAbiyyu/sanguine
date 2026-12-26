@@ -20,3 +20,9 @@ def SVR():
     r = np.random.RandomState(0); x = r.standard_normal((4000, 10)); e = r.standard_normal(4000)
     y = np.floor((np.sin(x[:, 0] * 1.5) + x[:, 1] * x[:, 2] + 0.2 * e) * 1024) / 1024
     return lambda: svm.SVR().fit(x, y).predict(x)
+
+@case("4000 rows, 10 columns", features=['svm.NuSVR'], tolerance=1e-2)
+def NuSVR():
+    r = np.random.RandomState(0); x = r.standard_normal((4000, 10)); e = r.standard_normal(4000)
+    y = np.floor((np.sin(x[:, 0] * 1.5) + x[:, 1] * x[:, 2] + 0.2 * e) * 1024) / 1024
+    return lambda: svm.NuSVR().fit(x, y).predict(x)

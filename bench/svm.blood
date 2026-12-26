@@ -30,3 +30,13 @@ fn SVR(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
  m.fit(x, y, [])?
  m.predict(x)? }?
 }
+
+fn NuSVR(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 4000, cols: 10, data: r.normals(40_000) }
+    let e = r.normals(4000)
+    let y = [(((x.at(i, 0) * 1.5).sin() + x.at(i, 1) * x.at(i, 2) + 0.2 * e[i]) * 1024.0).floor() / 1024.0 for i in 0u64..4000]
+    c.run() { let m = sanguine.svm.NuSVR {}
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
