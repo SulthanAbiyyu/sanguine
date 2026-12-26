@@ -184,3 +184,7 @@ priv fn shared_kinds(column: [f64], told: Told, y: [f64], k: u64) -> f64 fails {
 /// numbers, or is empty when none are. The nearest `neighbors` rows give the density of numbers.
 /// sklearn: feature_selection.mutual_info_classif
 pub fn mutual_info_classif(x: sanguine.Matrix, y: [f64], discrete: [bool], neighbors: u64, seed: u64) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { shared_all(x, y, discrete, neighbors, seed, true)? }
+
+/// How much each column tells about a number, in nats. Takes the same as `mutual_info_classif`.
+/// sklearn: feature_selection.mutual_info_regression
+pub fn mutual_info_regression(x: sanguine.Matrix, y: [f64], discrete: [bool], neighbors: u64, seed: u64) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { shared_all(x, y, discrete, neighbors, seed, false)? }

@@ -35,3 +35,8 @@ def f_regression():
 def mutual_info_classif():
     x, y = kinds(3000, 8)
     return lambda: feature_selection.mutual_info_classif(x, y, random_state=0)
+
+@case("3000 rows, 8 columns, a number as the target", features=['feature_selection.mutual_info_regression'], tolerance=1e-7)
+def mutual_info_regression():
+    x, y = kinds(3000, 8)
+    return lambda: feature_selection.mutual_info_regression(x, x[:, 0], random_state=0)
