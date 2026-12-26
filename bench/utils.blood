@@ -241,3 +241,13 @@ fn safe_indexing(mut c: Case) {
     let rows = r.integers(100_000, 50_000)
     c.run() { x.select_rows(rows).data }
 }
+
+fn check_random_state(mut c: Case) {
+    let seeds: u64 = 1000
+    c.run() { let out: Vec<f64> = []
+ for s in 0..seeds {
+     let r = sanguine.random.State.seeded(s)
+     out.push(r.units(1)[0])
+ }
+ out }
+}

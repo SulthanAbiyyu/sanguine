@@ -207,3 +207,8 @@ def safe_mask():
 def safe_indexing():
     r = np.random.RandomState(0); x = r.standard_normal((100_000, 10)); rows = r.randint(0, 100_000, 50_000)
     return lambda: utils._indexing._safe_indexing(x, rows)
+
+@case("1000 generators from a seed, one number of each", features=['utils.check_random_state'], tolerance=1e-12)
+def check_random_state():
+    seeds = 1000
+    return lambda: [utils.check_random_state(s).random_sample() for s in range(seeds)]

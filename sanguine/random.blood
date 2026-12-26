@@ -15,6 +15,7 @@ pub struct State {
 }
 
 /// Same stream as `numpy.random.RandomState(seed)`. NumPy accepts 32-bit seeds; higher bits are dropped.
+/// sklearn: utils.check_random_state
 @overflow(wrap)
 pub fn State.seeded(seed: u64) -> State {
     let words = Vec.with_capacity<u32>(STATE_LEN)
