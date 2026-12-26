@@ -33,10 +33,11 @@ git commit                                                        # the hook run
 | `f64` only, row-major `Matrix` | One numeric path to test. `f32` can come later as a separate kernel |
 | Targets and class labels are `[f64]` | One estimator interface for regression and classification, as in NumPy |
 | Estimators are structs: parameters are fields with defaults, `fit` fills the rest | Closest to scikit-learn, and `clone` is built in |
-| `Estimator`, `Predictor` and `Transformer` traits, composed by generics | Blood has no trait objects. `Pipeline<A, B>` resolves at compile time |
+| Transformers are composed by generics | Blood has no trait objects. `Pipeline<A, B>` resolves at compile time |
+| The `*Display` classes give SVG | scikit-learn wraps matplotlib. `sanguine.plot` needs no other library |
 | `sanguine.random.State` reproduces NumPy's `RandomState` | Seeded algorithms can be compared with scikit-learn exactly, and both sides of a benchmark build the same data |
 | Loops over pairs of rows say `needs { std.tasks.Tasks }` | They run on all cores, and the program decides how many by choosing the task layer in `main`. This replaces `n_jobs` |
-| Models are plain structs, and model selection takes closures | Blood traits cannot use threads or BLAS, but a closure can use the services of its caller. Only `Transformer` is a trait |
+| Models are plain structs, and model selection takes closures | Blood traits cannot use threads or BLAS, but a closure can use the services of its caller. Only `Transformer` and `FitCallback` are traits |
 | Matrix products say `needs { sanguine.linalg.Products }` | `main` picks `sanguine.linalg.Pure`, which is Blood, or `native.Blas`, which calls Accelerate or OpenBLAS |
 | `caps: [.Env, .Fs]` | Only the readers and writers in `datasets` use files, and they say so with `needs { std.sys.Fs }`. The library cannot touch the network or the clock |
 
@@ -53,11 +54,46 @@ Each wave uses only what earlier waves built.
 | 5 | gaussian_process, manifold, neural_network, semi_supervised, kernel_approximation, cross_decomposition, calibration, multiclass, multioutput |
 | 6 | feature_extraction, inspection, frozen, callback, experimental, top-level config |
 
-## Open questions
+## What is left
 
-- **Python-only names.** `estimator_html_repr`, `deprecated`, `delayed`, `parametrize_with_checks` and similar have no direct meaning outside Python. They stay in the list, unticked, until each has a Blood equivalent or a decision to drop it.
-- **Dataset downloads.** The `fetch_*` functions need network access, which the library does not have. They will go in a separate package.
-- **Plots.** The `*Display` classes wrap matplotlib. The plan is to compute the same data and render SVG.
+All waves are done except for these names. They stay unticked in [FEATURES.md](FEATURES.md).
+
+**Needs a download.** The twelve `fetch_*` functions get their data from the network, which the library cannot reach. They will go in a separate package. `load_sample_image` and `load_sample_images` need a JPEG decoder, and Pillow to check it against.
+
+**Only makes sense in Python.** These have no honest counterpart here:
+
+| Names | What Blood does instead |
+|---|---|
+| `BaseEstimator`, `clone`, `utils.Bunch`, `estimator_html_repr` | Models are plain structs. The compiler gives them copies and fields |
+| The other mixins of `base`, `is_classifier` and its siblings, `get_tags` and the `Tags` classes | The type says what a model is. Nothing asks at run time |
+| `available_if`, `has_fit_parameter`, `deprecated` | The compiler knows which functions a type has |
+| `metadata_routing` | Weights and groups are arguments, and closures take along whatever else a model needs |
+| `utils.parallel.Parallel`, `delayed` | `needs { std.tasks.Tasks }`, and `main` chooses the layer |
+| `config_context`, `get_config`, `set_config` | No global settings. What can be chosen is a field, an argument or a layer |
+| The warning classes of `exceptions` | No warnings. Failures are `sanguine.Error`, and models keep how many rounds they took |
+| `discovery`, `estimator_checks` | Nothing lists types at run time. Each model has its own tests |
+| `as_float_array`, `indexable`, `check_is_fitted`, `check_memory`, `validate_data` | Types rule out what these look for, or the model checks it itself |
+| `enable_halving_search_cv`, `show_versions`, `make_column_selector` | Nothing to switch on, no other libraries to list, no data frames to select from |
+
+## Ticked, but with fewer options
+
+A tick means that the feature works and matches scikit-learn on what it covers. These options are still missing:
+
+| Where | Missing |
+|---|---|
+| Nearly all models | Sparse input. It works in the text features, `LatentDirichletAllocation` and `utils.sparsefuncs` |
+| Trees, forests, boosting | Several targets, monotonic limits and warm starts. Only histogram boosting takes columns with categories, and it has no separate validation set |
+| SVM | Sparse input and kernels of your own |
+| Gaussian processes | Several targets, optimizers of your own, warm starts |
+| Neural networks | Several targets |
+| Mixture, NMF, dictionary learning | Given starting values |
+| Cluster | `algorithm="elkan"` in `KMeans`, sparse distances in `HDBSCAN` |
+| Covariance | `mode="lars"` in `GraphicalLasso` |
+| Manifold | Distances of your own. t-SNE reaches the same quality along another path |
+| Text features | Regular expressions. A function can cut words instead |
+| Callbacks | Only `LogisticRegression` reports its steps |
+| Charts | Choice of colors and styles |
+| `load_svmlight_file` and friends | Compressed files |
 
 ## Still slower than scikit-learn
 
@@ -65,6 +101,8 @@ Speed is a goal for every feature, so these are open work, not accepted results.
 
 | Case | Speed | Why |
 |---|---|---|
-| `fast_logdet`, 200 x 200 | about 0.5x | NumPy calls Apple's LAPACK. Ours is Blood around BLAS products, and the copies and small triangles around them cost more than the products |
-| `safe_sqr`, `murmurhash3_32` | about 1.0x | Even, not faster |
+| `fast_logdet`, 200 x 200 | about 0.5x | NumPy calls Apple's LAPACK. Ours is Blood around BLAS products, and the copies, swaps and small triangles around them cost more than the products. No single one stands out |
+| `murmurhash3_32`, 1 MB | about 1.0x | Each word needs the hash of the one before, so both sides wait for the same multiplications |
+| `GammaRegressor` | about 1.0x | Even, not faster |
+| Eigenvectors of a 1000 x 1000 matrix | about 0.9x | Not a feature of its own. Smaller ones are faster than LAPACK |
 | `clear_data_home` | about 1.0x | Nearly all of the time is the system deleting files |
