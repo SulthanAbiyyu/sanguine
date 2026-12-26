@@ -182,3 +182,9 @@ def load_files():
 def get_data_home():
     folder = fresh_folder()
     return lambda: np.array([float(os.path.exists(datasets.get_data_home(folder)))])
+
+@case("three folders, made and deleted", features=['datasets.clear_data_home'], tolerance=0)
+def clear_data_home():
+    folder = fresh_folder()
+    home = folder + "/home"
+    return lambda: np.array([float((os.makedirs(home + "/deep/er"), datasets.clear_data_home(home), os.path.exists(home))[2])])

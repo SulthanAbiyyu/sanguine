@@ -10,3 +10,7 @@ pub fn get_data_home(path: str) -> str needs { std.sys.Fs, std.sys.Env } fails {
     std.sys.Fs.make_dir_all(full)?
     full
 }
+
+/// Deletes the folder of `get_data_home` and everything in it.
+/// sklearn: datasets.clear_data_home
+pub fn clear_data_home(path: str) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } { std.sys.Fs.remove_tree(get_data_home(path)?)? }

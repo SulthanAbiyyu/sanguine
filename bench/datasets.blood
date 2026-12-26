@@ -173,3 +173,12 @@ fn get_data_home(mut c: Case) needs { std.sys.Fs, std.sys.Env } fails { std.sys.
     c.run() { let home = sanguine.datasets.get_data_home(folder)?
  [if std.sys.Fs.exists(home)? { 1.0 } else { 0.0 }] }?
 }
+
+fn clear_data_home(mut c: Case) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let file = std.fs_ops.TempFile.create("sanguine")?
+    let folder = "${file.path()}-home"
+    defer file.remove()
+    c.run() { std.sys.Fs.make_dir_all("$folder/deep/er")?
+ sanguine.datasets.clear_data_home(folder)?
+ [if std.sys.Fs.exists(folder)? { 1.0 } else { 0.0 }] }?
+}
