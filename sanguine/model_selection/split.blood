@@ -635,3 +635,16 @@ pub fn TimeSeriesSplit.split(m: TimeSeriesSplit, rows: u64) -> Plan fails { sang
     }
     Plan { kind: .Blocks(blocks) }
 }
+
+/// What the target means.
+@derive(Copy, Eq)
+pub enum Task { Regression, Classification }
+
+/// The usual plan: `StratifiedKFold` for classes and `KFold` for numbers, without mixing.
+/// sklearn: model_selection.check_cv
+pub fn check_cv(splits: u64, y: [f64], task: Task) -> Plan fails { sanguine.Error } {
+    match task {
+        .Regression => KFold { splits }.split(y.len())?
+        .Classification => StratifiedKFold { splits }.split(y)?
+    }
+}

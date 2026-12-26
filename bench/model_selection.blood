@@ -87,3 +87,8 @@ fn GroupShuffleSplit(mut c: Case) fails { sanguine.Error } {
 fn TimeSeriesSplit(mut c: Case) fails { sanguine.Error } {
     c.run() { summary(sanguine.model_selection.TimeSeriesSplit {}.split(200_000)?) }?
 }
+
+fn check_cv(mut c: Case) fails { sanguine.Error } {
+    let y = classes_of(200_000, 5)
+    c.run() { summary(sanguine.model_selection.check_cv(5, y, .Classification)?) }?
+}

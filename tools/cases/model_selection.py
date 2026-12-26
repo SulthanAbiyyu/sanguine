@@ -87,3 +87,8 @@ def GroupShuffleSplit():
 def TimeSeriesSplit():
     y = classes_of(200_000, 5)
     return lambda: summary(model_selection.TimeSeriesSplit().split(y))
+
+@case("200000 rows, 5 splits", features=['model_selection.check_cv'], tolerance=1e-12)
+def check_cv():
+    y = classes_of(200_000, 5)
+    return lambda: summary(model_selection.check_cv(5, y, classifier=True).split(y, y))
