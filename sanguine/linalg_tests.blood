@@ -56,3 +56,31 @@ fn check_subtract(seed: u64) needs { Products } {
 test "Pure subtracts from a corner and leaves the rest alone" (seed: u64) {
     provide { std.tasks.PoolTasks, Pure } { check_subtract(seed) }
 }
+
+/// `x^T x` plus a little on the diagonal, which is positive definite.
+fn definite(mut r: sanguine.random.State, n: u64) -> Vec<f64> {
+    let x = r.normals(n * n)
+    let out: Vec<f64> = Vec.filled(n * n, 0.0)
+    for i in 0..n {
+        for j in 0..n {
+            for k in 0..n { out[i * n + j] += x[k * n + i] * x[k * n + j] }
+        }
+        out[i * n + i] += 0.5
+    }
+    out
+}
+
+test "Cholesky solves systems and refuses indefinite matrices" (seed: u64) {
+    provide { std.tasks.PoolTasks, Pure } {
+        let r = sanguine.random.State.seeded(seed)
+        for n in [1u64, 2, 5, 11, 40, 70] {
+            let a = definite(mut r, n)
+            let want = r.normals(n)
+            let b = [sanguine.kernel.dot(a[i * n..][..n], want) for i in 0..n]
+            Cholesky.new(a, n)?.solve(mut b)
+            for i in 0..n { assert (b[i] - want[i]).abs() < 1e-9 }
+        }
+        assert try { Cholesky.new([1.0, 2.0, 2.0, 1.0], 2)? } is .Err(.Singular)
+        assert (Cholesky.new([4.0, 0.0, 0.0, 9.0], 2)?.log_det() - (36.0f64).ln()).abs() < 1e-14
+    }
+}

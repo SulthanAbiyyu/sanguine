@@ -70,3 +70,81 @@ pub layer Pure: Products needs { std.tasks.Tasks } {
         subtract_pure(rows, inner, cols, a, b, b_order, mut out, stride)
     }
 }
+
+/// The lower triangle `l` with `l l^T = a`, for solving systems with a symmetric positive definite `a`.
+pub struct Cholesky {
+    pub n: u64
+    /// Row-major. The part above the diagonal is zero.
+    pub lower: Vec<f64>
+}
+
+/// Columns factored at a time. The rest of the work then goes to `Products`.
+const BLOCK: u64 = 32
+
+/// Copies `height` by `width` values out of a matrix whose rows are `stride` apart.
+priv fn cut(a: [f64], stride: u64, top: u64, left: u64, height: u64, width: u64) -> Vec<f64> {
+    let out: Vec<f64> = Vec.filled(height * width, 0.0)
+    for i in 0..height { std.slice.copy_from(mut out[i * width..][..width], a[(top + i) * stride + left..][..width]) }
+    out
+}
+
+/// Reads the lower triangle of `a`, which is `n` by `n`. Fails unless it is positive definite.
+pub fn Cholesky.new(a: [f64], n: u64) -> Cholesky needs { Products } fails { sanguine.Error }
+    requires a.len() == n * n
+{
+    let lower = a.to_vec()
+    let start: u64 = 0
+    while start < n {
+        let end = std.num.min(start + BLOCK, n)
+        for i in start..n {
+            for j in start..std.num.min(i + 1, end) {
+                let before = sanguine.kernel.dot(lower[i * n + start..][..j - start], lower[j * n + start..][..j - start])
+                let rest = lower[i * n + j] - before
+                if i != j {
+                    lower[i * n + j] = rest / lower[j * n + j]
+                    continue
+                }
+                if !(rest > 0.0 && rest < std.f64.INFINITY) { fail .Singular }
+                lower[i * n + i] = rest.sqrt()
+            }
+        }
+        if end < n {
+            let panel = cut(lower, n, end, start, n - end, end - start)
+            Products.subtract(n - end, end - start, n - end, panel, panel, .Flipped, mut lower[end * n + end..], n)
+        }
+        start = end
+    }
+    for i in 0..n {
+        for j in i + 1..n { lower[i * n + j] = 0.0 }
+    }
+    Cholesky { n, lower }
+}
+
+/// Replaces `b` with the solution of `a x = b`.
+pub fn Cholesky.solve(c: Cholesky, mut b: [f64]) requires b.len() == c.n {
+    let n = c.n
+    for i in 0..n {
+        let row = c.lower[i * n..][..i + 1]
+        b[i] = (b[i] - sanguine.kernel.dot(row[..i], b[..i])) / row[i]
+    }
+    for back in 0..n {
+        let i = n - 1 - back
+        let row = c.lower[i * n..][..i + 1]
+        b[i] = b[i] / row[i]
+        let value = b[i]
+        add_scaled_front(mut b, i, -value, row)
+    }
+}
+
+/// `b[..len] += scale * row[..len]`
+@inline
+priv fn add_scaled_front(mut b: [f64], len: u64, scale: f64, row: [f64]) {
+    sanguine.kernel.add_scaled(mut b[..len], scale, row[..len])
+}
+
+/// `ln(det(a))`
+pub fn Cholesky.log_det(c: Cholesky) -> f64 {
+    let sum: f64 = 0.0
+    for i in 0..c.n { sum += c.lower[i * c.n + i].ln() }
+    2.0 * sum
+}
