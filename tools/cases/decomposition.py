@@ -34,3 +34,8 @@ def TruncatedSVD():
 def IncrementalPCA():
     x = driven(20_000, 60)
     return lambda: decomposition.IncrementalPCA(5).fit(x).transform(x)
+
+@case("1500 rows, 10 columns, 5 directions", features=['decomposition.KernelPCA'], tolerance=1e-6)
+def KernelPCA():
+    x = driven(1_500, 10)
+    return lambda: decomposition.KernelPCA(5, kernel='rbf', gamma=0.01, random_state=0).fit_transform(x)
