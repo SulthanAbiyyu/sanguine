@@ -54,3 +54,10 @@ test "Kernel gives similarities and slopes like scikit-learn" {
         assert near(k.with_theta([0.0, 1.0, 0.0])?.theta(), [0.0, 1.0, 0.0], 1e-15) && (try k.with_theta([0.0])).is_err()
     }
 }
+
+test "WhiteKernel matches scikit-learn" {
+    provide { std.tasks.PoolTasks } {
+        let t = spots()
+        assert agrees(.White(WhiteKernel { noise_level: 0.3 }), t, [0.3, 0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.0, 0.0, 0.0, 0.0, 0.0, 0.3], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.3, 0.3, 0.3, 0.3, 0.3], [0.9747034840385483], 1e-12)?
+    }
+}

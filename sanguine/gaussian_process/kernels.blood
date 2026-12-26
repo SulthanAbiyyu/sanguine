@@ -83,6 +83,7 @@ pub fn RBF.between(k: RBF, x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.M
 pub enum Kernel {
     Constant(ConstantKernel)
     Rbf(RBF)
+    White(WhiteKernel)
 }
 
 /// All numbers, those of the parts of a kernel in their order.
@@ -90,6 +91,7 @@ pub fn Kernel.hyperparameters(k: Kernel) -> Vec<Hyperparameter> {
     match k {
         .Constant(own) => own.hyperparameters()
         .Rbf(own) => own.hyperparameters()
+        .White(own) => own.hyperparameters()
     }
 }
 
@@ -98,6 +100,7 @@ priv fn Kernel.renewed(k: Kernel, values: [f64]) -> Kernel {
     match k {
         .Constant(own) => .Constant(own.renewed(values))
         .Rbf(own) => .Rbf(own.renewed(values))
+        .White(own) => .White(own.renewed(values))
     }
 }
 
@@ -134,6 +137,7 @@ pub fn Kernel.is_stationary(k: Kernel) -> bool {
     match k {
         .Constant(_) => true
         .Rbf(_) => true
+        .White(_) => true
     }
 }
 
@@ -156,6 +160,7 @@ pub fn Kernel.diagonal(k: Kernel, x: sanguine.Matrix) -> Vec<f64> fails { sangui
     x.check_finite()?
     match k {
         .Constant(own) => Vec.filled(x.rows, own.constant_value)
+        .White(own) => Vec.filled(x.rows, own.noise_level)
         _ => Vec.filled(x.rows, 1.0)
     }
 }
@@ -257,6 +262,7 @@ const PIECE: u64 = 4096
 priv fn grow_on(k: Kernel, t: Table) -> Grown needs { std.tasks.Tasks } fails { sanguine.Error } {
     match k {
         .Constant(own) => return Grown { form: .Level(own.constant_value) }
+        .White(own) => return Grown { form: if t.is_same { .Diagonal(own.noise_level) } else { .Level(0.0) } }
         _ => {}
     }
     let base: Vec<f64> = if k.source() == .Own { k.measure(t)? } else { [] }
@@ -309,6 +315,11 @@ priv fn Kernel.pull(k: Kernel, t: Table, grown: Grown, weights: [f64], scale: f6
     if weights.len() != n * n { fail .Shape { expected: n * n, actual: weights.len() } }
     match k {
         .Constant(own) => out.push(scale * own.constant_value * k.sums(weights, weights, weights).0)
+        .White(own) => {
+            let sum: f64 = 0.0
+            for i in 0..n { sum += weights[i * n + i] }
+            out.push(scale * own.noise_level * sum)
+        }
         .Rbf(own) => if grown.form is .Full(values) { pull_lengths(k, own.length_scale, t, grown.base, values, weights, scale, mut out) }
     }
 }
@@ -383,3 +394,13 @@ priv fn pull_lengths(k: Kernel, lengths: [f64], t: Table, base: [f64], values: [
         out.push(scale * sum / (lengths[c] * lengths[c]))
     }
 }
+
+/// Noise: a row is only like itself.
+/// sklearn: gaussian_process.kernels.WhiteKernel
+pub struct WhiteKernel {
+    pub noise_level: f64 = 1.0
+    pub range: Range = .Between(1e-5, 1e5)
+}
+
+pub fn WhiteKernel.hyperparameters(k: WhiteKernel) -> Vec<Hyperparameter> { [Hyperparameter { name: "noise_level", value: k.noise_level, range: k.range }] }
+priv fn WhiteKernel.renewed(k: WhiteKernel, values: [f64]) -> WhiteKernel { WhiteKernel { noise_level: values[0], ..k.clone() } }
