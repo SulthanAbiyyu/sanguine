@@ -142,3 +142,22 @@ pub fn ledoit_wolf(x: sanguine.Matrix, centered: bool) -> (sanguine.Matrix, f64)
     m.fit(x)?
     (m.gauss.covariance.clone(), m.amount)
 }
+
+/// Like `LedoitWolf`, but better with few rows from a normal distribution.
+/// sklearn: covariance.OAS
+pub struct OAS {
+    pub centered: bool = true
+    pub amount: f64 = 0.0
+    pub gauss: Gauss = Gauss {}
+}
+
+pub fn OAS.fit(mut m: OAS, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    m.gauss = estimate(x, m.centered)?
+    let (c, p) = (m.gauss.covariance.data.clone(), x.cols.to_f64())
+    let trace: f64 = 0.0
+    for j in 0..x.cols { trace += m.gauss.covariance.at(j, j) }
+    let (mu, alpha) = (trace / p, sanguine.kernel.dot(c, c) / (p * p))
+    let rest = (x.rows + 1).to_f64() * (alpha - mu * mu / p)
+    m.amount = if x.cols == 1 { 0.0 } else if rest == 0.0 { 1.0 } else { std.f64.min((alpha + mu * mu) / rest, 1.0) }
+    m.gauss.covariance = shrunk_covariance(m.gauss.covariance, m.amount)?
+}

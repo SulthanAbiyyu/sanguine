@@ -74,3 +74,11 @@ test "ledoit_wolf is LedoitWolf in one call" {
         assert c.data == m.gauss.covariance.data && amount == m.amount
     }
 }
+
+test "OAS matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let m = OAS {}
+        m.fit(sample())?
+        assert near(m.gauss.covariance.data, [1.5222786756101014, 1.2640666919248886, -0.07763327833908386, -0.06297470242762143, 1.2640666919248886, 6.931390394535927, -0.34993656030681325, -0.2672607378123765, -0.07763327833908386, -0.34993656030681325, 1.4216267985840705, 0.13951560703488095, -0.06297470242762143, -0.2672607378123765, 0.13951560703488095, 1.8812019896627548], 1e-11) && near([m.amount], [0.3215301935706775], 1e-11)
+    }
+}

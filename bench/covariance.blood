@@ -51,3 +51,10 @@ fn ledoit_wolf(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } 
     let x = mixed(20_000, 60)
     c.run() { sanguine.covariance.ledoit_wolf(x, true)?.0.data.clone() }?
 }
+
+fn OAS_estimator(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = mixed(20_000, 60)
+    c.run() { let m = sanguine.covariance.OAS {}
+ m.fit(x)?
+ m.gauss.precision()?.data.clone() }?
+}

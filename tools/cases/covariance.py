@@ -45,3 +45,8 @@ def LedoitWolf():
 def ledoit_wolf():
     x = mixed(20_000, 60)
     return lambda: covariance.ledoit_wolf(x)[0]
+
+@case("20000 rows, 60 columns, with the precision", features=['covariance.OAS'], tolerance=1e-9)
+def OAS_estimator():
+    x = mixed(20_000, 60)
+    return lambda: covariance.OAS().fit(x).precision_
