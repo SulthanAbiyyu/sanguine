@@ -72,3 +72,8 @@ def ExpSineSquared():
 def DotProduct():
     r = np.random.RandomState(0); x = r.standard_normal((1000, 5)); w = r.random_sample((1000, 1000))
     return lambda: pulled(kernels.DotProduct(0.8), x, w)
+
+@case("1000 rows, 5 columns, the kernel and its gradient summed with weights", features=['gaussian_process.kernels.PairwiseKernel'], tolerance=1e-6)
+def PairwiseKernel():
+    r = np.random.RandomState(0); x = r.standard_normal((1000, 5)); w = r.random_sample((1000, 1000))
+    return lambda: pulled(kernels.PairwiseKernel(0.4, metric="laplacian"), x, w)
