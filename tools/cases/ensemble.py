@@ -1,0 +1,14 @@
+import numpy as np
+from sklearn import ensemble
+
+from cases import case
+from cases.tree import hills, valleys
+
+
+def stepped(y):
+    return np.floor(y * 1024) / 1024
+
+@case("10000 rows, 20 columns, 3 classes, 100 trees, fit and predict", features=['ensemble.RandomForestClassifier'], tolerance=1e-9)
+def RandomForestClassifier():
+    x, y = valleys(10_000, 20)
+    return lambda: ensemble.RandomForestClassifier(random_state=0).fit(x, y).predict_proba(x)

@@ -1,0 +1,11 @@
+namespace bench
+
+/// Without the last bits, which can differ from NumPy's and would decide between equal splits.
+fn stepped(y: [f64]) -> Vec<f64> { [(v * 1024.0).floor() / 1024.0 for v in y] }
+
+fn RandomForestClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = valleys(10_000, 20)
+    c.run() { let m = sanguine.ensemble.RandomForestClassifier {}
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}

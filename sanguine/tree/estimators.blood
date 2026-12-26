@@ -41,19 +41,11 @@ priv fn grow_numbers(x: sanguine.Matrix, y: [f64], weights: [f64], criterion: Cr
     sanguine.check_paired(x.rows, y.len())?
     check_weights(x.rows, weights)?
     check_limits(limits)?
-    if criterion == .Gini || criterion == .Entropy { fail .InvalidParameter { name: "criterion" } }
-    if !sanguine.kernel.all_finite(y) { fail .NonFinite }
-    if criterion == .Poisson {
-        let sum: f64 = 0.0
-        for v in y {
-            if v < 0.0 { fail .InvalidTarget }
-            sum += v
-        }
-        if sum <= 0.0 { fail .InvalidTarget }
-    }
+    let goal = Goal { criterion, classes: 0, codes: [], y: y.to_vec() }
+    check_goal(goal)?
     let columns = Columns.new(x)?
     if splitter == .Best { columns.sort() }
-    grow(columns, Goal { criterion, classes: 0, codes: [], y: y.to_vec() }, weights, limits, splitter, inner_seed(seed))
+    grow(columns, goal, weights, limits, splitter, inner_seed(seed))
 }
 
 priv fn grow_classes(x: sanguine.Matrix, y: [f64], weights: [f64], balance: sanguine.utils.ClassWeight, criterion: Criterion, limits: Limits, splitter: Splitter, seed: u64) -> (Vec<f64>, Nodes) needs { std.tasks.Tasks } fails { sanguine.Error } {

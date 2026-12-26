@@ -477,6 +477,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "LabelPropagation" => LabelPropagation(mut c)?
             "LabelSpreading" => LabelSpreading(mut c)?
             "SelfTrainingClassifier" => SelfTrainingClassifier(mut c)?
+            "RandomForestClassifier" => RandomForestClassifier(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2
