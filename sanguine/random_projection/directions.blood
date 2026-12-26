@@ -1,0 +1,24 @@
+/// Fewer columns through random directions, which keeps the distances between rows about the same.
+namespace sanguine.random_projection
+
+/// How many columns keep every distance between so many rows within the share `eps`, for almost any
+/// random directions. Answers for each number of rows.
+/// sklearn: random_projection.johnson_lindenstrauss_min_dim
+pub fn johnson_lindenstrauss_min_dim(rows: [u64], eps: f64) -> Vec<u64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if !(eps > 0.0 && eps < 1.0) { fail .InvalidParameter { name: "eps" } }
+    let below = eps * eps / 2.0 - eps * eps * eps / 3.0
+    let out = rows.to_vec()
+    for n in rows { if n == 0 { fail .Empty } }
+    std.tasks.par_for_chunks_mut(mut out, 65_536) { _, mut part =>
+        let start: u64 = 0
+        while start < part.len() {
+            let count = std.num.min(part.len() - start, 4)
+            let few: [f64; 4] = [1.0, 1.0, 1.0, 1.0]
+            for t in 0..count { few[t] = part[start + t].to_f64() }
+            let logs = std.simd.f64x4.to_array(sanguine.simd_math.ln(std.simd.f64x4.from_array(few)))
+            for t in 0..count { part[start + t] = (4.0 * logs[t] / below).to_u64() }
+            start += 4
+        }
+    }
+    out
+}

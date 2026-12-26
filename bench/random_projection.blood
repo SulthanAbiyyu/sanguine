@@ -1,0 +1,6 @@
+namespace bench
+
+fn johnson_lindenstrauss_min_dim(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let rows = [n + 1 for n in 0u64..1_000_000]
+    c.run() { [v.to_f64() for v in sanguine.random_projection.johnson_lindenstrauss_min_dim(rows, 0.1)?] }?
+}
