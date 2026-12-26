@@ -1,0 +1,42 @@
+namespace data
+
+/// The order of the rows.
+pub struct Order {
+    pub mix: bool = false
+    pub seed: u64 = 0
+}
+
+/// The rows of a table in another order.
+fn mixed(x: sanguine.Matrix, y: [f64], order: Order) -> (sanguine.Matrix, Vec<f64>) needs { std.tasks.Tasks } {
+    let r = sanguine.random.State.seeded(order.seed)
+    let to = r.permutation(x.rows)
+    let data: Vec<f64> = Vec.filled(x.data.len(), 0.0)
+    std.tasks.par_for_chunks_mut(mut data, x.cols) { i, mut out => let _ = std.slice.copy_from(mut out, x.row(to[i])) }
+    (sanguine.Matrix { rows: x.rows, cols: x.cols, data }, [y[i] for i in to])
+}
+
+fn covtype(text: [u8], path: str) -> (sanguine.Matrix, Vec<f64>) needs { std.tasks.Tasks } fails { Error } {
+    let x = read_table(text, 55, 54, path)?
+    // The kind is one digit at the end of the line.
+    let y = Vec.with_capacity<f64>(x.rows)
+    let k: u64 = 0
+    while k < text.len() {
+        k = std.bytes.find_byte(text, k + 108, text.len(), '\n')
+        y.push((text[k - 1] - 48).to_f64())
+        k += 1
+    }
+    (x, y)
+}
+
+/// 581012 patches of forest by their land and soil. The target is which of seven kinds of trees grows there, from 1.
+/// sklearn: datasets.fetch_covtype
+pub fn fetch_covtype(order: Order, source: Source) -> sanguine.datasets.Toy needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, Error } {
+    let file = Remote { name: "covtype.data.gz", url: "https://ndownloader.figshare.com/files/5976039", sha256: "614360d0257557dd1792834a85a1cdebfadc3c4f30b011d56afee7ffb5b15771" }
+    let path = save(file, sanguine.datasets.get_data_home(source.home)?, source)?
+    let (x, y) = covtype(unzipped(path)?, path)?
+    let (x, y) = if order.mix { mixed(x, y, order) } else { (x, y) }
+    let names = ["Elevation", "Aspect", "Slope", "Horizontal_Distance_To_Hydrology", "Vertical_Distance_To_Hydrology", "Horizontal_Distance_To_Roadways", "Hillshade_9am", "Hillshade_Noon", "Hillshade_3pm", "Horizontal_Distance_To_Fire_Points"].to_vec()
+    for i in 0u64..4 { names.push("Wilderness_Area_$i") }
+    for i in 0u64..40 { names.push("Soil_Type_$i") }
+    sanguine.datasets.Toy { x, y, feature_names: names, target_names: [] }
+}

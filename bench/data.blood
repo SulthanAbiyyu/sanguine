@@ -26,3 +26,10 @@ fn fetch_california_housing(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, st
  d.x.data }?
     }
 }
+
+fn fetch_covtype(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { let d = data.fetch_covtype(data.Order {}, data.Source { home: DOWNLOADS.clone() })?
+ [d.x.data[i * 7919] + d.y[i] for i in 0..3961] }?
+    }
+}

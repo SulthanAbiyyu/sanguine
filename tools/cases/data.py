@@ -22,3 +22,12 @@ def fetch_california_housing():
         x, y = datasets.fetch_california_housing(data_home=home, return_X_y=True)
         return np.concatenate([x.ravel(), y])
     return work
+
+@case("581012 rows, 54 columns, downloaded before; scikit-learn reads its own cache", features=['datasets.fetch_covtype'], tolerance=0, downloads=["covtype.data.gz"])
+def fetch_covtype():
+    home = data_home()
+    datasets.fetch_covtype(data_home=home)
+    def work():
+        x, y = datasets.fetch_covtype(data_home=home, return_X_y=True)
+        return x.ravel()[::7919][:3961] + y[:3961]
+    return work

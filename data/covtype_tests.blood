@@ -1,0 +1,19 @@
+namespace data
+
+test "fetch_covtype splits off the kind of tree, and can mix the rows" {
+    provide { std.tasks.PoolTasks } {
+        let text = ""
+        for i in 0u64..9 {
+            for j in 0u64..54 { text.push("${i * 100 + j},") }
+            text.push("${i % 7 + 1}\n")
+        }
+        let (x, y) = covtype(text, "x")?
+        assert (x.rows, x.cols) == (9, 54)
+        assert x.row(8)[53] == 853.0
+        assert y == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 1.0, 2.0]
+        let (a, b) = mixed(x, y, Order { mix: true, seed: 0 })
+        // numpy.random.RandomState(0).permutation(9)
+        assert [a.row(i)[0] / 100.0 for i in 0u64..9] == [7.0, 2.0, 1.0, 4.0, 8.0, 6.0, 3.0, 0.0, 5.0]
+        for i in 0u64..9 { assert b[i] == y[(a.row(i)[0] / 100.0).to_u64()] }
+    }
+}
