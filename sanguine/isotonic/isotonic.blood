@@ -33,3 +33,66 @@ pub fn check_increasing(x: [f64], y: [f64]) -> bool fails { sanguine.Error } {
     // Without any spread the correlation is undefined, which scikit-learn takes for falling.
     cross >= 0.0 && spread_a > 0.0 && spread_b > 0.0
 }
+
+/// The rising values closest to `y`, or falling ones when `increasing` is false. Neighbors in the wrong
+/// order merge into their weighted mean until none are left. `weights` may be empty.
+/// sklearn: isotonic.isotonic_regression
+pub fn isotonic_regression(y: [f64], weights: [f64], increasing: bool) -> Vec<f64> fails { sanguine.Error } {
+    if y.is_empty() { fail .Empty }
+    if !sanguine.kernel.all_finite(y) { fail .NonFinite }
+    if !weights.is_empty() {
+        sanguine.check_paired(y.len(), weights.len())?
+        for w in weights {
+            if !(w > 0.0 && w < std.f64.INFINITY) { fail .InvalidParameter { name: "weights" } }
+        }
+    }
+    let n = y.len()
+    // Blocks of merged neighbors: their mean, weight and end. The first `count` places are in use.
+    let out: Vec<f64> = Vec.filled(n, 0.0)
+    let sizes: Vec<f64> = Vec.filled(n, 0.0)
+    let ends: Vec<u64> = Vec.filled(n, 0)
+    let count: u64 = 0
+    let step: u64 = 0
+    while step < n {
+        let i = if increasing { step } else { n - 1 - step }
+        let mean = y[i]
+        let size = if weights.is_empty() { 1.0 } else { weights[i] }
+        step += 1
+        if count > 0 && out[count - 1] >= mean {
+            let sum = mean * size
+            while true {
+                while count > 0 && out[count - 1] >= mean {
+                    count -= 1
+                    sum += out[count] * sizes[count]
+                    size += sizes[count]
+                    mean = sum / size
+                }
+                // Taking in the values ahead as well saves making blocks that would merge right away.
+                let before = step
+                while step < n {
+                    let ahead = if increasing { step } else { n - 1 - step }
+                    if y[ahead] > mean { break }
+                    let weight = if weights.is_empty() { 1.0 } else { weights[ahead] }
+                    sum += y[ahead] * weight
+                    size += weight
+                    mean = sum / size
+                    step += 1
+                }
+                if step == before { break }
+            }
+        }
+        out[count] = mean
+        sizes[count] = size
+        ends[count] = step
+        count += 1
+    }
+    // From the last block to the first, so that no mean is overwritten before its turn.
+    for back in 0..count {
+        let b = count - 1 - back
+        let mean = out[b]
+        let start = if b == 0 { 0 } else { ends[b - 1] }
+        for k in start..ends[b] { out[k] = mean }
+    }
+    if !increasing { out.reverse() }
+    out
+}

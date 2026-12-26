@@ -6,3 +6,30 @@ test "check_increasing follows the ranks" {
     assert !check_increasing([1.0, 2.0], [3.0, 3.0])?
     assert try { check_increasing([1.0], [std.f64.NAN])? } is .Err(.NonFinite)
 }
+
+test "isotonic_regression matches scikit-learn" {
+    let y = [1.0f64, 4.0, 3.0, 3.0, 8.0, 7.0, 9.0, 2.0]
+    assert close(isotonic_regression(y, [], true)?, [1.0, 3.3333333333333335, 3.3333333333333335, 3.3333333333333335, 6.5, 6.5, 6.5, 6.5])
+    assert close(isotonic_regression(y, [], false)?, [5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 2.0])
+    assert close(isotonic_regression(y, [1.0, 2.0, 1.0, 5.0, 1.0, 1.0, 1.0, 3.0], true)?, [1.0, 3.25, 3.25, 3.25, 5.0, 5.0, 5.0, 5.0])
+    assert try { isotonic_regression([], [], true)? } is .Err(.Empty)
+    assert try { isotonic_regression([1.0], [0.0], true)? } is .Err(.InvalidParameter { .. })
+}
+
+fn close(a: [f64], b: [f64]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if !((a[i] - b[i]).abs() < 1e-12 || (a[i].is_nan() && b[i].is_nan())) { return false }
+    }
+    true
+}
+
+test "isotonic_regression rises and keeps the total" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    let y = r.normals(200)
+    let fit = isotonic_regression(y, [], true)?
+    for i in 1u64..200 { assert fit[i] >= fit[i - 1] }
+    assert (sanguine.kernel.sum(fit) - sanguine.kernel.sum(y)).abs() < 1e-10
+    let flipped = isotonic_regression([-v for v in y], [], false)?
+    for i in 0u64..200 { assert (fit[i] + flipped[i]).abs() < 1e-12 }
+}

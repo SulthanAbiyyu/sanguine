@@ -201,6 +201,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "RidgeClassifier" => RidgeClassifier(mut c)?
             "KernelRidge" => KernelRidge(mut c)?
             "check_increasing" => check_increasing(mut c)?
+            "isotonic_regression" => isotonic_regression(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2
