@@ -95,3 +95,8 @@ def SparseCoder():
 def DictionaryLearning():
     x, _ = worded(1_000, 64, 20)
     return lambda: decomposition.DictionaryLearning(20, alpha=0.1, max_iter=10, random_state=0).fit(x).components_
+
+@case("300 rows, 20 columns, 5 words, up to 100 rounds", features=['decomposition.dict_learning'], tolerance=1e-4)
+def dict_learning():
+    x, _ = worded(300, 20, 5)
+    return lambda: decomposition.dict_learning(x, 5, alpha=0.5, random_state=0)[1]

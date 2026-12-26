@@ -169,3 +169,20 @@ pub fn DictionaryLearning.inverse_transform(m: DictionaryLearning, code: sanguin
     if m.components.rows == 0 { fail .NotFitted }
     decode(code, m.components, m.signs)?
 }
+
+/// What `dict_learning` finds: `code` times `dictionary` is near the table.
+pub struct Coded {
+    pub code: sanguine.Matrix
+    /// One word per row.
+    pub dictionary: sanguine.Matrix
+    /// The cost after every round.
+    pub errors: Vec<f64>
+}
+
+/// `DictionaryLearning` as a function, for up to 100 rounds.
+/// sklearn: decomposition.dict_learning
+pub fn dict_learning(x: sanguine.Matrix, count: u64, alpha: f64, by: sanguine.linear_model.Coding, seed: u64) -> Coded needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let m = DictionaryLearning { count: .Some(count), alpha, max_rounds: 100, fit_by: by, seed }
+    let code = m.fit_transform(x)?
+    Coded { code, dictionary: m.components.clone(), errors: m.errors.clone() }
+}
