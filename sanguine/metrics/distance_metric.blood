@@ -1,0 +1,155 @@
+namespace sanguine.metrics
+
+/// Distances between rows of zeros and other values, where only being zero or not matters.
+@derive(Copy, Eq)
+pub enum TruthMetric {
+    /// The share of columns that differ, among those where either row is set. Two rows of zeros are at distance 0.
+    Jaccard
+    /// Like `Jaccard`, but columns set in both rows count twice. NaN for two rows of zeros.
+    Dice
+    /// Columns that differ count twice, on both sides of the ratio.
+    RogersTanimoto
+    /// The share of columns that are not set in both rows.
+    RussellRao
+    /// Another name for `RogersTanimoto`.
+    SokalMichener
+    /// Like `Jaccard`, but columns set in both rows count half. NaN for two rows of zeros.
+    SokalSneath
+}
+
+/// A distance between rows, including those that need more than the two rows. A distance written as a
+/// closure is not one of them, because it can be called directly.
+/// sklearn: metrics.DistanceMetric
+pub enum DistanceMetric {
+    Plain(sanguine.distance.Metric)
+    /// Euclidean distance after dividing each squared gap by the variance of its column.
+    Standardized(Vec<f64>)
+    /// `sqrt((a - b)' V (a - b))`, where `V` is an inverse covariance. `V` must be positive definite.
+    Mahalanobis(sanguine.Matrix)
+    Truth(TruthMetric)
+}
+
+/// Finds a metric by its scikit-learn name. `minkowski` has a power of 2, as in scikit-learn. The names
+/// of `Standardized` and `Mahalanobis` fail, because those need data.
+pub fn DistanceMetric.named(name: str) -> DistanceMetric fails { sanguine.Error } {
+    match name {
+        "euclidean" | "l2" | "minkowski" | "p" => .Plain(.Euclidean)
+        "manhattan" | "cityblock" | "l1" => .Plain(.Manhattan)
+        "chebyshev" | "infinity" => .Plain(.Chebyshev)
+        "hamming" => .Plain(.Hamming)
+        "canberra" => .Plain(.Canberra)
+        "braycurtis" => .Plain(.BrayCurtis)
+        "haversine" => .Plain(.Haversine)
+        "jaccard" => .Truth(.Jaccard)
+        "dice" => .Truth(.Dice)
+        "rogerstanimoto" => .Truth(.RogersTanimoto)
+        "russellrao" => .Truth(.RussellRao)
+        "sokalmichener" => .Truth(.SokalMichener)
+        "sokalsneath" => .Truth(.SokalSneath)
+        _ => fail .InvalidParameter { name: "name" }
+    }
+}
+
+/// Row `i`, column `j` holds the distance from row `i` of `x` to row `j` of `y`.
+pub fn DistanceMetric.pairwise(m: DistanceMetric, x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    match m {
+        .Plain(metric) => pairwise_distances(x, y, metric)?
+        .Standardized(variances) => {
+            if variances.len() != x.cols { fail .Shape { expected: x.cols, actual: variances.len() } }
+            for v in variances {
+                if !(v > 0.0) { fail .InvalidParameter { name: "variances" } }
+            }
+            let scales = [1.0 / v.sqrt() for v in variances]
+            pairwise_distances(with_scaled_columns(x, scales), with_scaled_columns(y, scales), .Euclidean)?
+        }
+        .Mahalanobis(v) => {
+            if v.rows != v.cols || v.rows != x.cols || y.cols != x.cols { fail .Shape { expected: x.cols, actual: v.rows } }
+            // With V = L L', the distance is the Euclidean one between rows of x L and y L.
+            let factor = sanguine.linalg.Cholesky.new(v.data, v.rows)?
+            pairwise_distances(times_lower(x, factor.lower), times_lower(y, factor.lower), .Euclidean)?
+        }
+        .Truth(kind) => truth_distances(x, y, kind)?
+    }
+}
+
+/// A number that puts distances in the same order but is cheaper to compute, such as the square of a Euclidean distance.
+pub fn DistanceMetric.to_reduced(m: DistanceMetric, distance: f64) -> f64 {
+    match m {
+        .Plain(.Euclidean) | .Standardized(_) | .Mahalanobis(_) => distance * distance
+        .Plain(.Minkowski(p)) => std.f64.pow(distance, p)
+        .Plain(.Haversine) => {
+            let half = (distance / 2.0).sin()
+            half * half
+        }
+        _ => distance
+    }
+}
+
+/// Undoes `to_reduced`.
+pub fn DistanceMetric.from_reduced(m: DistanceMetric, reduced: f64) -> f64 {
+    match m {
+        .Plain(.Euclidean) | .Standardized(_) | .Mahalanobis(_) => reduced.sqrt()
+        .Plain(.Minkowski(p)) => std.f64.pow(reduced, 1.0 / p)
+        .Plain(.Haversine) => 2.0 * reduced.sqrt().asin()
+        _ => reduced
+    }
+}
+
+priv fn with_scaled_columns(x: sanguine.Matrix, scales: [f64]) -> sanguine.Matrix {
+    let data = Vec.with_capacity<f64>(x.data.len())
+    for i in 0..x.data.len() { data.push(x.data[i] * scales[i % scales.len()]) }
+    sanguine.Matrix { rows: x.rows, cols: x.cols, data }
+}
+
+priv fn times_lower(x: sanguine.Matrix, lower: [f64]) -> sanguine.Matrix needs { sanguine.linalg.Products } {
+    let clean = lower.to_vec()
+    for i in 0..x.cols {
+        for j in i + 1..x.cols { clean[i * x.cols + j] = 0.0 }
+    }
+    let out = sanguine.Matrix.zeros(x.rows, x.cols)
+    sanguine.linalg.Products.multiply(x.rows, x.cols, x.cols, x.data, .AsStored, clean, .AsStored, mut out.data)
+    out
+}
+
+/// One bit per column, set where the value is not zero. Each row starts a new word.
+priv fn set_bits(x: sanguine.Matrix, words: u64) -> Vec<u64> {
+    let out: Vec<u64> = Vec.filled(x.rows * words, 0)
+    for i in 0..x.rows {
+        let row = x.row(i)
+        for j in 0..row.len() {
+            if row[j] != 0.0 { out[i * words + j / 64] |= 1 << (j % 64) }
+        }
+    }
+    out
+}
+
+priv fn truth_distances(x: sanguine.Matrix, y: sanguine.Matrix, kind: TruthMetric) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if x.cols != y.cols { fail .Shape { expected: x.cols, actual: y.cols } }
+    x.check_finite()?
+    y.check_finite()?
+    let words = (x.cols + 63) / 64
+    let (left, right) = (set_bits(x, words), set_bits(y, words))
+    let n = x.cols.to_f64()
+    let out = sanguine.Matrix.zeros(x.rows, y.rows)
+    let rows = sanguine.parallel.block_rows(2 * words * y.rows)
+    std.tasks.par_for_chunks_mut(mut out.data, rows * y.rows) { index, mut block =>
+        for at in 0..block.len() {
+            let a = left[(index * rows + at / y.rows) * words..][..words]
+            let b = right[at % y.rows * words..][..words]
+            let (both, differ): (u64, u64) = (0, 0)
+            for w in 0..words {
+                both += (a[w] & b[w]).popcount()
+                differ += (a[w] ^ b[w]).popcount()
+            }
+            let (shared, apart) = (both.to_f64(), differ.to_f64())
+            block[at] = match kind {
+                .Jaccard => if both + differ == 0 { 0.0 } else { apart / (shared + apart) }
+                .Dice => apart / (2.0 * shared + apart)
+                .RogersTanimoto | .SokalMichener => 2.0 * apart / (n + apart)
+                .RussellRao => (n - shared) / n
+                .SokalSneath => apart / (0.5 * shared + apart)
+            }
+        }
+    }
+    out
+}

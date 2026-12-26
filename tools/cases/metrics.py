@@ -545,3 +545,16 @@ def metric_at_thresholds():
 def classification_report():
     y_true, y_pred = label_pair(100_000, 10)
     return lambda: list(metrics.classification_report(y_true, y_pred, digits=3).encode())
+
+@case("1000 x 1000 rows, 100 columns of zeros and ones", features=["metrics.DistanceMetric"], tolerance=1e-12)
+def DistanceMetric_jaccard():
+    x = (np.random.RandomState(0).random_sample((1_000, 100)) < 0.3).astype(float)
+    metric = metrics.DistanceMetric.get_metric("jaccard")
+    return lambda: metric.pairwise(x, x)
+
+@case("1000 x 1000 rows, 20 columns", features=["metrics.DistanceMetric"], tolerance=1e-12)
+def DistanceMetric_mahalanobis():
+    x = np.random.RandomState(0).randn(1_000, 20)
+    v = np.eye(20) + 0.3 * (np.eye(20, k=1) + np.eye(20, k=-1))
+    metric = metrics.DistanceMetric.get_metric("mahalanobis", VI=v)
+    return lambda: metric.pairwise(x, x)
