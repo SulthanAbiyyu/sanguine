@@ -90,3 +90,8 @@ def assert_all_finite():
 def check_consistent_length():
     x = np.random.RandomState(0).random_sample((100_000, 50))
     return lambda: [1.0, [utils.check_consistent_length(x, x, x) for _ in range(1000)]][:1]
+
+@case("100000 rows, 50 columns", features=['utils.check_array'], tolerance=0)
+def check_array():
+    x = np.random.RandomState(0).random_sample((100_000, 50))
+    return lambda: [utils.check_array(x)[3, 3]]

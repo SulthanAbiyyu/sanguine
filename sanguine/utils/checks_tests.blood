@@ -22,3 +22,18 @@ test "check_consistent_length names the first length that is off" {
         assert (try check_consistent_length([3, 3, 4, 5])) == .Err(.Shape { expected: 3, actual: 4 })
     }
 }
+
+test "check_array wants enough rows, columns and usable values" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = sanguine.Matrix { rows: 2, cols: 2, data: [1.0, 2.0, 3.0, 4.0] }
+        check_array(x, Demand {})?
+        assert (try check_array(x, Demand { min_rows: 3 })) == .Err(.Shape { expected: 3, actual: 2 })
+        assert (try check_array(x, Demand { min_cols: 3 })) == .Err(.Shape { expected: 3, actual: 2 })
+        assert (try check_array(sanguine.Matrix { rows: 2, cols: 2, data: [1.0] }, Demand {})) == .Err(.Shape { expected: 4, actual: 1 })
+        x.data[2] = std.f64.NAN
+        assert (try check_array(x, Demand {})) == .Err(.NonFinite)
+        check_array(x, Demand { allows_missing: true })?
+        x.data[0] = -std.f64.INFINITY
+        assert (try check_array(x, Demand { allows_missing: true })) == .Err(.NonFinite)
+    }
+}

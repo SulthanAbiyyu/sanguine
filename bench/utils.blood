@@ -101,3 +101,10 @@ fn check_consistent_length(mut c: Case) fails { sanguine.Error } {
     c.run() { for i in 0u64..1000 { sanguine.utils.check_consistent_length([x.rows, x.data.len() / 50, (100_000 + i / 1000).black_box()])? }
  [1.0] }?
 }
+
+fn check_array(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 100_000, cols: 50, data: r.units(5_000_000) }
+    c.run() { sanguine.utils.check_array(x, sanguine.utils.Demand {})?
+ [x.at(3, 3)] }?
+}

@@ -387,6 +387,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "clear_data_home" => clear_data_home(mut c)?
             "assert_all_finite" => assert_all_finite(mut c)?
             "check_consistent_length" => check_consistent_length(mut c)?
+            "check_array" => check_array(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2
