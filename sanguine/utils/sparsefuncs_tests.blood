@@ -45,3 +45,16 @@ test "inplace_column_scale multiplies columns" {
         assert (try inplace_column_scale(mut x, [1.0])) == .Err(.Shape { expected: 4, actual: 1 })
     }
 }
+
+test "inplace_row_scale multiplies rows, also when threads share one" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = holes()
+        inplace_row_scale(mut x, [2.0, 3.0, 5.0, 7.0])?
+        assert alike(x.values, [2.0, -4.0, 15.0, 2.5, std.f64.NAN, 28.0])
+        assert (try inplace_row_scale(mut x, [1.0])) == .Err(.Shape { expected: 4, actual: 1 })
+        let wide = 200_001u64
+        let long = sanguine.Sparse { rows: 5, cols: wide, starts: [0, 0, 3, 3 + wide, 3 + wide, 5 + wide], places: Vec.filled(5 + wide, 0), values: Vec.filled(5 + wide, 1.0) }
+        inplace_row_scale(mut long, [9.0, 2.0, 3.0, 9.0, 4.0])?
+        for k in 0..5 + wide { assert long.values[k] == (if k < 3 { 2.0 } else if k < 3 + wide { 3.0 } else { 4.0 }) }
+    }
+}

@@ -112,3 +112,33 @@ pub fn inplace_column_scale(mut x: sanguine.Sparse, scale: [f64]) needs { std.ta
         for k in 0..part.len() { part[k] *= scale[here[k]] }
     }
 }
+
+@derive(Copy, Eq)
+priv enum Change { Multiply, Divide }
+
+/// Multiplies or divides every value by the number of its row.
+priv fn each_row(mut x: sanguine.Sparse, by: [f64], change: Change) needs { std.tasks.Tasks } {
+    let starts = x.starts.view_of()
+    std.tasks.par_for_chunks_mut(mut x.values, VALUES) { b, mut part =>
+        let (from, to) = (b * VALUES, b * VALUES + part.len())
+        // The last row that starts at or before this part.
+        let (low, high) = (0u64, by.len())
+        while high - low > 1 {
+            let middle = (low + high) / 2
+            if starts[middle] <= from { low = middle } else { high = middle }
+        }
+        let i = low
+        while i < by.len() && starts[i] < to {
+            let here = by[i]
+            for k in std.num.max(starts[i], from)..std.num.min(starts[i + 1], to) { part[k - from] = if change == .Divide { part[k - from] / here } else { part[k - from] * here } }
+            i += 1
+        }
+    }
+}
+
+/// Multiplies every row by its number.
+/// sklearn: utils.sparsefuncs.inplace_row_scale
+pub fn inplace_row_scale(mut x: sanguine.Sparse, scale: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if scale.len() != x.rows { fail .Shape { expected: x.rows, actual: scale.len() } }
+    each_row(mut x, scale, .Multiply)
+}

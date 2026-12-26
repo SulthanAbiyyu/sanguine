@@ -179,3 +179,10 @@ fn inplace_column_scale(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.
     c.run() { sanguine.utils.inplace_column_scale(mut x, scale)?
  [x.values[k * 99] for k in 0u64..20_000] }?
 }
+
+fn inplace_row_scale(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let x = scattered(100_000)
+    let scale: Vec<f64> = [if i % 3 == 0 { -1.0 } else { 1.0 } for i in 0u64..100_000]
+    c.run() { sanguine.utils.inplace_row_scale(mut x, scale)?
+ [x.values[k * 99] for k in 0u64..20_000] }?
+}
