@@ -88,3 +88,11 @@ test "ProgressBar adds up the shares of tasks inside tasks" {
     assert b.progress() == 1.0
     b.teardown(root)?
 }
+
+test "ScoringMonitorLog gives one score in order" {
+    let t = Task { model: "Model", name: "fit" }
+    let log = ScoringMonitorLog { model: "Model", names: ["a", "b"], train: [Scored { task: t.clone(), scores: [1.0, 2.0] }, Scored { task: t.clone(), scores: [3.0, 4.0] }] }
+    assert log.path(1, true) == [2.0, 4.0] && log.path(0, false).is_empty()
+    assert earlier(log.train[0], log.train[1]) == .Equal && earlier(Scored { task: t.part("x", 1, .None), scores: [] }, log.train[0]) == .Greater
+    assert earlier(Scored { task: t.part("x", 1, .None), scores: [] }, Scored { task: t.part("x", 2, .None), scores: [] }) == .Less
+}

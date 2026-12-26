@@ -191,3 +191,38 @@ impl FitCallback for ProgressBar {
 
     fn teardown(mut b: Self, _: Task) fails { sanguine.Error } { }
 }
+
+/// What a model scored after a task.
+@derive(Eq)
+pub struct Scored {
+    pub task: Task
+    /// A value for each name in `ScoringMonitorLog.names`.
+    pub scores: Vec<f64>
+}
+
+/// The scores of one fit.
+/// sklearn: callback.ScoringMonitorLog
+pub struct ScoringMonitorLog {
+    pub model: str
+    pub names: Vec<str>
+    /// On the rows that the model learned from.
+    pub train: Vec<Scored> = []
+    /// On other rows.
+    pub held: Vec<Scored> = []
+}
+
+priv fn sooner(p: [u64], q: [u64]) -> std.Ordering {
+    if p.len() != q.len() { return if p.len() < q.len() { .Less } else { .Greater } }
+    for k in 0..p.len() { if p[k] != q[k] { return if p[k] < q[k] { .Less } else { .Greater } } }
+    .Equal
+}
+
+/// Outer tasks first, then in the order of their numbers.
+priv fn earlier(a: Scored, b: Scored) -> std.Ordering {
+    sooner(a.task.path, b.task.path)
+}
+
+/// One score over all tasks in order, such as to draw it. `name` counts in `names`.
+pub fn ScoringMonitorLog.path(l: ScoringMonitorLog, name: u64, on_train: bool) -> Vec<f64> requires name < l.names.len() {
+    [s.scores[name] for s in if on_train { l.train } else { l.held }]
+}

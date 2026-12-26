@@ -88,3 +88,12 @@ def progress():
 def ProgressBar():
     steps = 100
     return lambda: progress()
+
+def score_log():
+    log = callback.ScoringMonitorLog(None, "Model", None, [{"task_id_path": (0, i), "score": float(i)} for i in range(10_000)], [])
+    return np.array([row["score"] for row in log.train_scores])
+
+@case("A log of 10000 scores", features=['callback.ScoringMonitorLog'], tolerance=1e-12)
+def ScoringMonitorLog():
+    steps = 100
+    return lambda: score_log()
