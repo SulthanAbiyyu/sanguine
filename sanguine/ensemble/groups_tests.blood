@@ -156,3 +156,59 @@ test "AdaBoostRegressor matches scikit-learn" {
         }
     }
 }
+
+/// Kinds of models for classes.
+enum Sorter {
+    Line(sanguine.linear_model.LogisticRegression)
+    Bell(sanguine.naive_bayes.GaussianNB)
+    Tree(sanguine.tree.DecisionTreeClassifier)
+}
+
+fn sorter(kind: u64, x: sanguine.Matrix, y: [f64], weights: [f64]) -> Sorter needs { std.tasks.Tasks, sanguine.linalg.Products } fails { sanguine.Error } {
+    if kind == 0 {
+        let m = sanguine.linear_model.LogisticRegression { tolerance: 1e-10, max_rounds: 1000 }
+        m.fit(x, y, weights)?
+        return .Line(m)
+    }
+    if kind == 1 {
+        let m = sanguine.naive_bayes.GaussianNB {}
+        m.fit(x, y, weights)?
+        return .Bell(m)
+    }
+    let m = sanguine.tree.DecisionTreeClassifier { limits: sanguine.tree.Limits { max_depth: .Some(2) } }
+    m.fit(x, y, weights)?
+    .Tree(m)
+}
+
+fn Sorter.chances(s: Sorter, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks, sanguine.linalg.Products } fails { sanguine.Error } {
+    match s {
+        .Line(m) => m.predict_proba(x)?
+        .Bell(m) => m.predict_proba(x)?
+        .Tree(m) => m.predict_proba(x)?
+    }
+}
+
+fn Sorter.classes(s: Sorter, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks, sanguine.linalg.Products } fails { sanguine.Error } {
+    let told = match s {
+        .Line(m) => m.predict(x)?
+        .Bell(m) => m.predict(x)?
+        .Tree(m) => m.predict(x)?
+    }
+    sanguine.Matrix { rows: x.rows, cols: 1, data: told }
+}
+
+test "VotingClassifier matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let t = groups()
+        let m = VotingClassifier { weights: [1.0, 2.0, 1.5] }
+        let got = m.train<Sorter, sanguine.Error>(t.x, t.y, [], 3, { k, a, b, w => sorter(k, a, b, w)? })?
+        assert m.predict<Sorter, sanguine.Error>(got, t.q, { m, a => m.classes(a)? })? == [0.0, 1.0, 2.0, 1.0, 0.0, 2.0, 0.0, 1.0, 2.0]
+        assert m.transform<Sorter, sanguine.Error>(got, t.q, { m, a => m.classes(a)? })?.data == [0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 2.0, 2.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 2.0, 2.0, 2.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 2.0, 2.0, 0.0]
+        assert (try m.predict<Sorter, sanguine.Error>(got, t.q, { m, a => m.chances(a)? })).is_err() && (try m.train<Sorter, sanguine.Error>(t.x, t.y, [], 2, { k, a, b, w => sorter(k, a, b, w)? })).is_err()
+        let soft = VotingClassifier { voting: .Soft, weights: [1.0, 2.0] }
+        let two = soft.train<Sorter, sanguine.Error>(t.x, t.y, [], 2, { k, a, b, w => sorter(k, a, b, w)? })?
+        assert soft.predict<Sorter, sanguine.Error>(two, t.q, { m, a => m.chances(a)? })? == [0.0, 1.0, 2.0, 1.0, 0.0, 2.0, 0.0, 1.0, 2.0]
+        assert near(soft.predict_proba<Sorter, sanguine.Error>(two, t.q, { m, a => m.chances(a)? })?.data, [0.6824438666991887, 0.12298816516694121, 0.1945679681338699, 0.348422759076713, 0.650670985137393, 0.0009062557858941139, 0.03049862155660779, 0.1046387891629687, 0.8648625892804235, 0.34325859095247724, 0.6533097656761422, 0.0034316433713808057, 0.6039588042198059, 0.37828312561383654, 0.01775807016635759, 0.08506453164659855, 0.015880336445914214, 0.8990551319074873, 0.631289348653895, 0.3288151027719596, 0.039895548574145435, 0.3885383967162495, 0.5874513973933034, 0.024010205890446935, 0.24905735659594774, 0.04251184734951193, 0.7084307960545403], 1e-6)
+        assert near(soft.transform<Sorter, sanguine.Error>(two, t.q, { m, a => m.chances(a)? })?.data, [0.5803248873093144, 0.12009856272734819, 0.29957654996333744, 0.7335033563941259, 0.1244329663867377, 0.14206367721913615, 0.3773351808962559, 0.6200468213253946, 0.0026179977783494465, 0.3339665481669415, 0.6659830670433922, 5.038478966644757e-05, 0.042693565290507864, 0.13423735501816542, 0.8230690796913266, 0.024401149689657755, 0.08983950623537035, 0.8857593440749718, 0.33003068230380894, 0.6615862734820569, 0.008383044214134125, 0.34987254527681133, 0.6491715117731848, 0.0009559429500041458, 0.5489231083907237, 0.4257251607550757, 0.025351730854200685, 0.631476652134347, 0.354562108043217, 0.013961239822436045, 0.12333488136047727, 0.02132665014900619, 0.8553384684905164, 0.06592935678965921, 0.013157179594368228, 0.9209134636159728, 0.5843546551889883, 0.34695534191982413, 0.06869000289118746, 0.6547566953863483, 0.3197449831980273, 0.02549832141562443, 0.35179228388151895, 0.6211839912770367, 0.02702372484144435, 0.4069114531336148, 0.5705851004514367, 0.022503446414948232, 0.3641216399010972, 0.03504656016348585, 0.600831799935417, 0.191525214943373, 0.046244490942524974, 0.7622302941141019], 1e-6)
+    }
+}

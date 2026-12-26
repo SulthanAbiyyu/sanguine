@@ -61,3 +61,23 @@ def AdaBoostRegressor():
     x, y = hills(20_000, 20)
     y = stepped(y)
     return lambda: ensemble.AdaBoostRegressor(random_state=0).fit(x, y).predict(x)
+
+def kinds():
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.naive_bayes import GaussianNB
+    from sklearn.tree import DecisionTreeClassifier
+
+    return [('line', LogisticRegression(tol=1e-10, max_iter=1000)), ('bell', GaussianNB()), ('tree', DecisionTreeClassifier(max_depth=2, random_state=0))]
+
+
+def numbers():
+    from sklearn.linear_model import Ridge
+    from sklearn.tree import DecisionTreeRegressor
+
+    return [('line', Ridge()), ('tree', DecisionTreeRegressor(max_depth=2, random_state=0))]
+
+
+@case("20000 rows, 20 columns, 3 classes, logistic regression, naive Bayes and a tree", features=['ensemble.VotingClassifier'], tolerance=1e-5)
+def VotingClassifier():
+    x, y = valleys(20_000, 20)
+    return lambda: ensemble.VotingClassifier(kinds(), voting='soft').fit(x, y).predict_proba(x)

@@ -423,3 +423,77 @@ pub fn Boosted.median<M, E>(b: Boosted<M>, x: sanguine.Matrix, count: Option<u64
     }
     out
 }
+
+/// How the models of a `VotingClassifier` decide.
+@derive(Copy, Eq)
+pub enum Voting {
+    /// Each has one vote for a class.
+    Hard
+    /// The chances they give are averaged.
+    Soft
+}
+
+/// Models of different kinds, and how much each of them counts.
+pub struct Panel<M> {
+    pub models: Vec<M> = []
+    /// Empty if all count the same.
+    pub weights: Vec<f64> = []
+    pub classes: Vec<f64> = []
+}
+
+priv fn check_panel(count: u64, weights: [f64]) fails { sanguine.Error } {
+    if count == 0 { fail .InvalidParameter { name: "count" } }
+    if !weights.is_empty() { sanguine.linear_model.check_weights(count, weights)? }
+}
+
+/// Lets models of different kinds vote for a class.
+/// sklearn: ensemble.VotingClassifier
+pub struct VotingClassifier {
+    pub voting: Voting = .Hard
+    /// How much each model counts, or empty if all count the same.
+    pub weights: Vec<f64> = []
+}
+
+/// `fit` trains the model of the given number, from 0 to `count - 1`, on rows, targets and weights. Use an
+/// enum for `M` to mix kinds.
+pub fn VotingClassifier.train<M, E>(m: VotingClassifier, x: sanguine.Matrix, y: [f64], weights: [f64], count: u64, fit: (u64, sanguine.Matrix, Vec<f64>, Vec<f64>) -> M fails E) -> Panel<M> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.rows, y.len())?
+    check_panel(count, m.weights)?
+    let out = Panel<M> { weights: m.weights.clone(), classes: sanguine.labels.distinct(y)? }
+    for t in 0..count { out.models.push(fit(t, x, y.to_vec(), weights.to_vec())?) }
+    out
+}
+
+/// What each model says: the place of a class for `Hard`, and the chances of all classes for `Soft`. `tell`
+/// gives a column of classes for `Hard`, and a column of chances per class for `Soft`.
+pub fn VotingClassifier.transform<M, E>(m: VotingClassifier, p: Panel<M>, x: sanguine.Matrix, tell: (M, sanguine.Matrix) -> sanguine.Matrix fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
+    if p.models.is_empty() { fail sanguine.Error.NotFitted }
+    let wide = if m.voting == .Hard { 1 } else { p.classes.len() }
+    let out = sanguine.Matrix.zeros(x.rows, wide * p.models.len())
+    let encoder = sanguine.labels.Encoder.new(p.classes.clone())
+    for t in 0..p.models.len() {
+        let told = tell(p.models[t], x)?
+        if told.cols != wide { fail sanguine.Error.Shape { expected: wide, actual: told.cols } }
+        sanguine.check_paired(x.rows, told.rows)?
+        let own = if m.voting == .Hard { [c.to_f64() for c in encoder.encode(told.data)?] } else { told.data.clone() }
+        for i in 0..x.rows { for c in 0..wide { out.set(i, t * wide + c, own[i * wide + c]) } }
+    }
+    out
+}
+
+/// The part of the votes for each class with `Hard`, and the mean chances with `Soft`.
+pub fn VotingClassifier.predict_proba<M, E>(m: VotingClassifier, p: Panel<M>, x: sanguine.Matrix, tell: (M, sanguine.Matrix) -> sanguine.Matrix fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
+    let told = m.transform<M, E>(p, x, tell)?
+    let (k, sum) = (p.classes.len(), sanguine.kernel.total_weight(p.models.len(), p.weights))
+    let out = sanguine.Matrix.zeros(x.rows, k)
+    for t in 0..p.models.len() {
+        let w = if p.weights.is_empty() { 1.0 } else { p.weights[t] }
+        for i in 0..x.rows {
+            if m.voting == .Hard { out.data[i * k + told.at(i, t).to_u64()] += w } else { for c in 0..k { out.data[i * k + c] += w * told.at(i, t * k + c) } }
+        }
+    }
+    for v in mut out.data { v = v / sum }
+    out
+}
+
+pub fn VotingClassifier.predict<M, E>(m: VotingClassifier, p: Panel<M>, x: sanguine.Matrix, tell: (M, sanguine.Matrix) -> sanguine.Matrix fails E) -> Vec<f64> fails { sanguine.Error, E } { sanguine.scores.leaders(m.predict_proba<M, E>(p, x, tell)?, p.classes) }

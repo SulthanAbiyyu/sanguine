@@ -90,3 +90,50 @@ fn AdaBoostRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Err
  let got = m.train<sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, y, [], { a, b, s => count_tree(a, b, [], .Some(3), s)? }, { m, a => m.predict(a)? })?
  got.median<sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, .None, { m, a => m.predict(a)? })? }?
 }
+
+/// Kinds of models for classes.
+enum Sorter {
+    Line(sanguine.linear_model.LogisticRegression)
+    Bell(sanguine.naive_bayes.GaussianNB)
+    Tree(sanguine.tree.DecisionTreeClassifier)
+}
+
+fn sorter(kind: u64, x: sanguine.Matrix, y: [f64], weights: [f64]) -> Sorter needs { std.tasks.Tasks, sanguine.linalg.Products } fails { sanguine.Error } {
+    if kind == 0 {
+        let m = sanguine.linear_model.LogisticRegression { tolerance: 1e-10, max_rounds: 1000 }
+        m.fit(x, y, weights)?
+        return .Line(m)
+    }
+    if kind == 1 {
+        let m = sanguine.naive_bayes.GaussianNB {}
+        m.fit(x, y, weights)?
+        return .Bell(m)
+    }
+    let m = sanguine.tree.DecisionTreeClassifier { limits: sanguine.tree.Limits { max_depth: .Some(2) } }
+    m.fit(x, y, weights)?
+    .Tree(m)
+}
+
+fn Sorter.chances(s: Sorter, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks, sanguine.linalg.Products } fails { sanguine.Error } {
+    match s {
+        .Line(m) => m.predict_proba(x)?
+        .Bell(m) => m.predict_proba(x)?
+        .Tree(m) => m.predict_proba(x)?
+    }
+}
+
+fn Sorter.classes(s: Sorter, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks, sanguine.linalg.Products } fails { sanguine.Error } {
+    let told = match s {
+        .Line(m) => m.predict(x)?
+        .Bell(m) => m.predict(x)?
+        .Tree(m) => m.predict(x)?
+    }
+    sanguine.Matrix { rows: x.rows, cols: 1, data: told }
+}
+
+fn VotingClassifier(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = valleys(20_000, 20)
+    c.run() { let m = sanguine.ensemble.VotingClassifier { voting: .Soft }
+ let got = m.train<Sorter, sanguine.Error>(x, y, [], 3, { k, a, b, w => sorter(k, a, b, w)? })?
+ m.predict_proba<Sorter, sanguine.Error>(got, x, { m, a => m.chances(a)? })?.data.clone() }?
+}
