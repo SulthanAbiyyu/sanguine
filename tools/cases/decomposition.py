@@ -1,0 +1,26 @@
+import numpy as np
+from sklearn import decomposition
+
+from cases import case
+
+
+def driven(rows, cols):
+    r = np.random.RandomState(0)
+    hidden = r.standard_normal((rows, 5))
+    ways = r.standard_normal((5, cols))
+    x = r.standard_normal((rows, cols))
+    for h in range(5):
+        x += np.outer(hidden[:, h] * (h + 1), ways[h])
+    return x
+
+
+def signals(rows, cols):
+    r = np.random.RandomState(0)
+    source = r.standard_normal((rows, cols)) ** 3
+    return source @ r.standard_normal((cols, cols))
+
+
+@case("20000 rows, 60 columns, 5 directions, fit and transform", features=['decomposition.PCA'], tolerance=1e-8)
+def PCA_few():
+    x = driven(20_000, 60)
+    return lambda: decomposition.PCA(5).fit(x).transform(x)
