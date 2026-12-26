@@ -167,3 +167,8 @@ def TweedieRegressor():
 def LogisticRegression():
     x, y = classification(20_000, 20, 2)
     return lambda: linear_model.LogisticRegression(tol=1e-8).fit(x, y).coef_
+
+@case("20000 rows, 20 columns, 5 classes, tolerance 1e-6", features=['linear_model.LogisticRegression'], tolerance=1e-3)
+def logistic_many():
+    x, y = classification(20_000, 20, 5)
+    return lambda: linear_model.LogisticRegression(tol=1e-6, max_iter=1000).fit(x, y).coef_

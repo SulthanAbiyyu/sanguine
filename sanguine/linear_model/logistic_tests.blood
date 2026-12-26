@@ -56,3 +56,13 @@ test "LogisticRegression copes with classes that lie apart" {
         assert model.predict(x)? == [0.0, 0.0, 1.0, 1.0] && close(model.coef.data, [12.02193116968151], 1e-3)
     }
 }
+
+test "predict_log_proba is the logarithm of predict_proba" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = crowd(3)
+        let model = LogisticRegression {}
+        model.fit(x, y, [])?
+        let (a, b) = (model.predict_log_proba(x)?, model.predict_proba(x)?)
+        for i in 0..a.data.len() { assert (a.data[i].exp() - b.data[i]).abs() < 1e-15 }
+    }
+}

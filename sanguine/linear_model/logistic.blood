@@ -239,3 +239,10 @@ pub fn LogisticRegression.predict_proba(m: LogisticRegression, x: sanguine.Matri
     soften(mut found.data, x.rows)
     found.transpose()
 }
+
+/// Logarithm of `predict_proba`.
+pub fn LogisticRegression.predict_log_proba(m: LogisticRegression, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let found = m.predict_proba(x)?
+    for v in mut found.data { v = v.ln() }
+    found
+}
