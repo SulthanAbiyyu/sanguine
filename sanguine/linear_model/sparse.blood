@@ -19,7 +19,7 @@ priv struct Quadratic {
 }
 
 /// Weights are scaled to a mean of 1.
-priv fn Quadratic.new(x: sanguine.Matrix, y: Vec<Vec<f64>>, weights: [f64], intercept: bool) -> Quadratic needs { sanguine.linalg.Products } fails { sanguine.Error } {
+priv fn describe(x: sanguine.Matrix, y: Vec<Vec<f64>>, weights: [f64], intercept: bool) -> Quadratic needs { sanguine.linalg.Products } fails { sanguine.Error } {
     if x.cols == 0 { fail .Empty }
     let rows = x.rows.to_f64()
     let even: Vec<f64> = []
@@ -51,7 +51,7 @@ priv fn Quadratic.new(x: sanguine.Matrix, y: Vec<Vec<f64>>, weights: [f64], inte
 
 /// Mean squared error of the model with `coef`, a row per column of `x` and a column per target, that was
 /// fitted to data with other means.
-priv fn Quadratic.error(q: Quadratic, coef: [f64], fitted: Quadratic) -> f64 {
+priv fn mean_error(q: Quadratic, coef: [f64], fitted: Quadratic) -> f64 {
     let targets = q.products.len()
     let cols = q.squares.len()
     let sum: f64 = 0.0
@@ -183,7 +183,7 @@ priv fn check_penalty(alpha: f64, ratio: f64, tolerance: f64) fails { sanguine.E
 
 priv fn fit_sparse(x: sanguine.Matrix, y: Vec<Vec<f64>>, weights: [f64], alpha: f64, ratio: f64, intercept: bool, limits: Limits) -> Sparse needs { sanguine.linalg.Products } fails { sanguine.Error } {
     check_penalty(alpha, ratio, limits.tolerance)?
-    let q = Quadratic.new(x, y, weights, intercept)?
+    let q = describe(x, y, weights, intercept)?
     let d = Descent.start(q)
     let rounds = d.run(q, alpha * ratio * q.rows, alpha * (1.0 - ratio) * q.rows, limits)
     let coef = sanguine.Matrix { rows: x.cols, cols: y.len(), data: d.coef.clone() }
@@ -298,7 +298,7 @@ pub struct PathOptions {
 /// Elastic net coefficients for many penalties, without an intercept.
 /// sklearn: linear_model.enet_path
 pub fn enet_path(x: sanguine.Matrix, y: [f64], l1_ratio: f64, options: PathOptions) -> Path needs { sanguine.linalg.Products } fails { sanguine.Error } {
-    let q = Quadratic.new(x, [y.to_vec()], [], false)?
+    let q = describe(x, [y.to_vec()], [], false)?
     let alphas = options.alphas.clone()
     if alphas.is_empty() {
         alphas = penalties(q, l1_ratio, options.least, options.count)?
@@ -384,7 +384,7 @@ priv fn choose(x: sanguine.Matrix, y: Vec<Vec<f64>>, plan: sanguine.model_select
     if ratios.is_empty() { fail .InvalidParameter { name: "l1_ratios" } }
     if plan.len() == 0 { fail .Empty }
     let limits = Limits { tolerance: options.tolerance, rounds: options.max_rounds, positive: options.positive }
-    let whole = Quadratic.new(x, y, [], intercept)?
+    let whole = describe(x, y, [], intercept)?
     let alphas: Vec<Vec<f64>> = []
     for ratio in ratios {
         let given = options.alphas.clone()
@@ -395,11 +395,11 @@ priv fn choose(x: sanguine.Matrix, y: Vec<Vec<f64>>, plan: sanguine.model_select
     let errors = [sanguine.Matrix.zeros(list.len(), plan.len()) for list in alphas]
     for k in 0..plan.len() {
         let rows = plan.at(k)
-        let q = Quadratic.new(rows.train.take(x), [rows.train.pick(target) for target in y], [], intercept)?
-        let held = Quadratic.new(rows.held.take(x), [rows.held.pick(target) for target in y], [], intercept)?
+        let q = describe(rows.train.take(x), [rows.train.pick(target) for target in y], [], intercept)?
+        let held = describe(rows.held.take(x), [rows.held.pick(target) for target in y], [], intercept)?
         for r in 0..ratios.len() {
             let coefs = follow(q, alphas[r], ratios[r], limits)?
-            for a in 0..coefs.rows { errors[r].set(a, k, held.error(coefs.row(a), q)) }
+            for a in 0..coefs.rows { errors[r].set(a, k, mean_error(held, coefs.row(a), q)) }
         }
     }
     let (alpha, ratio, least) = (alphas[0][0], ratios[0], std.f64.INFINITY)
