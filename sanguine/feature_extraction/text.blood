@@ -321,3 +321,36 @@ pub fn TfidfVectorizer.transform(m: TfidfVectorizer, texts: [str]) -> sanguine.S
 
 /// The term of every column.
 pub fn TfidfVectorizer.terms(m: TfidfVectorizer) -> [str] from { m } { m.counts.terms() }
+
+/// Counts the terms of texts in a fixed number of columns, without learning them first.
+/// sklearn: feature_extraction.text.HashingVectorizer
+pub struct HashingVectorizer {
+    pub reading: Reading = Reading {}
+    pub hasher: FeatureHasher = FeatureHasher {}
+    /// Whether every column that is there counts as 1.
+    pub binary: bool = false
+    pub norm: RowNorm = .L2
+}
+
+pub fn HashingVectorizer.transform(m: HashingVectorizer, texts: [str]) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
+    check_hasher(m.hasher, texts.len())?
+    let reader = reader_of(m.reading, texts)?
+    let hasher = m.hasher.clone()
+    let parts = std.tasks.par_map(parts_of(texts)) { p =>
+        let (starts, places, values): (Vec<u64>, Vec<u64>, Vec<f64>) = ([0], [], [])
+        for i in p.0..p.1 {
+            let found = read_terms(reader, texts, i)
+            for (from, to) in found.spans {
+                let (c, sign) = place_of(hasher, found.text[from..to])
+                places.push(c)
+                values.push(sign)
+            }
+            starts.push(places.len())
+        }
+        in_order(hasher.cols, starts, places, values)
+    }
+    let out = stacked(parts, m.hasher.cols)
+    if m.binary { for v in mut out.values { v = 1.0 } }
+    scale_rows(mut out, m.norm)
+    out
+}

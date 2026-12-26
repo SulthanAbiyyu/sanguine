@@ -61,3 +61,8 @@ fn FeatureHasher(mut c: Case) fails { sanguine.Error } {
     let x: Vec<Vec<sanguine.feature_extraction.Field>> = [[sanguine.feature_extraction.Field { name: "field${j}", value: if j < 5 { .Text("kind${kinds[i * 10 + j]}") } else { .Number(amounts[i * 10 + j] + 1.0) } } for j in 0u64..10] for i in 0u64..10_000]
     c.run() { sanguine.feature_extraction.FeatureHasher {}.transform(x)?.values }?
 }
+
+fn HashingVectorizer(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let x = made_texts(2000, 200)
+    c.run() { sanguine.feature_extraction.HashingVectorizer {}.transform(x)?.values }?
+}
