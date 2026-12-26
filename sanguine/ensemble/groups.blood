@@ -319,3 +319,107 @@ pub fn Boosted.vote<M, E>(b: Boosted<M>, x: sanguine.Matrix, count: Option<u64>,
     let told = b.decision_function<M, E>(x, count, predict)?
     if b.classes.len() == 2 { [if v > 0.0 { b.classes[1] } else { b.classes[0] } for v in told.data] } else { sanguine.scores.leaders(told, b.classes) }
 }
+
+/// How errors, as parts of the largest one, count for `AdaBoostRegressor`.
+@derive(Copy, Eq)
+pub enum BoostLoss {
+    Linear
+    Square
+    /// `1 - exp(-error)`
+    Exponential
+}
+
+/// Trains models for numbers one after another. Rows with large errors are drawn more often for the next.
+/// sklearn: ensemble.AdaBoostRegressor
+pub struct AdaBoostRegressor {
+    /// The most models to train.
+    pub count: u64 = 50
+    pub learning_rate: f64 = 1.0
+    pub loss: BoostLoss = .Linear
+    pub seed: u64 = 0
+}
+
+/// `fit` gets the drawn rows, their targets and a seed for models that are random themselves.
+pub fn AdaBoostRegressor.train<M, E>(m: AdaBoostRegressor, x: sanguine.Matrix, y: [f64], weights: [f64], fit: (sanguine.Matrix, Vec<f64>, u64) -> M fails E, predict: (M, sanguine.Matrix) -> Vec<f64> fails E) -> Boosted<M> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.rows, y.len())?
+    let first = starting_weights(x.rows, weights, m.count, m.learning_rate)?
+    let own = first.clone()
+    let r = sanguine.random.State.seeded(m.seed)
+    let out = Boosted<M> {}
+    for round in 0..m.count {
+        lift(mut own, first)
+        let seed = r.below(2147483647)
+        let steps = sanguine.random.ladder(own)
+        let drawn = [sanguine.random.place_on(steps, u) for u in r.units(x.rows)]
+        let model = fit(x.select_rows(drawn), [y[i] for i in drawn], seed)?
+        let guesses = predict(model, x)?
+        sanguine.check_paired(x.rows, guesses.len())?
+        let errors = [(guesses[i] - y[i]).abs() for i in 0..y.len()]
+        let largest: f64 = 0.0
+        for i in 0..y.len() { if own[i] > 0.0 { largest = largest.max(errors[i]) } }
+        for v in mut errors {
+            if largest > 0.0 { v = v / largest }
+            v = match m.loss {
+                .Linear => v
+                .Square => v * v
+                .Exponential => 1.0 - (-v).exp()
+            }
+        }
+        let error = sanguine.kernel.dot(own, errors)
+        if error <= 0.0 {
+            out.models.push(model)
+            out.weights.push(1.0)
+            out.errors.push(0.0)
+            break
+        }
+        if error >= 0.5 {
+            // Only a first model may be that bad. It counts nothing, but it is all there is.
+            if out.models.is_empty() {
+                out.models.push(model)
+                out.weights.push(0.0)
+                out.errors.push(1.0)
+            }
+            break
+        }
+        let odds = error / (1.0 - error)
+        out.models.push(model)
+        out.weights.push(m.learning_rate * (1.0 / odds).ln())
+        out.errors.push(error)
+        if round + 1 == m.count { break }
+        for i in 0..y.len() { if own[i] > 0.0 { own[i] *= odds.pow((1.0 - errors[i]) * m.learning_rate) } }
+        let sum = sanguine.kernel.sum(own)
+        if !(sum > 0.0 && sum < std.f64.INFINITY) { break }
+        for v in mut own { v = v / sum }
+    }
+    out
+}
+
+/// The weighted median of what the first `count` models say, or all of them.
+pub fn Boosted.median<M, E>(b: Boosted<M>, x: sanguine.Matrix, count: Option<u64>, predict: (M, sanguine.Matrix) -> Vec<f64> fails E) -> Vec<f64> fails { sanguine.Error, E } {
+    let used = std.num.min(count ?? b.models.len(), b.models.len())
+    if used == 0 { fail sanguine.Error.NotFitted }
+    let told: Vec<Vec<f64>> = []
+    for t in 0..used {
+        told.push(predict(b.models[t], x)?)
+        sanguine.check_paired(x.rows, told[t].len())?
+    }
+    let out = Vec.with_capacity<f64>(x.rows)
+    let own: Vec<f64> = Vec.filled(used, 0.0)
+    for i in 0..x.rows {
+        for t in 0..used { own[t] = told[t][i] }
+        let order = sanguine.stats.argsort(own)
+        // Adding up in order, since the sum has to be the same in the end.
+        let whole: f64 = 0.0
+        for t in order { whole += b.weights[t] }
+        let (sum, at) = (0.0f64, order[used - 1])
+        for t in order {
+            sum += b.weights[t]
+            if sum >= 0.5 * whole {
+                at = t
+                break
+            }
+        }
+        out.push(own[at])
+    }
+    out
+}

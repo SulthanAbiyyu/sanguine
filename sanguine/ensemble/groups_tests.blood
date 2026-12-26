@@ -132,3 +132,27 @@ test "AdaBoostClassifier matches scikit-learn" {
         assert (try m.train<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(t.x, t.y, [], { a, b, w, s => sort_tree(a, b, w, .Some(1), s)? }, { m, a => m.predict(a)? })).is_err()
     }
 }
+
+test "AdaBoostRegressor matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let t = groups()
+        {
+            let m = AdaBoostRegressor { count: 8, seed: 7 }
+            let got = m.train<sanguine.tree.DecisionTreeRegressor, sanguine.Error>(t.x, t.z, [], { a, b, s => count_tree(a, b, [], .Some(3), s)? }, { m, a => m.predict(a)? })?
+            assert near(got.weights, [1.3351313781088436, 1.0710361186556923, 1.5017119306588154, 0.8276091327921501, 1.1184932240021317, 1.254337155762298, 0.47195889190272683, 0.5757396742741998], 1e-9) && near(got.errors, [0.2083118418224801, 0.2552060929955474, 0.1821703342224956, 0.3041508436737437, 0.24629088197752014, 0.22195025945085867, 0.3841527050858092, 0.35991348258259814], 1e-10)
+            assert near(got.median<sanguine.tree.DecisionTreeRegressor, sanguine.Error>(t.q, .None, { m, a => m.predict(a)? })?, [1.0632440476190477, 1.0632440476190477, 4.556818181818182, 1.325100806451613, 1.3783482142857142, -0.1171875, 1.3783482142857142, 1.3783482142857142, -3.4375], 1e-9)
+        }
+        {
+            let m = AdaBoostRegressor { count: 6, loss: .Square, learning_rate: 0.7, seed: 7 }
+            let got = m.train<sanguine.tree.DecisionTreeRegressor, sanguine.Error>(t.x, t.z, t.w, { a, b, s => count_tree(a, b, [], .Some(3), s)? }, { m, a => m.predict(a)? })?
+            assert near(got.weights, [1.5594880688235075, 1.4782843929890859, 1.420141924992141, 1.512453387095238, 1.4748645549237802, 1.5836115772810615], 1e-9) && near(got.errors, [0.09727814807569637, 0.10795184705701547, 0.1162147656140286, 0.10334041977722216, 0.10842321238437704, 0.09429356751495535], 1e-10)
+            assert near(got.median<sanguine.tree.DecisionTreeRegressor, sanguine.Error>(t.q, .None, { m, a => m.predict(a)? })?, [0.02403846153846154, 0.459375, 3.6284722222222223, 1.8042763157894737, 1.8042763157894737, -0.8921875, 0.02403846153846154, 1.8042763157894737, -3.4375], 1e-9)
+        }
+        {
+            let m = AdaBoostRegressor { count: 6, loss: .Exponential, seed: 7 }
+            let got = m.train<sanguine.tree.DecisionTreeRegressor, sanguine.Error>(t.x, t.z, [], { a, b, s => count_tree(a, b, [], .Some(3), s)? }, { m, a => m.predict(a)? })?
+            assert near(got.weights, [1.5578301939245387, 1.8933035352872813, 1.0185424321997467, 1.3122311748430342, 1.670040272081123, 1.522093654689288], 1e-9) && near(got.errors, [0.17395822057353216, 0.13086826110166316, 0.2653114142927674, 0.2121137273420578, 0.15841880960500307, 0.1791534249871639], 1e-10)
+            assert near(got.median<sanguine.tree.DecisionTreeRegressor, sanguine.Error>(t.q, .None, { m, a => m.predict(a)? })?, [0.33125, 1.2468039772727273, 3.5872844827586206, 1.8662109375, 1.8662109375, 0.33125, 1.2468039772727273, 1.8662109375, -3.7299107142857144], 1e-9)
+        }
+    }
+}

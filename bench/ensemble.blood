@@ -82,3 +82,11 @@ fn AdaBoostClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Er
  let got = m.train<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, y, [], { a, b, w, s => sort_tree(a, b, w, .Some(1), s)? }, { m, a => m.predict(a)? })?
  got.predict_proba<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, .None, { m, a => m.predict(a)? })?.data.clone() }?
 }
+
+fn AdaBoostRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, raw) = hills(20_000, 20)
+    let y = stepped(raw)
+    c.run() { let m = sanguine.ensemble.AdaBoostRegressor {}
+ let got = m.train<sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, y, [], { a, b, s => count_tree(a, b, [], .Some(3), s)? }, { m, a => m.predict(a)? })?
+ got.median<sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, .None, { m, a => m.predict(a)? })? }?
+}

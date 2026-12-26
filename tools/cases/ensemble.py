@@ -55,3 +55,9 @@ def BaggingRegressor():
 def AdaBoostClassifier():
     x, y = valleys(20_000, 20)
     return lambda: ensemble.AdaBoostClassifier(random_state=0).fit(x, y).predict_proba(x)
+
+@case("20000 rows, 20 columns, 50 trees of depth 3, fit and predict", features=['ensemble.AdaBoostRegressor'], tolerance=1e-6)
+def AdaBoostRegressor():
+    x, y = hills(20_000, 20)
+    y = stepped(y)
+    return lambda: ensemble.AdaBoostRegressor(random_state=0).fit(x, y).predict(x)
