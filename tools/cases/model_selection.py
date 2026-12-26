@@ -82,3 +82,8 @@ def StratifiedShuffleSplit():
 def GroupShuffleSplit():
     groups = classes_of(200_000, 1_000)
     return lambda: summary(model_selection.GroupShuffleSplit(random_state=0).split(groups, groups=groups))
+
+@case("200000 rows, 5 splits", features=['model_selection.TimeSeriesSplit'], tolerance=1e-12)
+def TimeSeriesSplit():
+    y = classes_of(200_000, 5)
+    return lambda: summary(model_selection.TimeSeriesSplit().split(y))

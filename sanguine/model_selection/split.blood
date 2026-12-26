@@ -610,3 +610,28 @@ priv fn members_of(codes: [u32], count: u64, wanted: [u64]) -> Vec<u64> {
     for g in wanted { inside[g] = true }
     divide(codes.len()) { i => inside[codes[i].to_u64()] }.held.list()
 }
+
+/// Always learns from the past and tests on what comes next, for rows in order of time.
+/// sklearn: model_selection.TimeSeriesSplit
+pub struct TimeSeriesSplit {
+    pub splits: u64 = 5
+    /// Only the latest rows before the gap, or all of them.
+    pub most_train: Option<u64> = .None
+    pub test_size: Option<u64> = .None
+    /// Rows to leave out before each test part.
+    pub gap: u64 = 0
+}
+
+pub fn TimeSeriesSplit.split(m: TimeSeriesSplit, rows: u64) -> Plan fails { sanguine.Error } {
+    check_splits(m.splits, rows)?
+    let tested = m.test_size ?? rows / (m.splits + 1)
+    if tested == 0 || m.gap + tested * m.splits >= rows { fail .InvalidParameter { name: "splits" } }
+    let blocks: Vec<Block> = []
+    for k in 0..m.splits {
+        let start = rows - (m.splits - k) * tested
+        let end = start - m.gap
+        let first = if m.most_train is .Some(most) { end - std.num.min(most, end) } else { 0 }
+        blocks.push(Block { from: first, to: end, held_from: start, held_to: start + tested })
+    }
+    Plan { kind: .Blocks(blocks) }
+}
