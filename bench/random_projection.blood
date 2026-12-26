@@ -12,3 +12,11 @@ fn GaussianRandomProjection(mut c: Case) needs { sanguine.linalg.Products, std.t
  m.fit(x)?
  m.transform(x)?.data }?
 }
+
+fn SparseRandomProjection(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 5000, cols: 2000, data: r.normals(10000000) }
+    c.run() { let m = sanguine.random_projection.SparseRandomProjection { width: .Columns(200) }
+ m.fit(x)?
+ m.transform(x)?.data }?
+}

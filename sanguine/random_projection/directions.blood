@@ -99,3 +99,65 @@ pub fn GaussianRandomProjection.transform(m: GaussianRandomProjection, x: sangui
 
 /// Rows with the original columns that `transform` takes close to `x`.
 pub fn GaussianRandomProjection.inverse_transform(m: GaussianRandomProjection, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { undone(x, m.components)? }
+
+/// Projects onto directions that are mostly zero, which is faster. The other numbers are all of one size.
+/// sklearn: random_projection.SparseRandomProjection
+pub struct SparseRandomProjection {
+    pub width: Width = .Within(0.1)
+    /// The share of numbers that are not zero. `.None` takes 1 over the root of the number of columns.
+    pub density: Option<f64> = .None
+    pub seed: u64 = 0
+    /// A row per new column.
+    pub components: sanguine.Sparse = sanguine.Sparse { rows: 0, cols: 0, starts: [0], places: [], values: [] }
+}
+
+pub fn SparseRandomProjection.fit(mut m: SparseRandomProjection, x: sanguine.Matrix) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (rows, cols) = (m.width.of(x)?, x.cols)
+    let density = if m.density is .Some(d) { d } else { 1.0 / cols.to_f64().sqrt() }
+    if !(density > 0.0 && density <= 1.0) { fail .InvalidParameter { name: "density" } }
+    let r = sanguine.random.State.seeded(m.seed)
+    let (starts, places): (Vec<u64>, Vec<u64>) = ([0], [])
+    for _ in 0..rows {
+        if density == 1.0 { for j in 0..cols { places.push(j) } } else {
+            let count = r.binomial(cols, density)
+            places.append_copy(sanguine.utils.draw(mut r, cols, count)?)
+        }
+        starts.push(places.len())
+    }
+    let size = (1.0 / density).sqrt() / rows.to_f64().sqrt()
+    let values = Vec.with_capacity<f64>(places.len())
+    for _ in 0..places.len() { values.push(if r.binomial(1, 0.5) == 1 { size } else { -size }) }
+    m.components = sanguine.Sparse { rows, cols, starts, places, values }
+}
+
+/// Rows that go through the directions together, two SIMD vectors.
+const LANES: u64 = 8
+
+pub fn SparseRandomProjection.transform(m: SparseRandomProjection, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let k = m.components.rows
+    if k == 0 { fail .NotFitted }
+    if x.cols != m.components.cols { fail .Shape { expected: m.components.cols, actual: x.cols } }
+    let out = sanguine.Matrix.zeros(x.rows, k)
+    std.tasks.par_for_chunks_mut(mut out.data, LANES * k) { index, mut part =>
+        let (first, count) = (index * LANES, part.len() / k)
+        let turned: Vec<f64> = Vec.filled(LANES * x.cols, 0.0)
+        for i in 0..count {
+            let row = x.row(first + i)
+            for j in 0..x.cols { turned[j * LANES + i] = row[j] }
+        }
+        for t in 0..k {
+            let (low, high) = (std.simd.f64x4.splat(0.0), std.simd.f64x4.splat(0.0))
+            for at in m.components.starts[t]..m.components.starts[t + 1] {
+                let v = std.simd.f64x4.splat(m.components.values[at])
+                low = std.simd.f64x4.fma(v, std.simd.f64x4.load_slice(turned, m.components.places[at] * LANES), low)
+                high = std.simd.f64x4.fma(v, std.simd.f64x4.load_slice(turned, m.components.places[at] * LANES + 4), high)
+            }
+            let (a, b) = (std.simd.f64x4.to_array(low), std.simd.f64x4.to_array(high))
+            for i in 0..count { part[i * k + t] = if i < 4 { a[i] } else { b[i - 4] } }
+        }
+    }
+    out
+}
+
+/// Rows with the original columns that `transform` takes close to `x`.
+pub fn SparseRandomProjection.inverse_transform(m: SparseRandomProjection, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { undone(x, m.components.to_dense())? }

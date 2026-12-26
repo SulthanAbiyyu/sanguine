@@ -12,3 +12,8 @@ def johnson_lindenstrauss_min_dim():
 def GaussianRandomProjection():
     x = np.random.RandomState(0).standard_normal((5000, 2000))
     return lambda: random_projection.GaussianRandomProjection(200, random_state=0).fit(x).transform(x)
+
+@case("5000 rows, 2000 columns, down to 200", features=['random_projection.SparseRandomProjection'], tolerance=1e-9)
+def SparseRandomProjection():
+    x = np.random.RandomState(0).standard_normal((5000, 2000))
+    return lambda: random_projection.SparseRandomProjection(200, random_state=0, dense_output=True).fit(x).transform(x)
