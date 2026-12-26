@@ -44,3 +44,8 @@ test "StratifiedGroupKFold matches scikit-learn" {
     assert flat(StratifiedGroupKFold { splits: 2, shuffle: .Some(3) }.split(Y, GROUPS)?) == [2, 3, 4, 5, 6, 11, 99, 0, 1, 7, 8, 9, 10, 99, 0, 1, 7, 8, 9, 10, 99, 2, 3, 4, 5, 6, 11, 99]
     assert try { StratifiedGroupKFold { splits: 3 }.split(Y, [1.0])? } is .Err(.Shape { .. })
 }
+
+test "LeaveOneOut matches scikit-learn" {
+    assert flat(LeaveOneOut {}.split(4)?) == [1, 2, 3, 99, 0, 99, 0, 2, 3, 99, 1, 99, 0, 1, 3, 99, 2, 99, 0, 1, 2, 99, 3, 99]
+    assert try { LeaveOneOut {}.split(1)? } is .Err(.Empty)
+}

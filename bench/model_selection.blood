@@ -37,3 +37,7 @@ fn StratifiedGroupKFold(mut c: Case) fails { sanguine.Error } {
     let groups = [(i % 200).to_f64() for i in 0u64..20_000]
     c.run() { summary(sanguine.model_selection.StratifiedGroupKFold {}.split(y, groups)?) }?
 }
+
+fn LeaveOneOut(mut c: Case) fails { sanguine.Error } {
+    c.run() { summary(sanguine.model_selection.LeaveOneOut {}.split(2_000)?) }?
+}

@@ -31,3 +31,8 @@ def StratifiedGroupKFold():
     y = classes_of(20_000, 5)
     groups = np.arange(20_000) % 200
     return lambda: summary(model_selection.StratifiedGroupKFold().split(y, y, groups))
+
+@case("2000 rows", features=['model_selection.LeaveOneOut'], tolerance=1e-12)
+def LeaveOneOut():
+    y = np.zeros(2_000)
+    return lambda: summary(model_selection.LeaveOneOut().split(y))

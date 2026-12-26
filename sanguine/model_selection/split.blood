@@ -366,3 +366,12 @@ priv fn spread(xs: [f64]) -> f64 {
     for x in xs { sum += (x - mean) * (x - mean) }
     (sum / xs.len().to_f64()).sqrt()
 }
+
+/// Tests on every row in turn.
+/// sklearn: model_selection.LeaveOneOut
+pub struct LeaveOneOut {}
+
+pub fn LeaveOneOut.split(_: LeaveOneOut, rows: u64) -> Plan fails { sanguine.Error } {
+    if rows < 2 { fail .Empty }
+    Plan { kind: .Blocks([Block { from: 0, to: rows, held_from: i, held_to: i + 1 } for i in 0..rows]) }
+}
