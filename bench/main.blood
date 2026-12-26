@@ -415,6 +415,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "MiniBatchDictionaryLearning" => MiniBatchDictionaryLearning(mut c)?
             "dict_learning_online" => dict_learning_online(mut c)?
             "SparsePCA" => SparsePCA(mut c)?
+            "MiniBatchSparsePCA" => MiniBatchSparsePCA(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

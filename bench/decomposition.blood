@@ -167,3 +167,10 @@ fn SparsePCA(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fa
  m.fit(x)?
  m.components.data.clone() }?
 }
+
+fn MiniBatchSparsePCA(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = driven(500, 300)
+    c.run() { let m = sanguine.decomposition.MiniBatchSparsePCA { count: .Some(5), max_rounds: 10 }
+ m.fit(x)?
+ m.components.data.clone() }?
+}
