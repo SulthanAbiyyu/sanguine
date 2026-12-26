@@ -333,3 +333,28 @@ pub fn PLSCanonical.inverse_transform(m: PLSCanonical, z: sanguine.Matrix) -> sa
 
 /// The `y` that goes with every row.
 pub fn PLSCanonical.predict(m: PLSCanonical, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { m.found.predict(x)? }
+
+/// Canonical correlation: directions in both tables whose positions have the largest correlation.
+/// sklearn: cross_decomposition.CCA
+pub struct CCA {
+    /// How many directions.
+    pub count: u64 = 2
+    /// Whether columns count the same whatever their spread.
+    pub scaled: bool = true
+    pub max_rounds: u64 = 500
+    pub tolerance: f64 = 1e-6
+    pub found: Directions = Directions {}
+}
+
+/// Both tables have a row per sample.
+pub fn CCA.fit(mut m: CCA, x: sanguine.Matrix, y: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    m.found = find(x, y, m.count, m.scaled, .Correlate, Limits { rounds: m.max_rounds, tolerance: m.tolerance })?
+}
+
+/// The rows of `x` along the directions. `found.transform_y` does the same for `y`.
+pub fn CCA.transform(m: CCA, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { m.found.transform_x(x)? }
+
+pub fn CCA.inverse_transform(m: CCA, z: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } { m.found.restore_x(z)? }
+
+/// The `y` that goes with every row.
+pub fn CCA.predict(m: CCA, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { m.found.predict(x)? }

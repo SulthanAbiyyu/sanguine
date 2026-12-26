@@ -29,3 +29,10 @@ fn PLSCanonical(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks }
  m.fit(x, y)?
  m.found.coef.data.clone() }?
 }
+
+fn CCA(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = twins(20_000, 50, 10)
+    c.run() { let m = sanguine.cross_decomposition.CCA { count: 3 }
+ m.fit(x, y)?
+ m.found.coef.data.clone() }?
+}

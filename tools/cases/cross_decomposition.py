@@ -20,3 +20,8 @@ def PLSRegression():
 def PLSCanonical():
     x, y = twins(20_000, 50, 10)
     return lambda: cross_decomposition.PLSCanonical(3).fit(x, y).coef_.T
+
+@case("20000 rows, 50 and 10 columns, 3 directions", features=['cross_decomposition.CCA'], tolerance=1e-6)
+def CCA():
+    x, y = twins(20_000, 50, 10)
+    return lambda: cross_decomposition.CCA(3).fit(x, y).coef_.T
