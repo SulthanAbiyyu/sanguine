@@ -491,3 +491,16 @@ fn paired_cosine_distances(mut c: Case) fails { sanguine.Error } {
     let (x, y) = two_samples(20_000, 20)
     c.run() { sanguine.metrics.paired_cosine_distances(x, y)? }?
 }
+
+fn distance_metrics(mut c: Case) fails { sanguine.Error } {
+    let (x, y) = two_samples(300, 2)
+    c.run() { 
+        let out = []
+        for name in ["euclidean", "manhattan", "cosine", "nan_euclidean", "haversine"] {
+            for (candidate, metric) in sanguine.metrics.distance_metrics() {
+                if candidate == name { out.push(sanguine.kernel.sum(sanguine.metrics.pairwise_distances(x, y, metric)?.data)) }
+            }
+        }
+        out
+     }?
+}

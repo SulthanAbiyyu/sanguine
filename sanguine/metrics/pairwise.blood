@@ -120,3 +120,22 @@ pub fn paired_manhattan_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> Vec
 pub fn paired_cosine_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } {
     paired_distances(x, y, .Cosine)?
 }
+
+/// Every metric with its scikit-learn name. `Minkowski` is listed with a power of 3.
+/// sklearn: metrics.pairwise.distance_metrics
+pub fn distance_metrics() -> Vec<(str, sanguine.distance.Metric)> {
+    [
+        ("euclidean", .Euclidean),
+        ("sqeuclidean", .SquaredEuclidean),
+        ("manhattan", .Manhattan),
+        ("chebyshev", .Chebyshev),
+        ("minkowski", .Minkowski(3.0)),
+        ("cosine", .Cosine),
+        ("correlation", .Correlation),
+        ("canberra", .Canberra),
+        ("braycurtis", .BrayCurtis),
+        ("hamming", .Hamming),
+        ("nan_euclidean", .NanEuclidean),
+        ("haversine", .Haversine),
+    ]
+}

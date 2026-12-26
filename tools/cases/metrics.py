@@ -446,3 +446,9 @@ def paired_manhattan_distances():
 def paired_cosine_distances():
     x, y = two_samples(20_000, 20)
     return lambda: metrics.pairwise.paired_cosine_distances(x, y)
+
+@case("Five metrics looked up by name, 300 by 300 rows, 2 columns", features=['metrics.pairwise.distance_metrics'], tolerance=1e-10)
+def distance_metrics():
+    x, y = two_samples(300, 2)
+    return lambda: [metrics.pairwise.distance_metrics()[name](x, y).sum()
+                    for name in ("euclidean", "manhattan", "cosine", "nan_euclidean", "haversine")]

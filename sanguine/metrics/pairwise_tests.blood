@@ -107,3 +107,10 @@ test "paired_cosine_distances matches scikit-learn" {
     let x = left_rows().select_rows([0, 1])
     assert close_all(paired_cosine_distances(x, right_rows())?, [0.10557280900008412, 0.7368825942078913])
 }
+
+test "distance_metrics lists usable metrics" {
+    for (name, metric) in distance_metrics() {
+        assert !name.is_empty()
+        assert distances(metric)?.len() == 6
+    }
+}
