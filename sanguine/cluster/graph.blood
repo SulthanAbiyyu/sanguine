@@ -124,3 +124,11 @@ priv fn from_corners(maps: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.
     for v in mut turned.data { v = v.abs() }
     main_axis(turned)
 }
+
+/// The cluster of every row of a graph that says how alike rows are.
+/// sklearn: cluster.spectral_clustering
+pub fn spectral_clustering(graph: sanguine.manifold.Graph, count: u64, naming: Naming, seed: u64) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let m = SpectralClustering { count, naming, seed }
+    m.fit_graph(graph)?
+    m.labels
+}

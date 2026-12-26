@@ -126,3 +126,10 @@ def HDBSCAN():
 def SpectralClustering():
     x = clumps(2000, 3, 5)
     return lambda: cluster.SpectralClustering(5, gamma=0.2, random_state=0).fit(x).labels_
+
+@case("A full graph of 2000 rows, 5 clusters", features=['cluster.spectral_clustering'], tolerance=0)
+def spectral_clustering():
+    from sklearn import metrics
+    x = clumps(2000, 3, 5)
+    graph = metrics.pairwise.rbf_kernel(x, gamma=0.2)
+    return lambda: cluster.spectral_clustering(graph, n_clusters=5, assign_labels='cluster_qr', random_state=0)
