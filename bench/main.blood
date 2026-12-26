@@ -193,6 +193,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "weighted_mode" => weighted_mode(mut c)?
             "murmurhash3_32" => murmurhash3_32(mut c)
             "fast_logdet" => fast_logdet(mut c)?
+            "randomized_range_finder" => randomized_range_finder(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

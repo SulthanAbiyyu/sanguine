@@ -70,3 +70,8 @@ def murmurhash3_32():
 def fast_logdet():
     a = np.random.RandomState(0).randn(200, 200) + 40 * np.eye(200)
     return lambda: [utils.extmath.fast_logdet(a)]
+
+@case("2000 rows, 200 columns", features=['utils.extmath.randomized_range_finder'], tolerance=1e-9)
+def randomized_range_finder():
+    x = np.random.RandomState(0).randn(2_000, 200)
+    return lambda: np.array([np.sum((utils.extmath.randomized_range_finder(x, size=20, n_iter=4, random_state=0).T @ x[:, 0]) ** 2)])

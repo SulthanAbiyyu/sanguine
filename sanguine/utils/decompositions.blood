@@ -8,3 +8,29 @@ pub fn fast_logdet(a: sanguine.Matrix) -> f64 needs { sanguine.linalg.Products }
     let (sign, size) = sanguine.linalg.Lu.new(a.data, a.rows).log_det()
     if sign > 0.0 { size } else { -std.f64.INFINITY }
 }
+
+/// Columns of length 1, at right angles to each other, that nearly span the columns of `x`.
+/// Multiplying by `x` and back `rounds` times sharpens the result.
+/// sklearn: utils.extmath.randomized_range_finder
+pub fn randomized_range_finder(x: sanguine.Matrix, size: u64, rounds: u64, seed: u64) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    x.check_finite()?
+    if size == 0 { fail .InvalidParameter { name: "size" } }
+    let r = sanguine.random.State.seeded(seed)
+    let (rows, cols) = (x.rows, x.cols)
+    let kept = size
+    let q = r.normals(cols * kept)
+    let ahead: Vec<f64> = Vec.filled(rows * kept, 0.0)
+    for _ in 0..rounds {
+        sanguine.linalg.Products.multiply(rows, cols, kept, x.data, .AsStored, q, .AsStored, mut ahead)
+        let between = sanguine.linalg.orthonormal(ahead, rows, kept)
+        let width = between.cols
+        q = Vec.filled(cols * width, 0.0)
+        sanguine.linalg.Products.multiply(cols, rows, width, x.data, .Flipped, between.data, .AsStored, mut q)
+        let basis = sanguine.linalg.orthonormal(q, cols, width)
+        q = basis.data.clone()
+        kept = basis.cols
+        ahead = Vec.filled(rows * kept, 0.0)
+    }
+    sanguine.linalg.Products.multiply(rows, cols, kept, x.data, .AsStored, q, .AsStored, mut ahead)
+    sanguine.linalg.orthonormal(ahead, rows, kept)
+}

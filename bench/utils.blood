@@ -71,3 +71,13 @@ fn fast_logdet(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.
     for i in 0u64..200 { a.set(i, i, a.at(i, i) + 40.0) }
     c.run() { [sanguine.utils.fast_logdet(a)?] }?
 }
+
+fn randomized_range_finder(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 2_000, cols: 200, data: r.normals(400_000) }
+    c.run() { {
+        let q = sanguine.utils.randomized_range_finder(x, 20, 4, 0)?
+        let along = sanguine.linalg.times_flipped(q, x.column(0))
+        [sanguine.kernel.dot(along, along)]
+    } }?
+}

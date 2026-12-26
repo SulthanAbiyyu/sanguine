@@ -8,3 +8,32 @@ test "fast_logdet needs a positive determinant" {
         assert try { fast_logdet(sanguine.Matrix.zeros(2, 3))? } is .Err(.Shape { .. })
     }
 }
+
+test "randomized_range_finder spans a low-rank matrix" (seed: u64) {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = low_rank(seed)
+        let q = randomized_range_finder(x, 5, 2, 0)?
+        for j in 0..x.cols {
+            let column = x.column(j)
+            let rest = column.clone()
+            for k in 0..q.cols {
+                let axis = q.column(k)
+                sanguine.kernel.add_scaled(mut rest, -sanguine.kernel.dot(axis, column), axis)
+            }
+            assert sanguine.kernel.dot(rest, rest).sqrt() < 1e-10
+        }
+    }
+}
+
+/// 20 by 8 with rank 3.
+fn low_rank(seed: u64) -> sanguine.Matrix {
+    let r = sanguine.random.State.seeded(seed)
+    let (a, b) = (r.normals(60), r.normals(24))
+    let out = sanguine.Matrix.zeros(20, 8)
+    for i in 0u64..20 {
+        for j in 0u64..8 {
+            for k in 0u64..3 { out.set(i, j, out.at(i, j) + a[i * 3 + k] * b[k * 8 + j]) }
+        }
+    }
+    out
+}
