@@ -126,3 +126,13 @@ test "LassoCV matches scikit-learn" {
         assert close([model.alpha, model.intercept], [0.055213615292980155, 2.9679653894572944], 1e-6) && close(model.coef, [1.9755423652956543, -1.001458022505347, -0.0, 0.0, -0.0], 1e-6)
     }
 }
+
+test "MultiTaskElasticNetCV matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = noisy(5)
+        let plan = sanguine.model_selection.KFold { splits: 3 }.split(30)?
+        let model = MultiTaskElasticNetCV { path: PathOptions { count: 10, tolerance: 1e-12 } }
+        model.fit(x, two_targets(y, x), plan)?
+        assert close([model.alpha], [0.033819197906978356], 1e-9) && close(model.coef.data, [1.975171732278971, -1.0188004474542827, -0.04857580232813528, -0.0, -0.03192673775089993, -1.9743451111164818, 1.0216241738139427, 1.0025933941596816, -0.0, 0.03999012284829456], 1e-6)
+    }
+}

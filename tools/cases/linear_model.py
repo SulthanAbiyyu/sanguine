@@ -76,3 +76,8 @@ def ElasticNetCV():
 def LassoCV():
     x, y = regression(5_000, 50)
     return lambda: linear_model.LassoCV(tol=1e-8).fit(x, y).coef_
+
+@case("5000 rows, 20 columns, 3 targets, 5 splits, 100 penalties, tolerance 1e-8", features=['linear_model.MultiTaskElasticNetCV'], tolerance=1e-5)
+def MultiTaskElasticNetCV():
+    x, y = targets(5_000, 20, 3)
+    return lambda: linear_model.MultiTaskElasticNetCV(tol=1e-8).fit(x, y).coef_
