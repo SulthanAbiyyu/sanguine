@@ -217,3 +217,51 @@ pub fn XorShift.below(mut r: XorShift, n: u32) -> u32 requires n > 0 {
     r.word ^= r.word << 5
     (r.word & 0x7fff_ffff) % n
 }
+
+/// The running sum of `weights`, scaled to end at 1, for `State.place`.
+pub fn ladder(weights: [f64]) -> Vec<f64> {
+    let sum = sanguine.kernel.sum(weights)
+    let total: f64 = 0.0
+    let out = Vec.with_capacity<f64>(weights.len())
+    for w in weights {
+        total += w / sum
+        out.push(total)
+    }
+    for v in mut out { v = v / total }
+    out
+}
+
+/// The first place on a rising ladder that is above `u`.
+pub fn place_on(ladder: [f64], u: f64) -> u64 requires ladder.len() > 0 {
+    let (low, high) = (0u64, ladder.len())
+    // Even ladders are common, and there the place is known already.
+    let guess = std.num.min((u * ladder.len().to_f64()).to_u64(), ladder.len() - 1)
+    if ladder[guess] > u { high = guess } else { low = guess + 1 }
+    if ladder[guess] > u && (guess == 0 || ladder[guess - 1] <= u) { return guess }
+    while low < high {
+        let middle = (low + high) / 2
+        if ladder[middle] > u { high = middle } else { low = middle + 1 }
+    }
+    std.num.min(low, ladder.len() - 1)
+}
+
+/// Different places, where those with more weight are more likely. Needs `count` weights above 0.
+pub fn State.places(mut r: State, weights: [f64], count: u64) -> Vec<u64> fails { sanguine.Error } {
+    let left = weights.to_vec()
+    let positive: u64 = 0
+    for w in weights { if w > 0.0 { positive += 1 } }
+    if positive < count { fail .InvalidParameter { name: "count" } }
+    let out: Vec<u64> = []
+    while out.len() < count {
+        let units = r.units(count - out.len())
+        let steps = ladder(left)
+        for u in units {
+            let found = place_on(steps, u)
+            if left[found] > 0.0 {
+                out.push(found)
+                left[found] = 0.0
+            }
+        }
+    }
+    out
+}

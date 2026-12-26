@@ -55,3 +55,11 @@ test "XorShift draws the same numbers as scikit-learn" {
     let one = XorShift.seeded(1)
     assert zero.below(1 << 31) == one.below(1 << 31)
 }
+
+test "places match numpy" {
+    let weights = [1.0f64, 0.0, 5.0, 2.0, 1.0, 1.0]
+    let r = State.seeded(7)
+    assert r.places(weights, 4)? == [0, 3, 2, 5]
+    assert [place_on(ladder(weights), u) for u in r.units(6)] == [2, 2, 0, 2, 2, 3]
+    assert try { r.places(weights, 6)? } is .Err(.InvalidParameter { .. })
+}
