@@ -356,3 +356,18 @@ pub fn hastie_10_2(rows: u64, seed: u64) -> Sample {
     let y = [if sanguine.kernel.dot(x.row(i), x.row(i)) > 9.34 { 1.0 } else { -1.0 } for i in 0..rows]
     Sample { x, y }
 }
+
+/// Normal columns, of which only the first four matter: `x0 + 2 x1 - 2 x2 - 1.5 x3` plus noise.
+/// sklearn: datasets.make_sparse_uncorrelated
+pub fn sparse_uncorrelated(rows: u64, cols: u64, seed: u64) -> Sample fails { sanguine.Error } {
+    if cols < 4 { fail .InvalidParameter { name: "cols" } }
+    let r = sanguine.random.State.seeded(seed)
+    let x = sanguine.Matrix { rows, cols, data: r.normals(rows * cols) }
+    let y = Vec.with_capacity<f64>(rows)
+    for i in 0..rows {
+        let row = x.data[i * cols..][..4]
+        y.push(row[0] + 2.0 * row[1] - 2.0 * row[2] - 1.5 * row[3])
+    }
+    blur(mut y, 1.0, mut r)
+    Sample { x, y }
+}

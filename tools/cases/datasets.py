@@ -52,3 +52,8 @@ def make_friedman3():
 def make_hastie_10_2():
     pass
     return lambda: datasets.make_hastie_10_2(100_000, random_state=0)[1]
+
+@case("100000 rows, 10 columns", features=['datasets.make_sparse_uncorrelated'], tolerance=1e-9)
+def make_sparse_uncorrelated():
+    pass
+    return lambda: datasets.make_sparse_uncorrelated(100_000, 10, random_state=0)[1]

@@ -291,6 +291,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "make_friedman2" => made_friedman2(mut c)
             "make_friedman3" => made_friedman3(mut c)
             "make_hastie_10_2" => made_hastie_10_2(mut c)
+            "make_sparse_uncorrelated" => made_sparse_uncorrelated(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2
