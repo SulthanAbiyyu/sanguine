@@ -22,3 +22,33 @@ pub fn resample(x: sanguine.Matrix, count: u64, replace: bool, seed: u64) -> san
 /// The rows of `x` in random order.
 /// sklearn: utils.shuffle
 pub fn shuffle(x: sanguine.Matrix, seed: u64) -> sanguine.Matrix fails { sanguine.Error } { resample(x, x.rows, false, seed)? }
+
+/// `count` different numbers below `population`.
+/// sklearn: utils.random.sample_without_replacement
+pub fn sample_without_replacement(population: u64, count: u64, seed: u64) -> Vec<u64> fails { sanguine.Error } {
+    if count > population { fail .InvalidParameter { name: "count" } }
+    if count == 0 { return [] }
+    let r = sanguine.random.State.seeded(seed)
+    let share = count.to_f64() / population.to_f64()
+    if share > 0.01 && share < 0.99 {
+        let order = r.permutation(population)
+        order.truncate(count)
+        return order
+    }
+    if share < 0.2 {
+        // Few numbers rarely collide, so draw again when one does.
+        let taken: Set<u64> = Set.new()
+        let out = Vec.with_capacity<u64>(count)
+        while out.len() < count {
+            let pick = r.below(population)
+            if taken.insert(pick) { out.push(pick) }
+        }
+        return out
+    }
+    let out = [i for i in 0..count]
+    for i in count..population {
+        let place = r.below(i + 1)
+        if place < count { out[place] = i }
+    }
+    out
+}

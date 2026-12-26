@@ -13,3 +13,10 @@ test "shuffle keeps every row" (seed: u64) {
     std.slice.sort_f64(mut out)
     assert out == x.data
 }
+
+test "sample_without_replacement draws the same numbers as scikit-learn" {
+    assert sample_without_replacement(10, 4, 0)? == [2, 8, 4, 9]
+    assert sample_without_replacement(100_000, 5, 0)? == [68268, 43567, 42613, 45891, 21243]
+    assert sample_without_replacement(200, 199, 0)?[..5] == [0, 1, 2, 3, 4]
+    assert try { sample_without_replacement(3, 4, 0)? } is .Err(.InvalidParameter { .. })
+}

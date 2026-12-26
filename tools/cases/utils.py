@@ -24,3 +24,8 @@ def resample():
 def shuffle():
     x = np.random.RandomState(0).randn(20_000, 10)
     return lambda: utils.shuffle(x, random_state=0)
+
+@case("5000 of 1000000", features=['utils.random.sample_without_replacement'], tolerance=1e-12)
+def sample_without_replacement():
+    pass
+    return lambda: utils.random.sample_without_replacement(1_000_000, 5_000, random_state=0)

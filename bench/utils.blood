@@ -21,3 +21,7 @@ fn shuffle(mut c: Case) fails { sanguine.Error } {
     let x = sanguine.Matrix { rows: 20_000, cols: 10, data: r.normals(200_000) }
     c.run() { sanguine.utils.shuffle(x, 0)?.data }?
 }
+
+fn sample_without_replacement(mut c: Case) fails { sanguine.Error } {
+    c.run() { [v.to_f64() for v in sanguine.utils.sample_without_replacement(1_000_000, 5_000, 0)?] }?
+}
