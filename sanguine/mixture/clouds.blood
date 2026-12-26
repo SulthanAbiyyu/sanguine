@@ -1,0 +1,241 @@
+/// Rows that come from several normal distributions.
+namespace sanguine.mixture
+
+/// What the clouds may look like.
+@derive(Copy, Eq)
+pub enum Shape {
+    /// Each has its own covariance.
+    Full
+    /// All have the same covariance.
+    Tied
+    /// Each has its own variance per column, and columns do not go together.
+    Diagonal
+    /// Each is round, with its own size.
+    Round
+}
+
+/// Which cloud each row belongs to before the first round.
+@derive(Copy, Eq)
+pub enum Start {
+    KMeans
+    /// Clouds start at rows far from each other.
+    Spread
+    /// Every row belongs to all clouds, by random shares.
+    Random
+    /// Clouds start at random rows.
+    RandomRows
+}
+
+/// Rows that one worker takes at a time.
+const BLOCK: u64 = 1024
+
+/// Clouds as they are. Covariances and the factors of their inverses hold one matrix per cloud for `Full`,
+/// one for all for `Tied`, and otherwise one matrix with a row of variances per cloud.
+priv struct Clouds {
+    shape: Shape
+    /// How many rows each cloud has, in shares of rows.
+    mass: Vec<f64>
+    means: sanguine.Matrix
+    covariances: Vec<sanguine.Matrix>
+    /// Rows times this, turned, have a variance of 1. For variances, one over their roots.
+    factors: Vec<sanguine.Matrix>
+}
+
+/// What stays the same in all rounds.
+priv struct Known {
+    /// Products of the columns, for `Tied`.
+    products: Vec<f64>
+    /// All values squared, for `Diagonal` and `Round`.
+    squares: Vec<f64>
+}
+
+priv fn known(x: sanguine.Matrix, shape: Shape) -> Known needs { sanguine.linalg.Products } {
+    let out = Known { products: [], squares: [] }
+    if shape == .Tied {
+        out.products = Vec.filled(x.cols * x.cols, 0.0)
+        sanguine.linalg.Products.multiply(x.cols, x.rows, x.cols, x.data, .Flipped, x.data, .AsStored, mut out.products)
+    }
+    if shape == .Diagonal || shape == .Round { out.squares = [v * v for v in x.data] }
+    out
+}
+
+/// The clouds that fit best when row `i` belongs to cloud `k` by the share `shares[i, k]`. The last column
+/// of `shares` is not looked at. Leaves `factors` empty.
+priv fn estimate(x: sanguine.Matrix, known: Known, shares: sanguine.Matrix, shape: Shape, extra: f64) -> Clouds needs { sanguine.linalg.Products, std.tasks.Tasks } {
+    let (n, p, wide) = (x.rows, x.cols, shares.cols)
+    let k = wide - 1
+    let sums = sanguine.moments.means(shares)
+    let mass = [sums[g] * n.to_f64() + 10.0 * std.f64.EPSILON for g in 0..k]
+    let table = sanguine.Matrix.zeros(wide, p)
+    sanguine.linalg.Products.multiply(wide, n, p, shares.data, .Flipped, x.data, .AsStored, mut table.data)
+    let means = table.select_rows([g for g in 0..k])
+    for t in 0..k * p { means.data[t] /= mass[t / p] }
+    let covariances: Vec<sanguine.Matrix> = []
+    match shape {
+        .Full => {
+            let moved = sanguine.Matrix.zeros(n, p)
+            for g in 0..k {
+                std.tasks.par_for_chunks_mut(mut moved.data, BLOCK * p) { b, mut block =>
+                    for t in 0..block.len() / p {
+                        let i = b * BLOCK + t
+                        sanguine.kernel.shifted(mut block[t * p..][..p], x.row(i), means.row(g), shares.data[i * wide + g].sqrt())
+                    }
+                }
+                let own = sanguine.Matrix.zeros(p, p)
+                sanguine.linalg.Products.multiply(p, n, p, moved.data, .Flipped, moved.data, .AsStored, mut own.data)
+                for v in mut own.data { v = v / mass[g] }
+                for j in 0..p { own.data[j * p + j] += extra }
+                covariances.push(own)
+            }
+        }
+        .Tied => {
+            let own = sanguine.Matrix { rows: p, cols: p, data: known.products.clone() }
+            let weighted = means.clone()
+            for t in 0..k * p { weighted.data[t] *= -mass[t / p] }
+            let between = sanguine.Matrix.zeros(p, p)
+            sanguine.linalg.Products.multiply(p, k, p, weighted.data, .Flipped, means.data, .AsStored, mut between.data)
+            sanguine.kernel.add_scaled(mut own.data, 1.0, between.data)
+            let total = sanguine.kernel.sum(mass)
+            for v in mut own.data { v = v / total }
+            for j in 0..p { own.data[j * p + j] += extra }
+            covariances.push(own)
+        }
+        .Diagonal | .Round => {
+            sanguine.linalg.Products.multiply(wide, n, p, shares.data, .Flipped, known.squares, .AsStored, mut table.data)
+            let own = sanguine.Matrix.zeros(k, p)
+            for t in 0..k * p { own.data[t] = table.data[t] / mass[t / p] - means.data[t] * means.data[t] + extra }
+            if shape == .Round { own = sanguine.Matrix { rows: k, cols: 1, data: [sanguine.kernel.mean(own.row(g), []) for g in 0..k] } }
+            covariances.push(own)
+        }
+    }
+    Clouds { shape, mass, means, covariances, factors: [] }
+}
+
+/// Fails with `Singular` for a cloud that is flat.
+priv fn factors_of(covariances: [sanguine.Matrix], shape: Shape) -> Vec<sanguine.Matrix> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let out: Vec<sanguine.Matrix> = []
+    for own in covariances {
+        if shape == .Full || shape == .Tied {
+            let factor = sanguine.linalg.Cholesky.new(own.data, own.rows)?.inverse_factor()
+            out.push(sanguine.Matrix { rows: own.rows, cols: own.rows, data: factor })
+        } else {
+            for v in own.data { if !(v > 0.0) { fail .Singular } }
+            out.push(sanguine.Matrix { rows: own.rows, cols: own.cols, data: [1.0 / v.sqrt() for v in own.data] })
+        }
+    }
+    out
+}
+
+priv fn spread_log(factor: sanguine.Matrix) -> f64 {
+    let sum: f64 = 0.0
+    for j in 0..factor.rows { sum += factor.at(j, j).ln() }
+    sum
+}
+
+/// The log likelihood of each row in each cloud plus `base[k]`. Leaves the last column alone.
+priv fn grade(m: Clouds, x: sanguine.Matrix, base: [f64], mut table: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } {
+    let (n, p, wide) = (x.rows, x.cols, table.cols)
+    let k = wide - 1
+    let flat = -0.5 * p.to_f64() * (2.0 * std.f64.PI).ln()
+    match m.shape {
+        .Full => {
+            let (moved, turned): (Vec<f64>, Vec<f64>) = (Vec.filled(n * p, 0.0), Vec.filled(n * p, 0.0))
+            for g in 0..k {
+                std.tasks.par_for_chunks_mut(mut moved, BLOCK * p) { b, mut block =>
+                    for t in 0..block.len() / p { sanguine.kernel.shifted(mut block[t * p..][..p], x.row(b * BLOCK + t), m.means.row(g), 1.0) }
+                }
+                sanguine.linalg.Products.multiply(n, p, p, moved, .AsStored, m.factors[g].data, .Flipped, mut turned)
+                let start = flat + base[g] + spread_log(m.factors[g])
+                std.tasks.par_for_chunks_mut(mut table.data, BLOCK * wide) { b, mut block =>
+                    for t in 0..block.len() / wide {
+                        let row = turned[(b * BLOCK + t) * p..][..p]
+                        block[t * wide + g] = start - 0.5 * sanguine.kernel.dot(row, row)
+                    }
+                }
+            }
+        }
+        .Tied => {
+            let (turned, centers): (Vec<f64>, Vec<f64>) = (Vec.filled(n * p, 0.0), Vec.filled(k * p, 0.0))
+            sanguine.linalg.Products.multiply(n, p, p, x.data, .AsStored, m.factors[0].data, .Flipped, mut turned)
+            sanguine.linalg.Products.multiply(k, p, p, m.means.data, .AsStored, m.factors[0].data, .Flipped, mut centers)
+            let start = flat + spread_log(m.factors[0])
+            std.tasks.par_for_chunks_mut(mut table.data, BLOCK * wide) { b, mut block =>
+                for t in 0..block.len() / wide {
+                    let row = turned[(b * BLOCK + t) * p..][..p]
+                    for g in 0..k { block[t * wide + g] = start + base[g] - 0.5 * sanguine.kernel.sum_pairs(row, centers[g * p..][..p], []) { v, w => (v - w) * (v - w) } }
+                }
+            }
+        }
+        .Diagonal | .Round => {
+            let tight = m.factors[0]
+            let each = [flat + base[g] + (if m.shape == .Round { p.to_f64() * tight.data[g].ln() } else { sanguine.kernel.sum([v.ln() for v in tight.row(g)]) }) for g in 0..k]
+            let weights = [v * v for v in tight.data]
+            std.tasks.par_for_chunks_mut(mut table.data, BLOCK * wide) { b, mut block =>
+                for t in 0..block.len() / wide {
+                    let row = x.row(b * BLOCK + t)
+                    for g in 0..k {
+                        let far = if m.shape == .Round { weights[g] * sanguine.kernel.sum_pairs(row, m.means.row(g), []) { v, w => (v - w) * (v - w) } }
+                            else { sanguine.kernel.sum_pairs(row, m.means.row(g), weights[g * p..][..p]) { v, w => (v - w) * (v - w) } }
+                        block[t * wide + g] = each[g] - 0.5 * far
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Turns logarithms into shares that add up to 1 in each row, with the logarithm of their old sum behind them.
+priv fn share(mut table: sanguine.Matrix) needs { std.tasks.Tasks } {
+    let wide = table.cols
+    let k = wide - 1
+    std.tasks.par_for_chunks_mut(mut table.data, BLOCK * wide) { _, mut block =>
+        for t in 0..block.len() / wide {
+            let row = block[t * wide..][..k]
+            let top = -std.f64.INFINITY
+            for v in row { top = std.f64.max(top, v) }
+            let own = [v - top for v in row]
+            sanguine.kernel.exp_all(mut own)
+            let sum = sanguine.kernel.sum(own)
+            for g in 0..k { block[t * wide + g] = own[g] / sum }
+            block[t * wide + k] = top + sum.ln()
+        }
+    }
+}
+
+/// The mean of the last column.
+priv fn mean_last(table: sanguine.Matrix) -> f64 {
+    let sum: f64 = 0.0
+    for i in 0..table.rows { sum += table.data[(i + 1) * table.cols - 1] }
+    sum / table.rows.to_f64()
+}
+
+/// First guesses of the shares.
+priv fn first_shares(x: sanguine.Matrix, count: u64, start: Start, seed: u64) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (n, wide) = (x.rows, count + 1)
+    let out = sanguine.Matrix.zeros(n, wide)
+    let r = sanguine.random.State.seeded(seed)
+    match start {
+        .KMeans => {
+            let model = sanguine.cluster.KMeans { count, tries: 1, seed }
+            model.fit(x, [])?
+            for i in 0..n { out.data[i * wide + model.labels[i].to_u64()] = 1.0 }
+        }
+        .Spread => {
+            let rows = sanguine.cluster.kmeans_plusplus(x, [], count, seed)?
+            for g in 0..count { out.data[rows[g] * wide + g] = 1.0 }
+        }
+        .Random => {
+            let drawn = r.units(n * count)
+            for i in 0..n {
+                let row = drawn[i * count..][..count]
+                let sum = sanguine.kernel.sum(row)
+                for g in 0..count { out.data[i * wide + g] = row[g] / sum }
+            }
+        }
+        .RandomRows => {
+            let rows = r.permutation(n)
+            for g in 0..count { out.data[rows[g] * wide + g] = 1.0 }
+        }
+    }
+    out
+}

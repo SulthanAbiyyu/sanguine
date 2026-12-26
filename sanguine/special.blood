@@ -1,0 +1,26 @@
+/// Functions that are integrals or sums of simpler ones.
+namespace sanguine.special
+
+/// `ln gamma(x)`, for `x` above 0.
+pub fn ln_gamma(x: f64) -> f64 {
+    // The series is exact from here on. Smaller values climb up to it.
+    let (at, steps) = (x, 1.0f64)
+    while at < 14.0 {
+        steps *= at
+        at += 1.0
+    }
+    let w = 1.0 / (at * at)
+    let tail = (1.0 / 12.0 - w * (1.0 / 360.0 - w * (1.0 / 1260.0 - w * (1.0 / 1680.0 - w * (1.0 / 1188.0 - w * 691.0 / 360360.0))))) / at
+    (at - 0.5) * at.ln() - at + 0.5 * (2.0 * std.f64.PI).ln() + tail - steps.ln()
+}
+
+/// The slope of `ln_gamma`, for `x` above 0.
+pub fn digamma(x: f64) -> f64 {
+    let (at, sum) = (x, 0.0f64)
+    while at < 14.0 {
+        sum -= 1.0 / at
+        at += 1.0
+    }
+    let w = 1.0 / (at * at)
+    sum + at.ln() - 0.5 / at - w * (1.0 / 12.0 - w * (1.0 / 120.0 - w * (1.0 / 252.0 - w * (1.0 / 240.0 - w * (1.0 / 132.0 - w * 691.0 / 32760.0)))))
+}

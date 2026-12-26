@@ -1,0 +1,29 @@
+namespace bench
+
+/// Four overlapping clouds of different shape.
+fn clouds(rows: u64, cols: u64) -> sanguine.Matrix {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows, cols, data: r.normals(rows * cols) }
+    let centers = r.normals(4 * cols)
+    for i in 0..rows {
+        for j in 0..cols {
+            let before = if j == 0 { 0.0 } else { x.at(i, j - 1) }
+            x.set(i, j, x.at(i, j) * (1.0 + (i % 4).to_f64() / 4.0) + 0.3 * before + 2.0 * centers[i % 4 * cols + j])
+        }
+    }
+    x
+}
+
+fn GaussianMixture(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = clouds(10_000, 10)
+    c.run() { let m = sanguine.mixture.GaussianMixture { count: 4 }
+ m.fit(x)?
+ m.score_samples(x)? }?
+}
+
+fn BayesianGaussianMixture(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = clouds(10_000, 10)
+    c.run() { let m = sanguine.mixture.BayesianGaussianMixture { count: 4, max_rounds: 20 }
+ m.fit(x)?
+ m.score_samples(x)? }?
+}

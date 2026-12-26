@@ -1,0 +1,136 @@
+namespace sanguine.mixture
+
+/// Finds the normal distributions that rows most likely come from.
+/// Further `tries` start from the next seeds.
+/// sklearn: mixture.GaussianMixture
+pub struct GaussianMixture {
+    pub count: u64 = 1
+    pub shape: Shape = .Full
+    pub start: Start = .KMeans
+    pub tries: u64 = 1
+    pub max_rounds: u64 = 100
+    /// Stops when the mean log likelihood changes by less.
+    pub tolerance: f64 = 1e-3
+    /// Added to all variances, so that no cloud gets flat.
+    pub extra: f64 = 1e-6
+    pub seed: u64 = 0
+    /// The share of the rows in each cloud.
+    pub weights: Vec<f64> = []
+    /// One row per cloud.
+    pub means: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// One matrix per cloud for `Full` and a single one for `Tied`. For the other shapes a single matrix,
+    /// with a row of variances per cloud.
+    pub covariances: Vec<sanguine.Matrix> = []
+    /// The cloud of each training row.
+    pub labels: Vec<f64> = []
+    /// The mean log likelihood in the last round.
+    pub likelihood: f64 = 0.0
+    pub rounds: u64 = 0
+    pub settled: bool = false
+}
+
+pub fn GaussianMixture.fit(mut m: GaussianMixture, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows < 2 || x.cols == 0 { fail .Empty }
+    x.check_finite()?
+    if m.count == 0 || m.count > x.rows { fail .InvalidParameter { name: "count" } }
+    if m.tries == 0 || m.max_rounds == 0 { fail .InvalidParameter { name: if m.tries == 0 { "tries" } else { "max_rounds" } } }
+    if !(m.extra >= 0.0) { fail .InvalidParameter { name: "extra" } }
+    let fixed = known(x, m.shape)
+    let best = -std.f64.INFINITY
+    let table = sanguine.Matrix.zeros(x.rows, m.count + 1)
+    for t in 0..m.tries {
+        let clouds = estimate(x, fixed, first_shares(x, m.count, m.start, m.seed + t)?, m.shape, m.extra)
+        clouds.factors = factors_of(clouds.covariances, m.shape)?
+        let (before, round, settled) = (-std.f64.INFINITY, 0u64, false)
+        while round < m.max_rounds && !settled {
+            round += 1
+            let total = if round == 1 { x.rows.to_f64() } else { sanguine.kernel.sum(clouds.mass) }
+            grade(clouds, x, [(v / total).ln() for v in clouds.mass], mut table)
+            share(mut table)
+            clouds = estimate(x, fixed, table, m.shape, m.extra)
+            clouds.factors = factors_of(clouds.covariances, m.shape)?
+            let now = mean_last(table)
+            settled = (now - before).abs() < m.tolerance
+            before = now
+        }
+        if before > best || t == 0 {
+            best = before
+            let total = sanguine.kernel.sum(clouds.mass)
+            m.weights = [v / total for v in clouds.mass]
+            m.means = clouds.means.clone()
+            m.covariances = [c.clone() for c in clouds.covariances]
+            m.likelihood = before
+            m.rounds = round
+            m.settled = settled
+        }
+    }
+    m.labels = m.predict(x)?
+}
+
+priv fn GaussianMixture.table(m: GaussianMixture, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if m.weights.is_empty() { fail .NotFitted }
+    if x.cols != m.means.cols { fail .Shape { expected: m.means.cols, actual: x.cols } }
+    x.check_finite()?
+    let factors = factors_of(m.covariances, m.shape)?
+    let clouds = Clouds { shape: m.shape, mass: [], means: m.means.clone(), covariances: [], factors }
+    let out = sanguine.Matrix.zeros(x.rows, m.weights.len() + 1)
+    grade(clouds, x, [v.ln() for v in m.weights], mut out)
+    share(mut out)
+    out
+}
+
+/// The chance that each row comes from each cloud.
+pub fn GaussianMixture.predict_proba(m: GaussianMixture, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let table = m.table(x)?
+    table.select_columns([g for g in 0..m.weights.len()])
+}
+
+/// The most likely cloud of each row.
+pub fn GaussianMixture.predict(m: GaussianMixture, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let shares = m.predict_proba(x)?
+    let names = [g.to_f64() for g in 0..shares.cols]
+    if shares.cols == 0 { fail .NotFitted }
+    sanguine.scores.leaders(shares, names)
+}
+
+/// The log likelihood of each row.
+pub fn GaussianMixture.score_samples(m: GaussianMixture, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { m.table(x)?.column(m.weights.len()) }
+
+/// The mean log likelihood.
+pub fn GaussianMixture.score(m: GaussianMixture, x: sanguine.Matrix) -> f64 needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { sanguine.kernel.mean(m.score_samples(x)?, []) }
+
+/// The inverses of `covariances`, in the same form.
+pub fn GaussianMixture.precisions(m: GaussianMixture) -> Vec<sanguine.Matrix> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if m.weights.is_empty() { fail .NotFitted }
+    let out: Vec<sanguine.Matrix> = []
+    for factor in factors_of(m.covariances, m.shape)? {
+        if m.shape == .Full || m.shape == .Tied {
+            let p = factor.rows
+            let whole = sanguine.Matrix.zeros(p, p)
+            sanguine.linalg.Products.multiply(p, p, p, factor.data, .Flipped, factor.data, .AsStored, mut whole.data)
+            out.push(whole)
+        } else { out.push(sanguine.Matrix { rows: factor.rows, cols: factor.cols, data: [v * v for v in factor.data] }) }
+    }
+    out
+}
+
+/// How many numbers describe the clouds.
+priv fn GaussianMixture.freedom(m: GaussianMixture) -> f64 {
+    let (k, p) = (m.weights.len().to_f64(), m.means.cols.to_f64())
+    let shapes = match m.shape {
+        .Full => k * p * (p + 1.0) / 2.0
+        .Tied => p * (p + 1.0) / 2.0
+        .Diagonal => k * p
+        .Round => k
+    }
+    shapes + p * k + k - 1.0
+}
+
+/// The Bayesian information criterion. Lower is better.
+pub fn GaussianMixture.bic(m: GaussianMixture, x: sanguine.Matrix) -> f64 needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let n = x.rows.to_f64()
+    -2.0 * m.score(x)? * n + m.freedom() * n.ln()
+}
+
+/// The Akaike information criterion. Lower is better.
+pub fn GaussianMixture.aic(m: GaussianMixture, x: sanguine.Matrix) -> f64 needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { -2.0 * m.score(x)? * x.rows.to_f64() + 2.0 * m.freedom() }

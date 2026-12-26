@@ -1,0 +1,269 @@
+namespace sanguine.mixture
+
+/// What is likely about the weights of the clouds before seeing any rows.
+@derive(Copy, Eq)
+pub enum Weighing {
+    /// Each cloud takes a part of what the ones before it left, which allows any number of them.
+    Sticks
+    /// All clouds are alike.
+    Dirichlet
+}
+
+/// `GaussianMixture` that starts from beliefs, and leaves clouds empty that it does not need.
+/// Further `tries` start from the next seeds.
+/// sklearn: mixture.BayesianGaussianMixture
+pub struct BayesianGaussianMixture {
+    pub count: u64 = 1
+    pub shape: Shape = .Full
+    pub start: Start = .KMeans
+    pub tries: u64 = 1
+    pub max_rounds: u64 = 100
+    /// Stops when the lower bound changes by less.
+    pub tolerance: f64 = 1e-3
+    /// Added to all variances, so that no cloud gets flat.
+    pub extra: f64 = 1e-6
+    pub seed: u64 = 0
+    pub weighing: Weighing = .Sticks
+    /// Lower values use fewer clouds. One over their number when `.None`.
+    pub concentration: Option<f64> = .None
+    /// Where clouds are likely to be, and how many rows that belief is worth. The mean of all rows when empty.
+    pub mean_belief: Vec<f64> = []
+    pub mean_trust: f64 = 1.0
+    /// The likely covariance, in the shape of one cloud, and how many rows that belief is worth. The one of
+    /// all rows and the number of columns when `.None`.
+    pub covariance_belief: Option<sanguine.Matrix> = .None
+    pub covariance_trust: Option<f64> = .None
+    pub weights: Vec<f64> = []
+    /// One row per cloud.
+    pub means: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// As in `GaussianMixture`.
+    pub covariances: Vec<sanguine.Matrix> = []
+    /// The cloud of each training row.
+    pub labels: Vec<f64> = []
+    /// A lower bound of the evidence for the model.
+    pub bound: f64 = 0.0
+    pub rounds: u64 = 0
+    pub settled: bool = false
+    /// What to add to the logarithms of the chances for each cloud.
+    base: Vec<f64> = []
+}
+
+/// Beliefs after seeing the rows.
+priv struct Beliefs {
+    clouds: Clouds
+    /// The two parameters of the weight of each cloud. Only `Sticks` uses the second.
+    ahead: Vec<f64>
+    behind: Vec<f64>
+    trust: Vec<f64>
+    freedom: Vec<f64>
+}
+
+priv struct Prior {
+    concentration: f64
+    mean: Vec<f64>
+    trust: f64
+    covariance: sanguine.Matrix
+    freedom: f64
+}
+
+priv fn BayesianGaussianMixture.prior(m: BayesianGaussianMixture, x: sanguine.Matrix) -> Prior needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let p = x.cols
+    let table = sanguine.moments.measure(x, true)?
+    for v in mut table.products.data { v = v / (x.rows - 1).to_f64() }
+    let spreads = [table.products.at(j, j) for j in 0..p]
+    let usual = match m.shape {
+        .Full | .Tied => table.products.clone()
+        .Diagonal => sanguine.Matrix { rows: 1, cols: p, data: spreads }
+        .Round => sanguine.Matrix { rows: 1, cols: 1, data: [sanguine.kernel.mean(spreads, [])] }
+    }
+    let covariance = match m.covariance_belief {
+        .Some(given) => {
+            if given.rows != usual.rows || given.cols != usual.cols { fail .Shape { expected: usual.data.len(), actual: given.data.len() } }
+            given.check_finite()?
+            given.clone()
+        }
+        .None => usual
+    }
+    if m.mean_belief.len() > 0 && m.mean_belief.len() != p { fail .Shape { expected: p, actual: m.mean_belief.len() } }
+    let out = Prior {
+        concentration: m.concentration ?? 1.0 / m.count.to_f64()
+        mean: if m.mean_belief.is_empty() { table.mean.clone() } else { m.mean_belief.clone() }
+        trust: m.mean_trust, covariance, freedom: m.covariance_trust ?? p.to_f64()
+    }
+    if !(out.concentration > 0.0) { fail .InvalidParameter { name: "concentration" } }
+    if !(out.trust > 0.0) { fail .InvalidParameter { name: "mean_trust" } }
+    if !(out.freedom > p.to_f64() - 1.0) { fail .InvalidParameter { name: "covariance_trust" } }
+    out
+}
+
+/// Mixes what the rows say with the beliefs from before.
+priv fn believe(move seen: Clouds, prior: Prior, weighing: Weighing) -> Beliefs needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (k, p) = (seen.means.rows, seen.means.cols)
+    let mass = seen.mass.clone()
+    let total = sanguine.kernel.sum(mass)
+    let ahead = [if weighing == .Sticks { 1.0 + v } else { prior.concentration + v } for v in mass]
+    let (behind, after): (Vec<f64>, f64) = (Vec.filled(k, 0.0), 0.0)
+    for back in 0..k {
+        let g = k - 1 - back
+        behind[g] = prior.concentration + after
+        after += mass[g]
+    }
+    let trust = [prior.trust + v for v in mass]
+    let gaps = sanguine.Matrix.zeros(k, p)
+    for g in 0..k { sanguine.kernel.shifted(mut gaps.data[g * p..][..p], seen.means.row(g), prior.mean, 1.0) }
+    let freedom = [prior.freedom + (if seen.shape == .Tied { total / k.to_f64() } else { v }) for v in mass]
+    let covariances: Vec<sanguine.Matrix> = []
+    match seen.shape {
+        .Full => for g in 0..k {
+            let own = prior.covariance.clone()
+            sanguine.kernel.add_scaled(mut own.data, mass[g], seen.covariances[g].data)
+            let pull = mass[g] * prior.trust / trust[g]
+            for a in 0..p { sanguine.kernel.add_scaled(mut own.data[a * p..][..p], pull * gaps.at(g, a), gaps.row(g)) }
+            for v in mut own.data { v = v / freedom[g] }
+            covariances.push(own)
+        }
+        .Tied => {
+            let own = prior.covariance.clone()
+            sanguine.kernel.add_scaled(mut own.data, total / k.to_f64(), seen.covariances[0].data)
+            for g in 0..k {
+                let pull = prior.trust / k.to_f64() * mass[g] / trust[g]
+                for a in 0..p { sanguine.kernel.add_scaled(mut own.data[a * p..][..p], pull * gaps.at(g, a), gaps.row(g)) }
+            }
+            for v in mut own.data { v = v / freedom[0] }
+            covariances.push(own)
+        }
+        .Diagonal | .Round => {
+            let own = seen.covariances[0].clone()
+            let wide = own.cols
+            for t in 0..k * wide {
+                let g = t / wide
+                let gap = if seen.shape == .Round { sanguine.kernel.dot(gaps.row(g), gaps.row(g)) / p.to_f64() } else { gaps.data[t] * gaps.data[t] }
+                own.data[t] = (prior.covariance.data[t % wide] + mass[g] * (own.data[t] + prior.trust / trust[g] * gap)) / freedom[g]
+            }
+            covariances.push(own)
+        }
+    }
+    let means = seen.means.clone()
+    for t in 0..k * p { means.data[t] = (prior.trust * prior.mean[t % p] + mass[t / p] * means.data[t]) / trust[t / p] }
+    let factors = factors_of(covariances, seen.shape)?
+    Beliefs { clouds: Clouds { shape: seen.shape, mass, means, covariances, factors }, ahead, behind, trust, freedom }
+}
+
+/// What to add to the log likelihood of rows in each cloud.
+priv fn Beliefs.base(b: Beliefs, weighing: Weighing) -> Vec<f64> {
+    let (p, whole) = (b.clouds.means.cols, sanguine.special.digamma(sanguine.kernel.sum(b.ahead)))
+    let out = Vec.with_capacity<f64>(b.ahead.len())
+    let left: f64 = 0.0
+    for g in 0..b.ahead.len() {
+        let weight = sanguine.special.digamma(b.ahead[g])
+        if weighing == .Sticks {
+            let both = sanguine.special.digamma(b.ahead[g] + b.behind[g])
+            weight += left - both
+            left += sanguine.special.digamma(b.behind[g]) - both
+        } else { weight -= whole }
+        let wide = p.to_f64() * ((2.0f64).ln() - b.freedom[g].ln() - 1.0 / b.trust[g])
+        for j in 0..p { wide += sanguine.special.digamma(0.5 * (b.freedom[g] - j.to_f64())) }
+        out.push(weight + 0.5 * wide)
+    }
+    out
+}
+
+priv fn Beliefs.bound(b: Beliefs, shares: sanguine.Matrix, weighing: Weighing) -> f64 needs { std.tasks.Tasks } {
+    let (k, p, wide) = (b.ahead.len(), b.clouds.means.cols, shares.cols)
+    let parts = std.tasks.par_map([t for t in 0..(shares.rows + BLOCK - 1) / BLOCK]) { t =>
+        let sum: f64 = 0.0
+        for i in t * BLOCK..std.num.min((t + 1) * BLOCK, shares.rows) {
+            for v in shares.data[i * wide..][..wide - 1] { if v > 0.0 && v < 1.0 { sum -= v * v.ln() } }
+        }
+        sum
+    }
+    let out = sanguine.kernel.sum(parts)
+    for g in 0..k {
+        let factor = match b.clouds.shape {
+            .Full => spread_log(b.clouds.factors[g])
+            .Tied => spread_log(b.clouds.factors[0])
+            .Diagonal => sanguine.kernel.sum([v.ln() for v in b.clouds.factors[0].row(g)])
+            .Round => p.to_f64() * b.clouds.factors[0].data[g].ln()
+        }
+        let free = b.freedom[g]
+        out += free * (factor - 0.5 * p.to_f64() * free.ln()) + free * p.to_f64() * 0.5 * (2.0f64).ln() - 0.5 * p.to_f64() * b.trust[g].ln()
+        for j in 0..p { out += sanguine.special.ln_gamma(0.5 * (free - j.to_f64())) }
+        out += sanguine.special.ln_gamma(b.ahead[g])
+        if weighing == .Sticks { out += sanguine.special.ln_gamma(b.behind[g]) - sanguine.special.ln_gamma(b.ahead[g] + b.behind[g]) }
+    }
+    if weighing == .Dirichlet { out -= sanguine.special.ln_gamma(sanguine.kernel.sum(b.ahead)) }
+    out
+}
+
+pub fn BayesianGaussianMixture.fit(mut m: BayesianGaussianMixture, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows < 2 || x.cols == 0 { fail .Empty }
+    if m.count == 0 || m.count > x.rows { fail .InvalidParameter { name: "count" } }
+    if m.tries == 0 || m.max_rounds == 0 { fail .InvalidParameter { name: if m.tries == 0 { "tries" } else { "max_rounds" } } }
+    if !(m.extra >= 0.0) { fail .InvalidParameter { name: "extra" } }
+    let prior = m.prior(x)?
+    let fixed = known(x, m.shape)
+    let table = sanguine.Matrix.zeros(x.rows, m.count + 1)
+    for t in 0..m.tries {
+        let now = believe(estimate(x, fixed, first_shares(x, m.count, m.start, m.seed + t)?, m.shape, m.extra), prior, m.weighing)?
+        let (before, round, settled) = (-std.f64.INFINITY, 0u64, false)
+        while round < m.max_rounds && !settled {
+            round += 1
+            grade(now.clouds, x, now.base(m.weighing), mut table)
+            share(mut table)
+            now = believe(estimate(x, fixed, table, m.shape, m.extra), prior, m.weighing)?
+            let bound = now.bound(table, m.weighing)
+            settled = (bound - before).abs() < m.tolerance
+            before = bound
+        }
+        if t > 0 && before <= m.bound { continue }
+        m.bound = before
+        m.rounds = round
+        m.settled = settled
+        m.base = now.base(m.weighing)
+        m.means = now.clouds.means.clone()
+        m.covariances = [c.clone() for c in now.clouds.covariances]
+        let (weights, left): (Vec<f64>, f64) = ([], 1.0)
+        for g in 0..m.count {
+            if m.weighing == .Sticks {
+                let both = now.ahead[g] + now.behind[g]
+                weights.push(left * now.ahead[g] / both)
+                left *= now.behind[g] / both
+            } else { weights.push(now.ahead[g]) }
+        }
+        let total = sanguine.kernel.sum(weights)
+        m.weights = [v / total for v in weights]
+    }
+    m.labels = m.predict(x)?
+}
+
+priv fn BayesianGaussianMixture.table(m: BayesianGaussianMixture, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if m.weights.is_empty() { fail .NotFitted }
+    if x.cols != m.means.cols { fail .Shape { expected: m.means.cols, actual: x.cols } }
+    x.check_finite()?
+    let factors = factors_of(m.covariances, m.shape)?
+    let clouds = Clouds { shape: m.shape, mass: [], means: m.means.clone(), covariances: [], factors }
+    let out = sanguine.Matrix.zeros(x.rows, m.weights.len() + 1)
+    grade(clouds, x, m.base, mut out)
+    share(mut out)
+    out
+}
+
+/// The chance that each row comes from each cloud.
+pub fn BayesianGaussianMixture.predict_proba(m: BayesianGaussianMixture, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let table = m.table(x)?
+    table.select_columns([g for g in 0..m.weights.len()])
+}
+
+/// The most likely cloud of each row.
+pub fn BayesianGaussianMixture.predict(m: BayesianGaussianMixture, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let shares = m.predict_proba(x)?
+    let names = [g.to_f64() for g in 0..shares.cols]
+    if shares.cols == 0 { fail .NotFitted }
+    sanguine.scores.leaders(shares, names)
+}
+
+/// The log likelihood of each row.
+pub fn BayesianGaussianMixture.score_samples(m: BayesianGaussianMixture, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { m.table(x)?.column(m.weights.len()) }
+
+/// The mean log likelihood.
+pub fn BayesianGaussianMixture.score(m: BayesianGaussianMixture, x: sanguine.Matrix) -> f64 needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { sanguine.kernel.mean(m.score_samples(x)?, []) }
