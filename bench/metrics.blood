@@ -395,63 +395,63 @@ fn two_samples(rows: u64, cols: u64) -> (sanguine.Matrix, sanguine.Matrix) {
     (sanguine.Matrix { rows, cols, data: x }, sanguine.Matrix { rows, cols, data: y })
 }
 
-fn pairwise_distances(mut c: Case) fails { sanguine.Error } {
+fn pairwise_distances(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let (x, y) = two_samples(1_000, 20)
     c.run() { sanguine.metrics.pairwise_distances(x, y, .Chebyshev)?.data }?
 }
 
-fn pairwise_distances_minkowski(mut c: Case) fails { sanguine.Error } {
+fn pairwise_distances_minkowski(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let (x, y) = two_samples(1_000, 20)
     c.run() { sanguine.metrics.pairwise_distances(x, y, .Minkowski(3.0))?.data }?
 }
 
-fn pairwise_distances_canberra(mut c: Case) fails { sanguine.Error } {
+fn pairwise_distances_canberra(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let (x, y) = two_samples(1_000, 20)
     c.run() { sanguine.metrics.pairwise_distances(x, y, .Canberra)?.data }?
 }
 
-fn pairwise_distances_braycurtis(mut c: Case) fails { sanguine.Error } {
+fn pairwise_distances_braycurtis(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let (x, y) = two_samples(1_000, 20)
     c.run() { sanguine.metrics.pairwise_distances(x, y, .BrayCurtis)?.data }?
 }
 
-fn pairwise_distances_correlation(mut c: Case) fails { sanguine.Error } {
+fn pairwise_distances_correlation(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let (x, y) = two_samples(1_000, 20)
     c.run() { sanguine.metrics.pairwise_distances(x, y, .Correlation)?.data }?
 }
 
-fn pairwise_distances_hamming(mut c: Case) fails { sanguine.Error } {
+fn pairwise_distances_hamming(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let (x, y) = two_samples(1_000, 20)
     c.run() { sanguine.metrics.pairwise_distances(x, y, .Hamming)?.data }?
 }
 
-fn euclidean_distances(mut c: Case) fails { sanguine.Error } {
+fn euclidean_distances(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let (x, y) = two_samples(1_000, 20)
     c.run() { sanguine.metrics.euclidean_distances(x, y)?.data }?
 }
 
-fn manhattan_distances(mut c: Case) fails { sanguine.Error } {
+fn manhattan_distances(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let (x, y) = two_samples(1_000, 20)
     c.run() { sanguine.metrics.manhattan_distances(x, y)?.data }?
 }
 
-fn cosine_distances(mut c: Case) fails { sanguine.Error } {
+fn cosine_distances(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let (x, y) = two_samples(1_000, 20)
     c.run() { sanguine.metrics.cosine_distances(x, y)?.data }?
 }
 
-fn nan_euclidean_distances(mut c: Case) fails { sanguine.Error } {
+fn nan_euclidean_distances(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let (x, y) = two_samples(1_000, 20)
     for i in 0..x.data.len() { if i % 7 == 0 { x.data[i] = 0.0 / 0.0 } }
     c.run() { sanguine.metrics.nan_euclidean_distances(x, y)?.data }?
 }
 
-fn haversine_distances(mut c: Case) fails { sanguine.Error } {
+fn haversine_distances(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let (x, y) = two_samples(1_000, 2)
     c.run() { sanguine.metrics.haversine_distances(x, y)?.data }?
 }
 
-fn pairwise_distances_chunked(mut c: Case) fails { sanguine.Error } {
+fn pairwise_distances_chunked(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let (x, y) = two_samples(1_000, 20)
     c.run() { 
         let sums = []
@@ -462,37 +462,37 @@ fn pairwise_distances_chunked(mut c: Case) fails { sanguine.Error } {
      }?
 }
 
-fn pairwise_distances_argmin_min(mut c: Case) fails { sanguine.Error } {
+fn pairwise_distances_argmin_min(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let (x, y) = two_samples(1_000, 20)
     c.run() { sanguine.metrics.pairwise_distances_argmin_min(x, y, .Euclidean)?.distances }?
 }
 
-fn pairwise_distances_argmin(mut c: Case) fails { sanguine.Error } {
+fn pairwise_distances_argmin(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let (x, y) = two_samples(1_000, 20)
     c.run() { [i.to_f64() for i in sanguine.metrics.pairwise_distances_argmin(x, y, .Manhattan)?] }?
 }
 
-fn paired_distances(mut c: Case) fails { sanguine.Error } {
+fn paired_distances(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let (x, y) = two_samples(20_000, 20)
     c.run() { sanguine.metrics.paired_distances(x, y, .Euclidean)? }?
 }
 
-fn paired_euclidean_distances(mut c: Case) fails { sanguine.Error } {
+fn paired_euclidean_distances(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let (x, y) = two_samples(20_000, 20)
     c.run() { sanguine.metrics.paired_euclidean_distances(x, y)? }?
 }
 
-fn paired_manhattan_distances(mut c: Case) fails { sanguine.Error } {
+fn paired_manhattan_distances(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let (x, y) = two_samples(20_000, 20)
     c.run() { sanguine.metrics.paired_manhattan_distances(x, y)? }?
 }
 
-fn paired_cosine_distances(mut c: Case) fails { sanguine.Error } {
+fn paired_cosine_distances(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let (x, y) = two_samples(20_000, 20)
     c.run() { sanguine.metrics.paired_cosine_distances(x, y)? }?
 }
 
-fn distance_metrics(mut c: Case) fails { sanguine.Error } {
+fn distance_metrics(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let (x, y) = two_samples(300, 2)
     c.run() { 
         let out = []

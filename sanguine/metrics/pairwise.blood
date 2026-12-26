@@ -2,50 +2,60 @@
 /// compare its rows with each other.
 namespace sanguine.metrics
 
+/// Fills `out` with the distances from the rows of `x`, starting at row `start`.
+priv fn measure_rows(reference: sanguine.distance.Reference, x: sanguine.Matrix, start: u64, mut out: [f64]) needs { std.tasks.Tasks } {
+    let rows = sanguine.parallel.block_rows(x.cols * reference.rows)
+    std.tasks.par_for_chunks_mut(mut out, rows * reference.rows) { index, mut block =>
+        let first = index * rows
+        reference.measure(x, start + first, block.len() / reference.rows, mut block)
+    }
+}
+
 /// Row `i`, column `j` holds the distance from row `i` of `x` to row `j` of `y`.
 /// sklearn: metrics.pairwise_distances
-pub fn pairwise_distances(x: sanguine.Matrix, y: sanguine.Matrix, metric: sanguine.distance.Metric) -> sanguine.Matrix fails { sanguine.Error } {
+pub fn pairwise_distances(x: sanguine.Matrix, y: sanguine.Matrix, metric: sanguine.distance.Metric) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     let reference = sanguine.distance.Reference.new(y, metric)?
     reference.check(x)?
     let out = sanguine.Matrix.zeros(x.rows, y.rows)
-    reference.measure(x, 0, x.rows, mut out.data)
+    measure_rows(reference, x, 0, mut out.data)
     out
 }
 
 /// Euclidean distances. Sums the squared gaps directly, where scikit-learn expands the square and loses digits for close rows.
 /// sklearn: metrics.pairwise.euclidean_distances
-pub fn euclidean_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+pub fn euclidean_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     pairwise_distances(x, y, .Euclidean)?
 }
 
 /// Sums of absolute differences.
 /// sklearn: metrics.pairwise.manhattan_distances
-pub fn manhattan_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+pub fn manhattan_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     pairwise_distances(x, y, .Manhattan)?
 }
 
 /// 1 minus the cosine of the angle between rows. A zero row is at distance 1 from everything.
 /// sklearn: metrics.pairwise.cosine_distances
-pub fn cosine_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+pub fn cosine_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     pairwise_distances(x, y, .Cosine)?
 }
 
 /// Euclidean distances that skip NaN columns and scale up for them. NaN when two rows share no column.
 /// sklearn: metrics.pairwise.nan_euclidean_distances
-pub fn nan_euclidean_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+pub fn nan_euclidean_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     pairwise_distances(x, y, .NanEuclidean)?
 }
 
 /// Great-circle distances on a unit sphere between latitudes and longitudes in radians.
 /// sklearn: metrics.pairwise.haversine_distances
-pub fn haversine_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+pub fn haversine_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     pairwise_distances(x, y, .Haversine)?
 }
 
 /// Hands `visit` the distances for `chunk_rows` rows of `x` at a time, with the index of the first, so
 /// that the whole matrix never has to fit in memory.
 /// sklearn: metrics.pairwise_distances_chunked
-pub fn pairwise_distances_chunked(x: sanguine.Matrix, y: sanguine.Matrix, metric: sanguine.distance.Metric, chunk_rows: u64, visit: (u64, sanguine.Matrix) -> ()) fails { sanguine.Error } {
+@inline
+pub fn pairwise_distances_chunked(x: sanguine.Matrix, y: sanguine.Matrix, metric: sanguine.distance.Metric, chunk_rows: u64, visit: (u64, sanguine.Matrix) -> ()) needs { std.tasks.Tasks } fails { sanguine.Error } {
     if chunk_rows == 0 { fail .InvalidParameter { name: "chunk_rows" } }
     let reference = sanguine.distance.Reference.new(y, metric)?
     reference.check(x)?
@@ -54,7 +64,7 @@ pub fn pairwise_distances_chunked(x: sanguine.Matrix, y: sanguine.Matrix, metric
     while start < x.rows {
         let count = std.num.min(chunk_rows, x.rows - start)
         if count < chunk.rows { chunk = sanguine.Matrix.zeros(count, y.rows) }
-        reference.measure(x, start, count, mut chunk.data)
+        measure_rows(reference, x, start, mut chunk.data)
         visit(start, chunk)
         start += count
     }
@@ -67,57 +77,71 @@ pub struct Nearest {
 
 /// The closest row of `y` to each row of `x`, and how far it is. Ties go to the lower index.
 /// sklearn: metrics.pairwise_distances_argmin_min
-pub fn pairwise_distances_argmin_min(x: sanguine.Matrix, y: sanguine.Matrix, metric: sanguine.distance.Metric) -> Nearest fails { sanguine.Error } {
+pub fn pairwise_distances_argmin_min(x: sanguine.Matrix, y: sanguine.Matrix, metric: sanguine.distance.Metric) -> Nearest needs { std.tasks.Tasks } fails { sanguine.Error } {
     // Squared distances have the same order, so only the smallest needs a square root.
     let is_euclidean = metric == .Euclidean
     let reference = sanguine.distance.Reference.new(y, if is_euclidean { .SquaredEuclidean } else { metric })?
     reference.check(x)?
-    let nearest = Nearest { indices: Vec.with_capacity(x.rows), distances: Vec.with_capacity(x.rows) }
-    let buffer: Vec<f64> = Vec.filled(2 * y.rows, 0.0)
-    let start: u64 = 0
-    while start < x.rows {
-        let count = std.num.min(2, x.rows - start)
-        reference.measure(x, start, count, mut buffer[..count * y.rows])
-        for i in 0..count {
-            let row = buffer[i * y.rows..][..y.rows]
-            let j = sanguine.kernel.min_index(row)
-            nearest.indices.push(j)
-            nearest.distances.push(if is_euclidean { row[j].sqrt() } else { row[j] })
+    // Two values for each row: the index and the distance.
+    let found: Vec<f64> = Vec.filled(2 * x.rows, 0.0)
+    let rows = sanguine.parallel.block_rows(x.cols * y.rows)
+    std.tasks.par_for_chunks_mut(mut found, rows * 2) { index, mut block =>
+        let first = index * rows
+        let distances: Vec<f64> = Vec.filled(2 * y.rows, 0.0)
+        let done: u64 = 0
+        while done < block.len() / 2 {
+            let count = std.num.min(2, block.len() / 2 - done)
+            reference.measure(x, first + done, count, mut distances[..count * y.rows])
+            for i in 0..count {
+                let row = distances[i * y.rows..][..y.rows]
+                let j = sanguine.kernel.min_index(row)
+                block[2 * (done + i)] = j.to_f64()
+                block[2 * (done + i) + 1] = if is_euclidean { row[j].sqrt() } else { row[j] }
+            }
+            done += count
         }
-        start += count
     }
-    nearest
+    Nearest {
+        indices: [found[2 * i].to_u64() for i in 0..x.rows]
+        distances: [found[2 * i + 1] for i in 0..x.rows]
+    }
 }
 
 /// Index of the closest row of `y` to each row of `x`. Ties go to the lower index.
 /// sklearn: metrics.pairwise_distances_argmin
-pub fn pairwise_distances_argmin(x: sanguine.Matrix, y: sanguine.Matrix, metric: sanguine.distance.Metric) -> Vec<u64> fails { sanguine.Error } {
+pub fn pairwise_distances_argmin(x: sanguine.Matrix, y: sanguine.Matrix, metric: sanguine.distance.Metric) -> Vec<u64> needs { std.tasks.Tasks } fails { sanguine.Error } {
     pairwise_distances_argmin_min(x, y, metric)?.indices.clone()
 }
 
 /// Distance from each row of `x` to the same row of `y`.
 /// sklearn: metrics.pairwise.paired_distances
-pub fn paired_distances(x: sanguine.Matrix, y: sanguine.Matrix, metric: sanguine.distance.Metric) -> Vec<f64> fails { sanguine.Error } {
+pub fn paired_distances(x: sanguine.Matrix, y: sanguine.Matrix, metric: sanguine.distance.Metric) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
     sanguine.check_paired(x.rows, y.rows)?
     let reference_metric = metric.checked(x, y)?
-    [reference_metric.between(x.row(i), y.row(i)) for i in 0..x.rows]
+    let out: Vec<f64> = Vec.filled(x.rows, 0.0)
+    let rows = sanguine.parallel.block_rows(4 * x.cols)
+    std.tasks.par_for_chunks_mut(mut out, rows) { index, mut block =>
+        let first = index * rows
+        for i in 0..block.len() { block[i] = reference_metric.between(x.row(first + i), y.row(first + i)) }
+    }
+    out
 }
 
 /// Euclidean distance from each row of `x` to the same row of `y`.
 /// sklearn: metrics.pairwise.paired_euclidean_distances
-pub fn paired_euclidean_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } {
+pub fn paired_euclidean_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
     paired_distances(x, y, .Euclidean)?
 }
 
 /// Sum of absolute differences between each row of `x` and the same row of `y`.
 /// sklearn: metrics.pairwise.paired_manhattan_distances
-pub fn paired_manhattan_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } {
+pub fn paired_manhattan_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
     paired_distances(x, y, .Manhattan)?
 }
 
 /// Cosine distance from each row of `x` to the same row of `y`.
 /// sklearn: metrics.pairwise.paired_cosine_distances
-pub fn paired_cosine_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } {
+pub fn paired_cosine_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
     paired_distances(x, y, .Cosine)?
 }
 

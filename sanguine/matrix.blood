@@ -55,7 +55,5 @@ pub fn Matrix.select_rows(m: Matrix, indices: [u64]) -> Matrix {
 /// Fails when the matrix is empty or holds a NaN or an infinity.
 pub fn Matrix.check_finite(m: Matrix) fails { Error } {
     if m.rows == 0 || m.cols == 0 { fail .Empty }
-    for v in m.data {
-        if !v.is_finite() { fail .NonFinite }
-    }
+    if !kernel.all_finite(m.data) { fail .NonFinite }
 }

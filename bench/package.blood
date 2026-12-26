@@ -3,5 +3,5 @@ Package {
     name: "bench"
     entry: "bench.main"
     deps: [Dep { name: "sanguine", source: .Path { path: "../sanguine" }, caps: [] }]
-    caps: [.Env, .Stdio]
+    caps: [.Env, .Scheduler, .Stdio]
 }

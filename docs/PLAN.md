@@ -35,6 +35,7 @@ git commit                                                        # the hook run
 | Estimators are structs: parameters are fields with defaults, `fit` fills the rest | Closest to scikit-learn, and `clone` is built in |
 | `Estimator`, `Predictor` and `Transformer` traits, composed by generics | Blood has no trait objects. `Pipeline<A, B>` resolves at compile time |
 | `sanguine.random.State` reproduces NumPy's `RandomState` | Seeded algorithms can be compared with scikit-learn exactly, and both sides of a benchmark build the same data |
+| Loops over pairs of rows say `needs { std.tasks.Tasks }` | They run on all cores, and the program decides how many by choosing the task layer in `main`. This replaces `n_jobs` |
 | `caps: []` | The library cannot touch files, the network or the clock |
 
 ## Order of work

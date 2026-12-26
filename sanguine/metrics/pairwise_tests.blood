@@ -4,113 +4,143 @@ fn left_rows() -> sanguine.Matrix { sanguine.Matrix { rows: 3, cols: 2, data: [0
 
 fn right_rows() -> sanguine.Matrix { sanguine.Matrix { rows: 2, cols: 2, data: [1.0, 2.0, 3.0, -1.0] } }
 
-fn distances(metric: sanguine.distance.Metric) -> Vec<f64> fails { sanguine.Error } {
+fn distances(metric: sanguine.distance.Metric) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
     pairwise_distances(left_rows(), right_rows(), metric)?.data
 }
 
 test "pairwise_distances matches scikit-learn" {
-    assert close_all(distances(.SquaredEuclidean)?, [2.0, 13.0, 2.0, 17.0, 6.25, 18.25])
-    assert close_all(distances(.Chebyshev)?, [1.0, 3.0, 1.0, 4.0, 2.0, 4.0])
-    assert close_all(distances(.Canberra)?, [1.3333333333333333, 2.0, 0.5333333333333333, 1.2, 1.6, 2.0])
-    assert close_all(distances(.BrayCurtis)?, [0.5, 1.6666666666666667, 0.25, 0.7142857142857143, 1.4, 2.2])
-    assert close_all(distances(.Minkowski(3.0))?, [
-        1.2599210498948732, 3.2710663101885897, 1.2599210498948732, 4.020725758589058, 2.2489707226377074, 4.069111522198851,
-    ])
-    let x = sanguine.Matrix { rows: 2, cols: 3, data: [0.0, 1.0, 4.0, 2.0, 3.0, -1.0] }
-    let y = sanguine.Matrix { rows: 2, cols: 3, data: [1.0, 2.0, 0.0, 3.0, -1.0, 2.0] }
-    let correlation = pairwise_distances(x, y, .Correlation)?
-    assert close_all(correlation.data, [1.7205766921228922, 0.9615384615384616, 0.03923107716947716, 1.5])
-    let near = sanguine.Matrix { rows: 1, cols: 3, data: [0.0, 2.0, 4.0] }
-    assert close_all(pairwise_distances(x, near, .Hamming)?.data, [0.3333333333333333, 1.0])
+    provide { std.tasks.PoolTasks } {
+        assert close_all(distances(.SquaredEuclidean)?, [2.0, 13.0, 2.0, 17.0, 6.25, 18.25])
+        assert close_all(distances(.Chebyshev)?, [1.0, 3.0, 1.0, 4.0, 2.0, 4.0])
+        assert close_all(distances(.Canberra)?, [1.3333333333333333, 2.0, 0.5333333333333333, 1.2, 1.6, 2.0])
+        assert close_all(distances(.BrayCurtis)?, [0.5, 1.6666666666666667, 0.25, 0.7142857142857143, 1.4, 2.2])
+        assert close_all(distances(.Minkowski(3.0))?, [
+            1.2599210498948732, 3.2710663101885897, 1.2599210498948732, 4.020725758589058, 2.2489707226377074, 4.069111522198851,
+        ])
+        let x = sanguine.Matrix { rows: 2, cols: 3, data: [0.0, 1.0, 4.0, 2.0, 3.0, -1.0] }
+        let y = sanguine.Matrix { rows: 2, cols: 3, data: [1.0, 2.0, 0.0, 3.0, -1.0, 2.0] }
+        let correlation = pairwise_distances(x, y, .Correlation)?
+        assert close_all(correlation.data, [1.7205766921228922, 0.9615384615384616, 0.03923107716947716, 1.5])
+        let near = sanguine.Matrix { rows: 1, cols: 3, data: [0.0, 2.0, 4.0] }
+        assert close_all(pairwise_distances(x, near, .Hamming)?.data, [0.3333333333333333, 1.0])
+    }
 }
 
 test "euclidean_distances matches scikit-learn" {
-    assert close_all(euclidean_distances(left_rows(), right_rows())?.data, [1.4142135623730951, 3.605551275463989, 1.4142135623730951, 4.123105625617661, 2.5, 4.272001872658765])
+    provide { std.tasks.PoolTasks } {
+        assert close_all(euclidean_distances(left_rows(), right_rows())?.data, [1.4142135623730951, 3.605551275463989, 1.4142135623730951, 4.123105625617661, 2.5, 4.272001872658765])
+    }
 }
 
 test "manhattan_distances matches scikit-learn" {
-    assert close_all(manhattan_distances(left_rows(), right_rows())?.data, [2.0, 5.0, 2.0, 5.0, 3.5, 5.5])
+    provide { std.tasks.PoolTasks } {
+        assert close_all(manhattan_distances(left_rows(), right_rows())?.data, [2.0, 5.0, 2.0, 5.0, 3.5, 5.5])
+    }
 }
 
 test "cosine_distances matches scikit-learn" {
-    assert close_all(cosine_distances(left_rows(), right_rows())?.data, [0.10557280900008414, 1.316227766016838, 0.007722123286332372, 0.7368825942078912, 1.0, 1.9899494936611666])
+    provide { std.tasks.PoolTasks } {
+        assert close_all(cosine_distances(left_rows(), right_rows())?.data, [0.10557280900008414, 1.316227766016838, 0.007722123286332372, 0.7368825942078912, 1.0, 1.9899494936611666])
+    }
 }
 
 test "nan_euclidean_distances matches scikit-learn" {
-    let x = left_rows()
-    x.data[0] = 0.0 / 0.0
-    let got = nan_euclidean_distances(x, right_rows())?
-    assert close_all(got.data, [1.4142135623730951, 2.8284271247461903, 1.4142135623730951, 4.123105625617661, 2.5, 4.272001872658765])
-    x.data[1] = 0.0 / 0.0
-    assert nan_euclidean_distances(x, right_rows())?.data[0].is_nan()
+    provide { std.tasks.PoolTasks } {
+        let x = left_rows()
+        x.data[0] = 0.0 / 0.0
+        let got = nan_euclidean_distances(x, right_rows())?
+        assert close_all(got.data, [1.4142135623730951, 2.8284271247461903, 1.4142135623730951, 4.123105625617661, 2.5, 4.272001872658765])
+        x.data[1] = 0.0 / 0.0
+        assert nan_euclidean_distances(x, right_rows())?.data[0].is_nan()
+    }
 }
 
 test "haversine_distances matches scikit-learn" {
-    assert close_all(haversine_distances(left_rows(), right_rows())?.data, [
-        1.2745557823062943, 1.1461678890689115, 0.8715212348676054, 1.7122369591882582, 2.328731544121796, 1.7280287613276233,
-    ])
+    provide { std.tasks.PoolTasks } {
+        assert close_all(haversine_distances(left_rows(), right_rows())?.data, [
+            1.2745557823062943, 1.1461678890689115, 0.8715212348676054, 1.7122369591882582, 2.328731544121796, 1.7280287613276233,
+        ])
+    }
 }
 
 test "pairwise_distances_chunked visits every row once" {
-    let whole = distances(.Manhattan)?
-    for chunk_rows in [1u64, 2, 3, 10] {
-        let seen: Vec<f64> = []
-        pairwise_distances_chunked(left_rows(), right_rows(), .Manhattan, chunk_rows) { start, chunk =>
-            assert start * 2 == seen.len()
-            for v in chunk.data { seen.push(v) }
-        }?
-        assert seen == whole
+    provide { std.tasks.PoolTasks } {
+        let whole = distances(.Manhattan)?
+        for chunk_rows in [1u64, 2, 3, 10] {
+            let seen: Vec<f64> = []
+            pairwise_distances_chunked(left_rows(), right_rows(), .Manhattan, chunk_rows) { start, chunk =>
+                assert start * 2 == seen.len()
+                for v in chunk.data { seen.push(v) }
+            }?
+            assert seen == whole
+        }
     }
 }
 
 test "pairwise_distances_argmin_min matches scikit-learn" {
-    let nearest = pairwise_distances_argmin_min(left_rows(), right_rows(), .Euclidean)?
-    assert nearest.indices == [0, 0, 0]
-    assert close_all(nearest.distances, [1.4142135623730951, 1.4142135623730951, 2.5])
+    provide { std.tasks.PoolTasks } {
+        let nearest = pairwise_distances_argmin_min(left_rows(), right_rows(), .Euclidean)?
+        assert nearest.indices == [0, 0, 0]
+        assert close_all(nearest.distances, [1.4142135623730951, 1.4142135623730951, 2.5])
+    }
 }
 
 test "every row is nearest to itself" (seed: u64) {
-    let r = sanguine.random.State.seeded(seed)
-    let x = sanguine.Matrix { rows: 37, cols: 3, data: r.normals(111) }
-    let nearest = pairwise_distances_argmin_min(x, x, .Euclidean)?
-    for i in 0..37 { assert nearest.indices[i] == i && nearest.distances[i] == 0.0 }
+    provide { std.tasks.PoolTasks } {
+        let r = sanguine.random.State.seeded(seed)
+        let x = sanguine.Matrix { rows: 37, cols: 3, data: r.normals(111) }
+        let nearest = pairwise_distances_argmin_min(x, x, .Euclidean)?
+        for i in 0..37 { assert nearest.indices[i] == i && nearest.distances[i] == 0.0 }
+    }
 }
 
 test "pairwise_distances_argmin matches scikit-learn" {
-    assert pairwise_distances_argmin(left_rows(), right_rows(), .Manhattan)? == [0, 0, 0]
-    assert pairwise_distances_argmin(right_rows(), left_rows(), .Manhattan)? == [0, 0]
+    provide { std.tasks.PoolTasks } {
+        assert pairwise_distances_argmin(left_rows(), right_rows(), .Manhattan)? == [0, 0, 0]
+        assert pairwise_distances_argmin(right_rows(), left_rows(), .Manhattan)? == [0, 0]
+    }
 }
 
 test "paired_distances agrees with the diagonal of pairwise_distances" (seed: u64) {
-    let r = sanguine.random.State.seeded(seed)
-    let x = sanguine.Matrix { rows: 5, cols: 6, data: r.normals(30) }
-    let y = sanguine.Matrix { rows: 5, cols: 6, data: r.normals(30) }
-    for metric in [sanguine.distance.Metric.Chebyshev, sanguine.distance.Metric.Correlation] {
-        let all = pairwise_distances(x, y, metric)?
-        let paired = paired_distances(x, y, metric)?
-        for i in 0..5 { assert (paired[i] - all.at(i, i)).abs() < 1e-12 }
+    provide { std.tasks.PoolTasks } {
+        let r = sanguine.random.State.seeded(seed)
+        let x = sanguine.Matrix { rows: 5, cols: 6, data: r.normals(30) }
+        let y = sanguine.Matrix { rows: 5, cols: 6, data: r.normals(30) }
+        for metric in [sanguine.distance.Metric.Chebyshev, sanguine.distance.Metric.Correlation] {
+            let all = pairwise_distances(x, y, metric)?
+            let paired = paired_distances(x, y, metric)?
+            for i in 0..5 { assert (paired[i] - all.at(i, i)).abs() < 1e-12 }
+        }
+        assert try { paired_distances(left_rows(), right_rows(), .Euclidean)? } is .Err(.Shape { .. })
     }
-    assert try { paired_distances(left_rows(), right_rows(), .Euclidean)? } is .Err(.Shape { .. })
 }
 
 test "paired_euclidean_distances matches scikit-learn" {
-    let x = left_rows().select_rows([0, 1])
-    assert close_all(paired_euclidean_distances(x, right_rows())?, [1.4142135623730951, 4.123105625617661])
+    provide { std.tasks.PoolTasks } {
+        let x = left_rows().select_rows([0, 1])
+        assert close_all(paired_euclidean_distances(x, right_rows())?, [1.4142135623730951, 4.123105625617661])
+    }
 }
 
 test "paired_manhattan_distances matches scikit-learn" {
-    let x = left_rows().select_rows([0, 1])
-    assert close_all(paired_manhattan_distances(x, right_rows())?, [2.0, 5.0])
+    provide { std.tasks.PoolTasks } {
+        let x = left_rows().select_rows([0, 1])
+        assert close_all(paired_manhattan_distances(x, right_rows())?, [2.0, 5.0])
+    }
 }
 
 test "paired_cosine_distances matches scikit-learn" {
-    let x = left_rows().select_rows([0, 1])
-    assert close_all(paired_cosine_distances(x, right_rows())?, [0.10557280900008412, 0.7368825942078913])
+    provide { std.tasks.PoolTasks } {
+        let x = left_rows().select_rows([0, 1])
+        assert close_all(paired_cosine_distances(x, right_rows())?, [0.10557280900008412, 0.7368825942078913])
+    }
 }
 
 test "distance_metrics lists usable metrics" {
-    for (name, metric) in distance_metrics() {
-        assert !name.is_empty()
-        assert distances(metric)?.len() == 6
+    provide { std.tasks.PoolTasks } {
+        for (name, metric) in distance_metrics() {
+            assert !name.is_empty()
+            assert distances(metric)?.len() == 6
+        }
     }
 }
