@@ -376,3 +376,31 @@ pub fn LarsCV.fit(mut m: LarsCV, x: sanguine.Matrix, y: [f64], plan: sanguine.mo
 }
 
 pub fn LarsCV.predict(m: LarsCV, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
+
+/// `LassoLars` that picks the penalty that did best on rows not seen.
+/// sklearn: linear_model.LassoLarsCV
+pub struct LassoLarsCV {
+    pub fit_intercept: bool = true
+    pub positive: bool = false
+    pub max_steps: u64 = 500
+    pub max_alphas: u64 = 1000
+    pub alpha: f64 = 0.0
+    pub coef: Vec<f64> = []
+    pub intercept: f64 = 0.0
+    pub alphas: Vec<f64> = []
+    pub errors: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+}
+
+pub fn LassoLarsCV.fit(mut m: LassoLarsCV, x: sanguine.Matrix, y: [f64], plan: sanguine.model_selection.Plan) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let options = AngleOptions { crossing: .Leave, max_steps: m.max_steps, positive: m.positive }
+    let (alphas, errors) = corner_errors(x, y, plan, options, m.fit_intercept, m.max_alphas)?
+    m.alpha = alphas[best_row(errors)]
+    m.alphas = alphas
+    m.errors = errors
+    let model = LassoLars { alpha: m.alpha, fit_intercept: m.fit_intercept, positive: m.positive, max_steps: m.max_steps }
+    model.fit(x, y)?
+    m.coef = model.coef.clone()
+    m.intercept = model.intercept
+}
+
+pub fn LassoLarsCV.predict(m: LassoLarsCV, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }

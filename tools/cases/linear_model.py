@@ -112,3 +112,8 @@ def LassoLars():
 def LarsCV():
     x, y = regression(5_000, 50)
     return lambda: linear_model.LarsCV().fit(x, y).coef_
+
+@case("5000 rows, 50 columns, 5 splits", features=['linear_model.LassoLarsCV'], tolerance=1e-6)
+def LassoLarsCV():
+    x, y = regression(5_000, 50)
+    return lambda: linear_model.LassoLarsCV().fit(x, y).coef_
