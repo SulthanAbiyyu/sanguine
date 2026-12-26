@@ -41,3 +41,11 @@ fn sort_graph_by_row_values(mut c: Case) needs { std.tasks.Tasks } fails { sangu
  sanguine.neighbors.sort_graph_by_row_values(mut g)
  g.values.clone() }
 }
+
+fn KNeighborsTransformer(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 20_000, cols: 3, data: r.normals(60_000) }
+    c.run() { let m = sanguine.neighbors.KNeighborsTransformer {}
+ m.fit(x)?
+ m.transform(x)?.values.clone() }?
+}

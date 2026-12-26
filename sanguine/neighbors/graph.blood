@@ -66,3 +66,18 @@ pub fn sort_graph_by_row_values(mut graph: sanguine.Sparse) {
         }
     }
 }
+
+/// Turns rows into links to their closest training rows, for models that take a graph.
+/// sklearn: neighbors.KNeighborsTransformer
+pub struct KNeighborsTransformer {
+    /// Neighbours of each row. With distances there is one more, as each training row is its own neighbour.
+    pub count: u64 = 5
+    pub links: Links = .Distances
+    pub finder: NearestNeighbors = NearestNeighbors {}
+}
+
+pub fn KNeighborsTransformer.fit(mut m: KNeighborsTransformer, x: sanguine.Matrix) fails { sanguine.Error } { m.finder.fit(x)? }
+
+pub fn KNeighborsTransformer.transform(m: KNeighborsTransformer, x: sanguine.Matrix) -> sanguine.Sparse needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    m.finder.kneighbors(x, m.count + (if m.links is .Distances { 1 } else { 0 }))?.to_graph(m.finder.data.rows, m.links)
+}

@@ -34,3 +34,8 @@ def sort_graph_by_row_values():
     found = neighbors.radius_neighbors_graph(x, 0.2, mode='distance')
     found.sort_indices()
     return lambda: neighbors.sort_graph_by_row_values(found, copy=True, warn_when_not_sorted=False).data
+
+@case("20000 rows, 3 columns, 5 neighbours", features=['neighbors.KNeighborsTransformer'], tolerance=1e-12)
+def KNeighborsTransformer():
+    x = np.random.RandomState(0).standard_normal((20_000, 3))
+    return lambda: neighbors.KNeighborsTransformer().fit_transform(x).data
