@@ -80,3 +80,109 @@ pub fn VarianceThreshold.fit(mut m: VarianceThreshold, x: sanguine.Matrix) needs
 }
 
 pub fn VarianceThreshold.transform(m: VarianceThreshold, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } { m.selection.transform(x)? }
+
+/// How to rate columns against the target.
+@derive(Copy, Eq)
+pub enum Rating {
+    /// `f_classif`
+    Classes
+    /// `chi2`
+    Counts
+    /// `f_regression`
+    Lines
+    /// `mutual_info_classif` with continuous columns, and noise from seed 0.
+    SharedWithClasses
+    /// `mutual_info_regression` with continuous columns, and noise from seed 0.
+    SharedWithNumbers
+}
+
+priv fn Rating.rate(r: Rating, x: sanguine.Matrix, y: [f64]) -> Rated needs { std.tasks.Tasks } fails { sanguine.Error } {
+    match r {
+        .Classes => f_classif(x, y)?
+        .Counts => chi2(x, y)?
+        .Lines => f_regression(x, y, .Means)?
+        .SharedWithClasses => Rated { scores: mutual_info_classif(x, y, [], 3, 0)? }
+        .SharedWithNumbers => Rated { scores: mutual_info_regression(x, y, [], 3, 0)? }
+    }
+}
+
+/// Which columns to keep, given their ratings.
+@derive(Copy, Eq)
+pub enum Rule {
+    /// This share of the columns, from 0 to 100, with the highest scores.
+    Percentile(f64)
+    /// This many columns with the highest scores.
+    Best(u64)
+    /// Those with a chance below this. Expect this share of the useless ones to get in.
+    FalsePositives(f64)
+    /// Expect at most this share of the kept ones to be useless.
+    FalseDiscoveries(f64)
+    /// The chance that any useless one gets in is at most this.
+    AnyError(f64)
+}
+
+/// The columns that a rule keeps.
+pub fn Rule.apply(r: Rule, rated: Rated) -> SelectorMixin fails { sanguine.Error } {
+    let p = rated.scores.len()
+    if p == 0 { fail .Empty }
+    let scores = [if v.is_nan() { -std.f64.MAX } else { v } for v in rated.scores]
+    let kept = match r {
+        .Percentile(share) => {
+            if !(share >= 0.0 && share <= 100.0) { fail .InvalidParameter { name: "percentile" } }
+            let least = sanguine.stats.interpolated(scores, (100.0 - share) / 100.0)?
+            let most = (p.to_f64() * share / 100.0).to_u64()
+            let out = [share > 0.0 && (share == 100.0 || v > least) for v in scores]
+            let count: u64 = 0
+            for v in out { if v { count += 1 } }
+            // Columns at the edge get in from the left as far as there is room.
+            for j in 0..p {
+                if count >= most || share == 100.0 { break }
+                if scores[j] == least {
+                    out[j] = true
+                    count += 1
+                }
+            }
+            out
+        }
+        .Best(count) => {
+            let out: Vec<bool> = Vec.filled(p, false)
+            for j in sanguine.stats.argsort(scores)[p - std.num.min(count, p)..] { out[j] = true }
+            out
+        }
+        .FalsePositives(alpha) => below(rated, alpha)?
+        .AnyError(alpha) => {
+            let _ = below(rated, alpha)?
+            below(rated, alpha / p.to_f64())?
+        }
+        .FalseDiscoveries(alpha) => {
+            let _ = below(rated, alpha)?
+            let sorted = [rated.chances[j] for j in sanguine.stats.argsort(rated.chances)]
+            let edge: f64 = -1.0
+            for i in 0..p { if sorted[i] <= alpha / p.to_f64() * (i + 1).to_f64() { edge = sorted[i] } }
+            [v <= edge for v in rated.chances]
+        }
+    }
+    SelectorMixin { kept }
+}
+
+priv fn below(rated: Rated, alpha: f64) -> Vec<bool> fails { sanguine.Error } {
+    if rated.chances.is_empty() { fail .InvalidParameter { name: "rating" } }
+    if !(alpha >= 0.0 && alpha <= 1.0) { fail .InvalidParameter { name: "alpha" } }
+    [v < alpha for v in rated.chances]
+}
+
+/// Keeps columns by any rule.
+/// sklearn: feature_selection.GenericUnivariateSelect
+pub struct GenericUnivariateSelect {
+    pub rating: Rating = .Classes
+    pub rule: Rule = .Percentile(1e-5)
+    pub rated: Rated = Rated {}
+    pub selection: SelectorMixin = SelectorMixin {}
+}
+
+pub fn GenericUnivariateSelect.fit(mut m: GenericUnivariateSelect, x: sanguine.Matrix, y: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    m.rated = m.rating.rate(x, y)?
+    m.selection = m.rule.apply(m.rated)?
+}
+
+pub fn GenericUnivariateSelect.transform(m: GenericUnivariateSelect, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } { m.selection.transform(x)? }

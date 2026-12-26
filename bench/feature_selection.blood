@@ -60,3 +60,10 @@ fn VarianceThreshold(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Err
  m.fit(x)?
  m.variances.clone() }?
 }
+
+fn GenericUnivariateSelect(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = kinds(20_000, 100)
+    c.run() { let m = sanguine.feature_selection.GenericUnivariateSelect { rule: .Best(20) }
+ m.fit(x, y)?
+ [j.to_f64() for j in m.selection.places()] }?
+}

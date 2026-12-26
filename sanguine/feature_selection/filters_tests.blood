@@ -24,3 +24,32 @@ test "VarianceThreshold matches scikit-learn" {
         assert (try high.fit(x)).is_err()
     }
 }
+
+fn picked(rule: Rule) -> Vec<bool> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, group, _) = told()
+    let m = GenericUnivariateSelect { rule }
+    m.fit(x.select_columns([0, 1, 2, 3]), group)?
+    m.selection.kept
+}
+
+test "GenericUnivariateSelect matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        assert picked(.Percentile(60.0))? == [true, true, false, false]
+        assert picked(.Best(3))? == [true, true, true, false]
+        assert picked(.FalsePositives(0.2))? == [false, true, false, false]
+        assert picked(.FalseDiscoveries(0.3))? == [false, true, false, false]
+        assert picked(.AnyError(0.01))? == [false, true, false, false]
+        assert (try picked(.Percentile(101.0))).is_err() && (try picked(.AnyError(2.0))).is_err()
+        // Two columns share the edge, and there is room for one.
+        let tied = Rated { scores: [1.0, 2.0, 2.0, 3.0] }
+        assert Rule.Percentile(50.0).apply(tied)?.kept == [false, true, false, true]
+        assert Rule.Best(2).apply(tied)?.kept == [false, false, true, true] && Rule.Percentile(100.0).apply(tied)?.places().len() == 4
+        assert (try Rule.FalsePositives(0.1).apply(tied)).is_err()
+        let (x, _, number) = told()
+        for rating in [Rating.Lines, Rating.SharedWithNumbers] {
+            let m = GenericUnivariateSelect { rating, rule: .Best(1) }
+            m.fit(x, number)?
+            assert m.selection.places() == [0]
+        }
+    }
+}
