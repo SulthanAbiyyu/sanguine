@@ -11,3 +11,39 @@ fn CallbackContext(mut c: Case) {
  }
  [last] }
 }
+
+struct Listener {
+    setups: u64 = 0
+    begins: u64 = 0
+    ends: u64 = 0
+    teardowns: u64 = 0
+}
+
+impl sanguine.callback.FitCallback for Listener {
+    fn setup(mut c: Self, _: sanguine.callback.Task) fails { sanguine.Error } { c.setups += 1 }
+
+    fn begin(mut c: Self, _: sanguine.callback.Task) { c.begins += 1 }
+
+    fn end(mut c: Self, _: sanguine.callback.Task) -> bool {
+        c.ends += 1
+        false
+    }
+
+    fn teardown(mut c: Self, _: sanguine.callback.Task) fails { sanguine.Error } { c.teardowns += 1 }
+}
+fn FitCallback(mut c: Case) {
+    let steps: u64 = 100
+    c.run() { let root = sanguine.callback.Task { model: "Model", name: "fit", steps: .Some(steps) }
+ let heard = Listener {}
+ for i in 0..steps {
+     let outer = root.part("outer", i, .Some(steps))
+     heard.begin(outer)
+     for j in 0..steps {
+         let inner = outer.part("inner", j, .Some(0))
+         heard.begin(inner)
+         heard.end(inner)
+     }
+     heard.end(outer)
+ }
+ [heard.ends.to_f64()] }
+}

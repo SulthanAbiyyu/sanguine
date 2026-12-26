@@ -7,3 +7,36 @@ test "CallbackContext numbers tasks inside tasks" {
     let inner = one.handed_to("Ridge", .Some(3))
     assert inner.path == [0, 1] && inner.model == "Ridge" && inner.depth == 1 && inner.part("round", 2, .Some(0)).path == [0, 1, 2]
 }
+
+/// Counts what it hears, and asks to stop after some tasks.
+struct Counter {
+    setups: u64 = 0
+    begins: u64 = 0
+    ends: u64 = 0
+    teardowns: u64 = 0
+    limit: u64 = 1_000_000
+}
+
+impl FitCallback for Counter {
+    fn setup(mut c: Self, _: Task) fails { sanguine.Error } { c.setups += 1 }
+
+    fn begin(mut c: Self, _: Task) { c.begins += 1 }
+
+    fn end(mut c: Self, _: Task) -> bool {
+        c.ends += 1
+        c.ends >= c.limit
+    }
+
+    fn teardown(mut c: Self, _: Task) fails { sanguine.Error } { c.teardowns += 1 }
+}
+
+test "FitCallback is told of everything, also in pairs" {
+    let root = Task { model: "Model", name: "fit" }
+    let both = Both { first: Counter {}, second: Both { first: Counter { limit: 2 }, second: Counter {} } }
+    both.setup(root)?
+    both.begin(root)
+    assert !both.end(root) && both.end(root)
+    both.teardown(root)?
+    let c = both.second.first
+    assert both.first.setups == 1 && both.first.begins == 1 && both.first.ends == 2 && c.ends == 2 && c.teardowns == 1 && both.second.second.teardowns == 1
+}

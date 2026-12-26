@@ -38,3 +38,17 @@ def tasks():
 def CallbackContext():
     steps = 100
     return lambda: tasks()
+
+def walk(callback):
+    est, root = context(callback)
+    for _ in range(100):
+        outer = root.subcontext("outer", max_subtasks=100).call_on_fit_task_begin(estimator=est)
+        for _ in range(100):
+            outer.subcontext("inner").call_on_fit_task_begin(estimator=est).call_on_fit_task_end(estimator=est)
+        outer.call_on_fit_task_end(estimator=est)
+    return callback
+
+@case("100 tasks with 100 tasks inside each", features=['callback.FitCallback'], tolerance=1e-12)
+def FitCallback():
+    steps = 100
+    return lambda: walk(Counter()).ends

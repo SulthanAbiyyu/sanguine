@@ -26,3 +26,45 @@ pub fn Task.part(t: Task, name: str, id: u64, steps: Option<u64>) -> Task {
 pub fn Task.handed_to(t: Task, model: str, steps: Option<u64>) -> Task {
     Task { model: model.clone(), name: "fit", path: t.path.clone(), steps, depth: t.depth + 1 }
 }
+
+/// Something that hears about tasks.
+/// sklearn: callback.FitCallback
+pub trait FitCallback {
+    /// Before the first task.
+    fn setup(mut c: Self, root: Task) fails { sanguine.Error };
+    fn begin(mut c: Self, t: Task);
+    /// `true` asks the model to stop.
+    fn end(mut c: Self, t: Task) -> bool;
+    /// After the last task, also when the fit failed.
+    fn teardown(mut c: Self, root: Task) fails { sanguine.Error };
+}
+
+/// Tells both. Put one inside another for more than two.
+pub struct Both<A, B> {
+    pub first: A
+    pub second: B
+}
+
+impl<A: FitCallback, B: FitCallback> FitCallback for Both<A, B> {
+    fn setup(mut c: Self, root: Task) fails { sanguine.Error } {
+        c.first.setup(root)?
+        c.second.setup(root)?
+    }
+
+    fn begin(mut c: Self, t: Task) {
+        c.first.begin(t)
+        c.second.begin(t)
+    }
+
+    fn end(mut c: Self, t: Task) -> bool {
+        let a = c.first.end(t)
+        let b = c.second.end(t)
+        a || b
+    }
+
+    fn teardown(mut c: Self, root: Task) fails { sanguine.Error } {
+        let first = try c.first.teardown(root)
+        c.second.teardown(root)?
+        first?
+    }
+}
