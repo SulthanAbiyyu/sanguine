@@ -215,3 +215,201 @@ priv fn Band.curvature(b: Band, at: [f64], alpha: f64, intercept: bool) -> Vec<f
 }
 
 pub fn HuberRegressor.predict(m: HuberRegressor, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
+
+/// A linear model of the value that a share `quantile` of the targets stays below, with small coefficients
+/// or none. Where several lines are equally good, it may pick another one than scikit-learn.
+/// sklearn: linear_model.QuantileRegressor
+pub struct QuantileRegressor {
+    pub quantile: f64 = 0.5
+    /// Weight of `|coef|` against the mean loss.
+    pub alpha: f64 = 1.0
+    pub fit_intercept: bool = true
+    pub coef: Vec<f64> = []
+    pub intercept: f64 = 0.0
+    pub rounds: u64 = 0
+}
+
+/// The penalty on a coefficient equals two more rows, one that is above the line when the coefficient is
+/// negative and one when it is positive. What is left is a linear program over the rows.
+pub fn QuantileRegressor.fit(mut m: QuantileRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if !(m.quantile > 0.0 && m.quantile < 1.0) { fail .InvalidParameter { name: "quantile" } }
+    if !(m.alpha >= 0.0) { fail .InvalidParameter { name: "alpha" } }
+    if x.cols == 0 { fail .Empty }
+    sanguine.check_paired(x.rows, y.len())?
+    x.check_finite()?
+    if !sanguine.kernel.all_finite(y) { fail .NonFinite }
+    check_weights(x.rows, weights)?
+    let p = x.cols
+    let wide = if m.fit_intercept { p + 1 } else { p }
+    let rows = Vec.with_capacity<f64>((x.rows + 2 * p) * wide)
+    let heights = Vec.with_capacity<f64>(x.rows + 2 * p)
+    for i in 0..x.rows {
+        let weight = if weights.is_empty() { 1.0 } else { weights[i] }
+        if weight == 0.0 { continue }
+        for v in x.row(i) { rows.push(v * weight) }
+        if m.fit_intercept { rows.push(weight) }
+        heights.push(y[i] * weight)
+    }
+    let penalty = m.alpha * sanguine.kernel.total_weight(x.rows, weights)
+    if penalty > 0.0 {
+        for j in 0..2 * p {
+            for k in 0..wide { rows.push(if k != j / 2 { 0.0 } else if j % 2 == 0 { penalty } else { -penalty }) }
+            heights.push(0.0)
+        }
+    }
+    let (found, rounds) = split(sanguine.Matrix { rows: heights.len(), cols: wide, data: rows }, heights, m.quantile)?
+    m.coef = found[..p].to_vec()
+    m.intercept = if m.fit_intercept { found[p] } else { 0.0 }
+    m.rounds = rounds
+}
+
+/// `coef` with the least total loss, where the loss of a row is `share` times what it is above the line, or
+/// `1 - share` times what it is below. An interior point method: every row has a place between 0, below the
+/// line, and 1, above it, that a pair of slacks pushes to one of the ends.
+priv fn split(x: sanguine.Matrix, y: [f64], share: f64) -> (Vec<f64>, u64) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (n, p) = (x.rows, x.cols)
+    let ones: Vec<f64> = Vec.filled(n, 1.0)
+    let coef = weigh(x, ones)?.along(x, y)
+    let rest = y.to_vec()
+    sanguine.kernel.add_lines(mut rest, x.data, [-v for v in coef])
+    let size: f64 = 0.0
+    for r in rest { size += r.abs() / n.to_f64() }
+    if size == 0.0 { return (coef, 0) }
+    let place: Vec<f64> = Vec.filled(n, 1.0 - share)
+    let low = [std.f64.max(-r, 0.0) + 0.01 * size for r in rest]
+    let high = [std.f64.max(r, 0.0) + 0.01 * size for r in rest]
+    let (pull, sizes) = (Vec.filled(n, 0.0f64), Vec.filled(n, 0.0f64))
+    let step: Vec<f64> = Vec.filled(n, 0.0)
+    let rounds: u64 = 0
+    while rounds < 100 {
+        let gap: f64 = 0.0
+        for i in 0..n { gap += low[i] * place[i] + high[i] * (1.0 - place[i]) }
+        if !(gap > 1e-13 * loss(x, y, coef, share)) || gap <= 1e-15 * size { break }
+        rounds += 1
+        for i in 0..n {
+            sizes[i] = 1.0 / (low[i] / place[i] + high[i] / (1.0 - place[i]))
+            pull[i] = high[i] - low[i]
+        }
+        // Rows at the very ends leave too little to solve for. The point is as good as it gets then.
+        let factor = try weigh(x, sizes)
+        if factor is .Ok(system) {
+            let way = system.along(x, [sizes[i] * pull[i] for i in 0..n])
+            advance(x, way, sizes, pull, mut step)
+            let (most, most_slack) = (1.0f64, 1.0f64)
+            for i in 0..n {
+                let (up, down) = (-low[i] * (1.0 + step[i] / place[i]), -high[i] * (1.0 - step[i] / (1.0 - place[i])))
+                most = std.f64.min(most, reach(place[i], step[i], 1.0 - place[i]))
+                most_slack = std.f64.min(most_slack, std.f64.min(reach(low[i], up, std.f64.INFINITY), reach(high[i], down, std.f64.INFINITY)))
+            }
+            let next: f64 = 0.0
+            for i in 0..n {
+                let (up, down) = (-low[i] * (1.0 + step[i] / place[i]), -high[i] * (1.0 - step[i] / (1.0 - place[i])))
+                next += (low[i] + most_slack * up) * (place[i] + most * step[i]) + (high[i] + most_slack * down) * (1.0 - place[i] - most * step[i])
+            }
+            // The second step makes up for the bend that the first one ignored, and stays clear of the ends.
+            let ratio = next / gap
+            let aim = gap * ratio * ratio * ratio / (2.0 * n.to_f64())
+            let bends = Vec.with_capacity<(f64, f64)>(n)
+            for i in 0..n {
+                let (a, s) = (place[i], 1.0 - place[i])
+                let up = -low[i] * (1.0 + step[i] / a)
+                let down = -high[i] * (1.0 - step[i] / s)
+                bends.push(((aim - step[i] * up) / a, (aim + step[i] * down) / s))
+                let (toward, back) = bends[i]
+                pull[i] += toward - back
+            }
+            way = system.along(x, [sizes[i] * pull[i] for i in 0..n])
+            advance(x, way, sizes, pull, mut step)
+            let (ups, downs) = (Vec.with_capacity<f64>(n), Vec.with_capacity<f64>(n))
+            most = 1.0
+            most_slack = 1.0
+            for i in 0..n {
+                let (toward, back) = bends[i]
+                ups.push(toward - low[i] - low[i] * step[i] / place[i])
+                downs.push(back - high[i] + high[i] * step[i] / (1.0 - place[i]))
+                most = std.f64.min(most, 0.99995 * reach(place[i], step[i], 1.0 - place[i]))
+                most_slack = std.f64.min(most_slack, 0.99995 * std.f64.min(reach(low[i], ups[i], std.f64.INFINITY), reach(high[i], downs[i], std.f64.INFINITY)))
+            }
+            if !sanguine.kernel.all_finite(step) { break }
+            sanguine.kernel.add_scaled(mut place, most, step)
+            sanguine.kernel.add_scaled(mut low, most_slack, ups)
+            sanguine.kernel.add_scaled(mut high, most_slack, downs)
+            sanguine.kernel.add_scaled(mut coef, most_slack, way)
+        } else {
+            break
+        }
+    }
+    // Some best line passes through as many rows as it has coefficients: those that never chose an end.
+    if corner(x, y, place) is .Some(exact) {
+        if loss(x, y, exact, share) <= loss(x, y, coef, share) * (1.0 + 1e-9) { coef = exact }
+    }
+    if !sanguine.kernel.all_finite(coef) { fail .NonFinite }
+    (coef, rounds)
+}
+
+/// How far to go from `at` along `step` before reaching zero or, the other way, `room`.
+@inline
+priv fn reach(at: f64, step: f64, room: f64) -> f64 { if step < 0.0 { -at / step } else if step > 0.0 { room / step } else { std.f64.INFINITY } }
+
+/// `step = sizes (pull - x . way)`
+priv fn advance(x: sanguine.Matrix, way: [f64], sizes: [f64], pull: [f64], mut step: [f64]) {
+    std.slice.copy_from(mut step, pull)
+    sanguine.kernel.add_lines(mut step, x.data, [-v for v in way])
+    for i in 0..x.rows { step[i] = step[i] * sizes[i] }
+}
+
+priv fn loss(x: sanguine.Matrix, y: [f64], coef: [f64], share: f64) -> f64 {
+    let rest = y.to_vec()
+    sanguine.kernel.add_lines(mut rest, x.data, [-v for v in coef])
+    let out: f64 = 0.0
+    for r in rest { out += if r > 0.0 { share * r } else { (share - 1.0) * r } }
+    out
+}
+
+/// Factors `x^T diag(sizes) x`.
+priv struct Weighed { factor: sanguine.linalg.Cholesky }
+
+priv fn weigh(x: sanguine.Matrix, sizes: [f64]) -> Weighed needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let gram = measure(x, [], sizes, false)?.gram
+    let trace: f64 = 0.0
+    for j in 0..x.cols { trace += gram[j * x.cols + j] }
+    for j in 0..x.cols { gram[j * x.cols + j] += 1e-15 * trace + std.f64.MIN_POSITIVE }
+    Weighed { factor: sanguine.linalg.Cholesky.new(gram, x.cols)? }
+}
+
+priv fn Weighed.along(m: Weighed, x: sanguine.Matrix, right: [f64]) -> Vec<f64> {
+    let out = sanguine.linalg.times_flipped(x, right)
+    m.factor.solve(mut out)
+    out
+}
+
+/// The line through the rows furthest from both ends that do not depend on each other.
+priv fn corner(x: sanguine.Matrix, y: [f64], place: [f64]) -> Option<Vec<f64>> needs { sanguine.linalg.Products } {
+    let p = x.cols
+    let order = sanguine.stats.argsort([-std.f64.min(v, 1.0 - v) for v in place])
+    let basis: Vec<Vec<f64>> = []
+    let (rows, heights): (Vec<f64>, Vec<f64>) = ([], [])
+    for i in order {
+        if basis.len() == p { break }
+        let left = x.row(i).to_vec()
+        let size = sanguine.kernel.dot(left, left)
+        // Twice, because the first pass leaves rounding errors.
+        for _ in 0u64..2 {
+            for b in basis {
+                let along = sanguine.kernel.dot(left, b)
+                sanguine.kernel.add_scaled(mut left, -along, b)
+            }
+        }
+        let now = sanguine.kernel.dot(left, left)
+        if !(now > 1e-16 * size) { continue }
+        basis.push([v / now.sqrt() for v in left])
+        for v in x.row(i) { rows.push(v) }
+        heights.push(y[i])
+    }
+    if basis.len() < p { return .None }
+    let solved = try sanguine.linalg.Lu.new(rows, p).solve(heights)
+    if solved is .Ok(coef) { return .Some(coef) }
+    .None
+}
+
+pub fn QuantileRegressor.predict(m: QuantileRegressor, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }

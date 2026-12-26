@@ -34,3 +34,40 @@ test "HuberRegressor copes with a perfect line and useless columns" {
         assert close(model.predict(x)?, [3.0, 5.0, 7.0, 9.0, 11.0], 1e-3)
     }
 }
+
+test "QuantileRegressor matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = spiked()
+        let model = QuantileRegressor { quantile: 0.3, alpha: 0.05 }
+        model.fit(x, y, [])?
+        assert close(model.coef, [0.9967535398121488, -1.823684145886508, 0.048997044358940915], 1e-9) && close([model.intercept], [2.919878664305691], 1e-9)
+        model.fit(x, y, [(i % 4).to_f64() + 0.3 for i in 0..40])?
+        assert close(model.coef, [1.0513399388575486, -1.7826751807294277, 0.03186829522630611], 1e-9)
+        let other = QuantileRegressor { quantile: 0.77, alpha: 0.0, fit_intercept: false }
+        other.fit(x, y, [])?
+        assert close(other.coef, [2.1019680642405114, -1.1291335994980762, 1.84465692759194], 1e-9) && other.intercept == 0.0
+        let past_the_end = QuantileRegressor { quantile: 1.0 }
+        assert try { past_the_end.fit(x, y, [])? } is .Err(.InvalidParameter { .. })
+    }
+}
+
+test "QuantileRegressor drops every column under a strong penalty" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = spiked()
+        let model = QuantileRegressor { quantile: 0.41, alpha: 100.0 }
+        model.fit(x, y, [])?
+        let below: u64 = 0
+        for v in y { if v < model.intercept - 1e-9 { below += 1 } }
+        assert close(model.coef, [0.0, 0.0, 0.0], 1e-12) && below == 16
+    }
+}
+
+test "QuantileRegressor accepts equal targets" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, _) = spiked()
+        let model = QuantileRegressor {}
+        let y: Vec<f64> = Vec.filled(40, 2.0)
+        model.fit(x, y, [])?
+        assert close(model.predict(x)?, y, 1e-9)
+    }
+}

@@ -182,3 +182,8 @@ def LogisticRegressionCV():
 def HuberRegressor():
     x, y = regression(20_000, 20)
     return lambda: linear_model.HuberRegressor(max_iter=1000).fit(x, y).coef_
+
+@case("2000 rows, 10 columns", features=['linear_model.QuantileRegressor'], tolerance=1e-6)
+def QuantileRegressor():
+    x, y = regression(2_000, 10)
+    return lambda: linear_model.QuantileRegressor(quantile=0.3, alpha=0.01).fit(x, y).coef_

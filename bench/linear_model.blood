@@ -259,3 +259,10 @@ fn HuberRegressor(mut c: Case) needs { sanguine.linalg.Products } fails { sangui
  model.fit(x, y, [])?
  model.coef.clone() } }?
 }
+
+fn QuantileRegressor(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = regression(2_000, 10)
+    c.run() { { let model = sanguine.linear_model.QuantileRegressor { quantile: 0.3, alpha: 0.01 }
+ model.fit(x, y, [])?
+ model.coef.clone() } }?
+}
