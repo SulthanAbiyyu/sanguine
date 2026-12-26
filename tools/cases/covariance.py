@@ -70,3 +70,8 @@ def GraphicalLasso():
 def graphical_lasso():
     a = covariance.empirical_covariance(chained(1000, 100))
     return lambda: covariance.graphical_lasso(a, 0.05,tol=1e-8,enet_tol=1e-10,max_iter=1000)[1]
+
+@case("500 rows, 30 columns in a chain, 4 times 4 penalties, 5 folds, gap below 1e-8", features=['covariance.GraphicalLassoCV'], tolerance=1e-5)
+def GraphicalLassoCV():
+    x = chained(500, 30)
+    return lambda: covariance.GraphicalLassoCV(tol=1e-8,enet_tol=1e-10,max_iter=1000).fit(x).precision_

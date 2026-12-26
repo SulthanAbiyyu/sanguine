@@ -363,6 +363,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "BayesianGaussianMixture" => BayesianGaussianMixture(mut c)?
             "GraphicalLasso" => GraphicalLasso(mut c)?
             "graphical_lasso" => graphical_lasso(mut c)?
+            "GraphicalLassoCV" => GraphicalLassoCV(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

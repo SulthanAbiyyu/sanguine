@@ -85,3 +85,11 @@ fn graphical_lasso(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Task
     c.run() { let (_, precision) = sanguine.covariance.graphical_lasso(a, 0.05, sanguine.covariance.GraphOptions { tolerance: 1e-8, inner_tolerance: 1e-10, max_rounds: 1000 })?
  precision.data.clone() }?
 }
+
+fn GraphicalLassoCV(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = chained(500, 30)
+ let plan = sanguine.model_selection.KFold { splits: 5 }.split(500)?
+    c.run() { let m = sanguine.covariance.GraphicalLassoCV { options: sanguine.covariance.GraphOptions { tolerance: 1e-8, inner_tolerance: 1e-10, max_rounds: 1000 } }
+ m.fit(x, plan)?
+ m.precision.data.clone() }?
+}
