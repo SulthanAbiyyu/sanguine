@@ -84,6 +84,7 @@ pub enum Kernel {
     Constant(ConstantKernel)
     Rbf(RBF)
     White(WhiteKernel)
+    Sum(Sum)
 }
 
 /// All numbers, those of the parts of a kernel in their order.
@@ -92,6 +93,7 @@ pub fn Kernel.hyperparameters(k: Kernel) -> Vec<Hyperparameter> {
         .Constant(own) => own.hyperparameters()
         .Rbf(own) => own.hyperparameters()
         .White(own) => own.hyperparameters()
+        .Sum(own) => all_numbers(own.parts)
     }
 }
 
@@ -101,7 +103,24 @@ priv fn Kernel.renewed(k: Kernel, values: [f64]) -> Kernel {
         .Constant(own) => .Constant(own.renewed(values))
         .Rbf(own) => .Rbf(own.renewed(values))
         .White(own) => .White(own.renewed(values))
+        .Sum(own) => .Sum(Sum { parts: renewed_all(own.parts, values) })
     }
+}
+
+priv fn all_numbers(parts: [Kernel]) -> Vec<Hyperparameter> {
+    let out: Vec<Hyperparameter> = []
+    for part in parts { out.append_move(part.hyperparameters()) }
+    out
+}
+
+priv fn renewed_all(parts: [Kernel], values: [f64]) -> Vec<Kernel> {
+    let at: u64 = 0
+    let out: Vec<Kernel> = []
+    for part in parts {
+        out.push(part.renewed(values[at..]))
+        at += part.hyperparameters().len()
+    }
+    out
 }
 
 /// Logarithms of the numbers that fitting may change.
@@ -138,6 +157,7 @@ pub fn Kernel.is_stationary(k: Kernel) -> bool {
         .Constant(_) => true
         .Rbf(_) => true
         .White(_) => true
+        .Sum(own) => own.parts.all({ part => part.is_stationary() })
     }
 }
 
@@ -151,6 +171,7 @@ priv fn check_kernel(k: Kernel, x: sanguine.Matrix) fails { sanguine.Error } {
 priv fn Kernel.check_parts(k: Kernel, cols: u64) fails { sanguine.Error } {
     match k {
         .Rbf(own) => check_lengths(own.length_scale, cols)?
+        .Sum(own) => for part in own.parts { part.check_parts(cols)? }
         _ => {}
     }
 }
@@ -161,6 +182,11 @@ pub fn Kernel.diagonal(k: Kernel, x: sanguine.Matrix) -> Vec<f64> fails { sangui
     match k {
         .Constant(own) => Vec.filled(x.rows, own.constant_value)
         .White(own) => Vec.filled(x.rows, own.noise_level)
+        .Sum(own) => {
+            let out: Vec<f64> = Vec.filled(x.rows, 0.0)
+            for part in own.parts { sanguine.kernel.add_scaled(mut out, 1.0, part.diagonal(x)?) }
+            out
+        }
         _ => Vec.filled(x.rows, 1.0)
     }
 }
@@ -213,6 +239,7 @@ priv fn Kernel.source(k: Kernel) -> Source {
 /// Whether the kernel or a part of it works from `s`.
 priv fn Kernel.wants(k: Kernel, s: Source) -> bool {
     match k {
+        .Sum(own) => own.parts.any({ part => part.wants(s) })
         _ => k.source() == s
     }
 }
@@ -259,10 +286,36 @@ priv fn filled(t: Table, move form: Form) -> sanguine.Matrix {
 /// Values that a thread works through in one go.
 const PIECE: u64 = 4096
 
+/// Adds `form` to every value, or multiplies by it.
+priv fn Form.join(f: Form, mut out: [f64], cols: u64, is_product: bool) needs { std.tasks.Tasks } {
+    match f {
+        .Level(v) => if !is_product || v != 1.0 { std.tasks.par_for_chunks_mut(mut out, PIECE) { _, mut part => for a in mut part { a = if is_product { a * v } else { a + v } } } }
+        .Diagonal(v) => {
+            if !is_product { for i in 0..cols { out[i * cols + i] += v } } else {
+                for i in 0..cols {
+                    let kept = out[i * cols + i] * v
+                    for j in 0..cols { out[i * cols + j] = 0.0 }
+                    out[i * cols + i] = kept
+                }
+            }
+        }
+        .Full(own) => std.tasks.par_for_chunks_mut(mut out, PIECE) { k, mut part =>
+            let from = own[k * PIECE..][..part.len()]
+            if is_product { sanguine.kernel.blend(mut part, from, { a, b => a * b }) } else { sanguine.kernel.blend(mut part, from, { a, b => a + b }) }
+        }
+    }
+}
+
 priv fn grow_on(k: Kernel, t: Table) -> Grown needs { std.tasks.Tasks } fails { sanguine.Error } {
     match k {
         .Constant(own) => return Grown { form: .Level(own.constant_value) }
         .White(own) => return Grown { form: if t.is_same { .Diagonal(own.noise_level) } else { .Level(0.0) } }
+        .Sum(own) => {
+            let below = [grow_on(part, t)? for part in own.parts]
+            let out: Vec<f64> = Vec.filled(t.x.rows * t.y.rows, 0.0)
+            for one in below { one.form.join(mut out, t.y.rows, false) }
+            return Grown { form: .Full(out), below }
+        }
         _ => {}
     }
     let base: Vec<f64> = if k.source() == .Own { k.measure(t)? } else { [] }
@@ -320,6 +373,7 @@ priv fn Kernel.pull(k: Kernel, t: Table, grown: Grown, weights: [f64], scale: f6
             for i in 0..n { sum += weights[i * n + i] }
             out.push(scale * own.noise_level * sum)
         }
+        .Sum(own) => for i in 0..own.parts.len() { own.parts[i].pull(t, grown.below[i], weights, scale, mut out)? }
         .Rbf(own) => if grown.form is .Full(values) { pull_lengths(k, own.length_scale, t, grown.base, values, weights, scale, mut out) }
     }
 }
@@ -404,3 +458,9 @@ pub struct WhiteKernel {
 
 pub fn WhiteKernel.hyperparameters(k: WhiteKernel) -> Vec<Hyperparameter> { [Hyperparameter { name: "noise_level", value: k.noise_level, range: k.range }] }
 priv fn WhiteKernel.renewed(k: WhiteKernel, values: [f64]) -> WhiteKernel { WhiteKernel { noise_level: values[0], ..k.clone() } }
+
+/// Adds up the similarities of its parts.
+/// sklearn: gaussian_process.kernels.Sum
+pub struct Sum { pub parts: Vec<Kernel> }
+
+pub fn Kernel.plus(k: Kernel, other: Kernel) -> Kernel { .Sum(Sum { parts: [k.clone(), other.clone()] }) }

@@ -39,3 +39,11 @@ fn WhiteKernel(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
     c.run() { let k: sanguine.gaussian_process.Kernel = .White(sanguine.gaussian_process.WhiteKernel { noise_level: 0.3 })
  k.slopes(x, w)? }?
 }
+
+fn Sum(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 1000, cols: 5, data: r.normals(5000) }
+    let w = r.units(1_000_000)
+    c.run() { let k: sanguine.gaussian_process.Kernel = .Sum(sanguine.gaussian_process.Sum { parts: [.Rbf(sanguine.gaussian_process.RBF { length_scale: [1.7] }), .White(sanguine.gaussian_process.WhiteKernel { noise_level: 0.3 })] })
+ k.slopes(x, w)? }?
+}
