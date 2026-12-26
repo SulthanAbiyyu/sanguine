@@ -78,3 +78,8 @@ fn StratifiedShuffleSplit(mut c: Case) fails { sanguine.Error } {
     let y = classes_of(200_000, 5)
     c.run() { summary(sanguine.model_selection.StratifiedShuffleSplit {}.split(y)?) }?
 }
+
+fn GroupShuffleSplit(mut c: Case) fails { sanguine.Error } {
+    let groups = classes_of(200_000, 1_000)
+    c.run() { summary(sanguine.model_selection.GroupShuffleSplit {}.split(groups)?) }?
+}

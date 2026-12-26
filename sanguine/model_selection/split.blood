@@ -581,3 +581,32 @@ priv fn deal(sizes: [u64], count: u64, mut r: sanguine.random.State) -> Vec<u64>
     }
     out
 }
+
+/// Random divisions that never tear a group apart. The sizes count groups.
+/// sklearn: model_selection.GroupShuffleSplit
+pub struct GroupShuffleSplit {
+    pub splits: u64 = 5
+    pub held: Size = .Rest
+    pub train: Size = .Rest
+    pub seed: u64 = 0
+}
+
+pub fn GroupShuffleSplit.split(m: GroupShuffleSplit, groups: [f64]) -> Plan fails { sanguine.Error } {
+    let (codes, count) = coded(groups)?
+    let (learned, tested) = sizes(count, m.train, m.held, 0.2)?
+    if m.splits == 0 { fail .InvalidParameter { name: "splits" } }
+    let r = sanguine.random.State.seeded(m.seed)
+    let splits: Vec<Draw> = []
+    for _ in 0..m.splits {
+        let picked = mixed(mut r, count, learned, tested)
+        splits.push(Draw { train: members_of(codes, count, picked.train), held: members_of(codes, count, picked.held) })
+    }
+    Plan { kind: .Drawn(splits) }
+}
+
+/// Rows whose group is in `wanted`.
+priv fn members_of(codes: [u32], count: u64, wanted: [u64]) -> Vec<u64> {
+    let inside = Vec.filled(count, false)
+    for g in wanted { inside[g] = true }
+    divide(codes.len()) { i => inside[codes[i].to_u64()] }.held.list()
+}

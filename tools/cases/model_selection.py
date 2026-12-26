@@ -77,3 +77,8 @@ def ShuffleSplit():
 def StratifiedShuffleSplit():
     y = classes_of(200_000, 5)
     return lambda: summary(model_selection.StratifiedShuffleSplit(random_state=0).split(y, y))
+
+@case("200000 rows, 1000 groups, 5 splits", features=['model_selection.GroupShuffleSplit'], tolerance=1e-12)
+def GroupShuffleSplit():
+    groups = classes_of(200_000, 1_000)
+    return lambda: summary(model_selection.GroupShuffleSplit(random_state=0).split(groups, groups=groups))

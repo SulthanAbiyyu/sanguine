@@ -94,3 +94,8 @@ test "StratifiedShuffleSplit matches scikit-learn" {
     assert try { StratifiedShuffleSplit {}.split(Y)? } is .Err(.InvalidParameter { .. })
     assert try { StratifiedShuffleSplit { held: .Count(2) }.split([1.0, 1.0, 2.0, 1.0, 1.0])? } is .Err(.InvalidTarget)
 }
+
+test "GroupShuffleSplit matches scikit-learn" {
+    assert flat(GroupShuffleSplit { splits: 3 }.split(GROUPS)?) == [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 99, 0, 1, 99, 0, 1, 2, 3, 4, 7, 8, 9, 10, 11, 99, 5, 6, 99, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 99, 11, 99]
+    assert flat(GroupShuffleSplit { splits: 2, held: .Count(2), train: .Count(1), seed: 4 }.split(GROUPS)?) == [11, 99, 2, 3, 4, 5, 6, 99, 7, 8, 9, 10, 99, 0, 1, 11, 99]
+}
