@@ -163,3 +163,16 @@ pub fn distance_metrics() -> Vec<(str, sanguine.distance.Metric)> {
         ("haversine", .Haversine),
     ]
 }
+
+/// Row `i`, column `j` holds the kernel of row `i` of `x` and row `j` of `y`.
+/// sklearn: metrics.pairwise.pairwise_kernels
+pub fn pairwise_kernels(x: sanguine.Matrix, y: sanguine.Matrix, kernel: sanguine.similarity.Kernel) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let reference = sanguine.similarity.Reference.new(y, kernel)?
+    reference.check(x)?
+    let out = sanguine.Matrix.zeros(x.rows, y.rows)
+    let rows = sanguine.parallel.block_rows(x.cols * y.rows)
+    std.tasks.par_for_chunks_mut(mut out.data, rows * y.rows) { index, mut block =>
+        reference.evaluate(x, index * rows, block.len() / y.rows, mut block)
+    }
+    out
+}

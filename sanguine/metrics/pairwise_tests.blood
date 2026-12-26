@@ -144,3 +144,14 @@ test "distance_metrics lists usable metrics" {
         }
     }
 }
+
+test "pairwise_kernels matches scikit-learn" {
+    provide { std.tasks.PoolTasks } {
+        let polynomial = pairwise_kernels(left_rows(), right_rows(), .Polynomial { degree: 2, gamma: .Some(0.5), coef0: 2.0 })?
+        assert close_all(polynomial.data, [9.0, 2.25, 36.0, 12.25, 4.0, 0.0625])
+        let rbf = pairwise_kernels(left_rows(), right_rows(), .Rbf(.Some(0.1)))?
+        assert close_all(rbf.data, [
+            0.8187307530779818, 0.2725317930340126, 0.8187307530779818, 0.1826835240527346, 0.5352614285189903, 0.16121764412977674,
+        ])
+    }
+}

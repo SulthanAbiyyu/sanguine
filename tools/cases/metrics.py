@@ -452,3 +452,8 @@ def distance_metrics():
     x, y = two_samples(300, 2)
     return lambda: [metrics.pairwise.distance_metrics()[name](x, y).sum()
                     for name in ("euclidean", "manhattan", "cosine", "nan_euclidean", "haversine")]
+
+@case("1000 by 1000 rows, 20 columns", features=['metrics.pairwise.pairwise_kernels'], tolerance=1e-12)
+def pairwise_kernels():
+    x, y = two_samples(1_000, 20)
+    return lambda: metrics.pairwise.pairwise_kernels(x, y, metric="rbf", gamma=0.1)

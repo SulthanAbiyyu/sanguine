@@ -504,3 +504,8 @@ fn distance_metrics(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Erro
         out
      }?
 }
+
+fn pairwise_kernels(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = two_samples(1_000, 20)
+    c.run() { sanguine.metrics.pairwise_kernels(x, y, .Rbf(.Some(0.1)))?.data }?
+}
