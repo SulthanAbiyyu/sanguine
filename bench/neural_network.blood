@@ -1,0 +1,12 @@
+namespace bench
+
+
+fn MLPClassifier(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 4000, cols: 20, data: r.normals(80_000) }
+    let e = r.normals(4000)
+    let y: Vec<f64> = [if x.at(i, 0) * x.at(i, 1) + x.at(i, 2) + 0.5 * e[i] > 0.7 { 2.0 } else if x.at(i, 3) + 0.5 * e[i] > 0.0 { 1.0 } else { 0.0 } for i in 0u64..4000]
+    c.run() { let m = sanguine.neural_network.MLPClassifier { training: sanguine.neural_network.Training { max_rounds: 20 } }
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}

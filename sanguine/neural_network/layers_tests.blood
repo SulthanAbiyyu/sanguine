@@ -1,0 +1,84 @@
+namespace sanguine.neural_network
+
+fn begins(a: [f64], b: [f64], slack: f64) -> bool {
+    if a.len() < b.len() { return false }
+    for i in 0..b.len() { if !((a[i] - b[i]).abs() <= slack * (1.0 + b[i].abs())) { return false } }
+    true
+}
+
+/// Ninety rows with a target `y`, three classes `c`, two classes `b`, counts `k` and weights `w`.
+struct Dots { x: sanguine.Matrix, y: Vec<f64>, c: Vec<f64>, b: Vec<f64>, k: Vec<f64>, w: Vec<f64> }
+
+fn dots() -> Dots {
+    let r = sanguine.random.State.seeded(6)
+    let x = sanguine.Matrix { rows: 90, cols: 4, data: r.normals(360) }
+    let e = r.normals(90)
+    let w = [(v + 1).to_f64() * 0.5 for v in r.integers(3, 90)]
+    let y = [(((2.0 * x.at(i, 0)).sin() + x.at(i, 1) * x.at(i, 2) + 0.2 * e[i]) * 1024.0).floor() / 1024.0 for i in 0u64..90]
+    let c: Vec<f64> = [if x.at(i, 0) + 0.3 * e[i] > 0.5 { 2.0 } else if x.at(i, 1) * x.at(i, 2) > 0.0 { 1.0 } else { 0.0 } for i in 0u64..90]
+    let b: Vec<f64> = [if v > 0.0 { 1.0 } else { 0.0 } for v in c]
+    Dots { x, k: [std.f64.max((2.0 * v).floor(), 0.0) for v in y], y, c, b, w }
+}
+
+/// Whether a network ends with these numbers, loss and rounds.
+fn ends(n: Network, last: [f64], loss: f64, rounds: u64, slack: f64) -> bool {
+    begins(n.weights[n.weights.len() - last.len()..], last, slack) && (n.loss - loss).abs() <= slack * (1.0 + loss.abs()) && n.rounds == rounds
+}
+
+test "MLPClassifier takes the same steps as scikit-learn" {
+    provide { sanguine.linalg.Pure, std.tasks.PoolTasks } {
+        let t = dots()
+        let first = t.x.select_rows([0, 1, 2, 3, 4, 5])
+        {
+            let m = MLPClassifier { training: Training { hidden: [12], seed: 5 } }
+            m.fit(t.x, t.c, [])?
+            assert ends(m.network, [-0.14515046673378293, -0.3746626970415361, -0.3130816445524276, -0.2901009965386799, -0.11742249256010812, 0.7662231667403698, 0.18330536526152552, 0.26113910477077046, -0.037986298801013355, 0.2403545037692959, -0.4467492540422555, 0.05184662668460814], 0.9406863390267102, 200, 1e-9) && begins(m.predict_proba(first)?.data, [0.29818944965167593, 0.3752742326603919, 0.32653631768793207, 0.37065803732629715, 0.5303405734308301, 0.09900138924287284, 0.17140454440413358, 0.0513367553675146, 0.7772587002283518, 0.39200765957614964, 0.26770669953316634, 0.340285640890684, 0.4202170894127499, 0.2717908625709103, 0.3079920480163398, 0.3878009779579862, 0.15364142239393777, 0.458557599648076], 1e-9)
+        }
+        {
+            let m = MLPClassifier { training: Training { hidden: [7, 5], bend: .Tanh, batch: .Some(16), max_rounds: 60, alpha: 0.1, seed: 5 } }
+            m.fit(t.x, t.b, t.w)?
+            assert ends(m.network, [-0.5058367876509485, -0.7609632852633454, -0.3825894345499073, 0.2685838699781916, 0.4176743155121683, -0.6479979553569637, -0.525007439214929, -0.4371260504895771, -0.08860456717617651, -0.3872570826322651, 0.40775538337927547, 0.8058267693660064], 0.5662157378870536, 60, 1e-9) && begins(m.predict_proba(first)?.data, [0.3303081026717579, 0.6696918973282421, 0.3666893341873899, 0.6333106658126101, 0.16216395885315293, 0.8378360411468471, 0.37701223126005823, 0.6229877687399418, 0.2735734238768569, 0.7264265761231431, 0.4103367041975603, 0.5896632958024397], 1e-9)
+        }
+        {
+            let m = MLPClassifier { training: Training { hidden: [9], by: .Sgd { pace: .Adaptive, momentum: 0.9, looks_ahead: true }, rate: 0.3, batch: .Some(20), bend: .Logistic, max_rounds: 150, tolerance: 1e-3, patience: 3, seed: 5 } }
+            m.fit(t.x, t.c, [])?
+            assert ends(m.network, [-0.10875924354201655, -0.39581180145352335, 0.09677644187631843, -0.9344656156666492, -0.48369165679330134, -0.25454371743355475, 0.009712847685585082, -0.050455631835477105, 0.330330957864988, -0.12895089746759122, 0.3963412887498109, -0.3450750539669386], 0.5997239132388238, 66, 1e-9) && begins(m.predict_proba(first)?.data, [0.4025132799622477, 0.5960153762256074, 0.0014713438121449684, 0.3288833294400092, 0.6711084987039603, 8.171856030494231e-06, 0.0020675702606321456, 0.007499896932973649, 0.9904325328063942, 0.43570640753936357, 0.5625902830301327, 0.0017033094305036443, 0.34195087633158505, 0.6287332995787154, 0.029315824089699537, 0.5277725063273025, 0.3404483693570745, 0.13177912431562297], 1e-9)
+        }
+        {
+            let m = MLPClassifier { training: Training { hidden: [6], by: .Lbfgs, bend: .Tanh, max_rounds: 25, seed: 5 } }
+            m.fit(t.x, t.c, [])?
+            assert ends(m.network, [-3.9354337503300822, 3.752205259849823, 0.7541443568751723, 2.139199996127289, -3.111961309441039, -0.5278763130729771, -0.623845767197634, 3.725586581788041, -4.149935867376706, 1.7588510837789777, -0.646687959494777, -0.0816741180593924], 0.10676832268586893, 25, 1e-6) && begins(m.predict_proba(first)?.data, [0.0010688645340214634, 0.9989311299283825, 5.537596136192224e-09, 0.0003662323465694076, 0.9996337676533856, 4.486251272052958e-14, 4.327140556613072e-08, 0.003098315492916394, 0.9969016412356779, 0.2247646279198992, 0.7735757695808123, 0.0016596024992884108, 0.9942908596834158, 0.00417179741738467, 0.0015373428991994906, 0.9996512506683379, 0.00010746706060977448, 0.00024128227105221482], 1e-6)
+        }
+        {
+            let m = MLPClassifier { training: Training { hidden: [5], rate: 0.01, seed: 5 } }
+            let (a, z) = (t.x.select_rows([0u64 + i for i in 0..40]), t.x.select_rows([0u64 + i for i in 40..90]))
+            m.partial_fit(a, t.c[..40], [], [0.0, 1.0, 2.0])?
+            m.partial_fit(z, t.c[40..], [], [])?
+            assert ends(m.network, [-0.8433193599463339, 0.04663841726111629, 0.2225658658096083, 0.821148737338482, 0.14366903039943452, -0.4018158306319775, -0.3710327560890998, -0.42231127359308174, -0.30100226109568207, -0.3972439260677937, 0.5416116481344335, 0.6217454837553382], 1.532921926196933, 1, 1e-9) && begins(m.predict_proba(first)?.data, [0.0994948907804771, 0.26993837352419037, 0.6305667356953326, 0.02003597684861979, 0.14529023781760475, 0.8346737853337755, 0.3356565609912229, 0.21466883865689204, 0.44967460035188495, 0.12172270102970895, 0.3153074063005571, 0.5629698926697339, 0.1412003275849366, 0.3783199302930364, 0.48047974212202715, 0.05601643412539561, 0.1265253680820812, 0.8174581977925232], 1e-9)
+        }
+    }
+}
+test "MLPClassifier learns, stops early and goes on" {
+    provide { sanguine.linalg.Pure, std.tasks.PoolTasks } {
+        let t = dots()
+        let m = MLPClassifier { training: Training { hidden: [20], rate: 0.01, max_rounds: 300 } }
+        assert (try m.predict(t.x)).is_err()
+        m.fit(t.x, t.c, [])?
+        let found = m.predict(t.x)?
+        assert sanguine.metrics.accuracy_score(t.c, found, [])? > 0.9
+        let before = m.network.loss
+        m.training.starts_warm = true
+        m.training.max_rounds = 5
+        m.fit(t.x, t.c, [])?
+        assert m.network.loss < before * 1.1 && (try m.fit(t.x, t.b, [])).is_err()
+        for y in [t.b.clone(), t.c.clone()] {
+            let early = MLPClassifier { training: Training { hidden: [8], rate: 0.02, patience: 40, holds_out: .Some(0.2) } }
+            early.fit(t.x, y, [])?
+            assert early.network.scores.len() == early.network.rounds && early.network.rounds < 200 && sanguine.metrics.accuracy_score(y, early.predict(t.x)?, [])? > 0.6
+        }
+        let bad = MLPClassifier { training: Training { hidden: [0] } }
+        assert (try m.fit(t.x, t.c[..5], [])).is_err() && (try bad.fit(t.x, t.c, [])).is_err()
+        bad.training.hidden = [3]
+        assert (try bad.fit(t.x, [1.0 for _ in t.c], [])).is_err()
+    }
+}

@@ -1,0 +1,490 @@
+/// Layers of weighted sums, bent in between.
+namespace sanguine.neural_network
+
+/// How the sums in the layers between input and output are bent.
+@derive(Copy, Eq)
+pub enum Bend {
+    /// Nothing below 0.
+    Relu
+    Tanh
+    /// `1 / (1 + e^-v)`
+    Logistic
+    Straight
+}
+
+/// How large the steps of `Sgd` are.
+@derive(Copy, Eq)
+pub enum Pace {
+    Constant
+    /// Divided by this power of the number of rows seen.
+    Falling(f64)
+    /// A fifth each time progress stops, until that is very small.
+    Adaptive
+}
+
+/// How the weights are found.
+@derive(Copy, Eq)
+pub enum Trainer {
+    /// Steps sized by the mean and spread of the slopes so far, which fade by these factors.
+    Adam { mean: f64, spread: f64, guard: f64 }
+    /// Plain steps with this much of the step before. `looks_ahead` corrects them early (Nesterov).
+    Sgd { pace: Pace, momentum: f64, looks_ahead: bool }
+    /// All rows at once and a memory of the curvature. Good for few rows.
+    Lbfgs
+}
+
+/// What the last layer means.
+@derive(Copy, Eq)
+priv enum Ending {
+    Number
+    /// `e^v`, for counts.
+    Count
+    /// The chance of the second of two classes.
+    Chance
+    /// The chance of each class.
+    Chances
+}
+
+/// How a network learns.
+pub struct Training {
+    /// The sizes of the layers between input and output.
+    pub hidden: Vec<u64> = [100]
+    pub bend: Bend = .Relu
+    pub by: Trainer = .Adam { mean: 0.9, spread: 0.999, guard: 1e-8 }
+    /// Keeps weights small.
+    pub alpha: f64 = 1e-4
+    /// Rows per step, or 200.
+    pub batch: Option<u64> = .None
+    pub rate: f64 = 1e-3
+    /// Times to go through all rows.
+    pub max_rounds: u64 = 200
+    pub shuffles: bool = true
+    pub seed: u64 = 0
+    /// Progress below this does not count.
+    pub tolerance: f64 = 1e-4
+    /// Stops after more than this many rounds without progress.
+    pub patience: u64 = 10
+    /// Leaves out this share of the rows and stops when their score no longer rises.
+    pub holds_out: Option<f64> = .None
+    /// Goes on from the weights of the last fit.
+    pub starts_warm: bool = false
+}
+
+/// The weights of all layers, and how learning went.
+pub struct Network {
+    /// Columns that go in, the size of each layer in between, and columns that come out.
+    pub sizes: Vec<u64> = []
+    /// For each layer its weights, a row per input and a column per output, and then all intercepts.
+    pub weights: Vec<f64> = []
+    /// The loss after each round.
+    pub losses: Vec<f64> = []
+    /// The score of the rows left out after each round.
+    pub scores: Vec<f64> = []
+    pub loss: f64 = 0.0
+    pub rounds: u64 = 0
+    pub is_settled: bool = false
+    bend: Bend = .Relu
+    ending: Ending = .Number
+    /// Where the weights and the intercepts of each layer begin.
+    coef_at: Vec<u64> = []
+    bias_at: Vec<u64> = []
+    steps: Steps = Steps {}
+}
+
+/// What a trainer remembers.
+priv struct Steps {
+    means: Vec<f64> = []
+    spreads: Vec<f64> = []
+    count: u64 = 0
+    rate: f64 = 0.0
+    seen: u64 = 0
+}
+
+/// What the network should say: numbers or the place of a class. `weights` may be empty.
+priv struct Wanted {
+    numbers: Vec<f64>
+    weights: Vec<f64>
+}
+
+/// The weights between layer `i` and the next, a row per input.
+pub fn Network.coef(n: Network, i: u64) -> [f64] from { n } { n.weights[n.coef_at[i]..][..n.sizes[i] * n.sizes[i + 1]] }
+
+pub fn Network.intercept(n: Network, i: u64) -> [f64] from { n } { n.weights[n.bias_at[i]..][..n.sizes[i + 1]] }
+
+/// Small random weights.
+priv fn begin(mut net: Network, t: Training, cols: u64, outs: u64, ending: Ending, mut r: sanguine.random.State) {
+    let sizes: Vec<u64> = [cols]
+    sizes.append_copy(t.hidden)
+    sizes.push(outs)
+    let layers = sizes.len() - 1
+    let (coefs, biases): (Vec<f64>, Vec<f64>) = ([], [])
+    let (coef_at, bias_at): (Vec<u64>, Vec<u64>) = ([], [])
+    for i in 0..layers {
+        coef_at.push(coefs.len())
+        bias_at.push(biases.len())
+        let bound = ((if t.bend == .Logistic { 2.0 } else { 6.0 }) / (sizes[i] + sizes[i + 1]).to_f64()).sqrt()
+        for u in r.units(sizes[i] * sizes[i + 1]) { coefs.push(-bound + 2.0 * bound * u) }
+        for u in r.units(sizes[i + 1]) { biases.push(-bound + 2.0 * bound * u) }
+    }
+    for i in 0..layers { bias_at[i] += coefs.len() }
+    coefs.append_copy(biases)
+    net = Network { sizes, weights: coefs, bend: t.bend, ending, coef_at, bias_at }
+}
+
+@inline(always)
+priv fn logistic(v: simd<f64, 4>) -> simd<f64, 4> {
+    let one = std.simd.f64x4.splat(1.0)
+    one / (one + sanguine.simd_math.exp(-v))
+}
+
+priv fn bend_all(b: Bend, mut xs: [f64]) {
+    let zero = std.simd.f64x4.splat(0.0)
+    match b {
+        .Relu => sanguine.kernel.blend(mut xs, xs.to_vec()) { v, _ => std.simd.f64x4.max(v, zero) }
+        .Tanh => sanguine.kernel.blend(mut xs, xs.to_vec()) { v, _ => sanguine.simd_math.tanh(v) }
+        .Logistic => sanguine.kernel.blend(mut xs, xs.to_vec()) { v, _ => logistic(v) }
+        .Straight => {}
+    }
+}
+
+/// Multiplies by the slope of the bend, given what came out of it.
+priv fn Bend.slope(b: Bend, bent: [f64], mut by: [f64]) {
+    let (zero, one) = (std.simd.f64x4.splat(0.0), std.simd.f64x4.splat(1.0))
+    match b {
+        .Relu => sanguine.kernel.blend(mut by, bent) { d, v => std.simd.f64x4.select(v == zero, zero, d) }
+        .Tanh => sanguine.kernel.blend(mut by, bent) { d, v => d * (one - v * v) }
+        .Logistic => sanguine.kernel.blend(mut by, bent) { d, v => d * v * (one - v) }
+        .Straight => {}
+    }
+}
+
+priv fn Ending.apply(e: Ending, mut xs: [f64], cols: u64) {
+    match e {
+        .Number => {}
+        .Count => sanguine.kernel.exp_all(mut xs)
+        .Chance => sanguine.kernel.blend(mut xs, xs.to_vec()) { v, _ => logistic(v) }
+        .Chances => {
+            for i in 0..xs.len() / cols {
+                let most = -std.f64.INFINITY
+                for v in xs[i * cols..][..cols] { most = std.f64.max(most, v) }
+                for j in i * cols..(i + 1) * cols { xs[j] -= most }
+            }
+            sanguine.kernel.exp_all(mut xs)
+            for i in 0..xs.len() / cols {
+                let sum = sanguine.kernel.sum(xs[i * cols..][..cols])
+                for j in i * cols..(i + 1) * cols { xs[j] /= sum }
+            }
+        }
+    }
+}
+
+/// What layer `i` makes of the values before it, for each of `rows` rows.
+priv fn layer(net: Network, i: u64, before: [f64], rows: u64) -> Vec<f64> needs { sanguine.linalg.Products } {
+    let (from, to) = (net.sizes[i], net.sizes[i + 1])
+    let out: Vec<f64> = Vec.filled(rows * to, 0.0)
+    sanguine.linalg.Products.multiply(rows, from, to, before, .AsStored, net.coef(i), .AsStored, mut out)
+    for t in 0..rows { sanguine.kernel.add_scaled(mut out[t * to..][..to], 1.0, net.intercept(i)) }
+    if i + 2 == net.sizes.len() { net.ending.apply(mut out, to) } else { bend_all(net.bend, mut out) }
+    out
+}
+
+/// What the network says about each row.
+priv fn answers(net: Network, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if net.sizes.is_empty() { fail .NotFitted }
+    if x.cols != net.sizes[0] { fail .Shape { expected: net.sizes[0], actual: x.cols } }
+    x.check_finite()?
+    let last = net.sizes.len() - 1
+    let out = sanguine.Matrix { rows: x.rows, cols: net.sizes[last], data: Vec.with_capacity<f64>(x.rows * net.sizes[last]) }
+    // Parts that fit in fast memory.
+    let start: u64 = 0
+    while start < x.rows {
+        let rows = std.num.min(512, x.rows - start)
+        let values = layer(net, 0, x.data[start * x.cols..][..rows * x.cols], rows)
+        for i in 1..last { values = layer(net, i, values, rows) }
+        out.data.append_move(values)
+        start += rows
+    }
+    out
+}
+
+/// How far off the answers are, on average, and in `out` how much each should change times its weight.
+priv fn mistakes(ending: Ending, wanted: Wanted, cols: u64, mut out: Vec<f64>) -> f64 {
+    let (rows, eps) = (wanted.numbers.len(), std.f64.EPSILON)
+    let sum: f64 = 0.0
+    for t in 0..rows {
+        let (w, y) = (if wanted.weights.is_empty() { 1.0 } else { wanted.weights[t] }, wanted.numbers[t])
+        match ending {
+            .Number => {
+                let gap = out[t] - y
+                sum += 0.5 * w * gap * gap
+                out[t] = w * gap
+            }
+            .Count => {
+                let v = out[t]
+                sum += w * ((if y == 0.0 { 0.0 } else { y * (y / v).ln() }) - y + v)
+                out[t] = w * (v - y)
+            }
+            .Chance => {
+                let p = std.f64.min(std.f64.max(out[t], eps), 1.0 - eps)
+                sum -= w * (if y > 0.0 { p } else { 1.0 - p }).ln()
+                out[t] = w * (out[t] - y)
+            }
+            .Chances => {
+                let own = t * cols + y.to_u64()
+                sum -= w * std.f64.min(std.f64.max(out[own], eps), 1.0 - eps).ln()
+                out[own] -= 1.0
+                if w != 1.0 { for j in t * cols..(t + 1) * cols { out[j] *= w } }
+            }
+        }
+    }
+    sum
+}
+
+/// The loss for these rows, and its slope for every weight in `slope`.
+priv fn learn(net: Network, x: [f64], wanted: Wanted, alpha: f64, mut slope: Vec<f64>) -> f64 needs { sanguine.linalg.Products } {
+    let (layers, rows) = (net.sizes.len() - 1, wanted.numbers.len())
+    let total = sanguine.kernel.total_weight(rows, wanted.weights)
+    // What comes out of each layer but the last.
+    let values: Vec<Vec<f64>> = []
+    for i in 0..layers - 1 {
+        let before: [f64] = if i == 0 { x } else { values[i - 1] }
+        values.push(layer(net, i, before, rows))
+    }
+    let end: [f64] = if layers == 1 { x } else { values[layers - 2] }
+    let off = layer(net, layers - 1, end, rows)
+    let loss = mistakes(net.ending, wanted, net.sizes[layers], mut off) / total
+    let coefs = net.bias_at[0]
+    loss += 0.5 * alpha * sanguine.kernel.dot(net.weights[..coefs], net.weights[..coefs]) / total
+    for back in 0..layers {
+        let i = layers - 1 - back
+        let (from, to) = (net.sizes[i], net.sizes[i + 1])
+        let before: [f64] = if i == 0 { x } else { values[i - 1] }
+        sanguine.linalg.Products.multiply(from, rows, to, before, .Flipped, off, .AsStored, mut slope[net.coef_at[i]..][..from * to])
+        for j in 0..to { slope[net.bias_at[i] + j] = 0.0 }
+        for t in 0..rows { sanguine.kernel.add_scaled(mut slope[net.bias_at[i]..][..to], 1.0, off[t * to..][..to]) }
+        if i > 0 {
+            let next: Vec<f64> = Vec.filled(rows * from, 0.0)
+            sanguine.linalg.Products.multiply(rows, to, from, off, .AsStored, net.coef(i), .Flipped, mut next)
+            net.bend.slope(values[i - 1], mut next)
+            off = next
+        }
+    }
+    sanguine.kernel.add_scaled(mut slope[..coefs], alpha, net.weights[..coefs])
+    let by = std.simd.f64x4.splat(1.0 / total)
+    sanguine.kernel.blend(mut slope, net.weights) { v, _ => v * by }
+    loss
+}
+
+/// Changes the weights by one step of the trainer.
+priv fn step(mut net: Network, by: Trainer, slope: [f64], rate: f64) {
+    match by {
+        .Adam { mean, spread, guard } => {
+            net.steps.count += 1
+            let count = net.steps.count.to_f64()
+            let size = rate * (1.0 - spread.pow(count)).sqrt() / (1.0 - mean.pow(count))
+            let (a, b) = (std.simd.f64x4.splat(mean), std.simd.f64x4.splat(1.0 - mean))
+            let (c, d) = (std.simd.f64x4.splat(spread), std.simd.f64x4.splat(1.0 - spread))
+            let (e, most) = (std.simd.f64x4.splat(guard), std.simd.f64x4.splat(size))
+            sanguine.kernel.blend(mut net.steps.means, slope) { m, g => a * m + b * g }
+            sanguine.kernel.blend(mut net.steps.spreads, slope) { v, g => c * v + d * (g * g) }
+            let way = net.steps.means.clone()
+            sanguine.kernel.blend(mut way, net.steps.spreads) { m, v => most * m / (sanguine.simd_math.sqrt(v) + e) }
+            sanguine.kernel.blend(mut net.weights, way) { w, v => w - v }
+        }
+        .Sgd { momentum, looks_ahead, .. } => {
+            let (keep, size) = (std.simd.f64x4.splat(momentum), std.simd.f64x4.splat(net.steps.rate))
+            sanguine.kernel.blend(mut net.steps.means, slope) { v, g => keep * v - size * g }
+            let way = net.steps.means.clone()
+            if looks_ahead { sanguine.kernel.blend(mut way, slope) { v, g => keep * v - size * g } }
+            sanguine.kernel.add_scaled(mut net.weights, 1.0, way)
+        }
+        .Lbfgs => {}
+    }
+}
+
+priv fn check_training(t: Training, x: sanguine.Matrix, y: [f64], weights: [f64]) fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    sanguine.check_paired(x.rows, y.len())?
+    x.check_finite()?
+    if !sanguine.kernel.all_finite(y) { fail .NonFinite }
+    sanguine.linear_model.check_weights(x.rows, weights)?
+    for h in t.hidden { if h == 0 { fail .InvalidParameter { name: "hidden" } } }
+    if !(t.alpha >= 0.0) { fail .InvalidParameter { name: "alpha" } }
+    if !(t.rate > 0.0) { fail .InvalidParameter { name: "rate" } }
+    if t.batch is .Some(0) { fail .InvalidParameter { name: "batch" } }
+    if t.max_rounds == 0 { fail .InvalidParameter { name: "max_rounds" } }
+    if t.holds_out is .Some(share) { if !(share > 0.0 && share < 1.0) { fail .InvalidParameter { name: "holds_out" } } }
+}
+
+/// The rows to learn from and those to score with.
+priv fn held_out(x: sanguine.Matrix, wanted: Wanted, ending: Ending, share: f64, mut r: sanguine.random.State) -> (Vec<u64>, Vec<u64>) fails { sanguine.Error } {
+    let held = (share * x.rows.to_f64()).ceil().to_u64()
+    if held < 2 || held >= x.rows { fail .InvalidParameter { name: "holds_out" } }
+    if ending is .Chance {
+        let rows = sanguine.Matrix { rows: x.rows, cols: 1, data: [i.to_f64() for i in 0..x.rows] }
+        let parts = sanguine.model_selection.train_test_split(rows, wanted.numbers, .Count(x.rows - held), .Count(held), .Stratified(r.next_u32().to_u64()))?
+        return ([v.to_u64() for v in parts.x_train.data], [v.to_u64() for v in parts.x_test.data])
+    }
+    let order = r.permutation(x.rows)
+    (order[held..].to_vec(), order[..held].to_vec())
+}
+
+priv fn Wanted.pick(w: Wanted, rows: [u64]) -> Wanted {
+    Wanted { numbers: [w.numbers[i] for i in rows], weights: if w.weights.is_empty() { [] } else { [w.weights[i] for i in rows] } }
+}
+
+/// The share of classes that are right, or how much of the variance is explained.
+priv fn score_of(net: Network, x: sanguine.Matrix, wanted: Wanted) -> f64 needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let out = answers(net, x)?
+    let found: Vec<f64> = match net.ending {
+        .Number | .Count => return sanguine.metrics.r2_score(wanted.numbers, out.data, wanted.weights)?
+        .Chance => [if v > 0.5 { 1.0 } else { 0.0 } for v in out.data]
+        .Chances => [sanguine.kernel.furthest_index(out.row(i)).to_f64() for i in 0..out.rows]
+    }
+    sanguine.kernel.mean([if found[i] == wanted.numbers[i] { 1.0 } else { 0.0 } for i in 0..found.len()], wanted.weights)
+}
+
+/// Finds the weights. `once` goes through the rows a single time and remembers how far it was.
+priv fn train(mut net: Network, t: Training, x: sanguine.Matrix, wanted: Wanted, outs: u64, ending: Ending, once: bool) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(t.seed)
+    let goes_on = !net.sizes.is_empty() && (once || t.starts_warm)
+    if goes_on {
+        if net.sizes[0] != x.cols { fail .Shape { expected: net.sizes[0], actual: x.cols } }
+        if net.sizes[net.sizes.len() - 1] != outs { fail .InvalidTarget }
+    } else { begin(mut net, t, x.cols, outs, ending, mut r) }
+    if t.by == .Lbfgs {
+        if once { fail .InvalidParameter { name: "by" } }
+        let trial = net.clone()
+        let slope: Vec<f64> = Vec.filled(net.weights.len(), 0.0)
+        let goal = sanguine.optimize.Goal { tolerance: t.tolerance, max_rounds: t.max_rounds, least_gain: 2.220446049250313e-9 }
+        let found = sanguine.optimize.minimize_between<sanguine.Error>(net.weights, [], [], goal) { at =>
+            trial.weights = at.clone()
+            let loss = learn(trial, x.data, wanted, t.alpha, mut slope)
+            (loss, slope.clone())
+        }
+        net.weights = found.at.clone()
+        net.loss = found.value
+        net.rounds = found.rounds
+        net.is_settled = found.settled
+    } else { stroll(mut net, t, x, wanted, once, mut r)? }
+    if !sanguine.kernel.all_finite(net.weights) { fail .NonFinite }
+}
+
+/// Goes through the rows a few at a time, as often as that helps.
+priv fn stroll(mut net: Network, t: Training, x: sanguine.Matrix, wanted: Wanted, once: bool, mut r: sanguine.random.State) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if !once || net.steps.means.is_empty() {
+        net.steps = Steps { means: Vec.filled(net.weights.len(), 0.0), spreads: Vec.filled(net.weights.len(), 0.0), rate: t.rate }
+        if !once {
+            net.losses = []
+            net.scores = []
+        }
+    }
+    let (order, held): (Vec<u64>, Vec<u64>) = ([i for i in 0..x.rows], [])
+    if t.holds_out is .Some(share) {
+        if once { fail .InvalidParameter { name: "holds_out" } }
+        let parts = held_out(x, wanted, net.ending, share, mut r)?
+        order = parts.0.clone()
+        held = parts.1.clone()
+    }
+    let (held_x, held_wanted) = (x.select_rows(held), wanted.pick(held))
+    let n = order.len()
+    let batch = std.num.min(t.batch ?? 200, n)
+    let slope: Vec<f64> = Vec.filled(net.weights.len(), 0.0)
+    let (best, best_score, idle) = (std.f64.INFINITY, -std.f64.INFINITY, 0u64)
+    let kept: Vec<f64> = net.weights.clone()
+    net.is_settled = false
+    for round in 0..(if once { 1 } else { t.max_rounds }) {
+        if t.shuffles {
+            let turns = r.permutation(n)
+            order = [order[k] for k in turns]
+        }
+        let (sum, start) = (0.0f64, 0u64)
+        while start < n {
+            let rows = order[start..std.num.min(start + batch, n)].to_vec()
+            let loss = learn(net, x.select_rows(rows).data, wanted.pick(rows), t.alpha, mut slope)
+            sum += loss * rows.len().to_f64()
+            step(mut net, t.by, slope, t.rate)
+            start += batch
+        }
+        net.loss = sum / n.to_f64()
+        net.losses.push(net.loss)
+        net.rounds = round + 1
+        net.steps.seen += n
+        if held.is_empty() {
+            idle = if net.loss > best - t.tolerance { idle + 1 } else { 0 }
+            best = std.f64.min(best, net.loss)
+        } else {
+            let score = score_of(net, held_x, held_wanted)?
+            net.scores.push(score)
+            idle = if score < best_score + t.tolerance { idle + 1 } else { 0 }
+            if score > best_score {
+                best_score = score
+                kept = net.weights.clone()
+            }
+        }
+        if t.by is .Sgd { pace: .Falling(power), .. } { net.steps.rate = t.rate / (net.steps.seen + 1).to_f64().pow(power) }
+        if idle > t.patience {
+            if t.by is .Sgd { pace: .Adaptive, .. } {
+                if net.steps.rate > 1e-6 {
+                    net.steps.rate /= 5.0
+                    idle = 0
+                    continue
+                }
+            }
+            net.is_settled = true
+            break
+        }
+    }
+    if !held.is_empty() { net.weights = kept }
+}
+
+/// Tells classes apart with layers of weighted sums.
+/// sklearn: neural_network.MLPClassifier
+pub struct MLPClassifier {
+    pub training: Training = Training {}
+    pub classes: Vec<f64> = []
+    pub network: Network = Network {}
+}
+
+/// `weights` may be empty.
+pub fn MLPClassifier.fit(mut m: MLPClassifier, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    check_training(m.training, x, y, weights)?
+    let classes = sanguine.labels.distinct(y)?
+    if m.training.starts_warm && !m.classes.is_empty() && classes != m.classes { fail .InvalidTarget }
+    m.classes = classes
+    m.train(x, y, weights, false)?
+}
+
+/// Goes through these rows once. `classes` says on the first call which there will be.
+pub fn MLPClassifier.partial_fit(mut m: MLPClassifier, x: sanguine.Matrix, y: [f64], weights: [f64], classes: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    check_training(m.training, x, y, weights)?
+    if m.classes.is_empty() { m.classes = sanguine.labels.distinct(if classes.is_empty() { y } else { classes })? }
+    m.train(x, y, weights, true)?
+}
+
+priv fn MLPClassifier.train(mut m: MLPClassifier, x: sanguine.Matrix, y: [f64], weights: [f64], once: bool) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let count = m.classes.len()
+    if count < 2 { fail .InvalidTarget }
+    let codes = [c.to_f64() for c in sanguine.labels.Encoder.new(m.classes.clone()).encode(y)?]
+    let wanted = Wanted { numbers: codes, weights: weights.to_vec() }
+    train(mut m.network, m.training, x, wanted, if count == 2 { 1 } else { count }, if count == 2 { .Chance } else { .Chances }, once)?
+}
+
+/// The chance of each class, in the order of `classes`.
+pub fn MLPClassifier.predict_proba(m: MLPClassifier, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let out = answers(m.network, x)?
+    if m.classes.len() > 2 { return out }
+    sanguine.Matrix { rows: x.rows, cols: 2, data: [if k % 2 == 1 { out.data[k / 2] } else { 1.0 - out.data[k / 2] } for k in 0..2 * x.rows] }
+}
+
+pub fn MLPClassifier.predict(m: MLPClassifier, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let out = answers(m.network, x)?
+    if m.classes.len() == 2 { return [if p > 0.5 { m.classes[1] } else { m.classes[0] } for p in out.data] }
+    let found: Vec<f64> = []
+    for i in 0..out.rows {
+        let best: u64 = 0
+        for c in 1..out.cols { if out.at(i, c) > out.at(i, best) { best = c } }
+        found.push(m.classes[best])
+    }
+    found
+}
