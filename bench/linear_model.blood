@@ -94,3 +94,11 @@ fn ElasticNetCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine
  model.fit(x, y, plan)?
  model.coef.clone() } }?
 }
+
+fn LassoCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = regression(5_000, 50)
+    let plan = sanguine.model_selection.KFold {}.split(5_000)?
+    c.run() { { let model = sanguine.linear_model.LassoCV { path: sanguine.linear_model.PathOptions { tolerance: 1e-8 } }
+ model.fit(x, y, plan)?
+ model.coef.clone() } }?
+}
