@@ -18,3 +18,16 @@ test "LearningCurveDisplay shows means with a band" {
         assert far.marks.len() == 2 && far.x.spread == .Log && !far.to_svg(300.0, 300.0).contains(">Train<")
     }
 }
+
+test "ValidationCurveDisplay names its setting" {
+    provide { sanguine.linalg.Pure, std.tasks.PoolTasks } {
+        let r = sanguine.random.State.seeded(1)
+        let x = sanguine.Matrix { rows: 60, cols: 3, data: r.normals(180) }
+        let y = [x.at(i, 0) - x.at(i, 1) for i in 0u64..60]
+        let plan = KFold { splits: 3 }.split(60)?
+        let d = ValidationCurveDisplay.from_model<f64, sanguine.Error>(x, y, plan, "alpha", [0.01, 1.0, 100.0], { v, _, b => v + mean(b) }, { m, _, b => -(mean(b) - m).abs() })?
+        assert d.curve.test_scores.rows == 3
+        let c = d.chart()
+        assert c.x.spread == .Log && c.x.title == "alpha" && c.y.title == "Score" && c.to_svg(300.0, 300.0).contains(">Test<")
+    }
+}

@@ -73,3 +73,13 @@ def learning_display(x, y):
 def LearningCurveDisplay():
     x, y = regression(20_000, 20)
     return lambda: learning_display(x, y)
+
+def validation_display(x, y):
+    values = [0.1, 1.0, 10.0]
+    train, test = model_selection.validation_curve(linear_model.Ridge(), x, y, param_name='alpha', param_range=values)
+    return model_selection.ValidationCurveDisplay(param_name='alpha', param_range=values, train_scores=train, test_scores=test).test_scores
+
+@case("Ridge on 20000 rows, 20 columns, 5 divisions; no drawing on either side", features=['model_selection.ValidationCurveDisplay'], tolerance=1e-9)
+def ValidationCurveDisplay():
+    x, y = regression(20_000, 20)
+    return lambda: validation_display(x, y)
