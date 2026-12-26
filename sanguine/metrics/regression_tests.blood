@@ -1,0 +1,23 @@
+namespace sanguine.metrics
+
+// Expected values come from scikit-learn 1.10.0.
+
+const TRUE: [f64; 5] = [3.0, -0.5, 2.0, 7.0, 4.5]
+const PRED: [f64; 5] = [2.5, 0.0, 2.0, 8.0, 4.0]
+const TRUE_POSITIVE: [f64; 5] = [3.0, 0.5, 2.0, 7.0, 4.5]
+const PRED_POSITIVE: [f64; 5] = [2.5, 0.25, 2.0, 8.0, 4.0]
+const WEIGHTS: [f64; 5] = [1.0, 2.0, 0.5, 1.5, 0.0]
+
+fn close(a: f64, b: f64) -> bool { (a - b).abs() <= 1e-12 * std.f64.max(1.0, b.abs()) }
+
+test "regression metrics reject mismatched, empty and NaN input" {
+    assert try { mean_absolute_error([1.0], [1.0, 2.0], [])? } is .Err(.Shape { expected: 1, actual: 2 })
+    assert try { mean_absolute_error([1.0], [1.0], [1.0, 2.0])? } is .Err(.Shape { expected: 1, actual: 2 })
+    assert try { mean_absolute_error([], [], [])? } is .Err(.Empty)
+    assert try { mean_absolute_error([1.0], [0.0 / 0.0], [])? } is .Err(.NonFinite)
+}
+
+test "mean_absolute_error matches scikit-learn" {
+    assert close(mean_absolute_error(TRUE, PRED, [])?, 0.5)
+    assert close(mean_absolute_error(TRUE, PRED, WEIGHTS)?, 0.6)
+}

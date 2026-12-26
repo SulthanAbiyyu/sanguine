@@ -40,7 +40,7 @@ priv fn Case.report(c: Case) -> str {
     "{\"wall_ns\":[${std.text.join(times, ",")}],\"heap_allocs\":${c.heap_allocs},\"heap_bytes\":${c.heap_bytes},\"output\":[${std.text.join(picked, ",")}]}\n"
 }
 
-pub fn main() -> u8 fails { std.Malformed, std.Overflow, std.sys.IoError } {
+pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys.IoError } {
     provide { std.sys.Host } {
         let args = std.os.args()
         if args.len() != 2 {
@@ -50,6 +50,7 @@ pub fn main() -> u8 fails { std.Malformed, std.Overflow, std.sys.IoError } {
         let c = Case { name: args[0].clone(), budget_ns: std.num.parse_u64(args[1])? * 1_000_000 }
         match c.name {
             "random_state" => random_state(mut c)
+            "mean_absolute_error" => mean_absolute_error(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

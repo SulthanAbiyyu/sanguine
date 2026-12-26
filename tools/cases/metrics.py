@@ -1,0 +1,17 @@
+import numpy as np
+from sklearn import metrics
+
+from cases import case
+
+
+def regression_pair(n, positive=False):
+    r = np.random.RandomState(0)
+    y_true = r.randn(n)
+    y_pred = y_true + 0.1 * r.randn(n)
+    return (np.abs(y_true) + 0.1, np.abs(y_pred) + 0.1) if positive else (y_true, y_pred)
+
+
+@case("100000 targets and predictions", features=["metrics.mean_absolute_error"], tolerance=1e-12)
+def mean_absolute_error():
+    y_true, y_pred = regression_pair(100_000)
+    return lambda: metrics.mean_absolute_error(y_true, y_pred)

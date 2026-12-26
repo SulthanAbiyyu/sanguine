@@ -1,0 +1,16 @@
+namespace bench
+
+/// `n` targets and predictions that differ by noise. `positive` keeps both above zero.
+fn regression_pair(n: u64, positive: bool) -> (Vec<f64>, Vec<f64>) {
+    let r = sanguine.random.State.seeded(0)
+    let y_true = r.normals(n)
+    let noise = r.normals(n)
+    let y_pred = [y_true[i] + 0.1 * noise[i] for i in 0..n]
+    if positive { return ([v.abs() + 0.1 for v in y_true], [v.abs() + 0.1 for v in y_pred]) }
+    (y_true, y_pred)
+}
+
+fn mean_absolute_error(mut c: Case) fails { sanguine.Error } {
+    let (y_true, y_pred) = regression_pair(100_000, false)
+    c.run() { [sanguine.metrics.mean_absolute_error(y_true, y_pred, [])?] }?
+}

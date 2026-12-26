@@ -1,0 +1,23 @@
+/// Scores and losses. `weights` is one weight per row, or empty for equal weights.
+namespace sanguine.metrics
+
+priv fn check_targets(y_true: [f64], y_pred: [f64], weights: [f64]) fails { sanguine.Error } {
+    sanguine.check_paired(y_true.len(), y_pred.len())?
+    if !weights.is_empty() { sanguine.check_paired(y_true.len(), weights.len())? }
+}
+
+/// Returns `score`, unless it is not finite because an input was not.
+priv fn check_score(score: f64, y_true: [f64], y_pred: [f64]) -> f64 fails { sanguine.Error } {
+    if !score.is_finite() && !(sanguine.kernel.all_finite(y_true) && sanguine.kernel.all_finite(y_pred)) {
+        fail .NonFinite
+    }
+    score
+}
+
+/// Mean of `|y_true - y_pred|`.
+/// sklearn: metrics.mean_absolute_error
+pub fn mean_absolute_error(y_true: [f64], y_pred: [f64], weights: [f64]) -> f64 fails { sanguine.Error } {
+    check_targets(y_true, y_pred, weights)?
+    let sum = sanguine.kernel.sum_pairs(y_true, y_pred, weights) { t, p => (t - p).abs() }
+    check_score(sum / sanguine.kernel.total_weight(y_true.len(), weights), y_true, y_pred)?
+}
