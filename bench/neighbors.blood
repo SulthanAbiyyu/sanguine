@@ -87,3 +87,10 @@ fn RadiusNeighborsClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sang
  m.fit(x, y)?
  m.predict_proba(x)?.data.clone() }?
 }
+
+fn RadiusNeighborsRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = labelled(20_000, 5)
+    c.run() { let m = sanguine.neighbors.RadiusNeighborsRegressor { radius: 0.8 }
+ m.fit(x, y)?
+ m.predict(x)? }?
+}

@@ -156,3 +156,24 @@ pub fn RadiusNeighborsClassifier.predict(m: RadiusNeighborsClassifier, x: sangui
     }
     out
 }
+
+/// The mean target of the rows within reach. NaN where there are none.
+/// sklearn: neighbors.RadiusNeighborsRegressor
+pub struct RadiusNeighborsRegressor {
+    pub radius: f64 = 1.0
+    pub voting: Voting = .Equal
+    pub finder: NearestNeighbors = NearestNeighbors {}
+    pub targets: Vec<f64> = []
+}
+
+pub fn RadiusNeighborsRegressor.fit(mut m: RadiusNeighborsRegressor, x: sanguine.Matrix, y: [f64]) fails { sanguine.Error } {
+    sanguine.check_paired(x.rows, y.len())?
+    if !sanguine.kernel.all_finite(y) { fail .NonFinite }
+    m.finder.fit(x)?
+    m.targets = y.to_vec()
+}
+
+pub fn RadiusNeighborsRegressor.predict(m: RadiusNeighborsRegressor, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let near = m.finder.radius_neighbors(x, m.radius)?
+    [average(m.targets, near.row_places(i), m.voting.weights(near.row_values(i))) for i in 0..x.rows]
+}

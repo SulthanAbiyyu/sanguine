@@ -45,3 +45,15 @@ test "RadiusNeighborsClassifier matches scikit-learn" {
         assert try { m.predict(q)? } is .Err(.InvalidParameter { .. })
     }
 }
+
+test "RadiusNeighborsRegressor matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, q) = clouds(60, 3, 3)
+        let (_, y) = marked(x)
+        let m = RadiusNeighborsRegressor { radius: 2.5, voting: .ByDistance }
+        m.fit(x, y)?
+        assert near(m.predict(q)?, [2.7637880394276624, -1.1271261048507668, -0.7950752678021783, -0.9192167859970852, -0.24585402771943493, -0.6333145692024634, -0.3862258292185314, -0.14227553927196854, 0.13332775710284497], 1e-12)
+        m.radius = 0.0
+        assert near(m.predict(x)?, y, 1e-12) && m.predict(q)?[0].is_nan()
+    }
+}
