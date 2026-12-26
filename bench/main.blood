@@ -92,6 +92,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "confusion_matrix_at_thresholds" => confusion_matrix_at_thresholds(mut c)?
             "auc" => auc(mut c)?
             "roc_curve" => roc_curve(mut c)?
+            "roc_auc_score" => roc_auc_score(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

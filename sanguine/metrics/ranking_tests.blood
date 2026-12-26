@@ -43,3 +43,24 @@ test "roc_curve matches scikit-learn" {
     assert roc_curve(BINARY, SCORES, 1.0, [], false)?.thresholds.len() == 6
     assert roc_curve([1.0, 1.0], [0.1, 0.2], 1.0, [], true)?.false_positive_rate[0].is_nan()
 }
+
+test "roc_auc_score matches scikit-learn for two classes" {
+    let scores = sanguine.Matrix { rows: 6, cols: 1, data: SCORES.to_vec() }
+    assert close(roc_auc_score(BINARY, scores, [], .OneVsRest, false)?, 0.888888888888889)
+    assert close(roc_auc_score(BINARY, scores, BINARY_WEIGHTS, .OneVsRest, false)?, 0.922077922077922)
+    let ones: Vec<f64> = Vec.filled(6, 1.0)
+    assert roc_auc_score(ones, scores, [], .OneVsRest, false)?.is_nan()
+}
+
+test "roc_auc_score matches scikit-learn for three classes" {
+    let y: [f64; 6] = [0.0, 1.0, 1.0, 2.0, 0.0, 2.0]
+    let data: Vec<f64> = [
+        0.7, 0.2, 0.1, 0.1, 0.6, 0.3, 0.2, 0.2, 0.6,
+        0.05, 0.05, 0.9, 0.4, 0.4, 0.2, 0.3, 0.5, 0.2,
+    ]
+    let scores = sanguine.Matrix.from_vec(6, 3, move data)?
+    for weighted in [false, true] {
+        assert close(roc_auc_score(y, scores, [], .OneVsRest, weighted)?, 0.7916666666666666)
+        assert close(roc_auc_score(y, scores, [], .OneVsOne, weighted)?, 0.7916666666666666)
+    }
+}

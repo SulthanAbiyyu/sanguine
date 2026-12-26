@@ -158,3 +158,73 @@ pub fn roc_curve(y_true: [f64], y_score: [f64], positive: f64, weights: [f64], d
         thresholds
     }
 }
+
+/// How to score more than two classes with a two-class score.
+@derive(Copy, Eq)
+pub enum MultiClass {
+    /// Each class against all others.
+    OneVsRest
+    /// Each pair of classes on its own samples.
+    OneVsOne
+}
+
+/// Area under the ROC curve without building it. NaN when a class is absent.
+priv fn binary_auc(y_true: [f64], y_score: [f64], positive: f64, weights: [f64]) -> f64 fails { sanguine.Error } {
+    let run = run_thresholds(y_true, y_score, positive, weights)?
+    let area = 0.0
+    let x = 0.0
+    let y = 0.0
+    for i in 0..run.thresholds.len() {
+        area += (run.negatives[i] - x) * (run.positives[i] + y) / 2.0
+        x = run.negatives[i]
+        y = run.positives[i]
+    }
+    if x > 0.0 && y > 0.0 { area / (x * y) } else { std.f64.NAN }
+}
+
+/// Area under the ROC curve: the chance that a positive sample outscores a negative one.
+///
+/// One score column covers two classes, where the larger label is the positive one. With one column
+/// per class, `strategy` says how to split them, and `prevalence` weights the mean by class size.
+/// sklearn: metrics.roc_auc_score
+pub fn roc_auc_score(y_true: [f64], scores: sanguine.Matrix, weights: [f64], strategy: MultiClass, prevalence: bool) -> f64 fails { sanguine.Error } {
+    sanguine.check_paired(y_true.len(), scores.rows)?
+    let classes = sanguine.labels.distinct(y_true)?
+    if scores.cols == 1 {
+        if classes.len() > 2 { fail .InvalidTarget }
+        return if classes.len() == 2 { binary_auc(y_true, scores.data, classes[1], weights)? } else { std.f64.NAN }
+    }
+    if classes.len() != scores.cols { fail .Shape { expected: classes.len(), actual: scores.cols } }
+    let k = classes.len()
+    let sum = 0.0
+    let total = 0.0
+    if strategy is .OneVsRest {
+        for c in 0..k {
+            let share = if prevalence { class_weight_of(y_true, classes[c], weights) } else { 1.0 }
+            sum += share * binary_auc(y_true, scores.column(c), classes[c], weights)?
+            total += share
+        }
+        return sum / total
+    }
+    if !weights.is_empty() { fail .InvalidParameter { name: "weights" } }
+    for a in 0..k {
+        for b in a + 1..k {
+            let rows = [i for i in 0..y_true.len() if y_true[i] == classes[a] || y_true[i] == classes[b]]
+            let labels = [y_true[i] for i in rows]
+            let by_a = binary_auc(labels, [scores.at(i, a) for i in rows], classes[a], [])?
+            let by_b = binary_auc(labels, [scores.at(i, b) for i in rows], classes[b], [])?
+            let share = if prevalence { rows.len().to_f64() } else { 1.0 }
+            sum += share * (by_a + by_b) / 2.0
+            total += share
+        }
+    }
+    sum / total
+}
+
+priv fn class_weight_of(y_true: [f64], class: f64, weights: [f64]) -> f64 {
+    let sum = 0.0
+    for i in 0..y_true.len() {
+        if y_true[i] == class { sum += if weights.is_empty() { 1.0 } else { weights[i] } }
+    }
+    sum
+}

@@ -271,3 +271,9 @@ fn roc_curve(mut c: Case) fails { sanguine.Error } {
     let (y_true, score) = binary_scores(50_000)
     c.run() { sanguine.metrics.roc_curve(y_true, score, 1.0, [], true)?.true_positive_rate }?
 }
+
+fn roc_auc_score(mut c: Case) fails { sanguine.Error } {
+    let (y_true, score) = binary_scores(50_000)
+    let scores = sanguine.Matrix.from_vec(50_000, 1, move score)?
+    c.run() { [sanguine.metrics.roc_auc_score(y_true, scores, [], .OneVsRest, false)?] }?
+}

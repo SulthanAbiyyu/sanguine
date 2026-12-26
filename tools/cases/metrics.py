@@ -241,3 +241,8 @@ def auc():
 def roc_curve():
     y_true, score = binary_scores(50_000)
     return lambda: metrics.roc_curve(y_true, score)[1]
+
+@case("50000 binary labels and distinct scores", features=['metrics.roc_auc_score'], tolerance=1e-12)
+def roc_auc_score():
+    y_true, score = binary_scores(50_000)
+    return lambda: metrics.roc_auc_score(y_true, score)
