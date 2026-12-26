@@ -67,3 +67,8 @@ def RationalQuadratic():
 def ExpSineSquared():
     r = np.random.RandomState(0); x = r.standard_normal((1000, 5)); w = r.random_sample((1000, 1000))
     return lambda: pulled(kernels.ExpSineSquared(1.4, 2.6), x, w)
+
+@case("1000 rows, 5 columns, the kernel and its gradient summed with weights", features=['gaussian_process.kernels.DotProduct'], tolerance=1e-9)
+def DotProduct():
+    r = np.random.RandomState(0); x = r.standard_normal((1000, 5)); w = r.random_sample((1000, 1000))
+    return lambda: pulled(kernels.DotProduct(0.8), x, w)

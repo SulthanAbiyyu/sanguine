@@ -506,6 +506,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "Matern" => Matern(mut c)?
             "RationalQuadratic" => RationalQuadratic(mut c)?
             "ExpSineSquared" => ExpSineSquared(mut c)?
+            "DotProduct" => DotProduct(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

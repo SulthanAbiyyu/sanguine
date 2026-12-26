@@ -90,6 +90,7 @@ pub enum Kernel {
     Matern(Matern)
     RationalQuadratic(RationalQuadratic)
     ExpSineSquared(ExpSineSquared)
+    DotProduct(DotProduct)
 }
 
 /// All numbers, those of the parts of a kernel in their order.
@@ -104,6 +105,7 @@ pub fn Kernel.hyperparameters(k: Kernel) -> Vec<Hyperparameter> {
         .Matern(own) => own.hyperparameters()
         .RationalQuadratic(own) => own.hyperparameters()
         .ExpSineSquared(own) => own.hyperparameters()
+        .DotProduct(own) => own.hyperparameters()
     }
 }
 
@@ -116,6 +118,7 @@ priv fn Kernel.renewed(k: Kernel, values: [f64]) -> Kernel {
         .Matern(own) => .Matern(own.renewed(values))
         .RationalQuadratic(own) => .RationalQuadratic(own.renewed(values))
         .ExpSineSquared(own) => .ExpSineSquared(own.renewed(values))
+        .DotProduct(own) => .DotProduct(own.renewed(values))
         .Sum(own) => .Sum(Sum { parts: renewed_all(own.parts, values) })
         .Product(own) => .Product(Product { parts: renewed_all(own.parts, values) })
         .Power(own) => own.base.view().renewed(values).power(own.exponent)
@@ -178,6 +181,7 @@ pub fn Kernel.is_stationary(k: Kernel) -> bool {
         .Matern(_) => true
         .RationalQuadratic(_) => true
         .ExpSineSquared(_) => true
+        .DotProduct(_) => false
     }
 }
 
@@ -216,6 +220,7 @@ pub fn Kernel.diagonal(k: Kernel, x: sanguine.Matrix) -> Vec<f64> fails { sangui
             out
         }
         .Power(own) => [v.pow(own.exponent) for v in own.base.view().diagonal(x)?]
+        .DotProduct(own) => [sanguine.kernel.dot(x.row(i), x.row(i)) + own.sigma_0 * own.sigma_0 for i in 0..x.rows]
         _ => Vec.filled(x.rows, 1.0)
     }
 }
@@ -264,6 +269,7 @@ priv fn Kernel.source(k: Kernel) -> Source {
         .Matern(own) => if own.length_scale.len() > 1 { .Own } else { .Squares }
         .RationalQuadratic(_) => .Squares
         .ExpSineSquared(_) => .Squares
+        .DotProduct(_) => .Products
         _ => .Nothing
     }
 }
@@ -396,6 +402,7 @@ priv fn Kernel.curve(k: Kernel, mut part: [f64]) {
         .Matern(own) => own.curve(mut part)
         .RationalQuadratic(own) => own.curve(mut part)
         .ExpSineSquared(own) => own.curve(mut part)
+        .DotProduct(own) => for v in mut part { v += own.sigma_0 * own.sigma_0 }
         _ => {}
     }
 }
@@ -449,6 +456,7 @@ priv fn Kernel.pull(k: Kernel, t: Table, grown: Grown, weights: [f64], scale: f6
         }
         .Rbf(own) => if grown.form is .Full(values) { pull_lengths(k, own.length_scale, t, grown.base, values, weights, scale, mut out) }
         .Matern(own) => if grown.form is .Full(values) { pull_lengths(k, own.length_scale, t, grown.base, values, weights, scale, mut out) }
+        .DotProduct(own) => out.push(scale * 2.0 * own.sigma_0 * own.sigma_0 * k.sums(weights, weights, weights).0)
         _ => if grown.form is .Full(values) {
             let sums = k.sums(t.squares, values, weights)
             out.push(scale * sums.0)
@@ -691,3 +699,13 @@ priv fn ExpSineSquared.tilt(k: ExpSineSquared, squares: [f64], values: [f64], we
     let scale = 1.0 / (k.length_scale * k.length_scale)
     (4.0 * scale * by_length, 2.0 * scale * by_period)
 }
+
+/// Straight lines: the product of two rows, plus a constant for where the lines start.
+/// sklearn: gaussian_process.kernels.DotProduct
+pub struct DotProduct {
+    pub sigma_0: f64 = 1.0
+    pub range: Range = .Between(1e-5, 1e5)
+}
+
+pub fn DotProduct.hyperparameters(k: DotProduct) -> Vec<Hyperparameter> { [Hyperparameter { name: "sigma_0", value: k.sigma_0, range: k.range }] }
+priv fn DotProduct.renewed(k: DotProduct, values: [f64]) -> DotProduct { DotProduct { sigma_0: values[0], ..k.clone() } }

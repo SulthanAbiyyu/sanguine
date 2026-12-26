@@ -87,3 +87,11 @@ fn ExpSineSquared(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error 
     c.run() { let k: sanguine.gaussian_process.Kernel = .ExpSineSquared(sanguine.gaussian_process.ExpSineSquared { length_scale: 1.4, periodicity: 2.6 })
  k.slopes(x, w)? }?
 }
+
+fn DotProduct(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 1000, cols: 5, data: r.normals(5000) }
+    let w = r.units(1_000_000)
+    c.run() { let k: sanguine.gaussian_process.Kernel = .DotProduct(sanguine.gaussian_process.DotProduct { sigma_0: 0.8 })
+ k.slopes(x, w)? }?
+}
