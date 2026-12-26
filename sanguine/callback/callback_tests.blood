@@ -96,3 +96,20 @@ test "ScoringMonitorLog gives one score in order" {
     assert earlier(log.train[0], log.train[1]) == .Equal && earlier(Scored { task: t.part("x", 1, .None), scores: [] }, log.train[0]) == .Greater
     assert earlier(Scored { task: t.part("x", 1, .None), scores: [] }, Scored { task: t.part("x", 2, .None), scores: [] }) == .Less
 }
+
+test "ScoringMonitor keeps a log for each fit" {
+    let root = Task { model: "Model", name: "fit" }
+    let m = ScoringMonitor { names: ["loss"] }
+    assert (try m.latest()).is_err() && (try m.record(root, [1.0], true)) == .Err(.NotFitted)
+    for run in 0u64..2 {
+        m.setup(root)?
+        m.record(root, [9.0 + run.to_f64()], true)?
+        for i in [2u64, 0, 1] { m.record(root.part("round", i, .Some(0)), [i.to_f64()], i != 1)? }
+        m.teardown(root)?
+    }
+    let log = m.latest()?
+    assert m.logs.len() == 2 && log.model == "Model" && log.path(0, true) == [10.0, 0.0, 2.0] && log.path(0, false) == [1.0]
+    assert (try m.record(root, [], true)) == .Err(.Shape { expected: 1, actual: 0 })
+    let empty = ScoringMonitor { names: [] }
+    assert (try empty.setup(root)).is_err()
+}

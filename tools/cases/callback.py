@@ -97,3 +97,17 @@ def score_log():
 def ScoringMonitorLog():
     steps = 100
     return lambda: score_log()
+
+def monitored():
+    monitor = callback.ScoringMonitor(scoring_train=lambda model, x, y: float(model))
+    est, root = context(monitor)
+    root.max_subtasks = None
+    monitor.setup(est, root)
+    for i in range(10_000):
+        monitor.on_fit_task_end(est, root.subcontext("round"), X=0, y=0, fitted_estimator=i + 1)
+    return np.array([row["score"] - 1 for row in monitor.get_logs().train_scores])
+
+@case("10000 scores in one fit; the scores themselves cost nothing", features=['callback.ScoringMonitor'], tolerance=1e-12)
+def ScoringMonitor():
+    steps = 100
+    return lambda: monitored()

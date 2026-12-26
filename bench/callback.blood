@@ -89,3 +89,13 @@ fn ScoringMonitorLog(mut c: Case) {
  let log = sanguine.callback.ScoringMonitorLog { model: "Model", names: ["score"], train: [sanguine.callback.Scored { task: t.part("round", i, .Some(0)), scores: [i.to_f64()] } for i in 0..steps * steps] }
  log.path(0, true) }
 }
+
+fn ScoringMonitor(mut c: Case) fails { sanguine.Error } {
+    let steps: u64 = 100
+    c.run() { let m = sanguine.callback.ScoringMonitor { names: ["score"] }
+ let root = sanguine.callback.Task { model: "Model", name: "fit", steps: .Some(steps * steps) }
+ m.setup(root)?
+ for i in 0..steps * steps { m.record(root.part("round", i, .Some(0)), [i.to_f64()], true)? }
+ m.teardown(root)?
+ m.latest()?.path(0, true) }?
+}
