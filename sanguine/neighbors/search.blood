@@ -1,0 +1,171 @@
+/// Looks for neighbours in the way that suits the data.
+namespace sanguine.neighbors
+
+/// How to look for neighbours. The answer is the same for all.
+pub enum Search {
+    /// Boxes for few columns, and everything for many.
+    Auto
+    /// Compares with every row.
+    Everything
+    Boxes
+    Balls
+}
+
+/// Finds the closest of the rows it was given.
+/// sklearn: neighbors.NearestNeighbors
+pub struct NearestNeighbors {
+    pub metric: sanguine.distance.Metric = .Euclidean
+    pub search: Search = .Auto
+    pub data: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub tree: Option<Tree> = .None
+}
+
+pub fn NearestNeighbors.fit(mut m: NearestNeighbors, x: sanguine.Matrix) fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    x.check_finite()?
+    m.tree = match m.search {
+        .Everything => .None
+        .Boxes => .Some(Tree.boxes(x, m.metric)?)
+        .Balls => .Some(Tree.balls(x, m.metric)?)
+        // With many columns nearly all rows are about equally far, and a tree can not rule any out.
+        .Auto => if x.cols <= 15 && norm_of(m.metric) is .Some(_) { .Some(Tree.boxes(x, m.metric)?) } else { .None }
+    }
+    m.data = sanguine.Matrix { rows: x.rows, cols: x.cols, data: x.data.clone() }
+}
+
+priv fn NearestNeighbors.check(m: NearestNeighbors, x: sanguine.Matrix) fails { sanguine.Error } {
+    if m.data.rows == 0 { fail .NotFitted }
+    if x.cols != m.data.cols { fail .Shape { expected: m.data.cols, actual: x.cols } }
+    x.check_finite()?
+}
+
+/// The `k` closest rows to each row of `x`.
+pub fn NearestNeighbors.kneighbors(m: NearestNeighbors, x: sanguine.Matrix, k: u64) -> Neighbors needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    m.check(x)?
+    if m.tree is .Some(tree) { return tree.closest(x, k, false)? }
+    m.compare(x, k, false)?
+}
+
+/// The `k` closest other rows to each row that was fitted.
+pub fn NearestNeighbors.kneighbors_within(m: NearestNeighbors, k: u64) -> Neighbors needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if m.data.rows == 0 { fail .NotFitted }
+    if m.tree is .Some(tree) { return tree.closest(m.data, k, true)? }
+    m.compare(m.data, k, true)?
+}
+
+/// All rows at most `radius` away from each row of `x`, with their distances.
+pub fn NearestNeighbors.radius_neighbors(m: NearestNeighbors, x: sanguine.Matrix, radius: f64) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
+    m.check(x)?
+    if m.tree is .Some(tree) { return tree.query_radius(x, radius)? }
+    let reference = sanguine.distance.Reference.new(m.data, m.metric)?
+    reference.check(x)?
+    let size = sanguine.parallel.block_rows(m.data.rows * x.cols)
+    let parts = std.tasks.par_map(blocks(x.rows, size)) { b =>
+        let (part, all) = (Part {}, Vec.filled(reference.rows, 0.0f64))
+        for i in b * size..std.num.min((b + 1) * size, x.rows) {
+            reference.measure(x, i, 1, mut all)
+            for j in 0..all.len() {
+                if all[j] <= radius {
+                    part.places.push(j)
+                    part.values.push(all[j])
+                }
+            }
+            end_row(mut part)
+        }
+        part
+    }
+    join(parts, x.rows, m.data.rows)
+}
+
+/// Compares every row of `x` with all fitted rows.
+priv fn NearestNeighbors.compare(m: NearestNeighbors, x: sanguine.Matrix, k: u64, skip_own: bool) -> Neighbors needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let n = m.data.rows
+    if k == 0 || k + (if skip_own { 1 } else { 0 }) > n { fail .InvalidParameter { name: "k" } }
+    if m.metric == .Euclidean { return m.compare_squares(x, k, skip_own) }
+    let reference = sanguine.distance.Reference.new(m.data, m.metric)?
+    reference.check(x)?
+    let found: Vec<f64> = Vec.filled(2 * k * x.rows, 0.0)
+    let rows = sanguine.parallel.block_rows(x.cols * n)
+    std.tasks.par_for_chunks_mut(mut found, rows * 2 * k) { index, mut block =>
+        let (best, far) = (Best.new(k), Vec.filled(2 * n, 0.0f64))
+        let (count, done) = (block.len() / (2 * k), 0u64)
+        while done < count {
+            let pair = std.num.min(2, count - done)
+            reference.measure(x, index * rows + done, pair, mut far[..pair * n])
+            for i in 0..pair {
+                best.clear()
+                for j in 0..n {
+                    if far[i * n + j] < best.far[0] && !(skip_own && j == index * rows + done + i) { best.take(far[i * n + j], j) }
+                }
+                let sorted = best.sorted()
+                for c in 0..k {
+                    block[2 * (done + i) * k + c] = sorted[c].1.to_f64()
+                    block[(2 * (done + i) + 1) * k + c] = sorted[c].0
+                }
+            }
+            done += pair
+        }
+    }
+    unpack(found, x.rows, k)
+}
+
+/// `compare` for Euclidean distances. Picks the rows by `|a|^2 + |b|^2 - 2 a . b`, which one large product
+/// gives for many pairs at once, and then measures those few properly.
+priv fn NearestNeighbors.compare_squares(m: NearestNeighbors, x: sanguine.Matrix, k: u64, skip_own: bool) -> Neighbors needs { sanguine.linalg.Products, std.tasks.Tasks } {
+    let (n, p) = (m.data.rows, m.data.cols)
+    let sizes = [sanguine.kernel.dot(m.data.row(j), m.data.row(j)) for j in 0..n]
+    let found: Vec<f64> = Vec.filled(2 * k * x.rows, 0.0)
+    let step = std.num.max(16, std.num.min(512, 1_000_000 / n))
+    let products: Vec<f64> = Vec.filled(step * n, 0.0)
+    let start: u64 = 0
+    while start < x.rows {
+        let count = std.num.min(step, x.rows - start)
+        sanguine.linalg.Products.multiply(count, p, n, x.data[start * p..][..count * p], .AsStored, m.data.data, .Flipped, mut products[..count * n])
+        let rows = sanguine.parallel.block_rows(n)
+        std.tasks.par_for_chunks_mut(mut found[start * 2 * k..][..count * 2 * k], rows * 2 * k) { index, mut block =>
+            let best = Best.new(k)
+            for i in 0..block.len() / (2 * k) {
+                let at = index * rows + i
+                let q = x.row(start + at)
+                best.clear()
+                closest_by_products(products[at * n..][..n], sizes, sanguine.kernel.dot(q, q), if skip_own { start + at } else { n }, mut best)
+                for c in 0..k { best.far[c] = sanguine.kernel.sum_pairs(q, m.data.row(best.who[c]), []) { a, b => (a - b) * (a - b) } }
+                let sorted = best.sorted()
+                for c in 0..k {
+                    block[2 * i * k + c] = sorted[c].1.to_f64()
+                    block[(2 * i + 1) * k + c] = sorted[c].0.sqrt()
+                }
+            }
+        }
+        start += count
+    }
+    unpack(found, x.rows, k)
+}
+
+/// Keeps the rows with the least `size + sizes[j] - 2 products[j]`, except `own`.
+priv fn closest_by_products(products: [f64], sizes: [f64], size: f64, own: u64, mut best: Best) requires sizes.len() == products.len() {
+    let n = products.len()
+    let (base, minus) = (std.simd.f64x4.splat(size), std.simd.f64x4.splat(-2.0))
+    let j: u64 = 0
+    while j < n {
+        let to = std.num.min(j + 16, n)
+        if j + 16 <= n {
+            // Most rows are too far away, which shows for sixteen of them at once.
+            let least = std.simd.f64x4.splat(std.f64.INFINITY)
+            for g in 0u64..4 {
+                let far = std.simd.f64x4.fma(minus, std.simd.f64x4.load_slice(products, j + 4 * g), std.simd.f64x4.load_slice(sizes, j + 4 * g))
+                least = std.simd.f64x4.min(least, far + base)
+            }
+            let l = std.simd.f64x4.to_array(least)
+            if !(std.f64.min(std.f64.min(l[0], l[1]), std.f64.min(l[2], l[3])) < best.far[0]) {
+                j = to
+                continue
+            }
+        }
+        for c in j..to {
+            let far = size + sizes[c] - 2.0 * products[c]
+            if far < best.far[0] && c != own { best.take(far, c) }
+        }
+        j = to
+    }
+}

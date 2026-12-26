@@ -1,0 +1,31 @@
+namespace sanguine.neighbors
+
+test "every search finds the same neighbours" (seed: u64) {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, q) = clouds(150, 4, seed)
+        let metrics: Vec<sanguine.distance.Metric> = [.Euclidean, .Manhattan]
+        for metric in metrics {
+            let (all, boxes, balls) = (NearestNeighbors { metric, search: .Everything }, NearestNeighbors { metric }, NearestNeighbors { metric, search: .Balls })
+            all.fit(x)?
+            boxes.fit(x)?
+            balls.fit(x)?
+            let (a, b, c) = (all.kneighbors(q, 6)?, boxes.kneighbors(q, 6)?, balls.kneighbors(q, 6)?)
+            assert a.places == b.places && a.places == c.places && near(a.distances.data, b.distances.data, 1e-12)
+            assert all.kneighbors_within(3)?.places == boxes.kneighbors_within(3)?.places
+            assert all.radius_neighbors(q, 1.7)?.places == boxes.radius_neighbors(q, 1.7)?.places
+        }
+    }
+}
+
+test "NearestNeighbors matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, q) = clouds(40, 4, 3)
+        let m = NearestNeighbors { metric: .Cosine }
+        m.fit(x)?
+        let found = m.kneighbors(q, 2)?
+        assert found.places == [30, 34, 19, 2, 20, 36, 30, 34, 38, 35, 17, 3, 22, 38, 8, 26, 34, 20] && near(found.distances.data, [0.04932513990162646, 0.1180172531491035, 0.03404172399511063, 0.04379699766475775, 0.032373582242163135, 0.14194746160724125, 0.18015222315355206, 0.2903554700636075, 0.21312486173820433, 0.24650165020856463, 0.03156947724995274, 0.03909718971393339, 0.07057893042260788, 0.21098308980010583, 0.10448678592665472, 0.24603970901533412, 0.2874755290511235, 0.289160241119631], 1e-12)
+        assert try { m.kneighbors(q, 41)? } is .Err(.InvalidParameter { .. })
+        assert try { m.kneighbors_within(40)? } is .Err(.InvalidParameter { .. })
+        assert try { NearestNeighbors {}.kneighbors(q, 1)? } is .Err(.NotFitted)
+    }
+}

@@ -12,3 +12,8 @@ def KDTree():
 def BallTree():
     x = np.random.RandomState(0).standard_normal((50_000, 3))
     return lambda: neighbors.BallTree(x).query(x, 5)[0]
+
+@case("10000 rows, 50 columns, 5 neighbours of each", features=['neighbors.NearestNeighbors'], tolerance=1e-10)
+def NearestNeighbors():
+    x = np.random.RandomState(0).standard_normal((10_000, 50))
+    return lambda: neighbors.NearestNeighbors().fit(x).kneighbors()[0]

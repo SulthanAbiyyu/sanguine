@@ -11,3 +11,11 @@ fn BallTree(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let x = sanguine.Matrix { rows: 50_000, cols: 3, data: r.normals(150_000) }
     c.run() { sanguine.neighbors.Tree.balls(x, .Euclidean)?.query(x, 5)?.distances.data.clone() }?
 }
+
+fn NearestNeighbors(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 10_000, cols: 50, data: r.normals(500_000) }
+    c.run() { let m = sanguine.neighbors.NearestNeighbors {}
+ m.fit(x)?
+ m.kneighbors_within(5)?.distances.data.clone() }?
+}
