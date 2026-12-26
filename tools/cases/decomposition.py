@@ -24,3 +24,8 @@ def signals(rows, cols):
 def PCA_few():
     x = driven(20_000, 60)
     return lambda: decomposition.PCA(5).fit(x).transform(x)
+
+@case("5000 rows, 200 columns, 5 vectors", features=['decomposition.TruncatedSVD'], tolerance=1e-6)
+def TruncatedSVD():
+    x = driven(5_000, 200)
+    return lambda: decomposition.TruncatedSVD(5, random_state=0).fit_transform(x)

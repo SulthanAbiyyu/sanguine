@@ -35,3 +35,9 @@ fn PCA_few(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fail
  m.fit(x)?
  m.axes.transform(x)?.data.clone() }?
 }
+
+fn TruncatedSVD(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = driven(5_000, 200)
+    c.run() { let m = sanguine.decomposition.TruncatedSVD { count: 5 }
+ m.fit_transform(x)?.data.clone() }?
+}
