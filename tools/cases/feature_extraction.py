@@ -53,3 +53,9 @@ def HashingVectorizer():
 def extract_patches_2d():
     x = np.random.RandomState(0).uniform(size=(200, 200))
     return lambda: feature_extraction.image.extract_patches_2d(x, (8, 8))
+
+@case("Patches of 8 by 8 back into 200 by 200 pixels", features=['feature_extraction.image.reconstruct_from_patches_2d'], tolerance=1e-12)
+def reconstruct_from_patches_2d():
+    x = np.random.RandomState(0).uniform(size=(200, 200))
+    p = feature_extraction.image.extract_patches_2d(x, (8, 8))
+    return lambda: feature_extraction.image.reconstruct_from_patches_2d(p, (200, 200))

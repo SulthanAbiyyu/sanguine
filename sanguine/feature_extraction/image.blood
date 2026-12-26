@@ -86,3 +86,36 @@ pub fn extract_patches_2d(image: Image, rows: u64, cols: u64, most: Option<Amoun
     cut(image, rows, cols, count, most.is_some(), mut r, mut values)
     Patches { count, rows, cols, channels: image.channels, values }
 }
+
+/// How many patches cover row or column `i`.
+priv fn cover(i: u64, size: u64, all: u64) -> f64 { std.num.min(std.num.min(i + 1, all - i), std.num.min(size, all - size + 1)).to_f64() }
+
+/// Puts all patches of an image back in their places. Every pixel is the mean of the patches that cover it.
+/// sklearn: feature_extraction.image.reconstruct_from_patches_2d
+pub fn reconstruct_from_patches_2d(patches: Patches, rows: u64, cols: u64) -> Image fails { sanguine.Error } {
+    let p = patches
+    if p.rows == 0 || p.rows > rows { fail .InvalidParameter { name: "rows" } }
+    if p.cols == 0 || p.cols > cols { fail .InvalidParameter { name: "cols" } }
+    let (down, across) = (rows - p.rows + 1, cols - p.cols + 1)
+    let (width, stride) = (p.cols * p.channels, cols * p.channels)
+    if p.count != down * across { fail .Shape { expected: down * across, actual: p.count } }
+    if p.values.len() != p.count * p.rows * width { fail .Shape { expected: p.count * p.rows * width, actual: p.values.len() } }
+    let out = Vec.filled(rows * stride, 0.0f64)
+    let at: u64 = 0
+    for top in 0..down {
+        for left in 0..across {
+            for i in top..top + p.rows {
+                let to = i * stride + left * p.channels
+                sanguine.kernel.add_scaled(mut out[to..to + width], 1.0, p.values[at..at + width])
+                at += width
+            }
+        }
+    }
+    for i in 0..rows {
+        for j in 0..cols {
+            let share = cover(i, p.rows, rows) * cover(j, p.cols, cols)
+            for k in 0..p.channels { out[i * stride + j * p.channels + k] /= share }
+        }
+    }
+    Image { rows, cols, channels: p.channels, values: out }
+}

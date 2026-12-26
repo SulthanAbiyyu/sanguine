@@ -537,6 +537,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "FeatureHasher" => FeatureHasher(mut c)?
             "HashingVectorizer" => HashingVectorizer(mut c)?
             "extract_patches_2d" => extract_patches_2d(mut c)?
+            "reconstruct_from_patches_2d" => reconstruct_from_patches_2d(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

@@ -72,3 +72,10 @@ fn extract_patches_2d(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Er
     let x = sanguine.feature_extraction.Image { rows: 200, cols: 200, values: r.units(40_000) }
     c.run() { sanguine.feature_extraction.extract_patches_2d(x, 8, 8, .None, 0)?.values }?
 }
+
+fn reconstruct_from_patches_2d(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.feature_extraction.Image { rows: 200, cols: 200, values: r.units(40_000) }
+    let p = sanguine.feature_extraction.extract_patches_2d(x, 8, 8, .None, 0)?
+    c.run() { sanguine.feature_extraction.reconstruct_from_patches_2d(p, 200, 200)?.values }?
+}
