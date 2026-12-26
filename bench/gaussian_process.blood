@@ -79,3 +79,11 @@ fn RationalQuadratic(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Err
     c.run() { let k: sanguine.gaussian_process.Kernel = .RationalQuadratic(sanguine.gaussian_process.RationalQuadratic { length_scale: 1.4, alpha: 0.6 })
  k.slopes(x, w)? }?
 }
+
+fn ExpSineSquared(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 1000, cols: 5, data: r.normals(5000) }
+    let w = r.units(1_000_000)
+    c.run() { let k: sanguine.gaussian_process.Kernel = .ExpSineSquared(sanguine.gaussian_process.ExpSineSquared { length_scale: 1.4, periodicity: 2.6 })
+ k.slopes(x, w)? }?
+}

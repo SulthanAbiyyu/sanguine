@@ -62,3 +62,8 @@ def Matern():
 def RationalQuadratic():
     r = np.random.RandomState(0); x = r.standard_normal((1000, 5)); w = r.random_sample((1000, 1000))
     return lambda: pulled(kernels.RationalQuadratic(1.4, 0.6), x, w)
+
+@case("1000 rows, 5 columns, the kernel and its gradient summed with weights", features=['gaussian_process.kernels.ExpSineSquared'], tolerance=1e-9)
+def ExpSineSquared():
+    r = np.random.RandomState(0); x = r.standard_normal((1000, 5)); w = r.random_sample((1000, 1000))
+    return lambda: pulled(kernels.ExpSineSquared(1.4, 2.6), x, w)

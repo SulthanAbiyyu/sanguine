@@ -89,6 +89,7 @@ pub enum Kernel {
     Power(Exponentiation)
     Matern(Matern)
     RationalQuadratic(RationalQuadratic)
+    ExpSineSquared(ExpSineSquared)
 }
 
 /// All numbers, those of the parts of a kernel in their order.
@@ -102,6 +103,7 @@ pub fn Kernel.hyperparameters(k: Kernel) -> Vec<Hyperparameter> {
         .Power(own) => own.base.view().hyperparameters()
         .Matern(own) => own.hyperparameters()
         .RationalQuadratic(own) => own.hyperparameters()
+        .ExpSineSquared(own) => own.hyperparameters()
     }
 }
 
@@ -113,6 +115,7 @@ priv fn Kernel.renewed(k: Kernel, values: [f64]) -> Kernel {
         .White(own) => .White(own.renewed(values))
         .Matern(own) => .Matern(own.renewed(values))
         .RationalQuadratic(own) => .RationalQuadratic(own.renewed(values))
+        .ExpSineSquared(own) => .ExpSineSquared(own.renewed(values))
         .Sum(own) => .Sum(Sum { parts: renewed_all(own.parts, values) })
         .Product(own) => .Product(Product { parts: renewed_all(own.parts, values) })
         .Power(own) => own.base.view().renewed(values).power(own.exponent)
@@ -174,6 +177,7 @@ pub fn Kernel.is_stationary(k: Kernel) -> bool {
         .Power(own) => own.base.view().is_stationary()
         .Matern(_) => true
         .RationalQuadratic(_) => true
+        .ExpSineSquared(_) => true
     }
 }
 
@@ -259,6 +263,7 @@ priv fn Kernel.source(k: Kernel) -> Source {
         .Rbf(own) => if own.length_scale.len() > 1 { .Own } else { .Squares }
         .Matern(own) => if own.length_scale.len() > 1 { .Own } else { .Squares }
         .RationalQuadratic(_) => .Squares
+        .ExpSineSquared(_) => .Squares
         _ => .Nothing
     }
 }
@@ -390,6 +395,7 @@ priv fn Kernel.curve(k: Kernel, mut part: [f64]) {
         .Rbf(own) => own.curve(mut part)
         .Matern(own) => own.curve(mut part)
         .RationalQuadratic(own) => own.curve(mut part)
+        .ExpSineSquared(own) => own.curve(mut part)
         _ => {}
     }
 }
@@ -469,6 +475,7 @@ priv fn Kernel.tilt(k: Kernel, base: [f64], values: [f64], weights: [f64]) -> (f
         .Rbf(own) => (k.tilt_length(unit(own.length_scale), base, values, weights), 0.0)
         .Matern(own) => (k.tilt_length(unit(own.length_scale), base, values, weights), 0.0)
         .RationalQuadratic(own) => own.tilt(base, values, weights)
+        .ExpSineSquared(own) => own.tilt(base, values, weights)
         _ => (sanguine.kernel.sum(weights), 0.0)
     }
 }
@@ -644,4 +651,43 @@ priv fn RationalQuadratic.tilt(k: RationalQuadratic, squares: [f64], values: [f6
     let by_length = sanguine.kernel.sum_pairs(squares, values, weights, { d, v => v * (d * share) / (one + d * share) })
     let by_log = sanguine.kernel.sum_pairs(squares, values, weights, { d, v => v * sanguine.simd_math.log1p(d * share) * a })
     (k.alpha * by_length - by_log, 2.0 * k.alpha * by_length)
+}
+
+/// Similarity that comes back after every period.
+/// sklearn: gaussian_process.kernels.ExpSineSquared
+pub struct ExpSineSquared {
+    pub length_scale: f64 = 1.0
+    pub periodicity: f64 = 1.0
+    pub length_range: Range = .Between(1e-5, 1e5)
+    pub period_range: Range = .Between(1e-5, 1e5)
+}
+
+pub fn ExpSineSquared.hyperparameters(k: ExpSineSquared) -> Vec<Hyperparameter> {
+    [Hyperparameter { name: "length_scale", value: k.length_scale, range: k.length_range }, Hyperparameter { name: "periodicity", value: k.periodicity, range: k.period_range }]
+}
+
+priv fn ExpSineSquared.renewed(k: ExpSineSquared, values: [f64]) -> ExpSineSquared { ExpSineSquared { length_scale: values[0], periodicity: values[1], ..k.clone() } }
+
+priv fn ExpSineSquared.curve(k: ExpSineSquared, mut part: [f64]) {
+    let turn = std.simd.f64x4.splat(std.f64.PI / k.periodicity)
+    let depth = std.simd.f64x4.splat(-2.0 / (k.length_scale * k.length_scale))
+    let from = part.to_vec()
+    sanguine.kernel.blend(mut part, from, { v, _ =>
+        let s = sanguine.simd_math.sin(sanguine.simd_math.sqrt(v) * turn)
+        sanguine.simd_math.exp(depth * s * s)
+    })
+}
+
+priv fn ExpSineSquared.tilt(k: ExpSineSquared, squares: [f64], values: [f64], weights: [f64]) -> (f64, f64) {
+    let turn = std.simd.f64x4.splat(std.f64.PI / k.periodicity)
+    let by_length = sanguine.kernel.sum_pairs(squares, values, weights, { d, v =>
+        let s = sanguine.simd_math.sin(sanguine.simd_math.sqrt(d) * turn)
+        v * s * s
+    })
+    let by_period = sanguine.kernel.sum_pairs(squares, values, weights, { d, v =>
+        let angle = sanguine.simd_math.sqrt(d) * turn
+        v * angle * sanguine.simd_math.sin(angle + angle)
+    })
+    let scale = 1.0 / (k.length_scale * k.length_scale)
+    (4.0 * scale * by_length, 2.0 * scale * by_period)
 }
