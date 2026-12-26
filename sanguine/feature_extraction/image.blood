@@ -119,3 +119,32 @@ pub fn reconstruct_from_patches_2d(patches: Patches, rows: u64, cols: u64) -> Im
     }
     Image { rows, cols, channels: p.channels, values: out }
 }
+
+/// Takes patches out of many images of the same size.
+/// sklearn: feature_extraction.image.PatchExtractor
+pub struct PatchExtractor {
+    /// Rows and columns of a patch. A tenth of the image if not given.
+    pub size: Option<(u64, u64)> = .None
+    /// How many patches to take out of every image at random. All if not given.
+    pub most: Option<Amount> = .None
+    pub seed: u64 = 0
+}
+
+pub fn PatchExtractor.transform(m: PatchExtractor, images: [Image]) -> Patches needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if images.is_empty() { fail .Empty }
+    let first = images[0]
+    let (rows, cols) = match m.size { .Some(size) => size, .None => (first.rows / 10, first.cols / 10) }
+    let r = sanguine.random.State.seeded(m.seed)
+    let count = patch_count(first, rows, cols, m.most)?
+    let size = count * rows * cols * first.channels
+    let values = Vec.filled(images.len() * size, 0.0f64)
+    for k in 0..images.len() {
+        let image = images[k]
+        check_image(image)?
+        if image.rows != first.rows { fail .Shape { expected: first.rows, actual: image.rows } }
+        if image.cols != first.cols { fail .Shape { expected: first.cols, actual: image.cols } }
+        if image.channels != first.channels { fail .Shape { expected: first.channels, actual: image.channels } }
+        cut(image, rows, cols, count, m.most.is_some(), mut r, mut values[k * size..(k + 1) * size])
+    }
+    Patches { count: images.len() * count, rows, cols, channels: first.channels, values }
+}

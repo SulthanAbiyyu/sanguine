@@ -59,3 +59,8 @@ def reconstruct_from_patches_2d():
     x = np.random.RandomState(0).uniform(size=(200, 200))
     p = feature_extraction.image.extract_patches_2d(x, (8, 8))
     return lambda: feature_extraction.image.reconstruct_from_patches_2d(p, (200, 200))
+
+@case("Patches of 8 by 8 out of 20 images of 60 by 60 pixels", features=['feature_extraction.image.PatchExtractor'], tolerance=1e-12)
+def PatchExtractor():
+    x = np.random.RandomState(0).uniform(size=(20, 60, 60))
+    return lambda: feature_extraction.image.PatchExtractor(patch_size=(8, 8)).transform(x)
