@@ -6,3 +6,9 @@ test "Sparse turns around like a full matrix" {
     assert m.transpose().to_dense().data == m.to_dense().transpose().data
     assert m.row_places(0).to_vec() == [2, 0] && m.row_values(1).to_vec() == [7.0]
 }
+
+test "from_dense leaves out zeros and to_dense brings them back" {
+    let m = Matrix { rows: 3, cols: 2, data: [0.0, 1.0, 0.0, 0.0, 2.0, 3.0] }
+    let s = Sparse.from_dense(m)
+    assert s.starts == [0, 1, 1, 3] && s.places == [1, 0, 1] && s.values == [1.0, 2.0, 3.0] && s.to_dense().data == m.data
+}

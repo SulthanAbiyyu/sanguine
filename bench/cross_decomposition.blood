@@ -1,0 +1,45 @@
+namespace bench
+
+/// Two tables that share five hidden columns.
+fn twins(rows: u64, p: u64, q: u64) -> (sanguine.Matrix, sanguine.Matrix) {
+    let r = sanguine.random.State.seeded(0)
+    let h = r.normals(rows * 5)
+    let (ways_x, x) = (r.normals(5 * p), r.normals(rows * p))
+    let (ways_y, y) = (r.normals(5 * q), r.normals(rows * q))
+    for i in 0..rows {
+        for t in 0u64..5 {
+            let by = h[i * 5 + t]
+            for j in 0..p { x[i * p + j] += by * ways_x[t * p + j] }
+            for j in 0..q { y[i * q + j] += by * ways_y[t * q + j] }
+        }
+    }
+    (sanguine.Matrix { rows, cols: p, data: x }, sanguine.Matrix { rows, cols: q, data: y })
+}
+
+fn PLSRegression(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = twins(20_000, 50, 10)
+    c.run() { let m = sanguine.cross_decomposition.PLSRegression { count: 3 }
+ m.fit(x, y)?
+ m.found.coef.data.clone() }?
+}
+
+fn PLSCanonical(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = twins(20_000, 50, 10)
+    c.run() { let m = sanguine.cross_decomposition.PLSCanonical { count: 3 }
+ m.fit(x, y)?
+ m.found.coef.data.clone() }?
+}
+
+fn CCA(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = twins(20_000, 50, 10)
+    c.run() { let m = sanguine.cross_decomposition.CCA { count: 3 }
+ m.fit(x, y)?
+ m.found.coef.data.clone() }?
+}
+
+fn PLSSVD(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = twins(20_000, 50, 10)
+    c.run() { let m = sanguine.cross_decomposition.PLSSVD { count: 3 }
+ m.fit(x, y)?
+ m.found.x_weights.data.clone() }?
+}

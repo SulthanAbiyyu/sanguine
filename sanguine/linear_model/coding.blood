@@ -1,0 +1,89 @@
+/// Many small sparse regressions on the same columns at once.
+namespace sanguine.linear_model
+
+/// How to find the few columns that explain a target.
+@derive(Copy, Eq)
+pub enum Coding {
+    /// The lasso by least angle regression, which is exact.
+    LassoAngles
+    /// The lasso by coordinate descent, faster when many columns matter.
+    LassoDescent
+    /// Least angle regression up to a number of columns.
+    Angles
+    /// Orthogonal matching pursuit up to a number of columns.
+    Pursuit
+    /// The products with the columns, moved towards zero. Only right when no two columns overlap.
+    Threshold
+}
+
+pub struct CodeOptions {
+    pub by: Coding = .LassoAngles
+    /// Cost of a big number, for the lasso and `Threshold`. `None` is 1, or the `alpha` of a model that has one.
+    pub alpha: Option<f64> = .None
+    /// Columns to use at most, for `Angles` and `Pursuit`. `None` is a tenth of the length of a target.
+    pub count: Option<u64> = .None
+    pub max_rounds: u64 = 1000
+    /// Allow no negative numbers. Not for `Angles` and `Pursuit`.
+    pub positive: bool = false
+}
+
+/// Explains every row of `x` by a few rows of `words`, and returns a row of coefficients for each.
+/// `LassoDescent` starts from the rows of `start` unless that is empty.
+pub fn encode(x: sanguine.Matrix, words: sanguine.Matrix, options: CodeOptions, start: [f64]) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if words.rows == 0 || words.cols == 0 { fail .Empty }
+    if x.cols != words.cols { fail .Shape { expected: words.cols, actual: x.cols } }
+    let (k, by) = (words.rows, options.by)
+    if !start.is_empty() && start.len() != x.rows * k { fail .Shape { expected: x.rows * k, actual: start.len() } }
+    let alpha = options.alpha.unwrap_or(1.0)
+    if !(alpha >= 0.0 && alpha < std.f64.INFINITY) { fail .InvalidParameter { name: "alpha" } }
+    if options.positive && (by == .Angles || by == .Pursuit) { fail .InvalidParameter { name: "positive" } }
+    let count = options.count.unwrap_or(std.num.min(std.num.max(x.cols / 10, 1), k))
+    if count == 0 || (by == .Pursuit && count > k) { fail .InvalidParameter { name: "count" } }
+    let cross = sanguine.Matrix.zeros(x.rows, k)
+    sanguine.linalg.Products.multiply(x.rows, x.cols, k, x.data, .AsStored, words.data, .Flipped, mut cross.data)
+    if by == .Threshold {
+        for v in mut cross.data {
+            let size = (v.abs() - alpha).max(0.0)
+            v = if v > 0.0 { size } else if options.positive { 0.0 } else { -size }
+        }
+        return cross
+    }
+    let gram = sanguine.Matrix.zeros(k, k)
+    sanguine.linalg.Products.multiply(k, x.cols, k, words.data, .AsStored, words.data, .Flipped, mut gram.data)
+    let block: u64 = 16
+    let parts = std.tasks.par_map([b for b in 0..(x.rows + block - 1) / block]) { b =>
+        try { encode_rows(x, gram, cross, options, alpha, count, start, b * block, std.num.min((b + 1) * block, x.rows))? }
+    }
+    let out = Vec.with_capacity<f64>(x.rows * k)
+    for p in parts { out.append_copy(p.clone()?) }
+    sanguine.Matrix { rows: x.rows, cols: k, data: out }
+}
+
+priv fn encode_rows(x: sanguine.Matrix, gram: sanguine.Matrix, cross: sanguine.Matrix, options: CodeOptions, alpha: f64, count: u64, start: [f64], from: u64, to: u64) -> Vec<f64> fails { sanguine.Error } {
+    let k = gram.rows
+    let q = describe_gram(gram, cross.row(from), 0.0, x.cols)?
+    let out = Vec.with_capacity<f64>((to - from) * k)
+    for i in from..to {
+        q.products[0] = cross.row(i).to_vec()
+        match options.by {
+            .LassoDescent => {
+                q.y_square = sanguine.kernel.dot(x.row(i), x.row(i))
+                let limits = Limits { tolerance: 1e-8, rounds: options.max_rounds, positive: options.positive }
+                out.append_copy(lasso_from(q, if start.is_empty() { start } else { start[i * k..][..k] }, alpha, limits))
+            }
+            .LassoAngles => {
+                let path = angles(q, AngleOptions { crossing: .Leave, least: alpha / x.cols.to_f64(), max_steps: options.max_rounds, positive: options.positive })?
+                std.slice.for_each(path.coefs.row(path.coefs.rows - 1)) { v => out.push(v) }
+            }
+            .Angles => {
+                let path = angles(q, AngleOptions { max_steps: count })?
+                std.slice.for_each(path.coefs.row(path.coefs.rows - 1)) { v => out.push(v) }
+            }
+            _ => {
+                let path = pursue(q, .Columns(count))?
+                std.slice.for_each(path.row(path.rows - 1)) { v => out.push(v) }
+            }
+        }
+    }
+    out
+}

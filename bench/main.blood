@@ -405,6 +405,22 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "inplace_swap_column" => inplace_swap_column(mut c)
             "safe_sparse_dot" => safe_sparse_dot(mut c)?
             "single_source_shortest_path_length" => single_source_shortest_path_length(mut c)?
+            "NMF" => NMF(mut c)?
+            "non_negative_factorization" => non_negative_factorization(mut c)?
+            "MiniBatchNMF" => MiniBatchNMF(mut c)?
+            "sparse_encode" => sparse_encode(mut c)?
+            "SparseCoder" => SparseCoder(mut c)?
+            "DictionaryLearning" => DictionaryLearning(mut c)?
+            "dict_learning" => dict_learning(mut c)?
+            "MiniBatchDictionaryLearning" => MiniBatchDictionaryLearning(mut c)?
+            "dict_learning_online" => dict_learning_online(mut c)?
+            "SparsePCA" => SparsePCA(mut c)?
+            "MiniBatchSparsePCA" => MiniBatchSparsePCA(mut c)?
+            "LatentDirichletAllocation" => LatentDirichletAllocation(mut c)?
+            "PLSRegression" => PLSRegression(mut c)?
+            "PLSCanonical" => PLSCanonical(mut c)?
+            "CCA" => CCA(mut c)?
+            "PLSSVD" => PLSSVD(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

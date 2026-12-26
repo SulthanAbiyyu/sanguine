@@ -73,3 +73,129 @@ fn fastica(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fail
     c.run() { let (_, _, signals) = sanguine.decomposition.fastica(x, .None, 0)?
  signals.data.clone() }?
 }
+
+/// Ten hidden parts with noise, without negative numbers.
+fn topics(rows: u64, cols: u64) -> sanguine.Matrix {
+    let r = sanguine.random.State.seeded(0)
+    let (w, h, noise) = (r.units(rows * 10), r.units(10 * cols), r.units(rows * cols))
+    let x = sanguine.Matrix { rows, cols, data: [0.5 * v for v in noise] }
+    for i in 0..rows {
+        for k in 0u64..10 {
+            let size = w[i * 10 + k] * w[i * 10 + k]
+            for j in 0..cols { x.data[i * cols + j] += size * h[k * cols + j] }
+        }
+    }
+    x
+}
+
+fn NMF(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = topics(5_000, 200)
+    c.run() { let m = sanguine.decomposition.NMF { count: .Some(10), max_rounds: 50 }
+ let w = m.fit_transform(x)?
+ [m.error, sanguine.kernel.sum(w.data)] }?
+}
+
+fn non_negative_factorization(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = topics(2_000, 200)
+    c.run() { let f = sanguine.decomposition.non_negative_factorization(x, sanguine.decomposition.NMF { count: .Some(10), max_rounds: 50, solver: .Multiplicative, beta: 1.0 }, .None)?
+ [sanguine.kernel.sum(f.w.data), sanguine.kernel.sum(f.h.data)] }?
+}
+
+fn MiniBatchNMF(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = topics(10_000, 200)
+    c.run() { let m = sanguine.decomposition.MiniBatchNMF { count: .Some(10), max_rounds: 10 }
+ let w = m.fit_transform(x)?
+ [m.error, sanguine.kernel.sum(w.data)] }?
+}
+
+/// Rows made of a few of `count` words each, with noise.
+fn worded(rows: u64, cols: u64, count: u64) -> (sanguine.Matrix, sanguine.Matrix) needs { sanguine.linalg.Products } {
+    let r = sanguine.random.State.seeded(0)
+    let words = sanguine.Matrix { rows: count, cols, data: r.normals(count * cols) }
+    for t in 0..count {
+        let length = sanguine.kernel.dot(words.row(t), words.row(t)).sqrt()
+        for j in 0..cols { words.set(t, j, words.at(t, j) / length) }
+    }
+    let (code, pick) = (r.normals(rows * count), r.units(rows * count))
+    for i in 0..code.len() { if pick[i] >= 0.1 { code[i] = 0.0 } }
+    let x = sanguine.Matrix { rows, cols, data: r.normals(rows * cols) }
+    let clean: Vec<f64> = Vec.filled(rows * cols, 0.0)
+    sanguine.linalg.Products.multiply(rows, count, cols, code, .AsStored, words.data, .AsStored, mut clean)
+    for i in 0..clean.len() { x.data[i] = clean[i] + 0.02 * x.data[i] }
+    (x, words)
+}
+
+fn sparse_encode(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, words) = worded(2_000, 64, 50)
+    c.run() { sanguine.decomposition.sparse_encode(x, words, sanguine.linear_model.CodeOptions { alpha: .Some(0.1) })?.data.clone() }?
+}
+
+fn SparseCoder(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, words) = worded(5_000, 64, 50)
+    c.run() { let m = sanguine.decomposition.SparseCoder { dictionary: words.clone() }
+ m.transform(x)?.data.clone() }?
+}
+
+fn DictionaryLearning(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = worded(1_000, 64, 20)
+    c.run() { let m = sanguine.decomposition.DictionaryLearning { count: .Some(20), alpha: 0.1, max_rounds: 10 }
+ let _ = m.fit_transform(x)?
+ m.components.data.clone() }?
+}
+
+fn dict_learning(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = worded(300, 20, 5)
+    c.run() { sanguine.decomposition.dict_learning(x, 5, 0.5, .LassoAngles, 0)?.dictionary.data.clone() }?
+}
+
+fn MiniBatchDictionaryLearning(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = worded(5_000, 64, 20)
+    c.run() { let m = sanguine.decomposition.MiniBatchDictionaryLearning { count: .Some(20), alpha: 0.1, max_rounds: 5 }
+ m.fit(x)?
+ m.components.data.clone() }?
+}
+
+fn dict_learning_online(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = worded(2_000, 30, 10)
+    c.run() { let (_, words) = sanguine.decomposition.dict_learning_online(x, 10, 0.1, .LassoAngles, 0)?
+ words.data.clone() }?
+}
+
+fn SparsePCA(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = driven(500, 100)
+    c.run() { let m = sanguine.decomposition.SparsePCA { count: .Some(5), max_rounds: 20 }
+ m.fit(x)?
+ m.components.data.clone() }?
+}
+
+fn MiniBatchSparsePCA(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = driven(500, 300)
+    c.run() { let m = sanguine.decomposition.MiniBatchSparsePCA { count: .Some(5), max_rounds: 10 }
+ m.fit(x)?
+ m.components.data.clone() }?
+}
+
+/// Word counts of texts from ten topics.
+fn word_table(rows: u64) -> sanguine.Sparse {
+    let r = sanguine.random.State.seeded(0)
+    let (starts, places, values): (Vec<u64>, Vec<u64>, Vec<f64>) = ([0], [], [])
+    let u = r.units(rows * 1000)
+    for i in 0..rows {
+        for j in 0u64..1000 {
+            let often = if j / 100 == i % 10 { 0.33 } else { 0.03 }
+            if u[i * 1000 + j] < often {
+                places.push(j)
+                values.push(1.0 + std.f64.floor(3.0 * u[i * 1000 + j] / often))
+            }
+        }
+        starts.push(places.len())
+    }
+    sanguine.Sparse { rows, cols: 1000, starts, places, values }
+}
+
+fn LatentDirichletAllocation(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let x = word_table(2_000)
+    c.run() { let m = sanguine.decomposition.LatentDirichletAllocation {}
+ m.fit(x)?
+ m.components.data.clone() }?
+}

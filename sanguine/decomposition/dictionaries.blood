@@ -1,0 +1,311 @@
+/// Tables as sums of a few words from a dictionary.
+namespace sanguine.decomposition
+
+/// How much of each word every row of `x` needs. The dictionary has one word per row, and most of the
+/// result is zero.
+/// sklearn: decomposition.sparse_encode
+pub fn sparse_encode(x: sanguine.Matrix, dictionary: sanguine.Matrix, options: sanguine.linear_model.CodeOptions) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    x.check_finite()?
+    dictionary.check_finite()?
+    sanguine.linear_model.encode(x, dictionary, options, [])?
+}
+
+/// Whether negative numbers get columns of their own, as positive numbers.
+@derive(Copy, Eq)
+pub enum Signs { Kept, Split }
+
+priv fn split(code: sanguine.Matrix, signs: Signs) -> sanguine.Matrix {
+    if signs == .Kept { return code.clone() }
+    let out = sanguine.Matrix.zeros(code.rows, 2 * code.cols)
+    for i in 0..code.rows {
+        for j in 0..code.cols {
+            out.set(i, j, code.at(i, j).max(0.0))
+            out.set(i, code.cols + j, (-code.at(i, j)).max(0.0))
+        }
+    }
+    out
+}
+
+/// The rows that a code stands for.
+priv fn decode(code: sanguine.Matrix, dictionary: sanguine.Matrix, signs: Signs) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let k = dictionary.rows
+    let wanted = if signs == .Split { 2 * k } else { k }
+    if code.cols != wanted { fail .Shape { expected: wanted, actual: code.cols } }
+    let whole = if signs == .Kept { code.clone() } else {
+        sanguine.Matrix { rows: code.rows, cols: k, data: [code.at(t / k, t % k) - code.at(t / k, k + t % k) for t in 0..code.rows * k] }
+    }
+    let out = sanguine.Matrix.zeros(code.rows, dictionary.cols)
+    sanguine.linalg.Products.multiply(code.rows, k, out.cols, whole.data, .AsStored, dictionary.data, .AsStored, mut out.data)
+    out
+}
+
+/// `sparse_encode` with a dictionary that is already known. There is nothing to fit.
+/// sklearn: decomposition.SparseCoder
+pub struct SparseCoder {
+    /// One word per row.
+    pub dictionary: sanguine.Matrix
+    pub options: sanguine.linear_model.CodeOptions = sanguine.linear_model.CodeOptions { by: .Pursuit }
+    pub signs: Signs = .Kept
+}
+
+pub fn SparseCoder.transform(m: SparseCoder, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    split(sparse_encode(x, m.dictionary, m.options)?, m.signs)
+}
+
+pub fn SparseCoder.inverse_transform(m: SparseCoder, code: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } { decode(code, m.dictionary, m.signs)? }
+
+/// The options with the cost of the model unless they have their own.
+priv fn with_alpha(o: sanguine.linear_model.CodeOptions, alpha: f64) -> sanguine.linear_model.CodeOptions {
+    sanguine.linear_model.CodeOptions { by: o.by, alpha: .Some(o.alpha.unwrap_or(alpha)), count: o.count, max_rounds: o.max_rounds, positive: o.positive }
+}
+
+/// Options for the lasso during `fit`.
+priv fn for_fitting(by: sanguine.linear_model.Coding, o: sanguine.linear_model.CodeOptions, alpha: f64) -> sanguine.linear_model.CodeOptions fails { sanguine.Error } {
+    if by != .LassoAngles && by != .LassoDescent { fail .InvalidParameter { name: "fit_by" } }
+    if !(alpha >= 0.0) { fail .InvalidParameter { name: "alpha" } }
+    if o.positive && by == .LassoAngles { fail .InvalidParameter { name: "positive" } }
+    sanguine.linear_model.CodeOptions { by, alpha: .Some(alpha), max_rounds: o.max_rounds, positive: o.positive }
+}
+
+/// Makes every word fit the rows better, given `gram`, which is `code^T code`, and `cross`, which has a row
+/// of `code^T x` for every word. Words that no row uses become a random row with some noise.
+priv fn improve_words(mut words: sanguine.Matrix, x: sanguine.Matrix, mut code: sanguine.Matrix, gram: [f64], cross: [f64], mut r: sanguine.random.State, positive: bool) {
+    let (k, cols) = (words.rows, words.cols)
+    for t in 0..k {
+        let size = gram[t * k + t]
+        let word: Vec<f64> = Vec.filled(cols, 0.0)
+        if size > 1e-6 {
+            sanguine.kernel.add_rows(mut word, words.data, gram[t * k..][..k])
+            for j in 0..cols { word[j] = words.data[t * cols + j] + (cross[t * cols + j] - word[j]) / size }
+        } else {
+            let row = x.row(r.integers(x.rows, 1)[0])
+            let mean = sanguine.kernel.mean(row, [])
+            let spread = (sanguine.kernel.sum([(v - mean) * (v - mean) for v in row]) / cols.to_f64()).sqrt()
+            let level = 0.01 * (if spread == 0.0 { 1.0 } else { spread })
+            let noise = r.normals(cols)
+            for j in 0..cols { word[j] = row[j] + level * noise[j] }
+            for i in 0..code.rows { code.set(i, t, 0.0) }
+        }
+        if positive { for v in mut word { v = v.max(0.0) } }
+        let length = sanguine.kernel.dot(word, word).sqrt().max(1.0)
+        for j in 0..cols { words.data[t * cols + j] = word[j] / length }
+    }
+}
+
+/// `code^T code` and `code^T x`.
+priv fn code_products(x: sanguine.Matrix, code: sanguine.Matrix) -> (Vec<f64>, Vec<f64>) needs { sanguine.linalg.Products } {
+    let k = code.cols
+    let (gram, cross): (Vec<f64>, Vec<f64>) = (Vec.filled(k * k, 0.0), Vec.filled(k * x.cols, 0.0))
+    sanguine.linalg.Products.multiply(k, x.rows, k, code.data, .Flipped, code.data, .AsStored, mut gram)
+    sanguine.linalg.Products.multiply(k, x.rows, x.cols, code.data, .Flipped, x.data, .AsStored, mut cross)
+    (gram, cross)
+}
+
+/// Half the squared error, plus the cost of the code.
+priv fn coding_cost(x: sanguine.Matrix, code: sanguine.Matrix, words: sanguine.Matrix, alpha: f64) -> f64 needs { sanguine.linalg.Products } {
+    let fitted: Vec<f64> = Vec.filled(x.data.len(), 0.0)
+    sanguine.linalg.Products.multiply(x.rows, code.cols, x.cols, code.data, .AsStored, words.data, .AsStored, mut fitted)
+    0.5 * sanguine.kernel.sum_pairs(x.data, fitted, []) { a, b => (a - b) * (a - b) } + alpha * sanguine.kernel.sum_pairs(code.data, code.data, []) { v, _ => sanguine.kernel.magnitude(v) }
+}
+
+/// Finds a dictionary with which every row needs only a few words, going through all rows each round.
+/// sklearn: decomposition.DictionaryLearning
+pub struct DictionaryLearning {
+    /// How many words, or `None` for as many as there are columns.
+    pub count: Option<u64> = .None
+    /// Cost of using a word. Higher values give more zeros.
+    pub alpha: f64 = 1.0
+    pub max_rounds: u64 = 1000
+    pub tolerance: f64 = 1e-8
+    /// `LassoAngles` or `LassoDescent`, for learning.
+    pub fit_by: sanguine.linear_model.Coding = .LassoAngles
+    /// For `transform`. `positive` and `max_rounds` hold for learning too.
+    pub options: sanguine.linear_model.CodeOptions = sanguine.linear_model.CodeOptions { by: .Pursuit }
+    pub signs: Signs = .Kept
+    /// Allow no negative numbers in the dictionary.
+    pub positive_words: bool = false
+    pub seed: u64 = 0
+    /// One word per row.
+    pub components: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// The cost after every round.
+    pub errors: Vec<f64> = []
+}
+
+/// Learns the dictionary and returns the code from learning, which `transform` need not repeat.
+pub fn DictionaryLearning.fit_transform(mut m: DictionaryLearning, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    x.check_finite()?
+    let k = m.count.unwrap_or(x.cols)
+    if k == 0 { fail .InvalidParameter { name: "count" } }
+    let options = for_fitting(m.fit_by, m.options, m.alpha)?
+    let parts = sanguine.linalg.svd_blocked(x)?
+    parts.fix_signs(false)
+    let known = std.num.min(k, parts.s.len())
+    let (code, words) = (sanguine.Matrix.zeros(x.rows, k), sanguine.Matrix.zeros(k, x.cols))
+    for t in 0..known {
+        for i in 0..x.rows { code.set(i, t, parts.u.at(i, t)) }
+        for j in 0..x.cols { words.set(t, j, parts.s[t] * parts.vt.at(t, j)) }
+    }
+    let r = sanguine.random.State.seeded(m.seed)
+    m.errors = []
+    for round in 0..m.max_rounds {
+        code = sanguine.linear_model.encode(x, words, options, code.data)?
+        let (gram, cross) = code_products(x, code)
+        improve_words(mut words, x, mut code, gram, cross, mut r, m.positive_words)
+        let cost = coding_cost(x, code, words, m.alpha)
+        m.errors.push(cost)
+        if round > 0 && m.errors[round - 1] - cost < m.tolerance * cost { break }
+    }
+    m.components = words
+    code
+}
+
+pub fn DictionaryLearning.transform(m: DictionaryLearning, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if m.components.rows == 0 { fail .NotFitted }
+    split(sparse_encode(x, m.components, with_alpha(m.options, m.alpha))?, m.signs)
+}
+
+pub fn DictionaryLearning.inverse_transform(m: DictionaryLearning, code: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if m.components.rows == 0 { fail .NotFitted }
+    decode(code, m.components, m.signs)?
+}
+
+/// What `dict_learning` finds: `code` times `dictionary` is near the table.
+pub struct Coded {
+    pub code: sanguine.Matrix
+    /// One word per row.
+    pub dictionary: sanguine.Matrix
+    /// The cost after every round.
+    pub errors: Vec<f64>
+}
+
+/// `DictionaryLearning` as a function, for up to 100 rounds.
+/// sklearn: decomposition.dict_learning
+pub fn dict_learning(x: sanguine.Matrix, count: u64, alpha: f64, by: sanguine.linear_model.Coding, seed: u64) -> Coded needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let m = DictionaryLearning { count: .Some(count), alpha, max_rounds: 100, fit_by: by, seed }
+    let code = m.fit_transform(x)?
+    Coded { code, dictionary: m.components.clone(), errors: m.errors.clone() }
+}
+
+/// `DictionaryLearning` that learns from a few rows at a time.
+/// sklearn: decomposition.MiniBatchDictionaryLearning
+pub struct MiniBatchDictionaryLearning {
+    pub count: Option<u64> = .None
+    pub alpha: f64 = 1.0
+    /// Times to go through all rows.
+    pub max_rounds: u64 = 1000
+    pub batch: u64 = 256
+    /// Whether to take the rows in random order.
+    pub shuffle: bool = true
+    /// Stops when the dictionary changes less than this.
+    pub tolerance: f64 = 1e-3
+    /// Stops after this many batches without a lower cost.
+    pub patience: Option<u64> = .Some(10)
+    pub fit_by: sanguine.linear_model.Coding = .LassoAngles
+    pub options: sanguine.linear_model.CodeOptions = sanguine.linear_model.CodeOptions { by: .Pursuit }
+    pub signs: Signs = .Kept
+    pub positive_words: bool = false
+    pub seed: u64 = 0
+    pub components: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// How many batches it has seen.
+    pub steps: u64 = 0
+    pub rounds: u64 = 0
+    /// Fading sums over all batches, and the random numbers for the next one.
+    pub gram: Vec<f64> = []
+    pub cross: Vec<f64> = []
+    pub random: sanguine.random.State = sanguine.random.State.seeded(0)
+}
+
+priv fn MiniBatchDictionaryLearning.begin(mut m: MiniBatchDictionaryLearning, x: sanguine.Matrix) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let k = m.count.unwrap_or(x.cols)
+    if k == 0 { fail .InvalidParameter { name: "count" } }
+    if m.batch == 0 { fail .InvalidParameter { name: "batch" } }
+    let short = std.num.min(x.rows, x.cols)
+    let known = std.num.min(k, short)
+    let parts = sanguine.utils.randomized_svd(x, known, m.seed)?
+    m.random = sanguine.random.State.seeded(m.seed)
+    // The decomposition has used these.
+    let _ = m.random.normals(short * (k + 10))
+    m.components = sanguine.Matrix.zeros(k, x.cols)
+    for t in 0..known {
+        for j in 0..x.cols { m.components.set(t, j, parts.s[t] * parts.vt.at(t, j)) }
+    }
+    m.gram = Vec.filled(k * k, 0.0)
+    m.cross = Vec.filled(k * x.cols, 0.0)
+    m.steps = 0
+}
+
+/// Learns from some rows and returns their cost per row.
+priv fn MiniBatchDictionaryLearning.step(mut m: MiniBatchDictionaryLearning, x: sanguine.Matrix) -> f64 needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let code = sanguine.linear_model.encode(x, m.components, for_fitting(m.fit_by, m.options, m.alpha)?, [])?
+    let size = x.rows.to_f64()
+    let cost = coding_cost(x, code, m.components, m.alpha) / size
+    let step = m.steps.to_f64()
+    let seen = if step < size - 1.0 { (step + 1.0) * size } else { size * size + step + 1.0 - size }
+    let stays = (seen + 1.0 - size) / (seen + 1.0)
+    let (gram, cross) = code_products(x, code)
+    for i in 0..gram.len() { m.gram[i] = m.gram[i] * stays + gram[i] / size }
+    for i in 0..cross.len() { m.cross[i] = m.cross[i] * stays + cross[i] / size }
+    improve_words(mut m.components, x, mut code, m.gram, m.cross, mut m.random, m.positive_words)
+    m.steps += 1
+    cost
+}
+
+pub fn MiniBatchDictionaryLearning.fit(mut m: MiniBatchDictionaryLearning, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    x.check_finite()?
+    m.begin(x)?
+    let order: Vec<u64> = if m.shuffle { m.random.permutation(x.rows) } else { [i for i in 0..x.rows] }
+    let batches = sanguine.utils.gen_batches(x.rows, std.num.min(m.batch, x.rows), 0)
+    let (level, best): (Option<f64>, f64) = (.None, std.f64.INFINITY)
+    let idle: u64 = 0
+    while m.steps < m.max_rounds * batches.len() {
+        let (from, to) = batches[m.steps % batches.len()]
+        let rows = x.select_rows(order[from..to])
+        let before = m.components.data.clone()
+        let cost = m.step(rows)?
+        let size = (to - from).to_f64()
+        if m.steps.to_f64() <= (x.rows.to_f64() / size).min(100.0) { continue }
+        let share = (size / (x.rows + 1).to_f64()).min(1.0)
+        let smooth = match level {
+            .None => cost
+            .Some(v) => v * (1.0 - share) + cost * share
+        }
+        level = .Some(smooth)
+        let moved = sanguine.kernel.sum_pairs(m.components.data, before, []) { a, b => (a - b) * (a - b) }.sqrt()
+        if m.tolerance > 0.0 && moved / m.components.rows.to_f64() <= m.tolerance { break }
+        if smooth < best {
+            idle = 0
+            best = smooth
+        } else { idle += 1 }
+        if idle >= m.patience.unwrap_or(std.u64.MAX) { break }
+    }
+    m.rounds = (m.steps + batches.len() - 1) / batches.len()
+}
+
+/// Learns from more rows.
+pub fn MiniBatchDictionaryLearning.partial_fit(mut m: MiniBatchDictionaryLearning, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    x.check_finite()?
+    if m.components.rows == 0 { m.begin(x)? }
+    if x.cols != m.components.cols { fail .Shape { expected: m.components.cols, actual: x.cols } }
+    let _ = m.step(x)?
+}
+
+pub fn MiniBatchDictionaryLearning.transform(m: MiniBatchDictionaryLearning, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if m.components.rows == 0 { fail .NotFitted }
+    split(sparse_encode(x, m.components, with_alpha(m.options, m.alpha))?, m.signs)
+}
+
+pub fn MiniBatchDictionaryLearning.inverse_transform(m: MiniBatchDictionaryLearning, code: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if m.components.rows == 0 { fail .NotFitted }
+    decode(code, m.components, m.signs)?
+}
+
+/// `MiniBatchDictionaryLearning` as a function, for up to 100 rounds. The code uses the same lasso.
+/// sklearn: decomposition.dict_learning_online
+pub fn dict_learning_online(x: sanguine.Matrix, count: u64, alpha: f64, by: sanguine.linear_model.Coding, seed: u64) -> (sanguine.Matrix, sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let m = MiniBatchDictionaryLearning { count: .Some(count), alpha, max_rounds: 100, fit_by: by, options: sanguine.linear_model.CodeOptions { by }, seed }
+    m.fit(x)?
+    (m.transform(x)?, m.components.clone())
+}
