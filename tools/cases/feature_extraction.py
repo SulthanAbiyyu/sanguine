@@ -64,3 +64,8 @@ def reconstruct_from_patches_2d():
 def PatchExtractor():
     x = np.random.RandomState(0).uniform(size=(20, 60, 60))
     return lambda: feature_extraction.image.PatchExtractor(patch_size=(8, 8)).transform(x)
+
+@case("200 by 200 pixels", features=['feature_extraction.image.img_to_graph'], tolerance=1e-12)
+def img_to_graph():
+    x = np.random.RandomState(0).uniform(size=(200, 200))
+    return lambda: feature_extraction.image.img_to_graph(x).tocsr().sorted_indices().data

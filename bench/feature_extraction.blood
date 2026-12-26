@@ -85,3 +85,9 @@ fn PatchExtractor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error 
     let x = [sanguine.feature_extraction.Image { rows: 60, cols: 60, values: r.units(3600) } for _ in 0u64..20]
     c.run() { sanguine.feature_extraction.PatchExtractor { size: .Some((8, 8)) }.transform(x)?.values }?
 }
+
+fn img_to_graph(mut c: Case) fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.feature_extraction.Image { rows: 200, cols: 200, values: r.units(40_000) }
+    c.run() { sanguine.feature_extraction.img_to_graph(x, [])?.values }?
+}
