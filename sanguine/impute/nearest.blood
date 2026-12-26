@@ -1,0 +1,147 @@
+/// Fills in the mean of the nearest rows.
+namespace sanguine.impute
+
+/// Fills in the mean of the nearest rows that have a value there. The distance between two rows goes over the
+/// columns that both have.
+/// sklearn: impute.KNNImputer
+pub struct KNNImputer {
+    /// The value that stands for a missing one: NaN or any number.
+    pub missing: f64 = std.f64.NAN
+    pub neighbors: u64 = 5
+    pub voting: sanguine.neighbors.Voting = .Equal
+    pub hollow: Hollow = .Drop
+    pub marks: Marks = .Leave
+    /// The means of the columns. NaN for those without any value.
+    pub means: Vec<f64> = []
+    pub indicator: MissingIndicator = MissingIndicator {}
+    pub rows: u64 = 0
+    /// The rows to look in, one column after the other, with NaN for missing values.
+    pub columns: Vec<f64> = []
+}
+
+pub fn KNNImputer.fit(mut m: KNNImputer, x: sanguine.Matrix) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if m.neighbors == 0 { fail .InvalidParameter { name: "neighbors" } }
+    let means = SimpleImputer { missing: m.missing }
+    means.fit(x)?
+    m.means = means.values.clone()
+    m.indicator = means.indicator.clone()
+    m.rows = x.rows
+    m.columns = sanguine.linalg.flip(x.data, x.rows, x.cols)
+    for v in mut m.columns { if v == m.missing { v = std.f64.NAN } }
+}
+
+/// Distances that are worked out together, so that they stay in the cache.
+const RUN: u64 = 512
+
+/// Adds up squared differences between `row` and the known rows, over the columns that both have, and
+/// divides by the number of these. NaN when there are none.
+priv fn KNNImputer.measure(m: KNNImputer, row: [f64], own: [u64], mut out: [f64]) {
+    let n = m.rows
+    let (zero, one) = (std.simd.f64x4.splat(0.0), std.simd.f64x4.splat(1.0))
+    let counts: [f64; 512] = [0.0; 512]
+    let start: u64 = 0
+    while start < n {
+        let end = std.num.min(start + RUN, n)
+        for r in start..end {
+            out[r] = 0.0
+            counts[r - start] = 0.0
+        }
+        for j in own {
+            let (at, v, r) = (j * n, row[j], start)
+            let same = std.simd.f64x4.splat(v)
+            while r + 4 <= end {
+                let gap = same - std.simd.f64x4.load_slice(m.columns, at + r)
+                let there = gap == gap
+                std.simd.f64x4.store_slice(std.simd.f64x4.load_slice(out, r) + std.simd.f64x4.select(there, gap * gap, zero), mut out, r)
+                std.simd.f64x4.store_slice(std.simd.f64x4.load_slice(counts, r - start) + std.simd.f64x4.select(there, one, zero), mut counts, r - start)
+                r += 4
+            }
+            while r < end {
+                let gap = v - m.columns[at + r]
+                if gap == gap {
+                    out[r] += gap * gap
+                    counts[r - start] += 1.0
+                }
+                r += 1
+            }
+        }
+        for r in start..end { out[r] /= counts[r - start] }
+        start = end
+    }
+}
+
+/// The value for column `j` from the rows at these distances.
+priv fn KNNImputer.guess(m: KNNImputer, j: u64, distances: [f64], mut best: [f64], mut from: [u64]) -> f64 {
+    let (n, k, found): (u64, u64, u64) = (m.rows, best.len(), 0)
+    let donors = m.columns[j * n..][..n]
+    let worst: f64 = std.f64.INFINITY
+    let r: u64 = 0
+    while r < n {
+        // Most rows are too far, so look at four at a time.
+        if found == k && r + 4 <= n && !(std.simd.f64x4.load_slice(distances, r) < std.simd.f64x4.splat(worst)).any() {
+            r += 4
+            continue
+        }
+        for i in r..std.num.min(r + 4, n) {
+            let d = distances[i]
+            if !(d < worst) || donors[i].is_nan() { continue }
+            let t = if found < k { found } else { k - 1 }
+            while t > 0 && best[t - 1] > d {
+                best[t] = best[t - 1]
+                from[t] = from[t - 1]
+                t -= 1
+            }
+            best[t] = d
+            from[t] = i
+            if found < k { found += 1 }
+            if found == k { worst = best[k - 1] }
+        }
+        r += 4
+    }
+    if found == 0 { return m.means[j] }
+    let (sum, total): (f64, f64) = (0.0, 0.0)
+    // Rows at no distance at all leave nothing for the others.
+    let is_same = best[0] == 0.0
+    for t in 0..found {
+        let weight = match m.voting {
+            .Equal => 1.0
+            .ByDistance => if !is_same { 1.0 / best[t].sqrt() } else if best[t] == 0.0 { 1.0 } else { 0.0 }
+        }
+        sum += weight * donors[from[t]]
+        total += weight
+    }
+    sum / total
+}
+
+pub fn KNNImputer.transform(m: KNNImputer, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if m.rows == 0 { fail .NotFitted }
+    let p = m.means.len()
+    if x.cols != p { fail .Shape { expected: p, actual: x.cols } }
+    check_values(x, m.missing)?
+    let full = x.clone()
+    std.tasks.par_for_chunks_mut(mut full.data, 8 * p) { _, mut part =>
+        let distances: Vec<f64> = Vec.filled(m.rows, 0.0)
+        let (best, from): (Vec<f64>, Vec<u64>) = (Vec.filled(m.neighbors, 0.0), Vec.filled(m.neighbors, 0))
+        for i in 0..part.len() / p {
+            let row = part[i * p..][..p].to_vec()
+            let lost = [j for j in 0..p if gone(row[j], m.missing) && !m.means[j].is_nan()]
+            if lost.is_empty() { continue }
+            m.measure(row, [j for j in 0..p if !gone(row[j], m.missing)], mut distances)
+            for j in lost { part[i * p + j] = m.guess(j, distances, mut best, mut from) }
+        }
+    }
+    // Only columns without any value are left.
+    let empty = if m.hollow == .Keep { 0.0 } else { std.f64.NAN }
+    let is_hollow = false
+    for v in m.means { is_hollow = is_hollow || v.is_nan() }
+    let out = if is_hollow { hollowed(full, m.means, empty) } else { full }
+    if m.marks == .Append { beside(out, m.indicator.transform(x)?) } else { out }
+}
+
+/// `x` with `value` in the columns that have no mean, or without these if `value` is NaN.
+priv fn hollowed(x: sanguine.Matrix, means: [f64], value: f64) -> sanguine.Matrix {
+    if value.is_nan() { return x.select_columns([j for j in 0..x.cols if !means[j].is_nan()]) }
+    let out = x.clone()
+    for i in 0..x.rows { for j in 0..x.cols { if means[j].is_nan() { out.set(i, j, value) } } }
+    out
+}

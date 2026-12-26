@@ -1,0 +1,240 @@
+/// Fills in missing values.
+namespace sanguine.impute
+
+/// Which columns `MissingIndicator` gives.
+@derive(Copy, Eq)
+pub enum Which {
+    /// Those that had missing values in `fit`.
+    Missing
+    All
+}
+
+/// What to do when a column has missing values that had none in `fit`.
+@derive(Copy, Eq)
+pub enum Surprise { Fail, Ignore }
+
+/// Says with 1 and 0 which values are missing.
+/// sklearn: impute.MissingIndicator
+pub struct MissingIndicator {
+    /// The value that stands for a missing one: NaN or any number.
+    pub missing: f64 = std.f64.NAN
+    pub which: Which = .Missing
+    pub surprise: Surprise = .Fail
+    /// The columns that `transform` gives.
+    pub places: Vec<u64> = []
+    pub cols: u64 = 0
+}
+
+/// Rows that are worked on together.
+const STRETCH: u64 = 4096
+
+/// All of `x` must be finite, except for missing values.
+priv fn check_values(x: sanguine.Matrix, missing: f64) fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    if sanguine.kernel.all_finite(x.data) { return () }
+    for v in x.data { if !(v.abs() < std.f64.INFINITY) && !(v.is_nan() && missing.is_nan()) { fail .NonFinite } }
+}
+
+/// Whether `v` is missing. Values were checked, so a NaN always is.
+@inline(always)
+priv fn gone(v: f64, missing: f64) -> bool { v == missing || v != v }
+
+/// Counts and sums of the values that are there, by column.
+priv struct Present { counts: Vec<f64>, sums: Vec<f64> }
+
+priv fn present(x: sanguine.Matrix, missing: f64) -> Present needs { std.tasks.Tasks } {
+    let p = x.cols
+    let (mark, zero, one) = (std.simd.f64x4.splat(missing), std.simd.f64x4.splat(0.0), std.simd.f64x4.splat(1.0))
+    let parts = std.tasks.par_map([t * STRETCH for t in 0..(x.rows + STRETCH - 1) / STRETCH]) { start =>
+        let out = Present { counts: Vec.filled(p, 0.0), sums: Vec.filled(p, 0.0) }
+        for i in start..std.num.min(start + STRETCH, x.rows) {
+            let row = x.row(i)
+            let j: u64 = 0
+            while j + 4 <= p {
+                let v = std.simd.f64x4.load_slice(row, j)
+                let is_gone = (v == mark) | (v != v)
+                std.simd.f64x4.store_slice(std.simd.f64x4.load_slice(out.sums, j) + std.simd.f64x4.select(is_gone, zero, v), mut out.sums, j)
+                std.simd.f64x4.store_slice(std.simd.f64x4.load_slice(out.counts, j) + std.simd.f64x4.select(is_gone, zero, one), mut out.counts, j)
+                j += 4
+            }
+            while j < p {
+                if !gone(row[j], missing) {
+                    out.sums[j] += row[j]
+                    out.counts[j] += 1.0
+                }
+                j += 1
+            }
+        }
+        out
+    }
+    let all = Present { counts: Vec.filled(p, 0.0), sums: Vec.filled(p, 0.0) }
+    for part in parts {
+        sanguine.kernel.add_scaled(mut all.counts, 1.0, part.counts)
+        sanguine.kernel.add_scaled(mut all.sums, 1.0, part.sums)
+    }
+    all
+}
+
+pub fn MissingIndicator.fit(mut m: MissingIndicator, x: sanguine.Matrix) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    check_values(x, m.missing)?
+    m.cols = x.cols
+    let counts = present(x, m.missing).counts
+    m.places = [j for j in 0..x.cols if m.which == .All || counts[j] < x.rows.to_f64()]
+}
+
+pub fn MissingIndicator.transform(m: MissingIndicator, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if m.cols == 0 { fail .NotFitted }
+    if x.cols != m.cols { fail .Shape { expected: m.cols, actual: x.cols } }
+    check_values(x, m.missing)?
+    if m.which == .Missing && m.surprise == .Fail {
+        let known: Vec<bool> = Vec.filled(x.cols, false)
+        for j in m.places { known[j] = true }
+        let counts = present(x, m.missing).counts
+        for j in 0..x.cols { if !known[j] && counts[j] < x.rows.to_f64() { fail .InvalidParameter { name: "x" } } }
+    }
+    let k = m.places.len()
+    let out = sanguine.Matrix.zeros(x.rows, k)
+    if k == 0 { return out }
+    std.tasks.par_for_chunks_mut(mut out.data, STRETCH * k) { index, mut part =>
+        for i in 0..part.len() / k {
+            let row = x.row(index * STRETCH + i)
+            for t in 0..k { part[i * k + t] = if gone(row[m.places[t]], m.missing) { 1.0 } else { 0.0 } }
+        }
+    }
+    out
+}
+
+/// What to put in place of a missing value.
+@derive(Copy, Eq)
+pub enum Filling {
+    /// The mean of the column.
+    Mean
+    /// The median of the column.
+    Median
+    /// The most frequent value of the column, and the smallest of these.
+    MostFrequent
+    Constant(f64)
+}
+
+/// What becomes of columns without any value.
+@derive(Copy, Eq)
+pub enum Hollow {
+    Drop
+    /// Fills them with 0, or with the constant.
+    Keep
+}
+
+/// Whether to add the columns of a `MissingIndicator` on the right.
+@derive(Copy, Eq)
+pub enum Marks { Leave, Append }
+
+/// Fills in the same value for a whole column.
+/// sklearn: impute.SimpleImputer
+pub struct SimpleImputer {
+    /// The value that stands for a missing one: NaN or any number.
+    pub missing: f64 = std.f64.NAN
+    pub filling: Filling = .Mean
+    pub hollow: Hollow = .Drop
+    pub marks: Marks = .Leave
+    /// What each column is filled with. NaN for columns that go.
+    pub values: Vec<f64> = []
+    pub indicator: MissingIndicator = MissingIndicator {}
+}
+
+pub fn SimpleImputer.fit(mut m: SimpleImputer, x: sanguine.Matrix) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    check_values(x, m.missing)?
+    let (n, seen) = (x.rows, present(x, m.missing))
+    m.note_marks(seen, n)
+    let empty = if m.hollow == .Keep { 0.0 } else { std.f64.NAN }
+    m.values = match m.filling {
+        .Mean => [if seen.counts[j] == 0.0 { empty } else { seen.sums[j] / seen.counts[j] } for j in 0..x.cols]
+        .Constant(v) => [if seen.counts[j] == 0.0 && m.hollow == .Drop { empty } else { v } for j in 0..x.cols]
+        .Median | .MostFrequent => {
+            let (is_median, missing) = (m.filling == .Median, m.missing)
+            std.tasks.par_map([j for j in 0..x.cols]) { j =>
+                let own = Vec.with_capacity<f64>(n)
+                for i in 0..n { if !gone(x.at(i, j), missing) { own.push(x.at(i, j)) } }
+                if own.is_empty() { empty } else if is_median { middle(own) } else { commonest(own) }
+            }
+        }
+    }
+}
+
+/// Lets `rule` find the value of each column from those that are there.
+pub fn SimpleImputer.fit_by(mut m: SimpleImputer, x: sanguine.Matrix, rule: Vec<f64> -> f64) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    check_values(x, m.missing)?
+    m.note_marks(present(x, m.missing), x.rows)
+    m.values = [rule([v for v in x.column(j) if !gone(v, m.missing)]) for j in 0..x.cols]
+}
+
+priv fn SimpleImputer.note_marks(mut m: SimpleImputer, seen: Present, rows: u64) {
+    m.indicator = MissingIndicator { missing: m.missing, surprise: .Ignore, cols: seen.counts.len(), places: [j for j in 0..seen.counts.len() if seen.counts[j] < rows.to_f64()] }
+}
+
+/// `xs` must not be empty.
+priv fn middle(xs: Vec<f64>) -> f64 { match (try sanguine.stats.median(xs.clone())) { .Ok(v) => v, .Err(_) => std.f64.NAN } }
+
+/// The smallest of the most frequent values.
+priv fn commonest(xs: Vec<f64>) -> f64 {
+    let sorted = xs.clone()
+    sorted.sort_by { a, b => std.Ord.cmp(a, b) }
+    let (best, most, start): (f64, u64, u64) = (sorted[0], 0, 0)
+    for i in 1..sorted.len() + 1 {
+        if i < sorted.len() && sorted[i] == sorted[start] { continue }
+        if i - start > most {
+            best = sorted[start]
+            most = i - start
+        }
+        start = i
+    }
+    best
+}
+
+/// `x` with `values` for what is missing, and without the columns whose value is NaN.
+priv fn filled(x: sanguine.Matrix, missing: f64, values: [f64]) -> sanguine.Matrix needs { std.tasks.Tasks } {
+    let kept = [j for j in 0..x.cols if !values[j].is_nan()]
+    let k = kept.len()
+    let out = if k == x.cols { x.clone() } else { x.select_columns(kept) }
+    if k == 0 { return out }
+    let by = [values[j] for j in kept]
+    let mark = std.simd.f64x4.splat(missing)
+    std.tasks.par_for_chunks_mut(mut out.data, STRETCH * k) { _, mut part =>
+        for i in 0..part.len() / k {
+            sanguine.kernel.blend(mut part[i * k..][..k], by) { v, value => std.simd.f64x4.select((v == mark) | (v != v), value, v) }
+        }
+    }
+    out
+}
+
+/// `a` with the columns of `b` on its right.
+priv fn beside(a: sanguine.Matrix, b: sanguine.Matrix) -> sanguine.Matrix {
+    let out = sanguine.Matrix { rows: a.rows, cols: a.cols + b.cols, data: Vec.with_capacity<f64>(a.data.len() + b.data.len()) }
+    for i in 0..a.rows {
+        for v in a.row(i) { out.data.push(v) }
+        for v in b.row(i) { out.data.push(v) }
+    }
+    out
+}
+
+pub fn SimpleImputer.transform(m: SimpleImputer, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if m.values.is_empty() { fail .NotFitted }
+    if x.cols != m.values.len() { fail .Shape { expected: m.values.len(), actual: x.cols } }
+    check_values(x, m.missing)?
+    let out = filled(x, m.missing, m.values)
+    if m.marks == .Append { beside(out, m.indicator.transform(x)?) } else { out }
+}
+
+/// Puts the missing values back, which takes the columns that `marks` adds. Columns that went are missing.
+pub fn SimpleImputer.inverse_transform(m: SimpleImputer, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    if m.values.is_empty() { fail .NotFitted }
+    if m.marks == .Leave { fail .InvalidParameter { name: "marks" } }
+    let kept = [j for j in 0..m.values.len() if !m.values[j].is_nan()]
+    let width = kept.len() + m.indicator.places.len()
+    if x.cols != width { fail .Shape { expected: width, actual: x.cols } }
+    let out = sanguine.Matrix { rows: x.rows, cols: m.values.len(), data: Vec.filled(x.rows * m.values.len(), m.missing) }
+    for i in 0..x.rows {
+        for t in 0..kept.len() { out.set(i, kept[t], x.at(i, t)) }
+        for t in 0..m.indicator.places.len() { if x.at(i, kept.len() + t) != 0.0 { out.set(i, m.indicator.places[t], m.missing) } }
+    }
+    out
+}

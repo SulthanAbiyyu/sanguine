@@ -1,0 +1,284 @@
+/// Fills in what the other columns say.
+namespace sanguine.impute
+
+/// Which columns come first.
+@derive(Copy, Eq)
+pub enum Sequence {
+    /// Those with the fewest missing values.
+    Ascending
+    /// Those with the most.
+    Descending
+    LeftToRight
+    RightToLeft
+    /// Another random order in each round.
+    Random
+}
+
+/// What to fill in from the values that a model holds likely.
+@derive(Copy, Eq)
+pub enum Pick {
+    /// The most likely one.
+    Expected
+    /// A random one, as likely as the model says. Then every seed gives another plausible table.
+    Sampled
+}
+
+/// Fills in each column from the others with a model, over and over, until little changes.
+/// sklearn: impute.IterativeImputer
+pub struct IterativeImputer {
+    /// The value that stands for a missing one: NaN or any number.
+    pub missing: f64 = std.f64.NAN
+    /// What to begin with.
+    pub start: Filling = .Mean
+    pub pick: Pick = .Expected
+    pub max_rounds: u64 = 10
+    /// Stops when no row changes by more than this times the largest value.
+    pub tolerance: f64 = 1e-3
+    /// How many other columns a model sees, at random but rather those that go along. `.None` takes all.
+    pub nearest: Option<u64> = .None
+    pub sequence: Sequence = .Ascending
+    /// Whether columns without missing values get models, for `transform` to use on new rows.
+    pub ready: Which = .All
+    /// The smallest and largest values to fill in. Empty for no limit, one for all, or one per column.
+    pub low: Vec<f64> = []
+    pub high: Vec<f64> = []
+    pub hollow: Hollow = .Drop
+    pub marks: Marks = .Leave
+    pub seed: u64 = 0
+    pub learned: Option<Learned<sanguine.linear_model.BayesianRidge>> = .None
+}
+
+/// A model that fills in `column` from `others`.
+pub struct Link<M> {
+    pub column: u64
+    pub others: Vec<u64>
+    pub model: M
+}
+
+/// Everything that `transform` needs.
+pub struct Learned<M> {
+    pub first: SimpleImputer
+    pub links: Vec<Link<M>>
+    pub rounds: u64
+    /// Limits of the columns that stay.
+    pub low: Vec<f64>
+    pub high: Vec<f64>
+    /// The columns that stay, and which of them had no value.
+    kept: Vec<u64>
+    hollow: Vec<bool>
+    marks: Marks
+    state: sanguine.random.State
+}
+
+/// Means, and how far off they may be. No deviations stand for certainty.
+pub struct Guess {
+    pub means: Vec<f64>
+    pub deviations: Vec<f64> = []
+}
+
+/// What `learn` begins with.
+pub fn IterativeImputer.first(m: IterativeImputer, x: sanguine.Matrix) -> SimpleImputer needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let first = SimpleImputer { missing: m.missing, filling: m.start, hollow: m.hollow }
+    first.fit(x)?
+    first
+}
+
+/// Fills in the table that the models learn from. Takes what `first` gives for `x`. `fit` trains a model, and
+/// `guess` asks it.
+pub fn IterativeImputer.learn<M, E>(m: IterativeImputer, first: SimpleImputer, x: sanguine.Matrix, fit: (sanguine.Matrix, Vec<f64>) -> M fails E, guess: (M, sanguine.Matrix) -> Guess fails E) -> (Learned<M>, sanguine.Matrix) fails { sanguine.Error, E } {
+    if !(m.tolerance >= 0.0) { fail sanguine.Error.InvalidParameter { name: "tolerance" } }
+    if first.values.len() != x.cols { fail sanguine.Error.Shape { expected: first.values.len(), actual: x.cols } }
+    check_values(x, m.missing)?
+    let kept = [j for j in 0..x.cols if !first.values[j].is_nan()]
+    let hollow = [{
+        let count: u64 = 0
+        for i in 0..x.rows { if !gone(x.at(i, j), m.missing) { count += 1 } }
+        count == 0
+    } for j in kept]
+    let out = swapped(x, kept, first)
+    let p = kept.len()
+    let learned = Learned<M> { first: first.clone(), links: [], rounds: 0, low: limits(m.low, kept, x.cols, -std.f64.INFINITY)?, high: limits(m.high, kept, x.cols, std.f64.INFINITY)?, kept, hollow, marks: m.marks, state: sanguine.random.State.seeded(m.seed) }
+    if m.max_rounds == 0 || p < 2 { return (learned, learned.with_marks(x, out)) }
+    for t in 0..p { if !(learned.low[t] < learned.high[t]) { fail sanguine.Error.InvalidParameter { name: "low" } } }
+    let gaps = learned.gaps(x)
+    let counts = [gap.len().to_f64() for gap in gaps]
+    let sorted = [t for t in sanguine.stats.argsort(counts) if m.ready == .All || counts[t] > 0.0]
+    let plain = [t for t in 0..p if m.ready == .All || counts[t] > 0.0]
+    let largest: f64 = 0.0
+    for t in 0..p {
+        let next: u64 = 0
+        for i in 0..x.rows {
+            if next < gaps[t].len() && gaps[t][next] == i { next += 1 } else { largest = largest.max(out.at(i, t).abs()) }
+        }
+    }
+    let odds: Vec<Vec<f64>> = if m.nearest is .Some(count) { if count == 0 { fail sanguine.Error.InvalidParameter { name: "nearest" } } else if count < p { togetherness(out) } else { [] } } else { [] }
+    // The first of these orders is never used, but scikit-learn draws it.
+    if m.sequence == .Random { let _ = learned.state.permutation(plain.len()) }
+    while learned.rounds < m.max_rounds {
+        learned.rounds += 1
+        let order: Vec<u64> = match m.sequence {
+            .Ascending => [t for t in sorted]
+            .Descending => [sorted[sorted.len() - 1 - t] for t in 0..sorted.len()]
+            .LeftToRight => [t for t in plain]
+            .RightToLeft => [plain[plain.len() - 1 - t] for t in 0..plain.len()]
+            .Random => [plain[t] for t in learned.state.permutation(plain.len())]
+        }
+        let change: Vec<f64> = Vec.filled(x.rows, 0.0)
+        for t in order {
+            let others = if odds.is_empty() { [j for j in 0..p if j != t] } else { some_of(mut learned.state, odds[t], m.nearest) }
+            let seen: Vec<u64> = Vec.with_capacity<u64>(x.rows)
+            let next: u64 = 0
+            for i in 0..x.rows { if next < gaps[t].len() && gaps[t][next] == i { next += 1 } else { seen.push(i) } }
+            let table = out.select_columns(others)
+            let model = fit(table.select_rows(seen), [out.at(i, t) for i in seen])?
+            if !gaps[t].is_empty() {
+                let told = guess(model, table.select_rows(gaps[t]))?
+                let values = settled(told, learned.low[t], learned.high[t], mut learned.state)
+                for k in 0..values.len() {
+                    change[gaps[t][k]] += (values[k] - out.at(gaps[t][k], t)).abs()
+                    out.set(gaps[t][k], t, values[k])
+                }
+            }
+            learned.links.push(Link<M> { column: t, others, model })
+        }
+        if m.pick == .Sampled { continue }
+        let most: f64 = 0.0
+        for v in change { most = most.max(v) }
+        if most < m.tolerance * largest { break }
+    }
+    (learned, learned.with_marks(x, out))
+}
+
+/// The missing rows of every column that stays. A column that never had a value has none.
+priv fn Learned.gaps<M>(l: Learned<M>, x: sanguine.Matrix) -> Vec<Vec<u64>> {
+    [if l.hollow[t] { [] } else { [i for i in 0..x.rows if gone(x.at(i, l.kept[t]), l.first.missing)] } for t in 0..l.kept.len()]
+}
+
+priv fn Learned.with_marks<M>(l: Learned<M>, x: sanguine.Matrix, out: sanguine.Matrix) -> sanguine.Matrix {
+    if l.marks == .Leave { return out.clone() }
+    let places = l.first.indicator.places
+    let marks = sanguine.Matrix.zeros(x.rows, places.len())
+    for i in 0..x.rows { for t in 0..places.len() { if gone(x.at(i, places[t]), l.first.missing) { marks.set(i, t, 1.0) } } }
+    beside(out, marks)
+}
+
+/// The columns `kept` of `x`, filled in by `first`.
+priv fn swapped(x: sanguine.Matrix, kept: [u64], first: SimpleImputer) -> sanguine.Matrix {
+    let out = x.select_columns(kept)
+    for i in 0..x.rows { for t in 0..kept.len() { if gone(out.at(i, t), first.missing) { out.set(i, t, first.values[kept[t]]) } } }
+    out
+}
+
+/// Fills in the missing values of new rows with the models.
+pub fn Learned.transform<M, E>(l: Learned<M>, x: sanguine.Matrix, guess: (M, sanguine.Matrix) -> Guess fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
+    if x.cols != l.first.values.len() { fail sanguine.Error.Shape { expected: l.first.values.len(), actual: x.cols } }
+    check_values(x, l.first.missing)?
+    let out = swapped(x, l.kept, l.first)
+    let gaps = l.gaps(x)
+    let state = l.state.clone()
+    for link in l.links {
+        let gap = gaps[link.column].clone()
+        if gap.is_empty() { continue }
+        let rows = sanguine.Matrix { rows: gap.len(), cols: link.others.len(), data: Vec.with_capacity<f64>(gap.len() * link.others.len()) }
+        for i in gap { for j in link.others { rows.data.push(out.at(i, j)) } }
+        let values = settled(guess(link.model, rows)?, l.low[link.column], l.high[link.column], mut state)
+        for k in 0..gap.len() { out.set(gap[k], link.column, values[k]) }
+    }
+    l.with_marks(x, out)
+}
+
+priv fn limits(given: [f64], kept: [u64], cols: u64, open: f64) -> Vec<f64> fails { sanguine.Error } {
+    if given.is_empty() { return [open for _ in kept] }
+    if given.len() == 1 { return [given[0] for _ in kept] }
+    if given.len() != cols { fail .Shape { expected: cols, actual: given.len() } }
+    [given[j] for j in kept]
+}
+
+/// The values to fill in: the means, or random ones around them, within the limits.
+priv fn settled(told: Guess, low: f64, high: f64, mut state: sanguine.random.State) -> Vec<f64> {
+    if told.deviations.is_empty() { return [v.max(low).min(high) for v in told.means] }
+    let out = Vec.with_capacity<f64>(told.means.len())
+    for i in 0..told.means.len() {
+        let (mean, spread) = (told.means[i], told.deviations[i])
+        if mean < low { out.push(low) } else if mean > high { out.push(high) } else if !(spread > 0.0) { out.push(mean) } else {
+            let (a, b, u) = ((low - mean) / spread, (high - mean) / spread, state.unit())
+            // Start from the side with more digits.
+            let z = if a < 0.0 {
+                let below = sanguine.normal.cdf(a)
+                sanguine.normal.quantile(below + u * (sanguine.normal.cdf(b) - below))
+            } else {
+                let above = sanguine.normal.cdf(-b)
+                -sanguine.normal.quantile(above + (1.0 - u) * (sanguine.normal.cdf(-a) - above))
+            }
+            out.push(mean + spread * z)
+        }
+    }
+    out
+}
+
+/// For every column how likely to take each other one: the correlations without their signs, summing to 1.
+priv fn togetherness(x: sanguine.Matrix) -> Vec<Vec<f64>> {
+    let (n, p) = (x.rows, x.cols)
+    let columns = [{
+        let own = x.column(j)
+        let mean = sanguine.kernel.sum(own) / n.to_f64()
+        [v - mean for v in own]
+    } for j in 0..p]
+    let sizes = [sanguine.kernel.dot(c, c).sqrt() for c in columns]
+    [{
+        let odds: Vec<f64> = [if i == j { 0.0 } else {
+            let r = (sanguine.kernel.dot(columns[i], columns[j]) / sizes[i] / sizes[j]).abs()
+            if r > 1e-6 { r.min(1.0) } else { 1e-6 }
+        } for i in 0..p]
+        let total = sanguine.kernel.sum(odds)
+        [v / total for v in odds]
+    } for j in 0..p]
+}
+
+/// Draws different places with these odds, as numpy does.
+priv fn some_of(mut state: sanguine.random.State, odds: [f64], count: Option<u64>) -> Vec<u64> {
+    let (left, out): (Vec<f64>, Vec<u64>) = (odds.to_vec(), [])
+    let want = if count is .Some(v) { v } else { 0 }
+    while out.len() < want {
+        let draws = state.units(want - out.len())
+        for j in out { left[j] = 0.0 }
+        let (ladder, sum): (Vec<f64>, f64) = ([], 0.0)
+        for v in left {
+            sum += v
+            ladder.push(sum)
+        }
+        for u in draws {
+            let j: u64 = 0
+            while j + 1 < ladder.len() && ladder[j] / sum <= u { j += 1 }
+            if !out.contains(j) { out.push(j) }
+        }
+    }
+    out
+}
+
+priv fn bayes(x: sanguine.Matrix, y: [f64]) -> sanguine.linear_model.BayesianRidge needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let m = sanguine.linear_model.BayesianRidge {}
+    m.fit(x, y, [])?
+    m
+}
+
+priv fn asked(m: sanguine.linear_model.BayesianRidge, x: sanguine.Matrix, pick: Pick) -> Guess needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    Guess { means: m.predict(x)?, deviations: if pick == .Sampled { m.deviations(x)? } else { [] } }
+}
+
+/// Learns from `x` with `BayesianRidge` and gives it back with everything filled in. Use `learn` for other
+/// models.
+pub fn IterativeImputer.fit_transform(mut m: IterativeImputer, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let pick = m.pick
+    let (learned, out) = m.learn<sanguine.linear_model.BayesianRidge, sanguine.Error>(m.first(x)?, x, { a, b => bayes(a, b)? }, { model, a => asked(model, a, pick)? })?
+    m.learned = .Some(learned)
+    out
+}
+
+pub fn IterativeImputer.transform(m: IterativeImputer, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let pick = m.pick
+    match m.learned {
+        .Some(l) => l.transform<sanguine.linear_model.BayesianRidge, sanguine.Error>(x, { model, a => asked(model, a, pick)? })?
+        .None => { fail .NotFitted }
+    }
+}

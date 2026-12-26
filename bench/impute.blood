@@ -1,0 +1,41 @@
+namespace bench
+
+/// Columns that go along with each other, and a tenth of the values missing.
+fn holed(rows: u64, cols: u64) -> sanguine.Matrix {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows, cols, data: r.normals(rows * cols) }
+    let shared = r.normals(rows)
+    let u = r.units(rows * cols)
+    for i in 0..rows { for j in 0..cols {
+        x.set(i, j, x.at(i, j) + shared[i])
+        if u[i * cols + j] < 0.1 { x.set(i, j, std.f64.NAN) }
+    } }
+    x
+}
+
+fn MissingIndicator(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let x = holed(100_000, 20)
+    c.run() { let m = sanguine.impute.MissingIndicator {}
+ m.fit(x)?
+ m.transform(x)?.data }?
+}
+
+fn SimpleImputer(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let x = holed(100_000, 20)
+    c.run() { let m = sanguine.impute.SimpleImputer {}
+ m.fit(x)?
+ m.transform(x)?.data }?
+}
+
+fn KNNImputer(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let x = holed(5000, 20)
+    c.run() { let m = sanguine.impute.KNNImputer {}
+ m.fit(x)?
+ m.transform(x)?.data }?
+}
+
+fn IterativeImputer(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = holed(10_000, 20)
+    c.run() { let m = sanguine.impute.IterativeImputer {}
+ m.fit_transform(x)?.data }?
+}
