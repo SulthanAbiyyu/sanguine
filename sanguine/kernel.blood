@@ -116,3 +116,10 @@ pub fn all_finite(xs: [f64]) -> bool {
     let zero = std.simd.f64x4.splat(0.0)
     sum_pairs(xs, xs, []) { x, _ => x * zero } == 0.0
 }
+
+/// Whether every value is above zero. NaN is not.
+pub fn all_positive(xs: [f64]) -> bool {
+    let zero = std.simd.f64x4.splat(0.0)
+    let one = std.simd.f64x4.splat(1.0)
+    sum_pairs(xs, xs, []) { x, _ => std.simd.f64x4.select(x > zero, zero, one) } == 0.0
+}

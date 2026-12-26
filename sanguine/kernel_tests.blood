@@ -49,3 +49,11 @@ test "max_pairs finds the largest gap and keeps a NaN in any position" {
         }
     }
 }
+
+test "all_positive rejects zero, negatives and NaN" {
+    assert all_positive([1.0, 1e-300, 3.0, 4.0, 5.0]) && all_positive([])
+    for bad in [0.0f64, -1.0, 0.0 / 0.0] {
+        assert !all_positive([1.0, 1.0, 1.0, 1.0, bad])
+        assert !all_positive([1.0, bad, 1.0, 1.0, 1.0])
+    }
+}
