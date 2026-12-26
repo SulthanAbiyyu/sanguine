@@ -109,3 +109,11 @@ fn LocalOutlierFactor(mut c: Case) needs { sanguine.linalg.Products, std.tasks.T
  m.fit(x)?
  m.factors.clone() }?
 }
+
+fn KernelDensity(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 5000, cols: 3, data: r.normals(15_000) }
+    c.run() { let m = sanguine.neighbors.KernelDensity { bandwidth: .Fixed(0.5) }
+ m.fit(x, [])?
+ m.score_samples(x)? }?
+}

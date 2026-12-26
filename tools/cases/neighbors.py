@@ -79,3 +79,8 @@ def NearestCentroid():
 def LocalOutlierFactor():
     x = np.random.RandomState(0).standard_normal((20_000, 3))
     return lambda: neighbors.LocalOutlierFactor().fit(x).negative_outlier_factor_
+
+@case("5000 rows, 3 columns, Gaussian", features=['neighbors.KernelDensity'], tolerance=1e-9)
+def KernelDensity():
+    x = np.random.RandomState(0).standard_normal((5000, 3))
+    return lambda: neighbors.KernelDensity(bandwidth=0.5).fit(x).score_samples(x)

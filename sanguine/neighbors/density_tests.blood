@@ -1,0 +1,29 @@
+namespace sanguine.neighbors
+
+test "KernelDensity matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, q) = clouds(40, 3, 3)
+        let weights = [1.0 + (i % 3).to_f64() for i in 0u64..40]
+        let hills: Vec<Hill> = [.Gaussian, .Tophat, .Epanechnikov, .Exponential, .Linear, .Cosine]
+        let expected: Vec<Vec<f64>> = [[-6.276517547333418, -6.548601043526541, -6.1367133876002615, -6.511375229472721, -6.017405241915641, -6.2428533711512895, -6.386741277537576, -6.1985815285524435, -6.2973548944215505], [-5.116744801905522, -5.372678176042722, -4.9672130679345585, -5.842681805288459, -4.8371599396863605, -5.084996103590942, -5.660360248494504, -4.9953839449012545, -5.084996103590942], [-4.792955995790703, -5.604855822608091, -4.580292985780643, -5.659949679997893, -4.423967029245327, -4.803967126791477, -5.329772732473719, -4.712971226142206, -4.783708755211785], [-7.119118249061426, -7.374082926365839, -6.979713175480196, -7.3346607072655825, -6.876485415912063, -7.070125186825326, -7.23627381303606, -7.035987694675258, -7.11341321846297], [-4.794894095892914, -5.666072156228047, -4.5264004430556035, -5.636075909026833, -4.3631849597302494, -4.73211272822396, -5.323533508080518, -4.661911228081333, -4.735345884940745], [-4.785253929896979, -5.632101393843987, -4.553738568064089, -5.640636822396324, -4.39326442954209, -4.7764380025772155, -5.315379971433275, -4.694148874144467, -4.76645158089938]]
+        for i in 0u64..6 {
+            let m = KernelDensity { hill: hills[i], bandwidth: .Fixed(2.5) }
+            m.fit(x, weights)?
+            assert near(m.score_samples(q)?, expected[i], 1e-10)
+            // The slow way for metrics without a tree gives the same.
+            let direct = KernelDensity { hill: hills[i], bandwidth: .Silverman, metric: .Minkowski(2.0) }
+            direct.fit(x, [])?
+            let plain = KernelDensity { hill: hills[i], bandwidth: .Fixed(direct.width) }
+            plain.fit(x, [])?
+            assert near(direct.score_samples(x)?, plain.score_samples(x)?, 1e-9)
+        }
+        let scott = KernelDensity { bandwidth: .Scott }
+        scott.fit(x, [])?
+        assert near([scott.score(q)?], [-44.342357093667], 1e-10)
+        assert near(scott.sample(3, 5)?.data, [2.9624567102863115, -0.21602146832608335, 1.4326450350236364, 0.2595570569793346, -0.5488376859562341, 1.3343825793418598, 2.7382351783784062, 0.2538358076573805, 0.26788704179623113], 1e-10)
+        let flat = KernelDensity { hill: .Tophat }
+        flat.fit(x, weights)?
+        assert near(flat.sample(3, 5)?.data, [2.964407170082112, -0.2864759551203875, 1.318181869714723, 0.18168288870179405, -0.2933126908468988, 1.3112218122254833, 2.782376847701878, 0.07450349638900755, 0.3341715885069083], 1e-10)
+        assert try { KernelDensity { hill: .Linear }.sample(1, 0)? } is .Err(.NotFitted)
+    }
+}

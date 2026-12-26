@@ -1,0 +1,202 @@
+/// How crowded a place is.
+namespace sanguine.neighbors
+
+/// The hill that each row adds to the density around it.
+@derive(Copy, Eq)
+pub enum Hill {
+    Gaussian
+    /// Flat, and nothing outside.
+    Tophat
+    Epanechnikov
+    Exponential
+    Linear
+    Cosine
+}
+
+/// How wide the hills are.
+pub enum Bandwidth {
+    Fixed(f64)
+    /// `n^(-1 / (p + 4))` for `n` rows and `p` columns.
+    Scott
+    /// `(n (p + 2) / 4)^(-1 / (p + 4))`
+    Silverman
+}
+
+/// A smooth density from a hill on every row.
+/// sklearn: neighbors.KernelDensity
+pub struct KernelDensity {
+    pub bandwidth: Bandwidth = .Fixed(1.0)
+    pub hill: Hill = .Gaussian
+    pub metric: sanguine.distance.Metric = .Euclidean
+    pub data: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub weights: Vec<f64> = []
+    /// The bandwidth it used.
+    pub width: f64 = 1.0
+}
+
+/// `weights` may be empty, for equal ones.
+pub fn KernelDensity.fit(mut m: KernelDensity, x: sanguine.Matrix, weights: [f64]) fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    x.check_finite()?
+    if !weights.is_empty() {
+        sanguine.check_paired(x.rows, weights.len())?
+        for w in weights { if !(w >= 0.0 && w < std.f64.INFINITY) { fail .InvalidParameter { name: "weights" } } }
+    }
+    let (n, p) = (x.rows.to_f64(), x.cols.to_f64())
+    let width = match m.bandwidth {
+        .Fixed(h) => h
+        .Scott => n.pow(-1.0 / (p + 4.0))
+        .Silverman => (n * (p + 2.0) / 4.0).pow(-1.0 / (p + 4.0))
+    }
+    if !(width > 0.0) { fail .InvalidParameter { name: "bandwidth" } }
+    m.width = width
+    m.data = sanguine.Matrix { rows: x.rows, cols: x.cols, data: x.data.clone() }
+    m.weights = weights.to_vec()
+}
+
+/// `ln(gamma(n / 2))` for a positive `n`.
+priv fn log_gamma_half(n: u64) -> f64 {
+    let (out, k): (f64, u64) = if n % 2 == 0 { (0.0, 2) } else { (0.5723649429247001, 1) }
+    while k < n {
+        out += (k.to_f64() / 2.0).ln()
+        k += 2
+    }
+    out
+}
+
+/// Logarithm of the volume of a ball of radius 1 with `p - 2` dimensions.
+priv fn log_ball(p_plus_2: u64) -> f64 { 0.5 * (p_plus_2.to_f64() - 2.0) * 1.1447298858494002 - log_gamma_half(p_plus_2) }
+
+/// Logarithm of what to divide a hill of width `h` by, so that its volume is 1.
+priv fn Hill.log_volume(hill: Hill, h: f64, cols: u64) -> f64 {
+    let p = cols.to_f64()
+    let log_two_pi = 1.8378770664093453
+    let unit = match hill {
+        .Gaussian => 0.5 * p * log_two_pi
+        .Tophat => log_ball(cols + 2)
+        .Epanechnikov => log_ball(cols + 2) + (2.0 / (p + 2.0)).ln()
+        .Exponential => log_two_pi + log_ball(cols) + log_gamma_half(2 * cols)
+        .Linear => log_ball(cols + 2) - (p + 1.0).ln()
+        .Cosine => {
+            let (sum, part) = (0.0f64, 0.6366197723675814f64)
+            let k: u64 = 1
+            while k <= cols {
+                sum += part
+                part *= -(p - k.to_f64()) * (p - k.to_f64() - 1.0) * 0.4052847345693511
+                k += 2
+            }
+            sum.ln() + log_two_pi + log_ball(cols)
+        }
+    }
+    unit + p * h.ln()
+}
+
+/// Logarithm of the density at each row of `x`.
+pub fn KernelDensity.score_samples(m: KernelDensity, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let n = m.data.rows
+    if n == 0 { fail .NotFitted }
+    let total = if m.weights.is_empty() { n.to_f64() } else { sanguine.kernel.sum(m.weights) }
+    let base = -m.hill.log_volume(m.width, x.cols) - total.ln()
+    let squared = m.hill == .Gaussian && m.metric == .Euclidean
+    let reference = sanguine.distance.Reference.new(m.data, if squared { .SquaredEuclidean } else { m.metric })?
+    reference.check(x)?
+    let out: Vec<f64> = Vec.filled(x.rows, 0.0)
+    if !(m.hill == .Gaussian || m.hill == .Exponential) && x.cols <= 15 && norm_of(m.metric) is .Some(_) {
+        // Hills that end somewhere only need the rows nearby.
+        let tree = Tree.boxes(m.data, m.metric)?
+        let rows = sanguine.parallel.block_rows(500 * x.cols)
+        std.tasks.par_for_chunks_mut(mut out, rows) { index, mut block =>
+            for i in 0..block.len() {
+                let (places, far): (Vec<u64>, Vec<f64>) = ([], [])
+                tree.gather(x.row(index * rows + i), m.width, mut places, mut far)
+                let own: Vec<f64> = if m.weights.is_empty() { [] } else { [m.weights[j] for j in places] }
+                block[i] = m.pile(far, own) + base
+            }
+        }
+        return out
+    }
+    let rows = sanguine.parallel.block_rows((x.cols + 8) * n)
+    std.tasks.par_for_chunks_mut(mut out, rows) { index, mut block =>
+        let (far, done) = (Vec.filled(2 * n, 0.0f64), 0u64)
+        while done < block.len() {
+            let pair = std.num.min(2, block.len() - done)
+            reference.measure(x, index * rows + done, pair, mut far[..pair * n])
+            if !squared && m.hill == .Gaussian { for v in mut far { v = v * v } }
+            for i in 0..pair { block[done + i] = m.pile(far[i * n..][..n], m.weights) + base }
+            done += pair
+        }
+    }
+    out
+}
+
+/// Logarithm of the summed heights of hills this far away. Gaussian ones take squared distances.
+priv fn KernelDensity.pile(m: KernelDensity, far: [f64], weights: [f64]) -> f64 {
+    let h = m.width
+    if m.hill == .Gaussian || m.hill == .Exponential {
+        // Compares with the closest hill, so that far places do not end up at 0.
+        let least = -sanguine.kernel.max_pairs(far, far) { a, _ => -a }
+        let scale = if m.hill == .Gaussian { -0.5 / (h * h) } else { -1.0 / h }
+        let (shift, factor) = (std.simd.f64x4.splat(least), std.simd.f64x4.splat(scale))
+        return sanguine.kernel.sum_pairs(far, far, weights) { a, _ => sanguine.simd_math.exp((a - shift) * factor) }.ln() + least * scale
+    }
+    let sum: f64 = 0.0
+    for i in 0..far.len() {
+        let t = far[i] / h
+        if t >= 1.0 { continue }
+        let height = match m.hill {
+            .Epanechnikov => 1.0 - t * t
+            .Linear => 1.0 - t
+            .Cosine => (1.5707963267948966 * t).cos()
+            _ => 1.0
+        }
+        sum += height * (if weights.is_empty() { 1.0 } else { weights[i] })
+    }
+    sum.ln()
+}
+
+/// Logarithm of the chance of all rows together.
+pub fn KernelDensity.score(m: KernelDensity, x: sanguine.Matrix) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.kernel.sum(m.score_samples(x)?) }
+
+/// Draws new rows from the density. Only for Gaussian and flat hills.
+pub fn KernelDensity.sample(m: KernelDensity, count: u64, seed: u64) -> sanguine.Matrix fails { sanguine.Error } {
+    let (n, p) = (m.data.rows, m.data.cols)
+    if n == 0 { fail .NotFitted }
+    if !(m.hill == .Gaussian || m.hill == .Tophat) { fail .InvalidParameter { name: "hill" } }
+    let r = sanguine.random.State.seeded(seed)
+    let spots = r.units(count)
+    let sums: Vec<f64> = []
+    let so_far: f64 = 0.0
+    for w in m.weights {
+        so_far += w
+        sums.push(so_far)
+    }
+    let out = sanguine.Matrix { rows: count, cols: p, data: r.normals(count * p) }
+    for i in 0..count {
+        let from = (spots[i] * n.to_f64()).to_u64()
+        if !sums.is_empty() {
+            from = 0
+            while from + 1 < n && sums[from] < spots[i] * so_far { from += 1 }
+        }
+        let scale = m.width
+        if m.hill == .Tophat {
+            // Moves the row along its direction so that all distances up to the width are as likely as they should be.
+            let square = sanguine.kernel.dot(out.row(i), out.row(i))
+            scale = lower_gamma_share(p, 0.5 * square).pow(1.0 / p.to_f64()) * m.width / square.sqrt()
+        }
+        for j in 0..p { out.data[i * p + j] = m.data.at(from, j) + scale * out.data[i * p + j] }
+    }
+    out
+}
+
+/// The share of the gamma function of `n / 2` that lies below `x`.
+priv fn lower_gamma_share(n: u64, x: f64) -> f64 {
+    let a = n.to_f64() / 2.0
+    let (term, sum) = (1.0 / a, 1.0 / a)
+    let k: f64 = 1.0
+    while term > sum * 1e-17 && k < 10_000.0 {
+        term *= x / (a + k)
+        sum += term
+        k += 1.0
+    }
+    std.f64.min(sum * (a * x.ln() - x - log_gamma_half(n)).exp(), 1.0)
+}
