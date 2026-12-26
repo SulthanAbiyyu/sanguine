@@ -347,3 +347,12 @@ pub fn friedman2(rows: u64, noise: f64, seed: u64) -> Sample { circuit(rows, noi
 /// Targets that bend: `atan((x1 x2 - 1 / (x1 x3)) / x0)`.
 /// sklearn: datasets.make_friedman3
 pub fn friedman3(rows: u64, noise: f64, seed: u64) -> Sample { circuit(rows, noise, seed) { a, b => (b / a).atan() } }
+
+/// Ten normal columns. The target is 1 where their squares add up to more than 9.34, and -1 elsewhere.
+/// sklearn: datasets.make_hastie_10_2
+pub fn hastie_10_2(rows: u64, seed: u64) -> Sample {
+    let r = sanguine.random.State.seeded(seed)
+    let x = sanguine.Matrix { rows, cols: 10, data: r.normals(rows * 10) }
+    let y = [if sanguine.kernel.dot(x.row(i), x.row(i)) > 9.34 { 1.0 } else { -1.0 } for i in 0..rows]
+    Sample { x, y }
+}

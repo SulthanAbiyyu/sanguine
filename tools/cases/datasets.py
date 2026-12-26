@@ -47,3 +47,8 @@ def make_friedman2():
 def make_friedman3():
     pass
     return lambda: datasets.make_friedman3(1_000_000, noise=1.0, random_state=0)[1]
+
+@case("100000 rows", features=['datasets.make_hastie_10_2'], tolerance=1e-12)
+def make_hastie_10_2():
+    pass
+    return lambda: datasets.make_hastie_10_2(100_000, random_state=0)[1]
