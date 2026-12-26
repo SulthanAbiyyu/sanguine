@@ -534,3 +534,8 @@ fn sigmoid_kernel(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error 
     let (x, y) = two_samples(1_000, 20)
     c.run() { sanguine.metrics.sigmoid_kernel(x, y, .None, 1.0)?.data }?
 }
+
+fn cosine_similarity(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = two_samples(1_000, 20)
+    c.run() { sanguine.metrics.cosine_similarity(x, y)?.data }?
+}

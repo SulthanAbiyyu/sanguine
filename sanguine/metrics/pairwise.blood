@@ -206,3 +206,9 @@ pub fn laplacian_kernel(x: sanguine.Matrix, y: sanguine.Matrix, gamma: Option<f6
 pub fn sigmoid_kernel(x: sanguine.Matrix, y: sanguine.Matrix, gamma: Option<f64>, coef0: f64) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     pairwise_kernels(x, y, .Sigmoid { gamma, coef0 })?
 }
+
+/// Cosine of the angle between rows. Zero for a zero row.
+/// sklearn: metrics.pairwise.cosine_similarity
+pub fn cosine_similarity(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    pairwise_kernels(x, y, .Cosine)?
+}
