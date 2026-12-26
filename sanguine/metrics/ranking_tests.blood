@@ -1,0 +1,28 @@
+namespace sanguine.metrics
+
+const SCORES: [f64; 6] = [0.1, 0.8, 0.4, 0.35, 0.8, 0.6]
+
+fn close_all(got: [f64], want: [f64]) -> bool {
+    if got.len() != want.len() { return false }
+    for i in 0..got.len() {
+        if got[i] != want[i] && !close(got[i], want[i]) { return false }
+    }
+    true
+}
+
+test "threshold counts merge equal scores" {
+    let counts = confusion_matrix_at_thresholds(BINARY, SCORES, 1.0, [])?
+    assert counts.thresholds == [0.8, 0.6, 0.4, 0.35, 0.1]
+    assert counts.true_positive == [2.0, 2.0, 3.0, 3.0, 3.0]
+    assert counts.false_positive == [0.0, 1.0, 1.0, 2.0, 3.0]
+    assert counts.true_negative == [3.0, 2.0, 2.0, 1.0, 0.0]
+    assert counts.false_negative == [1.0, 1.0, 0.0, 0.0, 0.0]
+}
+
+test "unit weights and no weights agree" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    let y = [v.to_f64() for v in r.integers(2, 60)]
+    let score = [v.to_f64() for v in r.integers(15, 60)]
+    let ones: Vec<f64> = Vec.filled(60, 1.0)
+    assert confusion_matrix_at_thresholds(y, score, 1.0, [])? == confusion_matrix_at_thresholds(y, score, 1.0, ones)?
+}

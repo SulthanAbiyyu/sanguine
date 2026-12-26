@@ -1,0 +1,104 @@
+namespace sanguine.metrics
+
+/// Weight on each side of every distinct threshold, from the highest threshold down. A sample is
+/// predicted positive when its score is at or above the threshold.
+@derive(Eq)
+pub struct ThresholdCounts {
+    pub true_negative: Vec<f64>
+    pub false_positive: Vec<f64>
+    pub false_negative: Vec<f64>
+    pub true_positive: Vec<f64>
+    pub thresholds: Vec<f64>
+}
+
+@derive(Copy)
+priv struct Scored {
+    score: f64
+    positive: f64
+    negative: f64
+}
+
+/// Running weight of negatives and positives at or above each distinct score, from the top down.
+priv struct Running {
+    negatives: Vec<f64> = []
+    positives: Vec<f64> = []
+    thresholds: Vec<f64> = []
+}
+
+/// Sorts each class on its own and merges, because sorting bare numbers is much faster than
+/// sorting pairs.
+priv fn run_unweighted(y_true: [f64], y_score: [f64], positive: f64) -> Running {
+    let n = y_true.len()
+    let up = Vec.with_capacity<f64>(n)
+    let down = Vec.with_capacity<f64>(n)
+    // Negated, so that ascending order puts the highest score first.
+    for i in 0..n {
+        if y_true[i] == positive { up.push(-y_score[i]) } else { down.push(-y_score[i]) }
+    }
+    std.slice.sort_f64(mut up)
+    std.slice.sort_f64(mut down)
+    let out = Running {}
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < up.len() || j < down.len() {
+        let next = if j == down.len() || (i < up.len() && up[i] <= down[j]) { up[i] } else { down[j] }
+        while i < up.len() && up[i] == next { i += 1 }
+        while j < down.len() && down[j] == next { j += 1 }
+        out.positives.push(i.to_f64())
+        out.negatives.push(j.to_f64())
+        out.thresholds.push(-next)
+    }
+    out
+}
+
+priv fn run_thresholds(y_true: [f64], y_score: [f64], positive: f64, weights: [f64]) -> Running fails { sanguine.Error } {
+    check_targets(y_true, y_score, weights)?
+    if !(sanguine.kernel.all_finite(y_true) && sanguine.kernel.all_finite(y_score)) { fail .NonFinite }
+    if weights.is_empty() { return run_unweighted(y_true, y_score, positive) }
+    let samples = Vec.with_capacity<Scored>(y_true.len())
+    for i in 0..y_true.len() {
+        if weights[i] == 0.0 { continue }
+        let is_positive = y_true[i] == positive
+        samples.push(Scored {
+            score: y_score[i]
+            positive: if is_positive { weights[i] } else { 0.0 }
+            negative: if is_positive { 0.0 } else { weights[i] }
+        })
+    }
+    if samples.is_empty() { fail .Empty }
+    samples.sort_unstable_by { a, b => if a.score > b.score { .Less } else if a.score < b.score { .Greater } else { .Equal } }
+    let out = Running {}
+    let positives = 0.0
+    let negatives = 0.0
+    for i in 0..samples.len() {
+        positives += samples[i].positive
+        negatives += samples[i].negative
+        if i + 1 == samples.len() || samples[i + 1].score != samples[i].score {
+            out.positives.push(positives)
+            out.negatives.push(negatives)
+            out.thresholds.push(samples[i].score)
+        }
+    }
+    out
+}
+
+priv fn last_of(xs: [f64]) -> f64 { xs[xs.len() - 1] }
+
+priv fn divided(xs: [f64], total: f64) -> Vec<f64> { [if total > 0.0 { x / total } else { std.f64.NAN } for x in xs] }
+
+priv fn reversed(xs: [f64]) -> Vec<f64> { [xs[xs.len() - 1 - i] for i in 0..xs.len()] }
+
+/// Confusion counts at every distinct score. `positive` is the label of the positive class.
+/// sklearn: metrics.confusion_matrix_at_thresholds
+pub fn confusion_matrix_at_thresholds(y_true: [f64], y_score: [f64], positive: f64, weights: [f64]) -> ThresholdCounts fails { sanguine.Error } {
+    let run = run_thresholds(y_true, y_score, positive, weights)?
+    let negatives = last_of(run.negatives)
+    let positives = last_of(run.positives)
+    ThresholdCounts {
+        true_negative: [negatives - v for v in run.negatives]
+        false_positive: run.negatives.clone()
+        false_negative: [positives - v for v in run.positives]
+        true_positive: run.positives.clone()
+        thresholds: run.thresholds.clone()
+    }
+}

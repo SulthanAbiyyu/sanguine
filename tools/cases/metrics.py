@@ -225,3 +225,8 @@ def hinge_loss():
 def top_k_accuracy_score():
     y_true, proba = class_probabilities(20_000, 5)
     return lambda: metrics.top_k_accuracy_score(y_true, proba, k=2)
+
+@case("50000 binary labels and distinct scores", features=['metrics.confusion_matrix_at_thresholds'], tolerance=1e-12)
+def confusion_matrix_at_thresholds():
+    y_true, score = binary_scores(50_000)
+    return lambda: metrics.confusion_matrix_at_thresholds(y_true, score)[2]

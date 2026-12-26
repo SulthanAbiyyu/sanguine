@@ -255,3 +255,8 @@ fn top_k_accuracy_score(mut c: Case) fails { sanguine.Error } {
     let (y_true, proba) = class_probabilities(20_000, 5)
     c.run() { [sanguine.metrics.top_k_accuracy_score(y_true, proba, 2, [], [])?] }?
 }
+
+fn confusion_matrix_at_thresholds(mut c: Case) fails { sanguine.Error } {
+    let (y_true, score) = binary_scores(50_000)
+    c.run() { sanguine.metrics.confusion_matrix_at_thresholds(y_true, score, 1.0, [])?.false_negative }?
+}
