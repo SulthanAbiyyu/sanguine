@@ -634,3 +634,48 @@ priv fn line_scores(x: sanguine.Matrix, coef: sanguine.Matrix, intercept: [f64])
     }
     out
 }
+
+/// `SVR` with straight lines only. Fast for many rows.
+/// sklearn: svm.LinearSVR
+pub struct LinearSVR {
+    /// Rows this close count as right.
+    pub epsilon: f64 = 0.0
+    /// The price of being off.
+    pub c: f64 = 1.0
+    /// Whether to charge the square of the distance to the tube.
+    pub is_squared: bool = false
+    /// Whether to look for the pull of each row instead of the slopes. `.None` does so when there are fewer
+    /// rows than columns, and when the loss is not squared.
+    pub is_dual: Option<bool> = .None
+    pub tolerance: f64 = 1e-4
+    pub max_rounds: u64 = 1000
+    pub fit_intercept: bool = true
+    /// Value of the extra column that carries the intercept. A larger one shrinks the intercept less.
+    pub intercept_scaling: f64 = 1.0
+    /// Decides the order of the steps.
+    pub seed: u64 = 0
+    pub coef: Vec<f64> = []
+    pub intercept: f64 = 0.0
+    pub rounds_taken: u64 = 0
+}
+
+pub fn LinearSVR.fit(mut m: LinearSVR, x: sanguine.Matrix, y: [f64], weights: [f64]) fails { sanguine.Error } {
+    let rows = check_linear(x, y, weights, m.c, m.tolerance, m.intercept_scaling)?
+    if rows.is_empty() { fail .Empty }
+    let is_dual = if m.is_dual is .Some(v) { v } else { !m.is_squared || x.rows < x.cols }
+    if !is_dual && !m.is_squared { fail .InvalidParameter { name: "is_dual" } }
+    let table = widened(x, rows, if m.fit_intercept { .Some(m.intercept_scaling) } else { .None })
+    let t = Lines { x: table, sides: [y[r] for r in rows], prices: [if weights.is_empty() { m.c } else { m.c * weights[r] } for r in rows] }
+    let source = sanguine.random.State.seeded(m.seed)
+    let r = sanguine.random.State.seeded(source.below(0x7fff_ffff))
+    let found = if is_dual { descend_tube(t, m.epsilon, m.is_squared, m.tolerance, m.max_rounds, mut r) } else { trust_steps(t, .Some(m.epsilon), m.tolerance, m.max_rounds) }
+    if !sanguine.kernel.all_finite(found.line) { fail .NonFinite }
+    m.coef = found.line[..x.cols].to_vec()
+    m.intercept = if m.fit_intercept { m.intercept_scaling * found.line[x.cols] } else { 0.0 }
+    m.rounds_taken = found.rounds
+}
+
+pub fn LinearSVR.predict(m: LinearSVR, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if m.coef.is_empty() { fail .NotFitted }
+    line_scores(x, sanguine.Matrix { rows: 1, cols: m.coef.len(), data: m.coef.clone() }, [m.intercept])?.data.clone()
+}

@@ -37,3 +37,9 @@ def LinearSVC():
     r = np.random.RandomState(0); x = r.standard_normal((20000, 50)); e = r.standard_normal(20000)
     y = np.where(x[:, 0] + x[:, 1] + 0.5 * e > 0.7, 2.0, np.where(x[:, 3] + 0.5 * e > 0, 1.0, 0.0))
     return lambda: svm.LinearSVC().fit(x, y).coef_
+
+@case("20000 rows, 50 columns", features=['svm.LinearSVR'], tolerance=1e-6)
+def LinearSVR():
+    r = np.random.RandomState(0); x = r.standard_normal((20000, 50)); e = r.standard_normal(20000)
+    y = np.floor((x[:, 0] - 2 * x[:, 1] + 0.5 * x[:, 2] + 0.3 * e) * 1024) / 1024
+    return lambda: svm.LinearSVR(random_state=1).fit(x, y).coef_

@@ -58,3 +58,13 @@ fn LinearSVC(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
  m.fit(x, y, [])?
  m.coef.data.clone() }?
 }
+
+fn LinearSVR(mut c: Case) fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 20_000, cols: 50, data: r.normals(1_000_000) }
+    let e = r.normals(20_000)
+    let y = [((x.at(i, 0) - 2.0 * x.at(i, 1) + 0.5 * x.at(i, 2) + 0.3 * e[i]) * 1024.0).floor() / 1024.0 for i in 0u64..20_000]
+    c.run() { let m = sanguine.svm.LinearSVR { seed: 1 }
+ m.fit(x, y, [])?
+ m.coef.clone() }?
+}

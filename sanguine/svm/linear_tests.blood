@@ -55,3 +55,29 @@ test "LinearSVC matches scikit-learn" {
         assert (try m.fit(t.x, t.c, [])).is_err() && (try m.predict(t.q)).is_err()
     }
 }
+
+test "LinearSVR matches scikit-learn" {
+    provide { std.tasks.PoolTasks } {
+        let t = dots()
+        {
+            let m = LinearSVR { seed: 5 }
+            m.fit(t.x, t.y, [])?
+            assert near(m.coef, [0.6691244614622478, 1.0519769669321837, 0.13909836100140255], 1e-8) && near([m.intercept], [-0.10324997766622632], 1e-8) && near(m.predict(t.q)?, [0.09497449983365772, -2.5256351717696, 1.1737579367070121, 1.0818415940996284, 1.0226726879419183, 0.43122144241923466, -3.2044885299048422], 1e-8) && m.rounds_taken == 249
+        }
+        {
+            let m = LinearSVR { epsilon: 0.2, c: 0.3, seed: 5 }
+            m.fit(t.x, t.y, t.w)?
+            assert near(m.coef, [0.6114426664220576, 1.0826286817606423, 0.20662421807926154], 1e-8) && near([m.intercept], [-0.1007678585994036], 1e-8) && near(m.predict(t.q)?, [0.14288388144813516, -2.584954533702241, 1.1743080116690885, 1.1155362908023663, 1.0117189769316701, 0.5484166336328518, -3.2158513100734716], 1e-8) && m.rounds_taken == 128
+        }
+        {
+            let m = LinearSVR { is_squared: true, epsilon: 0.1, seed: 5 }
+            m.fit(t.x, t.y, [])?
+            assert near(m.coef, [0.28788072023632244, 1.047235951054384, 0.09243569706843865], 1e-5) && near([m.intercept], [-0.038889818557183375], 1e-5) && near(m.predict(t.q)?, [0.05184972983146309, -2.1035984253271383, 1.3830728328781283, 0.8282994888907291, 0.4777128329986979, 0.8483797635694572, -2.707068226470981], 1e-5) && m.rounds_taken == 4
+        }
+        {
+            let m = LinearSVR { is_squared: true, is_dual: .Some(true), fit_intercept: false, seed: 5 }
+            m.fit(t.x, t.y, t.w)?
+            assert near(m.coef, [0.3232868683316896, 1.0904327650353611, 0.14527960615197935], 1e-8) && near([m.intercept], [0.0], 1e-8) && near(m.predict(t.q)?, [0.1400170747223285, -2.210715636432446, 1.4269568322536827, 0.9607125679035013, 0.6243258893167096, 0.9186596546844704, -2.8100109754734883], 1e-8) && m.rounds_taken == 197
+        }
+    }
+}
