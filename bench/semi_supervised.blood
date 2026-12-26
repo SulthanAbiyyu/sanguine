@@ -8,3 +8,11 @@ fn LabelPropagation(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tas
  m.fit(x, y)?
  m.spread.shares.data.clone() }?
 }
+
+fn LabelSpreading(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, all) = camps(3000, 5, 3)
+    let y = [if i % 5 == 0 { all[i] } else { -1.0 } for i in 0u64..3000]
+    c.run() { let m = sanguine.semi_supervised.LabelSpreading { closeness: .Kernel(.Rbf(.Some(0.5))) }
+ m.fit(x, y)?
+ m.spread.shares.data.clone() }?
+}

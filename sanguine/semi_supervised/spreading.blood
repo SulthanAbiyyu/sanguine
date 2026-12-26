@@ -159,3 +159,63 @@ pub fn LabelPropagation.fit(mut m: LabelPropagation, x: sanguine.Matrix, y: [f64
 pub fn LabelPropagation.predict_proba(m: LabelPropagation, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { m.spread.predict_proba(x, m.closeness)? }
 
 pub fn LabelPropagation.predict(m: LabelPropagation, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { sanguine.scores.leaders(m.predict_proba(x)?, m.spread.classes) }
+
+/// Rows pass their classes on to close ones, and those with a class only hold on to a part of it. Copes with
+/// some wrong classes.
+/// sklearn: semi_supervised.LabelSpreading
+pub struct LabelSpreading {
+    pub closeness: Closeness = .Kernel(.Rbf(.Some(20.0)))
+    /// How much a row takes from the others, between 0 and 1.
+    pub alpha: f64 = 0.2
+    pub max_rounds: u64 = 30
+    /// Stops when all shares together change by less than this.
+    pub tolerance: f64 = 1e-3
+    pub spread: Spread = Spread {}
+}
+
+pub fn LabelSpreading.fit(mut m: LabelSpreading, x: sanguine.Matrix, y: [f64]) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if m.max_rounds == 0 { fail .InvalidParameter { name: "max_rounds" } }
+    if !(m.alpha > 0.0 && m.alpha < 1.0) { fail .InvalidParameter { name: "alpha" } }
+    let (classes, marks) = known(x, y)?
+    let (n, k) = (y.len(), classes.len())
+    let links = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    let (places, sizes, count): (Vec<u64>, Vec<f64>, u64) = ([], Vec.filled(n, 0.0), 0)
+    match m.closeness {
+        .Kernel(kernel) => {
+            links = sanguine.metrics.pairwise_kernels(x, x, kernel)?
+            for i in 0..n { links.set(i, i, 0.0) }
+            for i in 0..n { sizes[i] = sanguine.kernel.sum(links.row(i)) }
+        }
+        .Nearest(some) => {
+            count = some
+            places = nearest_places(mut m.spread.near, x, count)?
+            for i in 0..n { for j in places[i * count..][..count] { if j != i { sizes[j] += 1.0 } } }
+        }
+    }
+    let scales = [if v == 0.0 { 1.0 } else { 1.0 / v.sqrt() } for v in sizes]
+    // Scaling what goes in and what comes out saves scaling every link.
+    let (now, before, scaled) = (marks.clone(), sanguine.Matrix.zeros(n, k), sanguine.Matrix.zeros(n, k))
+    m.spread.rounds = 0
+    m.spread.settled = false
+    while m.spread.rounds < m.max_rounds {
+        if change(now.data, before.data) < m.tolerance {
+            m.spread.settled = true
+            break
+        }
+        before.data = now.data.clone()
+        for i in 0..n { for c in 0..k { scaled.data[i * k + c] = scales[i] * before.data[i * k + c] } }
+        if count == 0 { sanguine.linalg.Products.multiply(n, n, k, links.data, .AsStored, scaled.data, .AsStored, mut now.data) } else {
+            for i in 0..n {
+                for c in 0..k { now.data[i * k + c] = 0.0 }
+                for j in places[i * count..][..count] { if j != i { sanguine.kernel.add_scaled(mut now.data[i * k..][..k], 1.0, scaled.row(j)) } }
+            }
+        }
+        for i in 0..n { for c in 0..k { now.data[i * k + c] = m.alpha * scales[i] * now.data[i * k + c] + (1.0 - m.alpha) * marks.data[i * k + c] } }
+        m.spread.rounds += 1
+    }
+    m.spread.finish(x, classes, now)
+}
+
+pub fn LabelSpreading.predict_proba(m: LabelSpreading, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { m.spread.predict_proba(x, m.closeness)? }
+
+pub fn LabelSpreading.predict(m: LabelSpreading, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { sanguine.scores.leaders(m.predict_proba(x)?, m.spread.classes) }
