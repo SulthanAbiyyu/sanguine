@@ -80,3 +80,7 @@ test "MinMaxScaler learns the same from batches" (seed: u64) {
     parts.partial_fit(x.select_rows([i for i in 7..20]))?
     assert whole.scale == parts.scale && whole.offset == parts.offset
 }
+
+test "minmax_scale fills the range" {
+    assert minmax_scale(sanguine.Matrix { rows: 3, cols: 1, data: [1.0, 2.0, 3.0] }, 0.0, 4.0)?.data == [0.0, 2.0, 4.0]
+}

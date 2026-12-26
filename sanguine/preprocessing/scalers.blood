@@ -207,3 +207,10 @@ pub fn MinMaxScaler.inverse_transform(m: MinMaxScaler, x: sanguine.Matrix) -> sa
     check_table(x, m.scale.len())?
     rescale(x, m.offset, m.scale, true)
 }
+
+/// `MinMaxScaler` for one table.
+/// sklearn: preprocessing.minmax_scale
+pub fn minmax_scale(x: sanguine.Matrix, low: f64, high: f64) -> sanguine.Matrix fails { sanguine.Error } {
+    let scaler = MinMaxScaler { low, high }
+    sanguine.fit_transform(mut scaler, x)?
+}

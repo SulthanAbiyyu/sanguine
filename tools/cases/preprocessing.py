@@ -21,3 +21,8 @@ def scale():
 def min_max_scaler():
     x = samples(20_000, 20)
     return lambda: preprocessing.MinMaxScaler().fit_transform(x)
+
+@case("20000 rows, 20 columns", features=['preprocessing.minmax_scale'], tolerance=1e-12)
+def minmax_scale():
+    x = samples(20_000, 20)
+    return lambda: preprocessing.minmax_scale(x, (-1, 1))
