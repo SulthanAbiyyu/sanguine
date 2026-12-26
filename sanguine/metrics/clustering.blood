@@ -135,3 +135,35 @@ priv fn shared_information(table: Overlap) -> f64 {
 pub fn mutual_info_score(y_true: [f64], y_pred: [f64]) -> f64 fails { sanguine.Error } {
     shared_information(overlap(y_true, y_pred)?)
 }
+
+pub struct VMeasure {
+    /// 1 when every predicted group holds samples of a single class.
+    pub homogeneity: f64
+    /// 1 when every class falls in a single predicted group.
+    pub completeness: f64
+    pub v_measure: f64
+}
+
+priv fn entropy(totals: [u64], samples: u64) -> f64 {
+    if totals.len() == 1 { return 0.0 }
+    let n = samples.to_f64()
+    let sum = 0.0
+    for t in totals { sum -= t.to_f64() / n * (t.to_f64() / n).ln() }
+    sum
+}
+
+/// Homogeneity, completeness and their harmonic mean. `beta` above 1 gives completeness more weight.
+/// sklearn: metrics.homogeneity_completeness_v_measure
+pub fn homogeneity_completeness_v_measure(y_true: [f64], y_pred: [f64], beta: f64) -> VMeasure fails { sanguine.Error } {
+    let table = overlap(y_true, y_pred)?
+    let shared = shared_information(table)
+    let true_entropy = entropy(table.row_totals, table.samples)
+    let pred_entropy = entropy(table.col_totals, table.samples)
+    let homogeneity = if true_entropy == 0.0 { 1.0 } else { shared / true_entropy }
+    let completeness = if pred_entropy == 0.0 { 1.0 } else { shared / pred_entropy }
+    VMeasure {
+        homogeneity
+        completeness
+        v_measure: ratio((1.0 + beta) * homogeneity * completeness, beta * homogeneity + completeness)
+    }
+}

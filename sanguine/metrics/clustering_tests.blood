@@ -53,3 +53,14 @@ test "mutual_info_score matches scikit-learn" {
     assert mutual_info_score(GROUPS, ONE_GROUP)? == 0.0
     assert mutual_info_score(HALVES, ALTERNATING)? == 0.0
 }
+
+test "homogeneity_completeness_v_measure matches scikit-learn" {
+    let same = homogeneity_completeness_v_measure(GROUPS, OTHER_GROUPS, 0.5)?
+    assert close(same.homogeneity, 0.5636355530993448)
+    assert close(same.completeness, 0.5636355530993448)
+    assert close(same.v_measure, 0.5636355530993448)
+    let merged = homogeneity_completeness_v_measure(GROUPS, ONE_GROUP, 1.0)?
+    assert merged.homogeneity == 0.0
+    assert merged.completeness == 1.0
+    assert merged.v_measure == 0.0
+}
