@@ -135,3 +135,49 @@ pub fn interpolated(xs: [f64], fraction: f64) -> f64 fails { sanguine.Error } {
     for v in ordered[below + 1..] { high = std.f64.min(high, v) }
     if share >= 0.5 { high - (high - low) * (1.0 - share) } else { low + (high - low) * share }
 }
+
+/// Indices that put `xs` in rising order. Equal values keep their order, and NaN goes last.
+pub fn argsort(xs: [f64]) -> Vec<u64> {
+    let n = xs.len()
+    let order = [i for i in 0..n]
+    if n < 2 { return order }
+    // Whole numbers that sort like the values: the sign bit flips, and all others too below zero.
+    let keys = Vec.with_capacity<u64>(n)
+    for x in xs {
+        let bits = if x.is_nan() { 0x7ff8_0000_0000_0000 } else { (x + 0.0).to_bits() }
+        keys.push(if bits >> 63 == 1 { ~bits } else { bits | 0x8000_0000_0000_0000 })
+    }
+    if n < 512 {
+        order.sort_unstable_by { i, j => if keys[i] < keys[j] || (keys[i] == keys[j] && i < j) { .Less } else if i == j { .Equal } else { .Greater } }
+        return order
+    }
+    // Radix sort, 11 bits at a time from the lowest.
+    let counts: Vec<u64> = Vec.filled(6 * 2048, 0)
+    for key in keys {
+        for pass in 0u64..6 { counts[pass * 2048 + ((key >> (pass * 11)) & 2047)] += 1 }
+    }
+    let next_keys: Vec<u64> = Vec.filled(n, 0)
+    let next_order: Vec<u64> = Vec.filled(n, 0)
+    for pass in 0u64..6 {
+        let shift = pass * 11
+        // A pass in which every value has the same digit changes nothing.
+        if counts[pass * 2048 + ((keys[0] >> shift) & 2047)] == n { continue }
+        let starts = [0u64; 2048]
+        let total: u64 = 0
+        for digit in 0u64..2048 {
+            starts[digit] = total
+            total += counts[pass * 2048 + digit]
+        }
+        for i in 0..n {
+            let key = keys[i]
+            let digit = (key >> shift) & 2047
+            let to = starts[digit]
+            starts[digit] = to + 1
+            next_keys[to] = key
+            next_order[to] = order[i]
+        }
+        std.mem.swap(mut keys, mut next_keys)
+        std.mem.swap(mut order, mut next_order)
+    }
+    order
+}

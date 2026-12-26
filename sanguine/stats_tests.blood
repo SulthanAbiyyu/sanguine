@@ -48,3 +48,18 @@ test "interpolated matches NumPy's quantile" {
     assert (interpolated(xs, 0.9)? - 8.5).abs() < 1e-14
     assert try { interpolated([], 0.5)? } is .Err(.Empty)
 }
+
+test "argsort sorts, keeps ties in order and puts NaN last" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    for n in [0u64, 1, 7, 511, 512, 3000] {
+        // Few distinct values in one half, and values of every size in the other.
+        let xs = [if v > 0.0 { (v * 3.0).floor() } else { v * v * v * 1e30 } for v in r.normals(n)]
+        let order = argsort(xs)
+        assert order.len() == n
+        for i in 1..n {
+            let (a, b) = (order[i - 1], order[i])
+            assert xs[a] < xs[b] || (xs[a] == xs[b] && a < b)
+        }
+    }
+    assert argsort([2.0, std.f64.NAN, 0.0, -0.0, -std.f64.INFINITY, std.f64.INFINITY]) == [4u64, 2, 3, 0, 5, 1]
+}
