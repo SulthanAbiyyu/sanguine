@@ -82,3 +82,16 @@ fn kernel_centerer(mut c: Case) fails { sanguine.Error } {
     c.run() { { let scaler = sanguine.preprocessing.KernelCenterer {}
  sanguine.fit_transform(mut scaler, x)?.data } }?
 }
+
+/// Whole numbers below `bound`.
+fn categories(rows: u64, cols: u64, bound: u64) -> sanguine.Matrix {
+    let r = sanguine.random.State.seeded(0)
+    sanguine.Matrix { rows, cols, data: [v.to_f64() for v in r.integers(bound, rows * cols)] }
+}
+
+fn label_encoder(mut c: Case) fails { sanguine.Error } {
+    let y = categories(100_000, 1, 10).data
+    c.run() { { let encoder = sanguine.preprocessing.LabelEncoder {}
+ encoder.fit(y)?
+ [v.to_f64() for v in encoder.transform(y)?] } }?
+}

@@ -1,0 +1,30 @@
+/// Turns categories and labels into numbers that models can use. Categories are `f64` values.
+namespace sanguine.preprocessing
+
+/// Numbers labels by their place among the sorted distinct ones.
+/// sklearn: preprocessing.LabelEncoder
+pub struct LabelEncoder {
+    pub classes: Vec<f64> = []
+}
+
+pub fn LabelEncoder.fit(mut m: LabelEncoder, y: [f64]) fails { sanguine.Error } {
+    if y.is_empty() { fail .Empty }
+    m.classes = sanguine.labels.distinct(y)?
+}
+
+/// Fails on a label that `fit` did not see.
+pub fn LabelEncoder.transform(m: LabelEncoder, y: [f64]) -> Vec<u32> fails { sanguine.Error } {
+    if m.classes.is_empty() { fail .NotFitted }
+    sanguine.labels.Encoder.new(m.classes.clone()).encode(y)?
+}
+
+/// Undoes `transform`.
+pub fn LabelEncoder.inverse_transform(m: LabelEncoder, codes: [u32]) -> Vec<f64> fails { sanguine.Error } {
+    if m.classes.is_empty() { fail .NotFitted }
+    let out = Vec.with_capacity<f64>(codes.len())
+    for code in codes {
+        if code.to_u64() >= m.classes.len() { fail .InvalidTarget }
+        out.push(m.classes[code.to_u64()])
+    }
+    out
+}

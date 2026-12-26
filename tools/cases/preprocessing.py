@@ -76,3 +76,12 @@ def add_dummy_feature():
 def kernel_centerer():
     x = samples(500, 500)
     return lambda: preprocessing.KernelCenterer().fit_transform(x)
+
+def categories(rows, cols, bound):
+    return np.random.RandomState(0).randint(0, bound, (rows, cols)).astype(float)
+
+
+@case("100000 labels, 10 classes", features=['preprocessing.LabelEncoder'], tolerance=1e-12)
+def label_encoder():
+    y = categories(100_000, 1, 10).ravel()
+    return lambda: preprocessing.LabelEncoder().fit_transform(y)

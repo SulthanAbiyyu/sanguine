@@ -1,0 +1,11 @@
+namespace sanguine.preprocessing
+
+test "LabelEncoder numbers sorted labels and goes back" {
+    let encoder = LabelEncoder {}
+    encoder.fit([7.0, 2.5, 7.0, -1.0])?
+    let codes = encoder.transform([2.5, 7.0, -1.0])?
+    assert codes == [1, 2, 0]
+    assert encoder.inverse_transform(codes)? == [2.5, 7.0, -1.0]
+    assert try { encoder.transform([3.0])? } is .Err(.InvalidTarget)
+    assert try { encoder.inverse_transform([3])? } is .Err(.InvalidTarget)
+}
