@@ -148,3 +148,142 @@ pub fn Cholesky.log_det(c: Cholesky) -> f64 {
     for i in 0..c.n { sum += c.lower[i * c.n + i].ln() }
     2.0 * sum
 }
+
+/// `a p = l u` with columns swapped by `p` for stability, for any square `a`. Swapping columns rather
+/// than rows lets every step run along the rows, which are contiguous.
+pub struct Lu {
+    pub n: u64
+    /// `l` on and below the diagonal, `u` above it. The diagonal of `u` is 1.
+    pub factors: Vec<f64>
+    /// Which column of `a` ended up in each place.
+    pub order: Vec<u64>
+    /// Whether the number of swaps was odd.
+    pub odd: bool
+}
+
+pub fn Lu.new(a: [f64], n: u64) -> Lu needs { Products } requires a.len() == n * n {
+    let factors = a.to_vec()
+    let swaps = [i for i in 0..n]
+    eliminate(mut factors, n, 0, n, mut swaps)
+    let order = [i for i in 0..n]
+    let odd = false
+    for k in 0..n {
+        if swaps[k] != k {
+            order.swap(k, swaps[k])
+            odd = !odd
+        }
+    }
+    Lu { n, factors, order, odd }
+}
+
+/// Factors the rows `from..to`, on which all earlier rows have already acted. Records in `swaps` which
+/// column each pivot came from. Halving the rows leaves nearly all the work to `Products`.
+priv fn eliminate(mut a: [f64], n: u64, from: u64, to: u64, mut swaps: [u64]) needs { Products } {
+    if to - from <= SMALL {
+        let row: Vec<f64> = Vec.filled(n - from, 0.0)
+        for k in from..to {
+            let best = k + sanguine.kernel.furthest_index(a[k * n + k..][..n - k])
+            swaps[k] = best
+            swap_columns(mut a, n, from, to, k, best)
+            let pivot = a[k * n + k]
+            if pivot == 0.0 { continue }
+            let rest = n - k - 1
+            for i in 0..rest { row[i] = a[k * n + k + 1 + i] / pivot }
+            std.slice.copy_from(mut a[k * n + k + 1..][..rest], row[..rest])
+            for j in k + 1..to {
+                let ratio = a[j * n + k]
+                sanguine.kernel.add_scaled(mut a[j * n + k + 1..][..rest], -ratio, row[..rest])
+            }
+        }
+        return
+    }
+    let middle = from + (to - from) / 2
+    eliminate(mut a, n, from, middle, mut swaps)
+    for k in from..middle { swap_columns(mut a, n, middle, to, k, swaps[k]) }
+    divide_rows(mut a, n, middle, to, from, middle)
+    let left = cut(a, n, middle, from, to - middle, middle - from)
+    let above = cut(a, n, from, middle, middle - from, n - middle)
+    Products.subtract(to - middle, middle - from, n - middle, left, above, .AsStored, mut a[middle * n + middle..], n)
+    eliminate(mut a, n, middle, to, mut swaps)
+    for k in middle..to { swap_columns(mut a, n, from, middle, k, swaps[k]) }
+}
+
+/// Rows that are factored one at a time.
+const SMALL: u64 = 8
+
+/// Solves `x u = b` for the rows `top..bottom`, where `u` is the upper triangle at `from..to`, whose
+/// diagonal is 1. Both `b` and the answer are in the columns `from..to`.
+priv fn divide_rows(mut a: [f64], n: u64, top: u64, bottom: u64, from: u64, to: u64) needs { Products } {
+    let width = to - from
+    if width > SMALL {
+        let middle = from + width / 2
+        divide_rows(mut a, n, top, bottom, from, middle)
+        let left = cut(a, n, top, from, bottom - top, middle - from)
+        let above = cut(a, n, from, middle, middle - from, to - middle)
+        Products.subtract(bottom - top, middle - from, to - middle, left, above, .AsStored, mut a[top * n + middle..], n)
+        divide_rows(mut a, n, top, bottom, middle, to)
+        return
+    }
+    // Multiplying by the inverse of the small triangle needs no value before another is done.
+    let inverse = [0.0f64; 64]
+    for k in 0..width { inverse[k * SMALL + k] = 1.0 }
+    for i in 0..width {
+        for k in i + 1..width {
+            let sum: f64 = 0.0
+            for t in i..k { sum += inverse[i * SMALL + t] * a[(from + t) * n + from + k] }
+            inverse[i * SMALL + k] = -sum
+        }
+    }
+    for j in top..bottom {
+        let row = [0.0f64; 8]
+        std.slice.copy_from(mut row[..width], a[j * n + from..][..width])
+        let low = std.simd.f64x4.splat(0.0)
+        let high = low
+        for k in 0u64..8 {
+            let factor = std.simd.f64x4.splat(row[k])
+            low = std.simd.f64x4.fma(std.simd.f64x4.load_slice(inverse, k * SMALL), factor, low)
+            high = std.simd.f64x4.fma(std.simd.f64x4.load_slice(inverse, k * SMALL + 4), factor, high)
+        }
+        std.simd.f64x4.store_slice(low, mut row, 0)
+        std.simd.f64x4.store_slice(high, mut row, 4)
+        std.slice.copy_from(mut a[j * n + from..][..width], row[..width])
+    }
+}
+
+/// Swaps columns `i` and `j` in the rows `from..to`.
+@inline
+priv fn swap_columns(mut a: [f64], n: u64, from: u64, to: u64, i: u64, j: u64) {
+    if i == j { return }
+    for row in from..to { a.swap(row * n + i, row * n + j) }
+}
+
+/// The sign of the determinant, or 0, and the logarithm of its size.
+pub fn Lu.log_det(m: Lu) -> (f64, f64) {
+    let sign: f64 = if m.odd { -1.0 } else { 1.0 }
+    let sum: f64 = 0.0
+    for i in 0..m.n {
+        let v = m.factors[i * m.n + i]
+        if v == 0.0 { return (0.0, -std.f64.INFINITY) }
+        if v < 0.0 { sign = -sign }
+        sum += v.abs().ln()
+    }
+    (sign, sum)
+}
+
+/// The solution of `a x = b`.
+pub fn Lu.solve(m: Lu, b: [f64]) -> Vec<f64> fails { sanguine.Error } requires b.len() == m.n {
+    let n = m.n
+    let z = b.to_vec()
+    for i in 0..n {
+        let pivot = m.factors[i * n + i]
+        if pivot == 0.0 { fail .Singular }
+        z[i] = (z[i] - sanguine.kernel.dot(m.factors[i * n..][..i], z[..i])) / pivot
+    }
+    for back in 0..n {
+        let i = n - 1 - back
+        z[i] -= sanguine.kernel.dot(m.factors[i * n + i + 1..][..back], z[i + 1..])
+    }
+    let x: Vec<f64> = Vec.filled(n, 0.0)
+    for i in 0..n { x[m.order[i]] = z[i] }
+    x
+}
