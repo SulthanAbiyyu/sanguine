@@ -360,3 +360,8 @@ def two_samples(rows, cols):
 def pairwise_distances():
     x, y = two_samples(1_000, 20)
     return lambda: metrics.pairwise_distances(x, y, metric="chebyshev")
+
+@case("1000 by 1000 rows, 20 columns", features=["metrics.pairwise_distances"], tolerance=1e-12)
+def pairwise_distances_minkowski():
+    x, y = two_samples(1_000, 20)
+    return lambda: metrics.pairwise_distances(x, y, metric="minkowski", p=3)

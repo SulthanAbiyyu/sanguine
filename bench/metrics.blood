@@ -399,3 +399,8 @@ fn pairwise_distances(mut c: Case) fails { sanguine.Error } {
     let (x, y) = two_samples(1_000, 20)
     c.run() { sanguine.metrics.pairwise_distances(x, y, .Chebyshev)?.data }?
 }
+
+fn pairwise_distances_minkowski(mut c: Case) fails { sanguine.Error } {
+    let (x, y) = two_samples(1_000, 20)
+    c.run() { sanguine.metrics.pairwise_distances(x, y, .Minkowski(3.0))?.data }?
+}
