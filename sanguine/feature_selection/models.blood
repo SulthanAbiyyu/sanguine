@@ -1,0 +1,227 @@
+/// Keeping the columns that a model relies on.
+namespace sanguine.feature_selection
+
+/// A number of columns, or a share of them from 0 to 1.
+@derive(Copy, Eq)
+pub enum Portion {
+    Count(u64)
+    Share(f64)
+}
+
+priv fn Portion.of(p: Portion, cols: u64) -> u64 fails { sanguine.Error } {
+    match p {
+        .Count(n) => n
+        .Share(s) => {
+            if !(s > 0.0 && s <= 1.0) { fail .InvalidParameter { name: "share" } }
+            (s * cols.to_f64()).to_u64()
+        }
+    }
+}
+
+/// The importance above which a column is kept.
+@derive(Copy, Eq)
+pub enum Bar {
+    /// This many times the mean of all columns.
+    Mean(f64)
+    /// This many times the median.
+    Median(f64)
+    /// Use 1e-5 for models that set weights to zero, such as `Lasso`.
+    Value(f64)
+}
+
+/// The model that was trained on all rows, and what it kept.
+pub struct Selected<M> {
+    pub model: M
+    pub selection: SelectorMixin
+    /// 1 for kept columns, and more for each round that a column was dropped before.
+    pub ranking: Vec<u64>
+}
+
+/// Keeps the columns that matter to a model that was trained on all of them.
+/// sklearn: feature_selection.SelectFromModel
+pub struct SelectFromModel {
+    pub bar: Bar = .Mean(1.0)
+    /// Keeps no more than this many. `.None` sets no limit.
+    pub most: Option<u64> = .None
+    /// Which norm turns the weights for several outputs into one number.
+    pub norm: f64 = 1.0
+}
+
+/// `fit` trains a model, and `weigh` gives its weights, with a row per output and a column per column of `x`.
+pub fn SelectFromModel.search<M, E>(m: SelectFromModel, x: sanguine.Matrix, y: [f64], fit: (sanguine.Matrix, Vec<f64>) -> M fails E, weigh: M -> sanguine.Matrix) -> Selected<M> fails { sanguine.Error, E } {
+    let model = fit(x.clone(), y.to_vec())?
+    let selection = m.choose(weigh(model))?
+    if selection.kept.len() != x.cols { fail sanguine.Error.Shape { expected: x.cols, actual: selection.kept.len() } }
+    let ranking = [if k { 1u64 } else { 2 } for k in selection.kept]
+    Selected { model, selection, ranking }
+}
+
+/// Decides from the weights of a model that is already trained.
+pub fn SelectFromModel.choose(m: SelectFromModel, weights: sanguine.Matrix) -> SelectorMixin fails { sanguine.Error } {
+    if weights.rows == 0 || weights.cols == 0 { fail .Empty }
+    if !(m.norm > 0.0) { fail .InvalidParameter { name: "norm" } }
+    let p = weights.cols
+    let sizes = [size_of(weights.column(j), m.norm) for j in 0..p]
+    let bar = match m.bar {
+        .Mean(times) => times * sanguine.kernel.sum(sizes) / p.to_f64()
+        .Median(times) => times * sanguine.stats.median(sizes.clone())?
+        .Value(v) => v
+    }
+    let kept: Vec<bool> = [m.most.is_none() for _ in 0..p]
+    if m.most is .Some(most) {
+        for j in sanguine.stats.argsort([-v for v in sizes])[..std.num.min(most, p)] { kept[j] = true }
+    }
+    for j in 0..p { if sizes[j] < bar { kept[j] = false } }
+    SelectorMixin { kept }
+}
+
+priv fn size_of(v: [f64], norm: f64) -> f64 {
+    let out: f64 = 0.0
+    if v.len() == 1 { return v[0].abs() }
+    if norm == std.f64.INFINITY {
+        for a in v { out = out.max(a.abs()) }
+        return out
+    }
+    for a in v { out += if norm == 1.0 { a.abs() } else if norm == 2.0 { a * a } else { a.abs().pow(norm) } }
+    if norm == 1.0 { out } else if norm == 2.0 { out.sqrt() } else { out.pow(1.0 / norm) }
+}
+
+/// Trains a model again and again, and drops the columns that matter least each time.
+/// sklearn: feature_selection.RFE
+pub struct RFE {
+    /// How many columns to end with.
+    pub keep: Portion = .Share(0.5)
+    /// How many to drop at a time.
+    pub step: Portion = .Count(1)
+}
+
+priv fn RFE.sizes(m: RFE, cols: u64) -> (u64, u64) fails { sanguine.Error } {
+    let (keep, step) = (m.keep.of(cols)?, std.num.max(m.step.of(cols)?, 1))
+    if keep == 0 { fail .InvalidParameter { name: "keep" } }
+    (keep, step)
+}
+
+/// Drops the `count` columns of `places` that matter least.
+priv fn weed(weights: sanguine.Matrix, places: [u64], count: u64, mut kept: [bool], mut ranking: [u64]) fails { sanguine.Error } {
+    if weights.cols != places.len() { fail .Shape { expected: places.len(), actual: weights.cols } }
+    let sizes = [sanguine.kernel.dot(weights.column(j), weights.column(j)) for j in 0..places.len()]
+    for t in sanguine.stats.argsort(sizes)[..count] { kept[places[t]] = false }
+    for j in 0..kept.len() { if !kept[j] { ranking[j] += 1 } }
+}
+
+/// `fit` trains a model, and `weigh` gives its weights, with a row per output and a column per column.
+pub fn RFE.search<M, E>(m: RFE, x: sanguine.Matrix, y: [f64], fit: (sanguine.Matrix, Vec<f64>) -> M fails E, weigh: M -> sanguine.Matrix) -> Selected<M> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.rows, y.len())?
+    let (keep, step) = m.sizes(x.cols)?
+    let (selection, ranking): (SelectorMixin, Vec<u64>) = (SelectorMixin { kept: Vec.filled(x.cols, true) }, Vec.filled(x.cols, 1))
+    while true {
+        let places = selection.places()
+        let model = fit(x.select_columns(places), y.to_vec())?
+        if places.len() <= keep { return Selected { model, selection, ranking } }
+        weed(weigh(model), places, std.num.min(step, places.len() - keep), mut selection.kept, mut ranking)?
+    }
+    fail sanguine.Error.Empty
+}
+
+/// `RFE` that finds out how many columns to keep: the number with the best score on rows left out.
+/// sklearn: feature_selection.RFECV
+pub struct RFECV {
+    /// Never keeps fewer columns than this.
+    pub least: u64 = 1
+    /// How many to drop at a time.
+    pub step: Portion = .Count(1)
+}
+
+/// What came out of leaving out rows.
+pub struct Weeded<M> {
+    pub best: Selected<M>
+    /// Numbers of columns that were tried, from few to many.
+    pub counts: Vec<u64>
+    /// A row per split of the plan and a column per number of columns.
+    pub scores: sanguine.Matrix
+}
+
+/// `score` says how good a model is on rows it has not seen. Higher is better.
+pub fn RFECV.search<M, E>(m: RFECV, x: sanguine.Matrix, y: [f64], plan: sanguine.model_selection.Plan, fit: (sanguine.Matrix, Vec<f64>) -> M fails E, weigh: M -> sanguine.Matrix, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> Weeded<M> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.rows, y.len())?
+    let (keep, step) = RFE { keep: .Count(std.num.min(m.least, x.cols)), step: m.step }.sizes(x.cols)?
+    let counts: Vec<u64> = [x.cols]
+    while counts[counts.len() - 1] > keep { counts.push(counts[counts.len() - 1] - std.num.min(step, counts[counts.len() - 1] - keep)) }
+    let scores = sanguine.Matrix.zeros(plan.len(), counts.len())
+    for k in 0..plan.len() {
+        let rows = plan.at(k)
+        let (seen, held) = (rows.train.take(x), rows.held.take(x))
+        let (kept, ranking): (Vec<bool>, Vec<u64>) = (Vec.filled(x.cols, true), Vec.filled(x.cols, 1))
+        for t in 0..counts.len() {
+            let places = [j for j in 0..x.cols if kept[j]]
+            let model = fit(seen.select_columns(places), rows.train.pick(y))?
+            scores.set(k, counts.len() - 1 - t, score(model, held.select_columns(places), rows.held.pick(y))?)
+            if t + 1 < counts.len() { weed(weigh(model), places, places.len() - counts[t + 1], mut kept, mut ranking)? }
+        }
+    }
+    counts.reverse()
+    let best: u64 = 0
+    let totals = [sanguine.kernel.sum(scores.column(t)) for t in 0..counts.len()]
+    for t in 1..totals.len() { if totals[t] > totals[best] { best = t } }
+    Weeded { best: RFE { keep: .Count(counts[best]), step: m.step }.search<M, E>(x, y, fit, weigh)?, counts, scores }
+}
+
+/// Where a sequential search begins.
+@derive(Copy, Eq)
+pub enum Direction {
+    /// With no columns, adding the most useful one each time.
+    Forward
+    /// With all columns, dropping the least useful one each time.
+    Backward
+}
+
+/// When a sequential search ends.
+@derive(Copy, Eq)
+pub enum Until {
+    Keep(Portion)
+    /// The score rises by less than this, or falls by more than minus this.
+    Gain(f64)
+}
+
+/// Adds or drops columns one at a time, always the one that gives the best score on rows left out.
+/// sklearn: feature_selection.SequentialFeatureSelector
+pub struct SequentialFeatureSelector {
+    pub direction: Direction = .Forward
+    pub until: Until = .Keep(.Share(0.5))
+}
+
+/// `rate` gives the mean score of a model with only some of the columns, for example from `cross_val_score`.
+pub fn SequentialFeatureSelector.search<E>(m: SequentialFeatureSelector, x: sanguine.Matrix, rate: sanguine.Matrix -> f64 fails E) -> SelectorMixin fails { sanguine.Error, E } {
+    let p = x.cols
+    if p < 2 { fail sanguine.Error.Empty }
+    let forward = m.direction == .Forward
+    let (steps, gain) = match m.until {
+        .Keep(portion) => {
+            let count = portion.of(p)?
+            if count == 0 || count >= p { fail sanguine.Error.InvalidParameter { name: "until" } }
+            (if forward { count } else { p - count }, -std.f64.INFINITY)
+        }
+        .Gain(least) => {
+            if !(least >= 0.0) && forward { fail sanguine.Error.InvalidParameter { name: "until" } }
+            (p - 1, least)
+        }
+    }
+    let (kept, last): (Vec<bool>, f64) = (Vec.filled(p, !forward), -std.f64.INFINITY)
+    for _ in 0..steps {
+        let (best, score): (Option<u64>, f64) = (.None, 0.0)
+        for j in 0..p {
+            if kept[j] == forward { continue }
+            kept[j] = forward
+            let own = rate(x.select_columns([c for c in 0..p if kept[c]]))?
+            kept[j] = !forward
+            if best.is_none() || own > score {
+                best = .Some(j)
+                score = own
+            }
+        }
+        if score - last < gain { break }
+        last = score
+        if best is .Some(j) { kept[j] = forward }
+    }
+    SelectorMixin { kept }
+}

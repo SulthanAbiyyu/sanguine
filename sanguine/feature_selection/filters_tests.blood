@@ -1,0 +1,110 @@
+namespace sanguine.feature_selection
+
+test "SelectorMixin takes columns out and puts them back" {
+    let x = sanguine.Matrix { rows: 2, cols: 3, data: [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] }
+    let m = SelectorMixin { kept: [true, false, true] }
+    let less = m.transform(x)?
+    assert less.data == [1.0, 3.0, 4.0, 6.0] && m.places() == [0, 2]
+    assert m.inverse_transform(less)?.data == [1.0, 0.0, 3.0, 4.0, 0.0, 6.0]
+    assert (try m.transform(less)).is_err() && (try m.inverse_transform(x)).is_err() && (try SelectorMixin {}.transform(x)).is_err()
+}
+
+test "VarianceThreshold matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, _, _) = told()
+        let plain_table = VarianceThreshold {}
+        plain_table.fit(x)?
+        assert near(plain_table.variances, [1.1174719544518663, 1.4411336247967619, 0.6839985720277241, 1.25, 0.0], 1e-10) && plain_table.selection.kept == [true, true, true, true, false]
+        x.set(3, 0, std.f64.NAN)
+        x.set(5, 2, std.f64.NAN)
+        let m = VarianceThreshold { threshold: 0.9 }
+        m.fit(x)?
+        assert near(m.variances[..4], [1.1328457260503577, 1.4411336247967619, 0.6955528839541275, 1.25], 1e-10) && m.selection.kept == [true, true, false, true, false]
+        let high = VarianceThreshold { threshold: 100.0 }
+        assert (try high.fit(x)).is_err()
+    }
+}
+
+fn picked(rule: Rule) -> Vec<bool> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, group, _) = told()
+    let m = GenericUnivariateSelect { rule }
+    m.fit(x.select_columns([0, 1, 2, 3]), group)?
+    m.selection.kept
+}
+
+test "GenericUnivariateSelect matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        assert picked(.Percentile(60.0))? == [true, true, false, false]
+        assert picked(.Best(3))? == [true, true, true, false]
+        assert picked(.FalsePositives(0.2))? == [false, true, false, false]
+        assert picked(.FalseDiscoveries(0.3))? == [false, true, false, false]
+        assert picked(.AnyError(0.01))? == [false, true, false, false]
+        assert (try picked(.Percentile(101.0))).is_err() && (try picked(.AnyError(2.0))).is_err()
+        // Two columns share the edge, and there is room for one.
+        let tied = Rated { scores: [1.0, 2.0, 2.0, 3.0] }
+        assert Rule.Percentile(50.0).apply(tied)?.kept == [false, true, false, true]
+        assert Rule.Best(2).apply(tied)?.kept == [false, false, true, true] && Rule.Percentile(100.0).apply(tied)?.places().len() == 4
+        assert (try Rule.FalsePositives(0.1).apply(tied)).is_err()
+        let (x, _, number) = told()
+        for rating in [Rating.Lines, Rating.SharedWithNumbers] {
+            let m = GenericUnivariateSelect { rating, rule: .Best(1) }
+            m.fit(x, number)?
+            assert m.selection.places() == [0]
+        }
+    }
+}
+
+test "SelectPercentile matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, group, _) = told()
+        let four = x.select_columns([0, 1, 2, 3])
+        let m = SelectPercentile { percentile: 60.0 }
+        assert (try m.transform(four)).is_err()
+        m.fit(four, group)?
+        assert m.selection.kept == [true, true, false, false] && m.transform(four)?.cols == m.selection.places().len()
+    }
+}
+
+test "SelectKBest matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, group, _) = told()
+        let four = x.select_columns([0, 1, 2, 3])
+        let m = SelectKBest { count: 3 }
+        assert (try m.transform(four)).is_err()
+        m.fit(four, group)?
+        assert m.selection.kept == [true, true, true, false] && m.transform(four)?.cols == m.selection.places().len()
+    }
+}
+
+test "SelectFpr matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, group, _) = told()
+        let four = x.select_columns([0, 1, 2, 3])
+        let m = SelectFpr { alpha: 0.2 }
+        assert (try m.transform(four)).is_err()
+        m.fit(four, group)?
+        assert m.selection.kept == [false, true, false, false] && m.transform(four)?.cols == m.selection.places().len()
+    }
+}
+
+test "SelectFdr matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, group, _) = told()
+        let four = x.select_columns([0, 1, 2, 3])
+        let m = SelectFdr { alpha: 0.3 }
+        assert (try m.transform(four)).is_err()
+        m.fit(four, group)?
+        assert m.selection.kept == [false, true, false, false] && m.transform(four)?.cols == m.selection.places().len()
+    }
+}
+
+test "SelectFwe matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, group, _) = told()
+        let four = x.select_columns([0, 1, 2, 3])
+        let m = SelectFwe { alpha: 0.01 }
+        assert (try m.transform(four)).is_err()
+        m.fit(four, group)?
+        assert m.selection.kept == [false, true, false, false] && m.transform(four)?.cols == m.selection.places().len()
+    }
+}

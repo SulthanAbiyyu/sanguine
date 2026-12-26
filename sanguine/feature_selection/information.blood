@@ -1,0 +1,190 @@
+/// How much knowing a column tells about the target, for relations of any shape.
+namespace sanguine.feature_selection
+
+/// The entropy that the column `x` and the target `y` share, in nats, from the distances to neighbours.
+priv fn shared_numbers(x: [f64], y: [f64], k: u64) -> f64 {
+    let n = x.len()
+    let both = sanguine.Matrix { rows: n, cols: 2, data: [if t % 2 == 0 { x[t / 2] } else { y[t / 2] } for t in 0..2 * n] }
+    let reach = reach_of(both, k)
+    let (in_x, in_y) = (Line.new(x), Line.new(y))
+    let sum: f64 = 0.0
+    for i in 0..n {
+        // Without the row itself, and with the one that `digamma` wants.
+        sum += sanguine.special.digamma(in_x.count(x[i], reach[i]).to_f64()) + sanguine.special.digamma(in_y.count(y[i], reach[i]).to_f64())
+    }
+    (sanguine.special.digamma(n.to_f64()) + sanguine.special.digamma(k.to_f64()) - sum / n.to_f64()).max(0.0)
+}
+
+/// Just less than the largest difference in any column to the `k`-th nearest other row, for two columns.
+/// Rows are sorted by the first column, and the search goes outwards from each.
+priv fn reach_of(x: sanguine.Matrix, k: u64) -> Vec<f64> {
+    let n = x.rows
+    let order = sanguine.stats.argsort(x.column(0))
+    let (a, b) = ([x.at(i, 0) for i in order], [x.at(i, 1) for i in order])
+    let out: Vec<f64> = Vec.filled(n, 0.0)
+    let best: Vec<f64> = Vec.filled(k, 0.0)
+    for at in 0..n {
+        for v in mut best { v = std.f64.INFINITY }
+        let (left, right) = (at, at + 1)
+        while true {
+            let before = if left > 0 { a[at] - a[left - 1] } else { std.f64.INFINITY }
+            let after = if right < n { a[right] - a[at] } else { std.f64.INFINITY }
+            let step = before.min(after)
+            if step >= best[k - 1] || step == std.f64.INFINITY { break }
+            let j = if before <= after { left - 1 } else { right }
+            if before <= after { left -= 1 } else { right += 1 }
+            let far = step.max((b[j] - b[at]).abs())
+            if far >= best[k - 1] { continue }
+            let t = k - 1
+            while t > 0 && best[t - 1] > far {
+                best[t] = best[t - 1]
+                t -= 1
+            }
+            best[t] = far
+        }
+        out[order[at]] = just_below(best[k - 1])
+    }
+    out
+}
+
+/// The largest number below `v`, or 0.
+priv fn just_below(v: f64) -> f64 { if v > 0.0 { std.f64.from_bits(v.to_bits() - 1) } else { 0.0 } }
+
+/// Numbers in order.
+priv struct Line { sorted: Vec<f64> }
+
+priv fn Line.new(xs: [f64]) -> Line { Line { sorted: [xs[i] for i in sanguine.stats.argsort(xs)] } }
+
+/// How many numbers are at most `reach` away from `at`.
+priv fn Line.count(l: Line, at: f64, reach: f64) -> u64 {
+    // The first that is near enough, and the first after it that is not.
+    let (low, high): (u64, u64) = (0, l.sorted.len())
+    while low < high {
+        let mid = (low + high) / 2
+        if at - l.sorted[mid] > reach { low = mid + 1 } else { high = mid }
+    }
+    let (start, end) = (low, l.sorted.len())
+    while low < end {
+        let mid = (low + end) / 2
+        if l.sorted[mid] - at > reach { end = mid } else { low = mid + 1 }
+    }
+    low - start
+}
+
+/// The shared entropy of the numbers `c` and the classes `d`.
+priv fn shared_classes(c: [f64], d: [u32], k: u64) -> f64 {
+    let (n, order) = (c.len(), sanguine.stats.argsort(c))
+    let classes: u64 = 0
+    for v in d { classes = std.num.max(classes, v.to_u64() + 1) }
+    let groups: Vec<Vec<u64>> = [[] for _ in 0..classes]
+    for i in order { groups[d[i].to_u64()].push(i) }
+    let reach: Vec<f64> = Vec.filled(n, -1.0)
+    let (used, sum): (Vec<f64>, f64) = ([], 0.0)
+    for group in groups {
+        let count = group.len()
+        // A class with a single row says nothing.
+        if count < 2 { continue }
+        let near = std.num.min(k, count - 1)
+        sum += count.to_f64() * (sanguine.special.digamma(near.to_f64()) - sanguine.special.digamma(count.to_f64()))
+        for at in 0..count {
+            let (left, right, far): (u64, u64, f64) = (at, at + 1, 0.0)
+            let own = c[group[at]]
+            for _ in 0..near {
+                let before = if left > 0 { own - c[group[left - 1]] } else { std.f64.INFINITY }
+                let after = if right < count { c[group[right]] - own } else { std.f64.INFINITY }
+                far = before.min(after)
+                if before <= after { left -= 1 } else { right += 1 }
+            }
+            reach[group[at]] = just_below(far)
+        }
+    }
+    for i in 0..n { if reach[i] >= 0.0 { used.push(c[i]) } }
+    if used.is_empty() { return 0.0 }
+    let line = Line.new(used)
+    for i in 0..n { if reach[i] >= 0.0 { sum -= sanguine.special.digamma(line.count(c[i], reach[i]).to_f64()) } }
+    (sanguine.special.digamma(used.len().to_f64()) + sum / used.len().to_f64()).max(0.0)
+}
+
+/// `xs` with a spread of 1.
+priv fn unit_spread(xs: [f64]) -> Vec<f64> {
+    let n = xs.len().to_f64()
+    let mean = sanguine.kernel.sum(xs) / n
+    let square = sanguine.kernel.sum_pairs(xs, xs, []) { a, _ => (a - mean) * (a - mean) }
+    let spread = (square / n).sqrt()
+    // Nothing but rounding.
+    if spread <= 1e-14 * mean.abs() || spread == 0.0 { return xs.to_vec() }
+    [v / spread for v in xs]
+}
+
+/// Separates equal numbers by a little noise.
+priv fn jittered(xs: [f64], noise: [f64], stride: u64, first: u64) -> Vec<f64> {
+    let out = unit_spread(xs)
+    let size = sanguine.kernel.sum_pairs(out, out, []) { a, _ => sanguine.kernel.magnitude(a) } / out.len().to_f64()
+    let by = 1e-10 * size.max(1.0)
+    for i in 0..out.len() { out[i] += by * noise[i * stride + first] }
+    out
+}
+
+/// What the target is.
+priv enum Told {
+    Numbers(Vec<f64>)
+    Classes(Vec<u32>)
+}
+
+priv fn shared_all(x: sanguine.Matrix, y: [f64], discrete: [bool], k: u64, seed: u64, by_class: bool) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    check_table(x, y)?
+    if k == 0 || (!by_class && k >= x.rows) { fail .InvalidParameter { name: "neighbors" } }
+    if !discrete.is_empty() && discrete.len() != x.cols { fail .Shape { expected: x.cols, actual: discrete.len() } }
+    let (r, n) = (sanguine.random.State.seeded(seed), x.rows)
+    let slots: Vec<Option<u64>> = []
+    let width: u64 = 0
+    for j in 0..x.cols {
+        let own = !discrete.is_empty() && discrete[j]
+        slots.push(if own { .None } else { .Some(width) })
+        if !own { width += 1 }
+    }
+    let noise = r.normals(n * width)
+    let told = if by_class { Told.Classes(sanguine.labels.Encoder.new(sanguine.labels.distinct(y)?).encode(y)?) } else {
+        let own = r.normals(n)
+        Told.Numbers(jittered(y, own, 1, 0))
+    }
+    let found = std.tasks.par_map([j for j in 0..x.cols]) { j =>
+        let column = x.column(j)
+        if slots[j] is .Some(at) {
+            let own = jittered(column, noise, width, at)
+            shared_with(own, told, k)
+        } else {
+            let got = try shared_kinds(column, told, y, k)
+            if got is .Ok(v) { v } else { std.f64.NAN }
+        }
+    }
+    if !sanguine.kernel.all_finite(found) { fail .InvalidTarget }
+    found
+}
+
+priv fn shared_with(column: [f64], told: Told, k: u64) -> f64 {
+    match told {
+        .Numbers(v) => shared_numbers(column, v, k)
+        .Classes(v) => shared_classes(column, v, k)
+    }
+}
+
+/// `shared_all` for a column of kinds, which are numbered by their order.
+priv fn shared_kinds(column: [f64], told: Told, y: [f64], k: u64) -> f64 fails { sanguine.Error } {
+    match told {
+        .Numbers(v) => {
+            let kinds = sanguine.labels.Encoder.new(sanguine.labels.distinct(column)?).encode(column)?
+            shared_classes(v, kinds, k)
+        }
+        .Classes(_) => sanguine.metrics.mutual_info_score(y, column)?
+    }
+}
+
+/// How much each column tells about the class, in nats. `discrete` says which columns are kinds and not
+/// numbers, or is empty when none are. The nearest `neighbors` rows give the density of numbers.
+/// sklearn: feature_selection.mutual_info_classif
+pub fn mutual_info_classif(x: sanguine.Matrix, y: [f64], discrete: [bool], neighbors: u64, seed: u64) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { shared_all(x, y, discrete, neighbors, seed, true)? }
+
+/// How much each column tells about a number, in nats. Takes the same as `mutual_info_classif`.
+/// sklearn: feature_selection.mutual_info_regression
+pub fn mutual_info_regression(x: sanguine.Matrix, y: [f64], discrete: [bool], neighbors: u64, seed: u64) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { shared_all(x, y, discrete, neighbors, seed, false)? }

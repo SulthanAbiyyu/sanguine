@@ -1,0 +1,85 @@
+namespace sanguine.feature_selection
+
+priv fn near(a: [f64], b: [f64], slack: f64) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if !((a[i] - b[i]).abs() <= slack * (1e-6 + b[i].abs())) { return false } }
+    true
+}
+
+/// Names what is not a number.
+fn plain(xs: [f64]) -> Vec<f64> { [if v.is_nan() { -7.0 } else if v == std.f64.INFINITY { -8.0 } else { v } for v in xs] }
+
+/// Noise, noise with a trend over the classes, noise, four kinds and a constant. Then the class and a number.
+fn told() -> (sanguine.Matrix, Vec<f64>, Vec<f64>) {
+    let r = sanguine.random.State.seeded(3)
+    let x = sanguine.Matrix { rows: 60, cols: 5, data: r.normals(300) }
+    let group = [(i % 3).to_f64() for i in 0u64..60]
+    for i in 0..60 {
+        x.set(i, 1, x.at(i, 1) + group[i] * 0.8)
+        x.set(i, 3, (i % 4).to_f64())
+        x.set(i, 4, 7.1)
+    }
+    let noise = r.normals(60)
+    let number = [x.at(i, 0) * 2.0 - x.at(i, 1) * x.at(i, 1) + 0.3 * noise[i] for i in 0u64..60]
+    (x, group, number)
+}
+
+test "f_oneway matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, _, _) = told()
+        let cut = [x.select_rows([i for i in 0u64..20]), x.select_rows([i for i in 20u64..35]), x.select_rows([i for i in 35u64..60])]
+        {
+            let got = f_oneway([c.select_columns([0, 1, 2, 3]) for c in cut])?
+            assert near(plain(got.scores), [2.66709131584777, 0.42591285168645926, 0.9559162244086289, 0.09149277688603878], 1e-9) && near(plain(got.chances), [0.07811505047577522, 0.6552347436807194, 0.39053614471147297, 0.9127016496284985], 1e-9)
+        }
+        assert (try f_oneway(cut[..1])).is_err()
+    }
+}
+test "f_classif matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, group, _) = told()
+        let got = f_classif(x.select_columns([0, 1, 2, 3]), group)?
+        assert near(got.scores, [0.8267259353930645, 8.968370958235402, 0.08743754703894163, 0.0], 1e-9) && near(got.chances, [0.4426561093062644, 0.0004108009005582165, 0.9163987501776903, 1.0], 1e-9)
+        assert f_classif(x, group)?.scores[4].is_nan() && (try f_classif(x, group[..3])).is_err()
+        assert (try f_classif(x, [1.0 for _ in 0u64..60])).is_err()
+    }
+}
+
+test "chi2 matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, group, _) = told()
+        {
+            let got = chi2(counts_of(x), group)?
+            assert near(plain(got.scores), [1.4230769230769231, 16.346666666666668, 3.878260869565218, 0.0, 0.0], 1e-9) && near(plain(got.chances), [0.490888403301758, 0.0002820761936329093, 0.1438289640801985, 1.0, 1.0], 1e-9)
+        }
+        assert (try chi2(x, group)).is_err()
+    }
+}
+
+fn counts_of(x: sanguine.Matrix) -> sanguine.Matrix { sanguine.Matrix { rows: x.rows, cols: x.cols, data: [(v * 3.0).round().abs() for v in x.data] } }
+
+test "r_regression matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, _, number) = told()
+        assert near(r_regression(x.select_columns([0, 1, 2, 3]), number, .Means)?, [0.6607537497318982, -0.6137029334814288, 0.021050776717884013, -0.13445502741320464], 1e-10)
+        assert near(r_regression(x, number, .Zero)?, [0.5255867908310651, -0.7404676084414465, 0.09176955644152493, -0.5073756648938316, -0.549048324286639], 1e-10)
+        assert r_regression(x, number, .Means)?[4] == 0.0
+    }
+}
+
+test "f_regression matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, _, number) = told()
+        {
+            let got = f_regression(x.select_columns([0, 1, 2, 3]), number, .Means)?
+            assert near(plain(got.scores), [44.94557787675249, 35.042847871606, 0.025713236064737195, 1.0678374859493258], 1e-9) && near(plain(got.chances), [9.187627469378635e-09, 1.848115716214801e-07, 0.8731598235855937, 0.3057240772039753], 1e-9)
+        }
+        {
+            let got = f_regression(x, number, .Zero)?
+            assert near(plain(got.scores), [22.51890159114357, 71.61543400034628, 0.5010975064404657, 20.45379585821543, 25.461159709657544], 1e-9) && near(plain(got.chances), [1.3646317594374552e-05, 9.073580067275906e-12, 0.48180546366436855, 3.0026248289029155e-05, 4.60904484518003e-06], 1e-9)
+        }
+        let own = f_regression(x, x.column(0), .Zero)?
+        assert own.scores[0] > 1e12 && own.chances[0] < 1e-100
+        assert f_regression(x, number, .Means)?.chances[4] == 1.0
+    }
+}

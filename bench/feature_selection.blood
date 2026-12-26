@@ -1,0 +1,144 @@
+namespace bench
+
+/// Noise with a trend over four classes in every third column.
+fn kinds(rows: u64, cols: u64) -> (sanguine.Matrix, Vec<f64>) {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows, cols, data: r.normals(rows * cols) }
+    for i in 0..rows { for j in 0..cols { if j % 3 == 0 { x.set(i, j, x.at(i, j) + (i % 4).to_f64() * 0.02) } } }
+    (x, [(i % 4).to_f64() for i in 0..rows])
+}
+
+fn f_classif(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = kinds(20_000, 100)
+    c.run() { let got = sanguine.feature_selection.f_classif(x, y)?
+ let out = got.scores.clone()
+ out.append_copy(got.chances)
+ out }?
+}
+
+fn chi2(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = kinds(20_000, 100)
+    for v in mut x.data { v = v.abs() }
+    c.run() { let got = sanguine.feature_selection.chi2(x, y)?
+ let out = got.scores.clone()
+ out.append_copy(got.chances)
+ out }?
+}
+
+fn r_regression(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = kinds(20_000, 100)
+    c.run() { sanguine.feature_selection.r_regression(x, y, .Means)? }?
+}
+
+fn f_regression(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = kinds(20_000, 100)
+    c.run() { let got = sanguine.feature_selection.f_regression(x, y, .Means)?
+ let out = got.scores.clone()
+ out.append_copy(got.chances)
+ out }?
+}
+
+fn mutual_info_classif(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = kinds(3000, 8)
+    c.run() { sanguine.feature_selection.mutual_info_classif(x, y, [], 3, 0)? }?
+}
+
+fn mutual_info_regression(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = kinds(3000, 8)
+    c.run() { sanguine.feature_selection.mutual_info_regression(x, x.column(0), [], 3, 0)? }?
+}
+
+fn SelectorMixin(mut c: Case) fails { sanguine.Error } {
+    let (x, _) = kinds(20_000, 100)
+    c.run() { let m = sanguine.feature_selection.SelectorMixin { kept: [j % 3 == 0 for j in 0u64..100] }
+ m.inverse_transform(m.transform(x)?)?.data }?
+}
+
+fn VarianceThreshold(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = kinds(20_000, 100)
+    c.run() { let m = sanguine.feature_selection.VarianceThreshold {}
+ m.fit(x)?
+ m.variances.clone() }?
+}
+
+fn GenericUnivariateSelect(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = kinds(20_000, 100)
+    c.run() { let m = sanguine.feature_selection.GenericUnivariateSelect { rule: .Best(20) }
+ m.fit(x, y)?
+ [j.to_f64() for j in m.selection.places()] }?
+}
+
+fn SelectPercentile(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = kinds(20_000, 100)
+    c.run() { let m = sanguine.feature_selection.SelectPercentile {}
+ m.fit(x, y)?
+ [j.to_f64() for j in m.selection.places()] }?
+}
+
+fn SelectKBest(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = kinds(20_000, 100)
+    c.run() { let m = sanguine.feature_selection.SelectKBest {}
+ m.fit(x, y)?
+ [j.to_f64() for j in m.selection.places()] }?
+}
+
+fn SelectFpr(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = kinds(20_000, 100)
+    c.run() { let m = sanguine.feature_selection.SelectFpr {}
+ m.fit(x, y)?
+ [j.to_f64() for j in m.selection.places()] }?
+}
+
+fn SelectFdr(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = kinds(20_000, 100)
+    c.run() { let m = sanguine.feature_selection.SelectFdr {}
+ m.fit(x, y)?
+ [j.to_f64() for j in m.selection.places()] }?
+}
+
+fn SelectFwe(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = kinds(20_000, 100)
+    c.run() { let m = sanguine.feature_selection.SelectFwe {}
+ m.fit(x, y)?
+ [j.to_f64() for j in m.selection.places()] }?
+}
+
+fn weights_of(m: sanguine.linear_model.Ridge) -> sanguine.Matrix { sanguine.Matrix { rows: 1, cols: m.coef.len(), data: m.coef.clone() } }
+
+/// A line whose weights fall from the first column to the last, under noise.
+fn leaning(rows: u64, cols: u64) -> (sanguine.Matrix, Vec<f64>) {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows, cols, data: r.normals(rows * cols) }
+    let y = r.normals(rows)
+    for i in 0..rows { for j in 0..cols { y[i] += x.at(i, j) / (j + 1).to_f64() } }
+    (x, y)
+}
+
+fn SelectFromModel(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = leaning(5000, 30)
+    c.run() { let got = sanguine.feature_selection.SelectFromModel {}.search<sanguine.linear_model.Ridge, sanguine.Error>(x, y, { a, b => fitted(1.0, a, b)? }, { m => weights_of(m) })?
+ [j.to_f64() for j in got.selection.places()] }?
+}
+
+fn RFE(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = leaning(5000, 30)
+    c.run() { let got = sanguine.feature_selection.RFE { keep: .Count(5) }.search<sanguine.linear_model.Ridge, sanguine.Error>(x, y, { a, b => fitted(1.0, a, b)? }, { m => weights_of(m) })?
+ [v.to_f64() for v in got.ranking] }?
+}
+
+fn RFECV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = leaning(5000, 30)
+    let plan = sanguine.model_selection.KFold {}.split(5000)?
+    c.run() { let got = sanguine.feature_selection.RFECV {}.search<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => fitted(1.0, a, b)? }, { m => weights_of(m) }, { m, a, b => r2(m, a, b)? })?
+ got.scores.data.clone() }?
+}
+
+fn SequentialFeatureSelector(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = leaning(2000, 12)
+    let plan = sanguine.model_selection.KFold {}.split(2000)?
+    c.run() { let got = sanguine.feature_selection.SequentialFeatureSelector { until: .Keep(.Count(3)) }.search<sanguine.Error>(x, { part =>
+ let scores = sanguine.model_selection.cross_val_score<sanguine.linear_model.Ridge, sanguine.Error>(part, y, plan, { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })?
+ sanguine.kernel.sum(scores)
+ })?
+ [j.to_f64() for j in got.places()] }?
+}

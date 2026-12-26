@@ -1,0 +1,17 @@
+namespace sanguine.feature_selection
+
+test "mutual_info_classif matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, group, _) = told()
+        assert near(mutual_info_classif(x, group, [false, false, false, true, false], 3, 1)?, [0.0, 0.2845340041478368, 0.06910049222632186, 0.0, 0.0], 1e-9)
+        assert (try mutual_info_classif(x, group, [true], 3, 1)).is_err() && (try mutual_info_classif(x, group, [], 0, 1)).is_err()
+    }
+}
+
+test "mutual_info_regression matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, _, number) = told()
+        assert near(mutual_info_regression(x, number, [false, false, false, true, false], 3, 1)?, [0.5628154130156204, 0.42862099232636464, 0.0, 0.0, 8.881784197001252e-16], 1e-9)
+        assert near(mutual_info_regression(x.select_columns([0, 1, 2]), number, [], 5, 0)?, [0.5594986196169573, 0.37381613957702875, 0.0], 1e-9)
+    }
+}
