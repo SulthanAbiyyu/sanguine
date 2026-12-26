@@ -63,3 +63,11 @@ fn Exponentiation(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error 
     c.run() { let k: sanguine.gaussian_process.Kernel = .Power(sanguine.gaussian_process.Exponentiation { base: Box.new<sanguine.gaussian_process.Kernel>(.Rbf(sanguine.gaussian_process.RBF { length_scale: [1.7] })), exponent: 2.5 })
  k.slopes(x, w)? }?
 }
+
+fn Matern(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 1000, cols: 5, data: r.normals(5000) }
+    let w = r.units(1_000_000)
+    c.run() { let k: sanguine.gaussian_process.Kernel = .Matern(sanguine.gaussian_process.Matern { length_scale: [1.7], smoothness: 2.5 })
+ k.slopes(x, w)? }?
+}

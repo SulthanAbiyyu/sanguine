@@ -87,6 +87,7 @@ pub enum Kernel {
     Sum(Sum)
     Product(Product)
     Power(Exponentiation)
+    Matern(Matern)
 }
 
 /// All numbers, those of the parts of a kernel in their order.
@@ -98,6 +99,7 @@ pub fn Kernel.hyperparameters(k: Kernel) -> Vec<Hyperparameter> {
         .Sum(own) => all_numbers(own.parts)
         .Product(own) => all_numbers(own.parts)
         .Power(own) => own.base.view().hyperparameters()
+        .Matern(own) => own.hyperparameters()
     }
 }
 
@@ -107,6 +109,7 @@ priv fn Kernel.renewed(k: Kernel, values: [f64]) -> Kernel {
         .Constant(own) => .Constant(own.renewed(values))
         .Rbf(own) => .Rbf(own.renewed(values))
         .White(own) => .White(own.renewed(values))
+        .Matern(own) => .Matern(own.renewed(values))
         .Sum(own) => .Sum(Sum { parts: renewed_all(own.parts, values) })
         .Product(own) => .Product(Product { parts: renewed_all(own.parts, values) })
         .Power(own) => own.base.view().renewed(values).power(own.exponent)
@@ -166,6 +169,7 @@ pub fn Kernel.is_stationary(k: Kernel) -> bool {
         .Sum(own) => own.parts.all({ part => part.is_stationary() })
         .Product(own) => own.parts.all({ part => part.is_stationary() })
         .Power(own) => own.base.view().is_stationary()
+        .Matern(_) => true
     }
 }
 
@@ -182,6 +186,7 @@ priv fn Kernel.check_parts(k: Kernel, cols: u64) fails { sanguine.Error } {
         .Sum(own) => for part in own.parts { part.check_parts(cols)? }
         .Product(own) => for part in own.parts { part.check_parts(cols)? }
         .Power(own) => own.base.view().check_parts(cols)?
+        .Matern(own) => own.check(cols)?
         _ => {}
     }
 }
@@ -248,6 +253,7 @@ priv enum Source { Nothing, Squares, Products, Own }
 priv fn Kernel.source(k: Kernel) -> Source {
     match k {
         .Rbf(own) => if own.length_scale.len() > 1 { .Own } else { .Squares }
+        .Matern(own) => if own.length_scale.len() > 1 { .Own } else { .Squares }
         _ => .Nothing
     }
 }
@@ -362,6 +368,7 @@ priv fn grow_on(k: Kernel, t: Table) -> Grown needs { std.tasks.Tasks } fails { 
 priv fn Kernel.measure(k: Kernel, t: Table) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
     match k {
         .Rbf(own) => stretched(t, own.length_scale)?
+        .Matern(own) => stretched(t, own.length_scale)?
         _ => []
     }
 }
@@ -376,6 +383,7 @@ priv fn Kernel.curved(k: Kernel, base: [f64]) -> Vec<f64> needs { std.tasks.Task
 priv fn Kernel.curve(k: Kernel, mut part: [f64]) {
     match k {
         .Rbf(own) => own.curve(mut part)
+        .Matern(own) => own.curve(mut part)
         _ => {}
     }
 }
@@ -428,6 +436,7 @@ priv fn Kernel.pull(k: Kernel, t: Table, grown: Grown, weights: [f64], scale: f6
             own.base.view().pull(t, grown.below[0], own_weights, scale, mut out)?
         }
         .Rbf(own) => if grown.form is .Full(values) { pull_lengths(k, own.length_scale, t, grown.base, values, weights, scale, mut out) }
+        .Matern(own) => if grown.form is .Full(values) { pull_lengths(k, own.length_scale, t, grown.base, values, weights, scale, mut out) }
     }
 }
 
@@ -447,6 +456,7 @@ priv fn Kernel.sums(k: Kernel, base: [f64], values: [f64], weights: [f64]) -> (f
 priv fn Kernel.tilt(k: Kernel, base: [f64], values: [f64], weights: [f64]) -> (f64, f64) {
     match k {
         .Rbf(own) => (k.tilt_length(unit(own.length_scale), base, values, weights), 0.0)
+        .Matern(own) => (k.tilt_length(unit(own.length_scale), base, values, weights), 0.0)
         _ => (sanguine.kernel.sum(weights), 0.0)
     }
 }
@@ -469,6 +479,7 @@ priv fn stretched(t: Table, lengths: [f64]) -> Vec<f64> needs { std.tasks.Tasks 
 /// share in the distance.
 priv fn Kernel.fade(k: Kernel, mut squares: [f64], values: [f64]) {
     match k {
+        .Matern(own) => own.fade(mut squares, values)
         _ => sanguine.kernel.place(mut squares, values)
     }
 }
@@ -532,3 +543,62 @@ pub struct Exponentiation {
 }
 
 pub fn Kernel.power(k: Kernel, exponent: f64) -> Kernel { .Power(Exponentiation { base: Box.new(k.clone()), exponent }) }
+
+/// Similarity that fades with distance, with functions that are as smooth as `smoothness` says.
+/// sklearn: gaussian_process.kernels.Matern
+pub struct Matern {
+    pub length_scale: Vec<f64> = [1.0]
+    pub range: Range = .Between(1e-5, 1e5)
+    /// 0.5, 1.5, 2.5 and infinity are fast. At infinity this is the same as `RBF`.
+    pub smoothness: f64 = 1.5
+}
+
+pub fn Matern.hyperparameters(k: Matern) -> Vec<Hyperparameter> { [Hyperparameter { name: "length_scale", value: v, range: k.range } for v in k.length_scale] }
+priv fn Matern.renewed(k: Matern, values: [f64]) -> Matern { Matern { length_scale: values[..k.length_scale.len()].to_vec(), ..k.clone() } }
+
+priv fn Matern.check(k: Matern, cols: u64) fails { sanguine.Error } {
+    if !(k.smoothness > 0.0) { fail .InvalidParameter { name: "smoothness" } }
+    check_lengths(k.length_scale, cols)?
+}
+
+/// Replaces each distance in units of the length with `f` of it, as `scale` times that distance.
+@inline(always)
+priv fn by_distance(mut squares: [f64], scale: f64, f: simd<f64, 4> -> simd<f64, 4>) {
+    let more = std.simd.f64x4.splat(scale)
+    let from = squares.to_vec()
+    sanguine.kernel.blend(mut squares, from, { v, _ => f(sanguine.simd_math.sqrt(v * more)) })
+}
+
+priv fn Matern.curve(k: Matern, mut part: [f64]) {
+    let one = 1.0 / unit(k.length_scale)
+    let (s, v) = (std.simd.f64x4.splat(1.0), k.smoothness)
+    if v == 0.5 { by_distance(mut part, one, { d => sanguine.simd_math.exp(-d) }) }
+    else if v == 1.5 { by_distance(mut part, 3.0 * one, { d => (s + d) * sanguine.simd_math.exp(-d) }) }
+    else if v == 2.5 {
+        let third = std.simd.f64x4.splat(1.0 / 3.0)
+        by_distance(mut part, 5.0 * one, { d => (s + d + d * d * third) * sanguine.simd_math.exp(-d) })
+    } else if v == std.f64.INFINITY {
+        for a in mut part { a *= -0.5 * one }
+        sanguine.kernel.exp_all(mut part)
+    } else { for a in mut part { a = general(v, v, (2.0 * v * a * one).sqrt(), 1.0) } }
+}
+
+/// `2^(1 - v) / gamma(v) d^power K_order(d)`, or `at_zero` when there is no distance.
+priv fn general(v: f64, power: f64, d: f64, at_zero: f64) -> f64 {
+    if d == 0.0 { return at_zero }
+    let order = if power == v { v } else { v - 1.0 }
+    ((1.0 - v) * (2.0f64).ln() - sanguine.special.ln_gamma(v) + power * d.ln()).exp() * sanguine.special.bessel_k(order, d)
+}
+
+priv fn Matern.fade(k: Matern, mut squares: [f64], values: [f64]) {
+    let v = k.smoothness
+    if v == 0.5 { for i in 0..squares.len() { squares[i] = if squares[i] > 0.0 { values[i] / squares[i].sqrt() } else { 0.0 } } }
+    else if v == 1.5 {
+        let three = std.simd.f64x4.splat(3.0)
+        by_distance(mut squares, 3.0, { d => three * sanguine.simd_math.exp(-d) })
+    } else if v == 2.5 {
+        let (s, most) = (std.simd.f64x4.splat(1.0), std.simd.f64x4.splat(5.0 / 3.0))
+        by_distance(mut squares, 5.0, { d => most * (s + d) * sanguine.simd_math.exp(-d) })
+    } else if v == std.f64.INFINITY { sanguine.kernel.place(mut squares, values) }
+    else { for a in mut squares { a = 2.0 * v * general(v, v - 1.0, (2.0 * v * a).sqrt(), 0.0) } }
+}
