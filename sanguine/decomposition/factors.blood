@@ -1,0 +1,160 @@
+namespace sanguine.decomposition
+
+/// Which turn makes factors easiest to read.
+@derive(Copy, Eq)
+pub enum Rotation {
+    None
+    /// Each factor has a few large entries.
+    Varimax
+    /// Each column has a few large entries.
+    Quartimax
+}
+
+/// Explains columns by a few hidden factors and separate noise for each column.
+/// sklearn: decomposition.FactorAnalysis
+pub struct FactorAnalysis {
+    /// As many as columns when `.None`.
+    pub count: Option<u64> = .None
+    /// Stops when a round gains less than this in log likelihood.
+    pub tolerance: f64 = 1e-2
+    pub rounds: u64 = 1000
+    pub rotation: Rotation = .None
+    pub mean: Vec<f64> = []
+    /// One factor per row.
+    pub components: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// Variance of the noise of each column.
+    pub noise: Vec<f64> = []
+    /// The log likelihood in each round.
+    pub likelihoods: Vec<f64> = []
+}
+
+/// Needs the rows only once, for the products of the columns.
+pub fn FactorAnalysis.fit(mut m: FactorAnalysis, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    let (n, p) = (x.rows.to_f64(), x.cols)
+    let count = std.num.min(m.count ?? p, std.num.min(p, x.rows))
+    if count == 0 || (m.count ?? p) > p { fail .InvalidParameter { name: "count" } }
+    if m.rounds == 0 { fail .InvalidParameter { name: "rounds" } }
+    let t = sanguine.moments.measure(x, true)?
+    let spread = [t.products.at(j, j) / n for j in 0..p]
+    let least: f64 = 1e-12
+    let noise: Vec<f64> = Vec.filled(p, 1.0)
+    let ways = sanguine.Matrix.zeros(count, p)
+    let before = -std.f64.INFINITY
+    m.likelihoods = []
+    for _ in 0..m.rounds {
+        let root = [v.sqrt() + least for v in noise]
+        let scaled = [t.products.data[i] / (n * root[i / p] * root[i % p]) for i in 0..p * p]
+        let total: f64 = 0.0
+        for j in 0..p { total += scaled[j * p + j] }
+        let parts = sanguine.linalg.largest_eigen(scaled, p, count, 1e-13)?
+        let likely = p.to_f64() * (2.0 * std.f64.PI).ln() + (m.count ?? p).to_f64() + total
+        for k in 0..count {
+            let size = parts.values[k]
+            likely += size.ln() - size
+            let scale = std.f64.max(size - 1.0, 0.0).sqrt()
+            for j in 0..p { ways.data[k * p + j] = scale * parts.vectors.at(k, j) * root[j] }
+        }
+        for v in noise { likely += v.ln() }
+        likely *= -n / 2.0
+        m.likelihoods.push(likely)
+        if likely - before < m.tolerance { break }
+        before = likely
+        noise = spread.clone()
+        for k in 0..count { for j in 0..p { noise[j] -= ways.at(k, j) * ways.at(k, j) } }
+        for v in mut noise { v = std.f64.max(v, least) }
+    }
+    point(mut ways)
+    if m.rotation != .None { turn_factors(mut ways, m.rotation)? }
+    m.mean = t.mean.clone()
+    m.components = ways
+    m.noise = noise
+}
+
+priv fn turn_factors(mut ways: sanguine.Matrix, rotation: Rotation) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (k, p) = (ways.rows, ways.cols)
+    let turn = sanguine.Matrix.identity(k)
+    let best: f64 = 0.0
+    for _ in 0..100u64 {
+        let now = sanguine.Matrix.zeros(k, p)
+        sanguine.linalg.Products.multiply(k, k, p, turn.data, .Flipped, ways.data, .AsStored, mut now.data)
+        for f in 0..k {
+            let line = now.row(f).to_vec()
+            let pull = if rotation == .Varimax { sanguine.kernel.dot(line, line) / p.to_f64() } else { 0.0 }
+            for j in 0..p { now.data[f * p + j] = line[j] * line[j] * line[j] - line[j] * pull }
+        }
+        let cross = sanguine.Matrix.zeros(k, k)
+        sanguine.linalg.Products.multiply(k, p, k, ways.data, .AsStored, now.data, .Flipped, mut cross.data)
+        let parts = sanguine.linalg.svd(cross)?
+        sanguine.linalg.Products.multiply(k, k, k, parts.u.data, .AsStored, parts.vt.data, .AsStored, mut turn.data)
+        let size = sanguine.kernel.sum(parts.s)
+        if best != 0.0 && size < best * (1.0 + 1e-6) { break }
+        best = size
+    }
+    let old = ways.data.clone()
+    sanguine.linalg.Products.multiply(k, k, p, turn.data, .Flipped, old, .AsStored, mut ways.data)
+}
+
+/// `components` over the noise, and the inverse of `1 + components (components / noise)^T`.
+priv fn FactorAnalysis.inner(m: FactorAnalysis) -> (Vec<f64>, sanguine.linalg.Cholesky) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if m.mean.is_empty() { fail .NotFitted }
+    let (k, p) = (m.components.rows, m.mean.len())
+    let scaled = [m.components.data[t] / m.noise[t % p] for t in 0..k * p]
+    let gram: Vec<f64> = Vec.filled(k * k, 0.0)
+    sanguine.linalg.Products.multiply(k, p, k, scaled, .AsStored, m.components.data, .Flipped, mut gram)
+    for f in 0..k { gram[f * k + f] += 1.0 }
+    let factor = sanguine.linalg.Cholesky.new(gram, k)?
+    (scaled, factor)
+}
+
+/// The expected factors of each row.
+pub fn FactorAnalysis.transform(m: FactorAnalysis, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (scaled, factor) = m.inner()?
+    let (k, p) = (m.components.rows, m.mean.len())
+    if x.cols != p { fail .Shape { expected: p, actual: x.cols } }
+    x.check_finite()?
+    let ways = sanguine.Matrix { rows: p, cols: k, data: sanguine.linalg.flip(scaled, k, p) }
+    for j in 0..p { factor.solve(mut ways.data[j * k..][..k]) }
+    along(x, m.mean, ways.transpose())
+}
+
+pub fn FactorAnalysis.covariance(m: FactorAnalysis) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if m.mean.is_empty() { fail .NotFitted }
+    let p = m.mean.len()
+    let out = sanguine.Matrix.zeros(p, p)
+    sanguine.linalg.Products.multiply(p, m.components.rows, p, m.components.data, .Flipped, m.components.data, .AsStored, mut out.data)
+    for j in 0..p { out.data[j * p + j] += m.noise[j] }
+    out
+}
+
+/// The inverse of `covariance`.
+pub fn FactorAnalysis.precision(m: FactorAnalysis) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (scaled, factor) = m.inner()?
+    let (k, p) = (m.components.rows, m.mean.len())
+    let solved = sanguine.linalg.flip(scaled, k, p)
+    for j in 0..p { factor.solve(mut solved[j * k..][..k]) }
+    let out = sanguine.Matrix.zeros(p, p)
+    sanguine.linalg.Products.multiply(p, k, p, solved, .AsStored, [-v for v in scaled], .AsStored, mut out.data)
+    for j in 0..p { out.data[j * p + j] += 1.0 / m.noise[j] }
+    out
+}
+
+/// The log likelihood of each row.
+pub fn FactorAnalysis.score_samples(m: FactorAnalysis, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let precision = m.precision()?
+    let p = m.mean.len()
+    if x.cols != p { fail .Shape { expected: p, actual: x.cols } }
+    x.check_finite()?
+    let turned = along(x, m.mean, precision)
+    let flat = 0.5 * (sanguine.linalg.Cholesky.new(precision.data, p)?.log_det() - p.to_f64() * (2.0 * std.f64.PI).ln())
+    let out = Vec.with_capacity<f64>(x.rows)
+    for i in 0..x.rows {
+        let far: f64 = 0.0
+        for j in 0..p { far += (x.at(i, j) - m.mean[j]) * turned.at(i, j) }
+        out.push(flat - 0.5 * far)
+    }
+    out
+}
+
+/// The mean log likelihood.
+pub fn FactorAnalysis.score(m: FactorAnalysis, x: sanguine.Matrix) -> f64 needs { sanguine.linalg.Products } fails { sanguine.Error } { sanguine.kernel.mean(m.score_samples(x)?, []) }

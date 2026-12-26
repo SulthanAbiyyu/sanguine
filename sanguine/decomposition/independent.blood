@@ -1,0 +1,228 @@
+namespace sanguine.decomposition
+
+/// The function that tells signals from normal noise.
+@derive(Copy)
+pub enum Contrast {
+    /// `ln cosh(alpha x) / alpha`, good for most signals. `alpha` goes from 1 to 2.
+    LogCosh(f64)
+    /// For signals with heavy tails.
+    Exp
+    Cube
+}
+
+@derive(Copy, Eq)
+pub enum Whiten {
+    /// Signals with a variance of 1.
+    UnitVariance
+    Arbitrary
+    /// The rows are white already.
+    Off
+}
+
+/// Splits mixed signals into independent ones.
+/// sklearn: decomposition.FastICA
+pub struct FastICA {
+    /// As many as possible when `.None`.
+    pub count: Option<u64> = .None
+    pub contrast: Contrast = .LogCosh(1.0)
+    pub whiten: Whiten = .UnitVariance
+    /// Finds the signals one after the other instead of all at once.
+    pub deflate: bool = false
+    pub tolerance: f64 = 1e-4
+    pub rounds: u64 = 200
+    pub seed: u64 = 0
+    pub mean: Vec<f64> = []
+    /// One row per signal: how to get it from the columns.
+    pub components: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// One row per column: how the signals make it up.
+    pub mixing: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub whitening: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// How to get the signals from white columns.
+    pub unmixing: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// Rounds it took.
+    pub taken: u64 = 0
+}
+
+priv fn product(a: sanguine.Matrix, b: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } requires a.cols == b.rows {
+    let out = sanguine.Matrix.zeros(a.rows, b.cols)
+    sanguine.linalg.Products.multiply(a.rows, a.cols, b.cols, a.data, .AsStored, b.data, .AsStored, mut out.data)
+    out
+}
+
+/// Turns and stretches the rows as little as possible to make them perpendicular and of length 1.
+priv fn untangle(w: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let k = w.rows
+    let gram: Vec<f64> = Vec.filled(k * k, 0.0)
+    sanguine.linalg.Products.multiply(k, w.cols, k, w.data, .AsStored, w.data, .Flipped, mut gram)
+    let parts = sanguine.linalg.symmetric(gram, k)?
+    let scaled = [parts.vectors.data[t] / std.f64.max(parts.values[t / k], std.f64.MIN_POSITIVE).sqrt() for t in 0..k * k]
+    let root = sanguine.Matrix.zeros(k, k)
+    sanguine.linalg.Products.multiply(k, k, k, scaled, .Flipped, parts.vectors.data, .AsStored, mut root.data)
+    product(root, w)
+}
+
+/// Replaces values by the slope of the contrast. Returns the mean of its second slope for each column.
+priv fn Contrast.apply(c: Contrast, mut table: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } {
+    let k = table.cols
+    let size = 1024 * k
+    let blocks = (table.data.len() + size - 1) / size
+    // Each block keeps its sums behind its values.
+    let wide = size + k
+    let work: Vec<f64> = Vec.filled(blocks * wide, 0.0)
+    std.tasks.par_for_chunks_mut(mut work, wide) { b, mut block =>
+        let from = table.data[b * size..std.num.min((b + 1) * size, table.data.len())]
+        let (one, half) = (std.simd.f64x4.splat(1.0), std.simd.f64x4.splat(-0.5))
+        let slopes = from.to_vec()
+        let values = from.to_vec()
+        match c {
+            .LogCosh(alpha) => {
+                let a = std.simd.f64x4.splat(alpha)
+                sanguine.kernel.blend(mut values, from) { x, _ => sanguine.simd_math.tanh(x * a) }
+                sanguine.kernel.blend(mut slopes, values) { _, t => a * (one - t * t) }
+            }
+            .Exp => {
+                sanguine.kernel.blend(mut slopes, from) { x, _ => sanguine.simd_math.exp(half * x * x) }
+                sanguine.kernel.blend(mut values, slopes) { x, e => x * e }
+                sanguine.kernel.blend(mut slopes, from) { e, x => e * (one - x * x) }
+            }
+            .Cube => {
+                sanguine.kernel.blend(mut values, from) { x, _ => x * x * x }
+                sanguine.kernel.blend(mut slopes, from) { x, _ => std.simd.f64x4.splat(3.0) * x * x }
+            }
+        }
+        sanguine.kernel.place(mut block[..from.len()], values)
+        for i in 0..from.len() / k { sanguine.kernel.add_scaled(mut block[size..], 1.0, slopes[i * k..][..k]) }
+    }
+    let out: Vec<f64> = Vec.filled(k, 0.0)
+    for b in 0..blocks {
+        let count = std.num.min(size, table.data.len() - b * size)
+        sanguine.kernel.place(mut table.data[b * size..][..count], work[b * wide..][..count])
+        sanguine.kernel.add_scaled(mut out, 1.0 / table.rows.to_f64(), work[b * wide + size..][..k])
+    }
+    out
+}
+
+/// The next guess for the signals `w` of white rows.
+priv fn FastICA.improve(m: FastICA, white: sanguine.Matrix, w: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } {
+    let (k, p, n) = (w.rows, w.cols, white.rows)
+    let table = sanguine.Matrix.zeros(n, k)
+    sanguine.linalg.Products.multiply(n, p, k, white.data, .AsStored, w.data, .Flipped, mut table.data)
+    let slopes = m.contrast.apply(mut table)
+    let out = sanguine.Matrix.zeros(k, p)
+    sanguine.linalg.Products.multiply(k, n, p, table.data, .Flipped, white.data, .AsStored, mut out.data)
+    for t in 0..k * p { out.data[t] = out.data[t] / n.to_f64() - slopes[t / p] * w.data[t] }
+    out
+}
+
+/// Learns to split the signals and returns them.
+pub fn FastICA.fit_transform(mut m: FastICA, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows < 2 || x.cols == 0 { fail .Empty }
+    x.check_finite()?
+    match m.contrast {
+        .LogCosh(alpha) => if !(alpha >= 1.0 && alpha <= 2.0) { fail .InvalidParameter { name: "contrast" } }
+        _ => {}
+    }
+    if m.rounds == 0 || m.count is .Some(0) { fail .InvalidParameter { name: if m.rounds == 0 { "rounds" } else { "count" } } }
+    let (n, p) = (x.rows, x.cols)
+    let is_white = m.whiten == .Off
+    let short = std.num.min(n, p)
+    let count = if is_white { p } else { std.num.min(m.count ?? short, short) }
+    let mean: Vec<f64> = Vec.filled(p, 0.0)
+    let moved = x.clone()
+    let white = x.clone()
+    if !is_white {
+        mean = sanguine.moments.means(x)
+        moved = sanguine.moments.shifted(x, mean)
+        let parts = sanguine.linalg.svd_blocked(moved)?
+        m.whitening = parts.vt.select_rows([k for k in 0..count])
+        for k in 0..count {
+            let scale = (if m.whitening.at(k, 0) < 0.0 { -1.0 } else { 1.0 }) / parts.s[k]
+            for j in 0..p { m.whitening.data[k * p + j] *= scale }
+        }
+        white = along(moved, Vec.filled<f64>(p, 0.0), m.whitening)
+        let root = n.to_f64().sqrt()
+        for v in mut white.data { v = v * root }
+    }
+    let r = sanguine.random.State.seeded(m.seed)
+    let w = sanguine.Matrix { rows: count, cols: count, data: r.normals(count * count) }
+    m.taken = 0
+    if m.deflate {
+        for f in 0..count {
+            let own = sanguine.Matrix { rows: 1, cols: count, data: w.row(f).to_vec() }
+            stretch(mut own)
+            let round: u64 = 0
+            while round < m.rounds {
+                round += 1
+                let next = m.improve(white, own)
+                if f > 0 {
+                    let share: Vec<f64> = Vec.filled(f, 0.0)
+                    sanguine.kernel.dot_rows(mut share, w.data, count, next.data)
+                    sanguine.kernel.add_rows(mut next.data, w.data[..f * count], [-v for v in share])
+                }
+                stretch(mut next)
+                let change = (sanguine.kernel.dot(next.data, own.data).abs() - 1.0).abs()
+                own = next
+                if change < m.tolerance { break }
+            }
+            m.taken = std.num.max(m.taken, round)
+            sanguine.kernel.place(mut w.data[f * count..][..count], own.data)
+        }
+    } else {
+        w = untangle(w)?
+        while m.taken < m.rounds {
+            m.taken += 1
+            let next = untangle(m.improve(white, w))?
+            let change: f64 = 0.0
+            for f in 0..count { change = std.f64.max(change, (sanguine.kernel.dot(next.row(f), w.row(f)).abs() - 1.0).abs()) }
+            w = next
+            if change < m.tolerance { break }
+        }
+    }
+    let signals = along(moved, Vec.filled<f64>(p, 0.0), if is_white { w } else { product(w, m.whitening) })
+    if m.whiten == .UnitVariance {
+        let scale = [1.0 / v.sqrt() for v in spreads(signals)]
+        for i in 0..n { for f in 0..count { signals.data[i * count + f] *= scale[f] } }
+        for t in 0..count * count { w.data[t] *= scale[t / count] }
+    }
+    m.components = if is_white { w.clone() } else { product(w, m.whitening) }
+    m.unmixing = w
+    m.mean = mean
+    let parts = sanguine.linalg.svd(m.components)?
+    let k = parts.s.len()
+    let scaled = sanguine.Matrix { rows: k, cols: p, data: [parts.vt.data[t] / parts.s[t / p] for t in 0..k * p] }
+    let back = sanguine.Matrix.zeros(p, count)
+    sanguine.linalg.Products.multiply(p, k, count, scaled.data, .Flipped, parts.u.data, .Flipped, mut back.data)
+    m.mixing = back
+    signals
+}
+
+priv fn stretch(mut line: sanguine.Matrix) {
+    let size = sanguine.kernel.dot(line.data, line.data).sqrt()
+    for v in mut line.data { v = v / size }
+}
+
+/// The signals behind rows of mixed ones.
+pub fn FastICA.transform(m: FastICA, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if m.mean.is_empty() { fail .NotFitted }
+    if x.cols != m.mean.len() { fail .Shape { expected: m.mean.len(), actual: x.cols } }
+    x.check_finite()?
+    along(x, m.mean, m.components)
+}
+
+/// Mixes signals again.
+pub fn FastICA.inverse_transform(m: FastICA, signals: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if m.mean.is_empty() { fail .NotFitted }
+    if signals.cols != m.mixing.cols { fail .Shape { expected: m.mixing.cols, actual: signals.cols } }
+    let out = sanguine.Matrix.zeros(signals.rows, m.mean.len())
+    sanguine.linalg.Products.multiply(signals.rows, signals.cols, out.cols, signals.data, .AsStored, m.mixing.data, .Flipped, mut out.data)
+    for i in 0..out.rows { sanguine.kernel.add_scaled(mut out.data[i * out.cols..][..out.cols], 1.0, m.mean) }
+    out
+}
+
+/// `FastICA` in one call: the whitening, the unmixing of white columns, and the signals.
+/// sklearn: decomposition.fastica
+pub fn fastica(x: sanguine.Matrix, count: Option<u64>, seed: u64) -> (sanguine.Matrix, sanguine.Matrix, sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let m = FastICA { count, seed }
+    let signals = m.fit_transform(x)?
+    (m.whitening.clone(), m.unmixing.clone(), signals)
+}

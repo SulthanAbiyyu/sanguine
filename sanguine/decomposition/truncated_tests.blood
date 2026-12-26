@@ -1,0 +1,16 @@
+namespace sanguine.decomposition
+
+test "TruncatedSVD matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = sample(40, 5)
+        for exact in [false, true] {
+            let m = TruncatedSVD { exact }
+            let z = m.fit_transform(x)?
+            assert near(z.data[..6], [12.264615058929394, -1.2903063355431468, 4.107770779686144, 2.4438900344306953, 7.2633246801637155, 5.792855030349923], 1e-9) && near(m.components.data, [0.22598999017161894, 0.4470689757972822, 0.3999614045387592, 0.4065720249937771, 0.6509899527593676, 0.05548415470471957, 0.18804938023119028, 0.10267619520995078, 0.7180046925325211, -0.6599134788817821], 1e-9) && near(m.singular, [56.970873948745535, 29.467745862912782], 1e-10)
+            assert near(m.variance, [33.627070977292064, 20.944672999095822], 1e-9) && near(m.shares, [0.45940429088853213, 0.28614067081666034], 1e-9)
+            assert near(m.inverse_transform(z)?.row(0), [2.700088680288388, 5.240487586236221, 4.7728889199077535, 4.060003376553675, 8.835631720535755], 1e-9)
+        }
+        let bad = TruncatedSVD { count: 6 }
+        assert try { bad.fit_transform(x)? } is .Err(.InvalidParameter { .. })
+    }
+}

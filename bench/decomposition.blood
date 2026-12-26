@@ -1,0 +1,75 @@
+namespace bench
+
+/// Columns driven by five hidden ones, with noise.
+fn driven(rows: u64, cols: u64) -> sanguine.Matrix {
+    let r = sanguine.random.State.seeded(0)
+    let hidden = r.normals(rows * 5)
+    let ways = r.normals(5 * cols)
+    let data = r.normals(rows * cols)
+    for i in 0..rows {
+        for h in 0u64..5 {
+            let size = hidden[i * 5 + h] * (h + 1).to_f64()
+            for j in 0..cols { data[i * cols + j] += size * ways[h * cols + j] }
+        }
+    }
+    sanguine.Matrix { rows, cols, data }
+}
+
+/// Mixed signals that are far from normal.
+fn signals(rows: u64, cols: u64) -> sanguine.Matrix {
+    let r = sanguine.random.State.seeded(0)
+    let source = [v * v * v for v in r.normals(rows * cols)]
+    let ways = r.normals(cols * cols)
+    let out = sanguine.Matrix.zeros(rows, cols)
+    for i in 0..rows {
+        for h in 0..cols {
+            for j in 0..cols { out.data[i * cols + j] += source[i * cols + h] * ways[h * cols + j] }
+        }
+    }
+    out
+}
+
+fn PCA_few(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = driven(20_000, 60)
+    c.run() { let m = sanguine.decomposition.PCA { keep: .Count(5) }
+ m.fit(x)?
+ m.axes.transform(x)?.data.clone() }?
+}
+
+fn TruncatedSVD(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = driven(5_000, 200)
+    c.run() { let m = sanguine.decomposition.TruncatedSVD { count: 5 }
+ m.fit_transform(x)?.data.clone() }?
+}
+
+fn IncrementalPCA(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = driven(20_000, 60)
+    c.run() { let m = sanguine.decomposition.IncrementalPCA { count: .Some(5) }
+ m.fit(x)?
+ m.axes.transform(x)?.data.clone() }?
+}
+
+fn KernelPCA(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = driven(1_500, 10)
+    c.run() { let m = sanguine.decomposition.KernelPCA { count: .Some(5), kernel: .Rbf(.Some(0.01)) }
+ m.fit_transform(x)?.data.clone() }?
+}
+
+fn FactorAnalysis(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = driven(5_000, 40)
+    c.run() { let m = sanguine.decomposition.FactorAnalysis { count: .Some(5) }
+ m.fit(x)?
+ m.score_samples(x)? }?
+}
+
+fn FastICA_model(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = signals(20_000, 10)
+    c.run() { let m = sanguine.decomposition.FastICA { contrast: .Exp }
+ m.fit_transform(x)?.data.clone() }?
+}
+
+fn fastica(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = signals(20_000, 10)
+    c.run() { let (_, _, signals) = sanguine.decomposition.fastica(x, .None, 0)?
+ signals.data.clone() }?
+}

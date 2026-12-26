@@ -1,0 +1,56 @@
+import numpy as np
+from sklearn import decomposition
+
+from cases import case
+
+
+def driven(rows, cols):
+    r = np.random.RandomState(0)
+    hidden = r.standard_normal((rows, 5))
+    ways = r.standard_normal((5, cols))
+    x = r.standard_normal((rows, cols))
+    for h in range(5):
+        x += np.outer(hidden[:, h] * (h + 1), ways[h])
+    return x
+
+
+def signals(rows, cols):
+    r = np.random.RandomState(0)
+    source = r.standard_normal((rows, cols)) ** 3
+    return source @ r.standard_normal((cols, cols))
+
+
+@case("20000 rows, 60 columns, 5 directions, fit and transform", features=['decomposition.PCA'], tolerance=1e-8)
+def PCA_few():
+    x = driven(20_000, 60)
+    return lambda: decomposition.PCA(5).fit(x).transform(x)
+
+@case("5000 rows, 200 columns, 5 vectors", features=['decomposition.TruncatedSVD'], tolerance=1e-6)
+def TruncatedSVD():
+    x = driven(5_000, 200)
+    return lambda: decomposition.TruncatedSVD(5, random_state=0).fit_transform(x)
+
+@case("20000 rows, 60 columns, 5 directions, fit and transform", features=['decomposition.IncrementalPCA'], tolerance=1e-8)
+def IncrementalPCA():
+    x = driven(20_000, 60)
+    return lambda: decomposition.IncrementalPCA(5).fit(x).transform(x)
+
+@case("1500 rows, 10 columns, 5 directions", features=['decomposition.KernelPCA'], tolerance=1e-6)
+def KernelPCA():
+    x = driven(1_500, 10)
+    return lambda: decomposition.KernelPCA(5, kernel='rbf', gamma=0.01, random_state=0).fit_transform(x)
+
+@case("5000 rows, 40 columns, 5 factors, with the likelihood of all rows", features=['decomposition.FactorAnalysis'], tolerance=1e-6)
+def FactorAnalysis():
+    x = driven(5_000, 40)
+    return lambda: decomposition.FactorAnalysis(5, svd_method='lapack').fit(x).score_samples(x)
+
+@case("20000 rows, 10 signals", features=['decomposition.FastICA'], tolerance=1e-6)
+def FastICA_model():
+    x = signals(20_000, 10)
+    return lambda: decomposition.FastICA(fun='exp', random_state=0).fit_transform(x)
+
+@case("20000 rows, 10 signals", features=['decomposition.fastica'], tolerance=1e-6)
+def fastica():
+    x = signals(20_000, 10)
+    return lambda: decomposition.fastica(x, random_state=0)[2]

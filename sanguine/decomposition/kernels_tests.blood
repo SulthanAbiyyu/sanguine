@@ -1,0 +1,16 @@
+namespace sanguine.decomposition
+
+test "KernelPCA matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = sample(20, 3)
+        let few = x.select_rows([4, 7])
+        let m = KernelPCA { count: .Some(3), kernel: .Rbf(.None), back: .Some(0.5) }
+        let z = m.fit_transform(x)?
+        assert near(z.data[..9], [-0.13776746028337133, -0.2773332101830931, -0.05595579389286243, -0.11298781872856528, -0.20983089411971195, 0.011622197569606979, -0.2997365552080776, 0.5977678785662597, -0.49896438767298756], 1e-10) && near(m.values, [2.1803782801942946, 1.9247167150865252, 1.2632888221139298], 1e-10)
+        assert near(m.transform(few)?.data, [-0.12207403382370262, -0.237751312105374, -0.03292389024048602, -0.11231117267922569, -0.20508925428021496, -0.02474530155798432], 1e-10) && near(m.inverse_transform(z.select_rows([4, 7]))?.data, [1.8726008993077814, 3.905580716402199, 2.7293524179567754, 1.8432957206276128, 3.804200169539046, 2.7793945263695736], 1e-9)
+        let flat = KernelPCA {}
+        assert flat.fit_transform(x)?.cols == 3 && near(flat.values, [466.6553144846588, 143.50278998551, 21.002124767884293], 1e-10)
+        let many = KernelPCA { count: .Some(2), kernel: .Polynomial { degree: 2, gamma: .None, coef0: 1.0 } }
+        assert near(many.fit_transform(sample(250, 3))?.data[..4], [36.46429228944567, -4.511277620958813, -18.596672123874427, -0.3284410720097741], 1e-8)
+    }
+}

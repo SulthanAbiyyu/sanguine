@@ -1,0 +1,139 @@
+namespace sanguine.decomposition
+
+/// How to find the directions.
+@derive(Copy, Eq)
+pub enum Solver {
+    /// `Covariance` for many rows, `Full` for small tables, and else `Randomized` if that leaves out enough.
+    Auto
+    /// Through the products of all columns. Loses digits on directions with very little variance.
+    Covariance
+    Full
+    /// A close estimate, for few directions out of many.
+    Randomized { seed: u64 }
+}
+
+/// Turns rows to the directions in which they vary most.
+/// sklearn: decomposition.PCA
+pub struct PCA {
+    pub keep: Keep = .All
+    pub solver: Solver = .Auto
+    pub whiten: bool = false
+    pub axes: Axes = Axes {}
+}
+
+pub fn PCA.fit(mut m: PCA, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows < 2 || x.cols == 0 { fail .Empty }
+    let (n, p) = (x.rows, x.cols)
+    let short = std.num.min(n, p)
+    let wanted = match m.keep {
+        .Count(k) => k
+        _ => short
+    }
+    if wanted > short { fail .InvalidParameter { name: "keep" } }
+    match m.keep {
+        .Share(v) => if !(v > 0.0 && v < 1.0) { fail .InvalidParameter { name: "keep" } }
+        .Likely => if n < p { fail .InvalidParameter { name: "keep" } }
+        _ => {}
+    }
+    let solver = m.solver
+    if solver == .Auto {
+        solver = if p <= 1000 && n >= 10 * p { .Covariance }
+            else if std.num.max(n, p) > 500 && wanted > 0 && 5 * wanted < 4 * short { .Randomized { seed: 0 } }
+            else { .Full }
+    }
+    let freedom = (n - 1).to_f64()
+    let total: f64 = 0.0
+    let (mean, singular, components): (Vec<f64>, Vec<f64>, sanguine.Matrix) = ([], [], sanguine.Matrix.zeros(0, p))
+    if solver == .Covariance {
+        let t = sanguine.moments.measure(x, true)?
+        for j in 0..p { total += t.products.at(j, j) }
+        let is_few = m.keep is .Count(_) && wanted > 0
+        let parts = if is_few { sanguine.linalg.largest_eigen(t.products.data, p, wanted, 1e-14)? } else { sanguine.linalg.symmetric(t.products.data, p)? }
+        let order = if is_few { [i for i in 0..wanted] } else { [p - 1 - i for i in 0..p] }
+        mean = t.mean.clone()
+        singular = [std.f64.max(parts.values[i], 0.0).sqrt() for i in order]
+        components = parts.vectors.select_rows(order)
+    } else {
+        x.check_finite()?
+        mean = sanguine.moments.means(x)
+        let moved = sanguine.moments.shifted(x, mean)
+        total = sanguine.kernel.dot(moved.data, moved.data)
+        let parts = match solver {
+            .Randomized { seed } => sanguine.utils.randomized_svd(moved, wanted, seed)?
+            _ => sanguine.linalg.svd_blocked(moved)?
+        }
+        singular = parts.s.clone()
+        components = parts.vt.clone()
+    }
+    point(mut components)
+    let variance = [s * s / freedom for s in singular]
+    let count = match m.keep {
+        .All => short
+        .Count(k) => k
+        .Share(least) => first_above(variance, least * total / freedom)
+        .Likely => likely_count(variance, n)
+    }
+    let kept = [k for k in 0..count]
+    let used: f64 = 0.0
+    for k in kept { used += variance[k] }
+    m.axes = Axes {
+        mean, components: components.select_rows(kept)
+        shares: [variance[k] * freedom / total for k in kept]
+        variance: [variance[k] for k in kept]
+        singular: [singular[k] for k in kept]
+        noise: if count < short { std.f64.max(total / freedom - used, 0.0) / (short - count).to_f64() } else { 0.0 }
+        whiten: m.whiten
+    }
+}
+
+/// How many values it takes to get above `least` in total.
+priv fn first_above(values: [f64], least: f64) -> u64 {
+    let sum: f64 = 0.0
+    for k in 0..values.len() {
+        sum += values[k]
+        if sum > least { return k + 1 }
+    }
+    values.len()
+}
+
+/// `ln gamma(x / 2)`
+priv fn ln_gamma_half(x: u64) -> f64 requires x > 0 {
+    let sum = if x % 2 == 0 { 0.0 } else { 0.5 * std.f64.PI.ln() }
+    let at = if x % 2 == 0 { 2u64 } else { 1 }
+    while at < x {
+        sum += (0.5 * at.to_f64()).ln()
+        at += 2
+    }
+    sum
+}
+
+/// Minka's estimate of how many directions are more than noise, given the variance along all of them.
+priv fn likely_count(variance: [f64], rows: u64) -> u64 {
+    let (p, n) = (variance.len(), rows.to_f64())
+    let (best, found) = (-std.f64.INFINITY, 0u64)
+    for rank in 1..p {
+        if variance[rank - 1] < 1e-15 { break }
+        let k = rank.to_f64()
+        let rest = std.f64.max(sanguine.kernel.sum(variance[rank..]) / (p - rank).to_f64(), 1e-15)
+        let fit = -k * (2.0f64).ln() - rest.ln() * n * (p - rank).to_f64() / 2.0
+        for i in 0..rank {
+            let free = p - i
+            fit += ln_gamma_half(free) - std.f64.PI.ln() * free.to_f64() / 2.0 - variance[i].ln() * n / 2.0
+        }
+        let bends = p.to_f64() * k - k * (k + 1.0) / 2.0
+        fit += (2.0 * std.f64.PI).ln() * (bends + k) / 2.0
+        let sharp: f64 = 0.0
+        for i in 0..rank {
+            for j in i + 1..p {
+                let other = if j < rank { variance[j] } else { rest }
+                sharp += ((variance[i] - variance[j]) * (1.0 / other - 1.0 / variance[i])).ln() + n.ln()
+            }
+        }
+        fit -= sharp / 2.0 + k * n.ln() / 2.0
+        if fit > best {
+            best = fit
+            found = rank
+        }
+    }
+    found
+}

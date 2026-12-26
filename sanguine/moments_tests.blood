@@ -15,5 +15,6 @@ test "measure is exact with and without large means" {
             }
         }
         assert measure(sanguine.Matrix.from_vec(2, 1, [1.0, 2.0])?, false)?.products.data == [5.0]
+        for bad in [std.f64.NAN, std.f64.INFINITY] { assert try { measure(sanguine.Matrix.from_vec(2, 1, [1.0, bad])?, true)? } is .Err(.NonFinite) }
     }
 }

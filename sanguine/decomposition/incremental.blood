@@ -1,0 +1,96 @@
+namespace sanguine.decomposition
+
+/// `PCA` that sees the rows in batches, and never needs them all at once.
+/// sklearn: decomposition.IncrementalPCA
+pub struct IncrementalPCA {
+    /// All that the first batch allows when `.None`.
+    pub count: Option<u64> = .None
+    /// Rows per batch. Five times the columns when `.None`.
+    pub batch: Option<u64> = .None
+    pub whiten: bool = false
+    pub axes: Axes = Axes {}
+    /// Rows seen so far.
+    pub seen: u64 = 0
+    /// Summed squared differences from the mean of all columns together.
+    spread: f64 = 0.0
+}
+
+pub fn IncrementalPCA.fit(mut m: IncrementalPCA, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    m.axes = Axes {}
+    m.seen = 0
+    m.spread = 0.0
+    let size = m.batch ?? 5 * x.cols
+    if size == 0 { fail .InvalidParameter { name: "batch" } }
+    let least = m.count ?? 0
+    let from: u64 = 0
+    while from < x.rows {
+        // A last batch that is too small joins the one before it.
+        let to = if from + size + least > x.rows { x.rows } else { from + size }
+        if x.rows - from > size && to == x.rows && least == 0 { to = from + size }
+        m.partial_fit(x.select_rows([i for i in from..to]))?
+        from = to
+    }
+}
+
+/// Learns from more rows.
+pub fn IncrementalPCA.partial_fit(mut m: IncrementalPCA, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    x.check_finite()?
+    let (p, old) = (x.cols, m.axes.components.rows)
+    let is_first = m.seen == 0
+    if !is_first && p != m.axes.mean.len() { fail .Shape { expected: m.axes.mean.len(), actual: p } }
+    let count = m.count ?? if is_first { std.num.min(x.rows, p) } else { old }
+    if count == 0 || count > p || (is_first && count > x.rows) { fail .InvalidParameter { name: "count" } }
+    let mean = sanguine.moments.means(x)
+    let work = sanguine.moments.shifted(x, mean)
+    m.spread += sanguine.kernel.dot(work.data, work.data)
+    let (before, fresh) = (m.seen.to_f64(), x.rows.to_f64())
+    let all = before + fresh
+    if !is_first {
+        // Rows that stand for everything seen before, and one for how far the mean moved.
+        for k in 0..old { for v in m.axes.components.row(k) { work.data.push(v * m.axes.singular[k]) } }
+        let scale = (before / all * fresh).sqrt()
+        let gap: f64 = 0.0
+        for j in 0..p {
+            let step = scale * (m.axes.mean[j] - mean[j])
+            work.data.push(step)
+            gap += step * step
+            mean[j] = (m.axes.mean[j] * before + mean[j] * fresh) / all
+        }
+        work.rows += old + 1
+        m.spread += gap
+    }
+    m.seen += x.rows
+    let kept = [k for k in 0..count]
+    let whole = sanguine.kernel.dot(work.data, work.data)
+    let parts = leading(work, count)?
+    let rest = whole
+    for k in kept { rest -= parts.s[k] * parts.s[k] }
+    let components = parts.vt.select_rows(kept)
+    point(mut components)
+    let left = std.num.min(work.rows, p) - count
+    m.axes = Axes {
+        mean, components
+        variance: [parts.s[k] * parts.s[k] / (all - 1.0) for k in kept]
+        shares: [parts.s[k] * parts.s[k] / m.spread for k in kept]
+        singular: parts.s[..count].to_vec()
+        noise: if count == x.rows || count == p || left == 0 { 0.0 } else { std.f64.max(rest, 0.0) / ((all - 1.0) * left.to_f64()) }
+        whiten: m.whiten
+    }
+}
+
+/// At least the `count` largest singular values and their right vectors.
+priv fn leading(x: sanguine.Matrix, count: u64) -> sanguine.linalg.Svd needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let p = x.cols
+    if x.rows >= p && 4 * count <= p {
+        let gram: Vec<f64> = Vec.filled(p * p, 0.0)
+        sanguine.linalg.Products.multiply(p, x.rows, p, x.data, .Flipped, x.data, .AsStored, mut gram)
+        let parts = sanguine.linalg.largest_eigen(gram, p, count, 1e-14)?
+        // Squares lose the digits of much smaller values.
+        if parts.values[count - 1] > 1e-5 * parts.values[0] {
+            return sanguine.linalg.Svd { u: sanguine.Matrix.zeros(0, 0), s: [v.sqrt() for v in parts.values], vt: parts.vectors.clone() }
+        }
+    }
+    sanguine.linalg.svd_blocked(x)?
+}
