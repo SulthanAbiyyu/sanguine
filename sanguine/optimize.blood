@@ -169,3 +169,321 @@ pub fn minimize<E>(start: Vec<f64>, goal: Goal, objective: (Vec<f64>) -> (f64, V
     }
     Lowest { at, value, rounds, settled: false }
 }
+
+/// Finds a low point of a smooth function within bounds, with the steps of L-BFGS-B. `low` and `high` may
+/// hold infinities, and both are empty when there are no bounds.
+pub fn minimize_between<E>(start: [f64], low: [f64], high: [f64], goal: Goal, objective: (Vec<f64>) -> (f64, Vec<f64>) fails E) -> Lowest fails E
+    requires low.len() == high.len()
+{
+    let n = start.len()
+    let walls = Walls.new(n, low, high)
+    let at = walls.nearest(start)
+    let (value, slope) = objective(at)?
+    let memory = Memory { steps: [], turns: [] }
+    let rounds: u64 = 0
+    while walls.steepest(at, slope) > goal.tolerance && rounds < goal.max_rounds {
+        let target = if walls.is_open { memory.ahead(at, slope) } else { walls.target(memory, at, slope) }
+        let way = [target[i] - at[i] for i in 0..n]
+        let fall = sanguine.kernel.dot(slope, way)
+        let length = sanguine.kernel.dot(way, way).sqrt()
+        let most = if walls.is_open { 1e10 } else if rounds == 0 { 1.0 } else { walls.room(at, way) }
+        let pace = if rounds == 0 && !walls.is_closed { std.f64.min(1.0 / length, most) } else { 1.0 }
+        let search = Search.new(value, fall, pace, most)
+        let (next, next_value, next_slope) = (at.clone(), value, slope.clone())
+        let is_found = false
+        // Some points in a row that are no better mean that the memory misleads.
+        for tries in 0u64..20 {
+            if !(fall < 0.0) { break }
+            next = if search.pace == 1.0 { target.clone() } else { walls.nearest([at[i] + search.pace * way[i] for i in 0..n]) }
+            let (v, s) = objective(next)?
+            next_value = v
+            next_slope = s.clone()
+            if search.look(v, sanguine.kernel.dot(s, way)) {
+                is_found = true
+                break
+            }
+        }
+        if !is_found {
+            if memory.steps.is_empty() { return Lowest { at, value, rounds, settled: false } }
+            memory = Memory { steps: [], turns: [] }
+            continue
+        }
+        rounds += 1
+        let gain = value - next_value
+        let size = std.f64.max(std.f64.max(value.abs(), next_value.abs()), 1.0)
+        let step = [search.pace * v for v in way]
+        let turn = [next_slope[i] - slope[i] for i in 0..n]
+        let bend = (sanguine.kernel.dot(next_slope, way) - fall) * search.pace
+        at = next.clone()
+        value = next_value
+        slope = next_slope.clone()
+        if gain <= goal.least_gain * size { return Lowest { at, value, rounds, settled: true } }
+        if bend > std.f64.EPSILON * -(fall * search.pace) { memory.keep(step, turn) }
+    }
+    let settled = walls.steepest(at, slope) <= goal.tolerance
+    Lowest { at, value, rounds, settled }
+}
+
+/// The lowest point ahead as far as the memory shows, when nothing is in the way.
+priv fn Memory.ahead(m: Memory, at: [f64], slope: [f64]) -> Vec<f64> {
+    let way = m.way(slope, 1.0, { v => v.clone() })
+    [at[i] + way[i] for i in 0..at.len()]
+}
+
+/// The curvature that the memory shows, as an `n` by `n` table.
+priv fn Memory.bowl(m: Memory, n: u64) -> Vec<f64> {
+    let count = m.steps.len()
+    let theta = if count == 0 { 1.0 } else { sanguine.kernel.dot(m.turns[count - 1], m.turns[count - 1]) / sanguine.kernel.dot(m.steps[count - 1], m.turns[count - 1]) }
+    let out: Vec<f64> = Vec.filled(n * n, 0.0)
+    for i in 0..n { out[i * n + i] = theta }
+    for k in 0..count {
+        let bent = [sanguine.kernel.dot(out[i * n..][..n], m.steps[k]) for i in 0..n]
+        let (old, new) = (sanguine.kernel.dot(bent, m.steps[k]), sanguine.kernel.dot(m.steps[k], m.turns[k]))
+        for i in 0..n {
+            for j in 0..n { out[i * n + j] += m.turns[k][i] * m.turns[k][j] / new - bent[i] * bent[j] / old }
+        }
+    }
+    out
+}
+
+priv struct Walls {
+    low: Vec<f64>
+    high: Vec<f64>
+    /// No bounds at all, or two for everything.
+    is_open: bool
+    is_closed: bool
+}
+
+priv fn Walls.new(n: u64, low: [f64], high: [f64]) -> Walls {
+    if low.is_empty() { return Walls { low: Vec.filled(n, -std.f64.INFINITY), high: Vec.filled(n, std.f64.INFINITY), is_open: true, is_closed: false } }
+    let is_closed = true
+    let is_open = true
+    for i in 0..n {
+        let (has_low, has_high) = (low[i] > -std.f64.INFINITY, high[i] < std.f64.INFINITY)
+        if !(has_low && has_high) { is_closed = false }
+        if has_low || has_high { is_open = false }
+    }
+    Walls { low: low.to_vec(), high: high.to_vec(), is_open, is_closed }
+}
+
+priv fn Walls.nearest(w: Walls, at: [f64]) -> Vec<f64> { [at[i].max(w.low[i]).min(w.high[i]) for i in 0..at.len()] }
+
+/// The steepest way down that is not blocked.
+priv fn Walls.steepest(w: Walls, at: [f64], slope: [f64]) -> f64 {
+    let most: f64 = 0.0
+    for i in 0..at.len() {
+        let free = if slope[i] < 0.0 { std.f64.max(at[i] - w.high[i], slope[i]) } else { std.f64.min(at[i] - w.low[i], slope[i]) }
+        most = most.max(free.abs())
+    }
+    most
+}
+
+/// How many times `way` fits before a wall.
+priv fn Walls.room(w: Walls, at: [f64], way: [f64]) -> f64 {
+    let most: f64 = 1e10
+    for i in 0..at.len() {
+        let left = if way[i] < 0.0 { w.low[i] - at[i] } else { w.high[i] - at[i] }
+        if way[i] != 0.0 && (way[i] * most).abs() > left.abs() { most = left / way[i] }
+    }
+    most
+}
+
+/// The point to go for: down along the walls as far as the memory says, and from there to the lowest
+/// point for everything that is not at a wall.
+priv fn Walls.target(w: Walls, memory: Memory, at: [f64], slope: [f64]) -> Vec<f64> {
+    let n = at.len()
+    if memory.steps.is_empty() { return w.nearest([at[i] - slope[i] for i in 0..n]) }
+    let bowl = memory.bowl(n)
+    // When each number meets its wall.
+    let ends = [if slope[i] < 0.0 { (at[i] - w.high[i]) / slope[i] } else if slope[i] > 0.0 { (at[i] - w.low[i]) / slope[i] } else { std.f64.INFINITY } for i in 0..n]
+    let is_free = [end > 0.0 for end in ends]
+    let way = [if is_free[i] { -slope[i] } else { 0.0 } for i in 0..n]
+    let moved: Vec<f64> = Vec.filled(n, 0.0)
+    let now: f64 = 0.0
+    let first_bend: f64 = 0.0
+    while true {
+        let bent = [sanguine.kernel.dot(bowl[i * n..][..n], way) for i in 0..n]
+        let fall = sanguine.kernel.dot(slope, way) + sanguine.kernel.dot(bent, moved)
+        let bend = sanguine.kernel.dot(bent, way)
+        if first_bend == 0.0 { first_bend = bend }
+        if !(fall < 0.0) { break }
+        let best = -fall / bend.max(std.f64.EPSILON * first_bend)
+        let next = std.f64.INFINITY
+        for i in 0..n { if way[i] != 0.0 { next = next.min(ends[i]) } }
+        if now + best < next {
+            for i in 0..n { moved[i] += best * way[i] }
+            break
+        }
+        for i in 0..n {
+            moved[i] += (next - now) * way[i]
+            if way[i] != 0.0 && ends[i] == next {
+                moved[i] = if way[i] > 0.0 { w.high[i] - at[i] } else { w.low[i] - at[i] }
+                way[i] = 0.0
+                is_free[i] = false
+            }
+        }
+        now = next
+    }
+    let corner = [at[i] + moved[i] for i in 0..n]
+    let open = [i for i in 0..n if is_free[i]]
+    if open.is_empty() { return corner }
+    let pull = [-(slope[i] + sanguine.kernel.dot(bowl[i * n..][..n], moved)) for i in open]
+    let count = open.len()
+    let more = solve_small([bowl[open[k / count] * n + open[k % count]] for k in 0..count * count], pull)
+    let out = corner.clone()
+    let is_blocked = false
+    for k in 0..open.len() {
+        let i = open[k]
+        out[i] = (corner[i] + more[k]).max(w.low[i]).min(w.high[i])
+        if out[i] == w.low[i] || out[i] == w.high[i] { is_blocked = true }
+    }
+    if !is_blocked { return out }
+    let rise: f64 = 0.0
+    for i in 0..n { rise += (out[i] - at[i]) * slope[i] }
+    if rise <= 0.0 { return out }
+    // Leads up, so stop at the first wall instead.
+    let share: f64 = 1.0
+    for k in 0..open.len() {
+        let i = open[k]
+        let left = if more[k] < 0.0 { w.low[i] - corner[i] } else { w.high[i] - corner[i] }
+        if more[k] != 0.0 && (more[k] * share).abs() > left.abs() { share = left / more[k] }
+    }
+    for k in 0..open.len() { corner[open[k]] += share * more[k] }
+    w.nearest(corner)
+}
+
+/// Solves a small system with a positive definite table.
+priv fn solve_small(table: [f64], right: [f64]) -> Vec<f64> requires table.len() == right.len() * right.len() {
+    let n = right.len()
+    let (a, b) = (table.to_vec(), right.to_vec())
+    for k in 0..n {
+        for i in k + 1..n {
+            let share = a[i * n + k] / a[k * n + k]
+            for j in k..n { a[i * n + j] -= share * a[k * n + j] }
+            b[i] -= share * b[k]
+        }
+    }
+    for back in 0..n {
+        let i = n - 1 - back
+        for j in i + 1..n { b[i] -= a[i * n + j] * b[j] }
+        b[i] = b[i] / a[i * n + i]
+    }
+    b
+}
+
+/// A place along a line, with the value and the slope there.
+@derive(Copy)
+priv struct Spot { at: f64, value: f64, slope: f64 }
+
+/// The search of Moré and Thuente for a good step along a line.
+priv struct Search {
+    start: Spot
+    pace: f64
+    most: f64
+    /// The best place so far, and the other end of the stretch that holds a good one.
+    best: Spot
+    other: Spot
+    is_between: bool = false
+    is_late: bool = false
+    width: f64
+    old_width: f64
+    low: f64 = 0.0
+    high: f64
+}
+
+priv fn Search.new(value: f64, slope: f64, pace: f64, most: f64) -> Search {
+    let start = Spot { at: 0.0, value, slope }
+    Search { start, pace, most, best: start, other: start, width: most, old_width: 2.0 * most, high: 5.0 * pace }
+}
+
+/// Takes in what was found at `pace`. Says whether that is good enough, and sets the next `pace` if not.
+priv fn Search.look(mut s: Search, value: f64, slope: f64) -> bool {
+    let least = 1e-3 * s.start.slope
+    let enough = s.start.value + s.pace * least
+    if !s.is_late && value <= enough && slope >= 0.0 { s.is_late = true }
+    if value <= enough && slope.abs() <= 0.9 * -s.start.slope { return true }
+    if s.is_between && (s.pace <= s.low || s.pace >= s.high || s.high - s.low <= 0.1 * s.high) { return true }
+    if s.pace == s.most && value <= enough && slope <= least { return true }
+    if !(value.abs() < std.f64.INFINITY) {
+        // Nothing to learn from here but that it is too far.
+        s.pace = (s.best.at + s.pace) / 2.0
+        return false
+    }
+    let now = Spot { at: s.pace, value, slope }
+    if !s.is_late && value <= s.best.value && value > enough {
+        s.best = s.best.tilted(-least)
+        s.other = s.other.tilted(-least)
+        s.narrow(now.tilted(-least))
+        s.best = s.best.tilted(least)
+        s.other = s.other.tilted(least)
+    } else { s.narrow(now) }
+    let gap = (s.other.at - s.best.at).abs()
+    if s.is_between {
+        if gap >= 0.66 * s.old_width { s.pace = s.best.at + 0.5 * (s.other.at - s.best.at) }
+        s.old_width = s.width
+        s.width = gap
+        s.low = s.best.at.min(s.other.at)
+        s.high = s.best.at.max(s.other.at)
+    } else {
+        s.low = s.pace + 1.1 * (s.pace - s.best.at)
+        s.high = s.pace + 4.0 * (s.pace - s.best.at)
+    }
+    s.pace = s.pace.max(0.0).min(s.most)
+    if s.is_between && (s.pace <= s.low || s.pace >= s.high || s.high - s.low <= 0.1 * s.high) { s.pace = s.best.at }
+    false
+}
+
+priv fn Spot.tilted(p: Spot, by: f64) -> Spot { Spot { at: p.at, value: p.value + p.at * by, slope: p.slope + by } }
+
+/// Where a cubic through two spots is lowest, seen from `a`, and the numbers behind it.
+priv fn cubic(a: Spot, b: Spot, sign: f64) -> (f64, f64) {
+    let theta = 3.0 * (a.value - b.value) / (b.at - a.at) + a.slope + b.slope
+    let size = theta.abs().max(a.slope.abs()).max(b.slope.abs())
+    let inside = (theta / size) * (theta / size) - (a.slope / size) * (b.slope / size)
+    (theta, sign * size * inside.max(0.0).sqrt())
+}
+
+/// Shrinks the stretch around a good step with a new spot, and picks the next pace.
+priv fn Search.narrow(mut s: Search, now: Spot) {
+    let (x, y) = (s.best, s.other)
+    let is_turned = now.slope * (x.slope / x.slope.abs()) < 0.0
+    let next: f64 = 0.0
+    if now.value > x.value {
+        // Higher: the lowest place is in between.
+        let (theta, gamma) = cubic(x, now, if now.at < x.at { -1.0 } else { 1.0 })
+        let r = ((gamma - x.slope) + theta) / (((gamma - x.slope) + gamma) + now.slope)
+        let by_cubic = x.at + r * (now.at - x.at)
+        let by_square = x.at + x.slope / ((x.value - now.value) / (now.at - x.at) + x.slope) / 2.0 * (now.at - x.at)
+        next = if (by_cubic - x.at).abs() < (by_square - x.at).abs() { by_cubic } else { by_cubic + (by_square - by_cubic) / 2.0 }
+        s.is_between = true
+    } else if is_turned {
+        let (theta, gamma) = cubic(x, now, if now.at > x.at { -1.0 } else { 1.0 })
+        let r = ((gamma - now.slope) + theta) / (((gamma - now.slope) + gamma) + x.slope)
+        let by_cubic = now.at + r * (x.at - now.at)
+        let by_line = now.at + now.slope / (now.slope - x.slope) * (x.at - now.at)
+        next = if (by_cubic - now.at).abs() > (by_line - now.at).abs() { by_cubic } else { by_line }
+        s.is_between = true
+    } else if now.slope.abs() < x.slope.abs() {
+        let (theta, gamma) = cubic(x, now, if now.at > x.at { -1.0 } else { 1.0 })
+        let r = ((gamma - now.slope) + theta) / ((gamma + (x.slope - now.slope)) + gamma)
+        let by_cubic = if r < 0.0 && gamma != 0.0 { now.at + r * (x.at - now.at) } else if now.at > x.at { s.high } else { s.low }
+        let by_line = now.at + now.slope / (now.slope - x.slope) * (x.at - now.at)
+        if s.is_between {
+            next = if (by_cubic - now.at).abs() < (by_line - now.at).abs() { by_cubic } else { by_line }
+            let limit = now.at + 0.66 * (y.at - now.at)
+            next = if now.at > x.at { next.min(limit) } else { next.max(limit) }
+        } else {
+            next = if (by_cubic - now.at).abs() > (by_line - now.at).abs() { by_cubic } else { by_line }
+            next = next.min(s.high).max(s.low)
+        }
+    } else if s.is_between {
+        let (theta, gamma) = cubic(now, y, if now.at > y.at { -1.0 } else { 1.0 })
+        let r = ((gamma - now.slope) + theta) / (((gamma - now.slope) + gamma) + y.slope)
+        next = now.at + r * (y.at - now.at)
+    } else { next = if now.at > x.at { s.high } else { s.low } }
+    if now.value > x.value { s.other = now } else {
+        if is_turned { s.other = x }
+        s.best = now
+    }
+    s.pace = next
+}
