@@ -477,3 +477,8 @@ def rbf_kernel():
 def laplacian_kernel():
     x, y = two_samples(1_000, 20)
     return lambda: metrics.pairwise.laplacian_kernel(x, y)
+
+@case("1000 by 1000 rows, 20 columns", features=['metrics.pairwise.sigmoid_kernel'], tolerance=1e-12)
+def sigmoid_kernel():
+    x, y = two_samples(1_000, 20)
+    return lambda: metrics.pairwise.sigmoid_kernel(x, y)
