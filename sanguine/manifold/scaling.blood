@@ -1,0 +1,84 @@
+/// Points in few columns that are as far from each other as rows are.
+namespace sanguine.manifold
+
+/// How far apart rows are.
+@derive(Copy, Eq)
+pub enum Apart {
+    By(sanguine.distance.Metric)
+    /// The table itself says it, for every pair of rows.
+    Given
+}
+
+/// The distances between all rows.
+priv fn gaps(a: Apart, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    if a is .By(metric) { return sanguine.metrics.pairwise_distances(x, x, metric)? }
+    if x.rows != x.cols { fail .Shape { expected: x.rows, actual: x.cols } }
+    x.check_finite()?
+    for v in x.data { if v < 0.0 { fail .InvalidParameter { name: "x" } } }
+    sanguine.utils.check_symmetric(x, 1e-10)?
+}
+
+/// Inner products that belong to distances, seen from the middle of all rows.
+priv struct Inner {
+    table: sanguine.Matrix
+    /// The mean of each column before, and of everything.
+    means: Vec<f64>
+    mean: f64
+}
+
+priv fn inner_of(far: sanguine.Matrix) -> Inner needs { std.tasks.Tasks } {
+    let n = far.rows
+    let table = far.clone()
+    let size = sanguine.parallel.block_rows(n)
+    std.tasks.par_for_chunks_mut(mut table.data, n * size) { _, mut block => for v in mut block { v = -0.5 * v * v } }
+    let means = [sanguine.kernel.sum(table.row(i)) / n.to_f64() for i in 0..n]
+    let mean = sanguine.kernel.sum(means) / n.to_f64()
+    std.tasks.par_for_chunks_mut(mut table.data, n * size) { index, mut block =>
+        for t in 0..block.len() / n {
+            let shift = mean - means[index * size + t]
+            for j in 0..n { block[t * n + j] += shift - means[j] }
+        }
+    }
+    Inner { table, means, mean }
+}
+
+/// The `count` most important directions of the inner products: their sizes, and one per row with its
+/// largest entry above 0.
+priv fn main_ways(inner: Inner, count: u64) -> sanguine.linalg.Symmetric needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let n = inner.table.rows
+    if count == 0 || count > n { fail .InvalidParameter { name: "count" } }
+    let found = sanguine.linalg.largest_eigen(inner.table.data, n, count, 1e-13)?
+    for t in 0..count {
+        let row = found.vectors.row(t)
+        if row[sanguine.kernel.furthest_index(row)] < 0.0 { for j in 0..n { found.vectors.data[t * n + j] *= -1.0 } }
+    }
+    found
+}
+
+/// Points along the directions, each as long as the root of its size.
+priv fn along(ways: sanguine.linalg.Symmetric) -> sanguine.Matrix {
+    let (n, k) = (ways.vectors.cols, ways.values.len())
+    let roots = [std.f64.max(v, 0.0).sqrt() for v in ways.values]
+    sanguine.Matrix { rows: n, cols: k, data: [ways.vectors.data[(t % k) * n + t / k] * roots[t % k] for t in 0..n * k] }
+}
+
+/// Places rows so that inner products are kept as well as `count` columns can. Exact when the distances
+/// are Euclidean and there are enough columns.
+/// sklearn: manifold.ClassicalMDS
+pub struct ClassicalMDS {
+    pub count: u64 = 2
+    pub apart: Apart = .By(.Euclidean)
+    pub embedding: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub eigenvalues: Vec<f64> = []
+}
+
+pub fn ClassicalMDS.fit(mut m: ClassicalMDS, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    m.settle(gaps(m.apart, x)?)?
+}
+
+priv fn ClassicalMDS.settle(mut m: ClassicalMDS, far: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let ways = main_ways(inner_of(far), m.count)?
+    m.embedding = along(ways)
+    m.eigenvalues = ways.values.clone()
+}

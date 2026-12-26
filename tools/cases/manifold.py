@@ -13,3 +13,14 @@ def spectral_embedding():
 def SpectralEmbedding():
     x = np.random.RandomState(0).random_sample((5000, 3))
     return lambda: manifold.SpectralEmbedding(3, n_neighbors=20, random_state=0).fit(x).embedding_
+
+import numpy as np
+from sklearn import manifold
+
+from cases import case
+
+@case("1000 rows on a rolled up strip", features=['manifold.ClassicalMDS'], tolerance=1e-8)
+def ClassicalMDS():
+    r = np.random.RandomState(0); t = 4.7 * (1 + 2 * r.uniform(size=1000)); z = 21 * r.uniform(size=1000)
+    x = np.c_[t * np.cos(t), z, t * np.sin(t)]
+    return lambda: manifold.ClassicalMDS().fit(x).embedding_

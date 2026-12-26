@@ -1,0 +1,38 @@
+namespace sanguine.manifold
+
+fn begins(a: [f64], b: [f64], slack: f64) -> bool {
+    if a.len() < b.len() { return false }
+    for i in 0..b.len() { if !((a[i] - b[i]).abs() <= slack * (1.0 + b[i].abs())) { return false } }
+    true
+}
+
+/// A bent strip `x`, and six rows `q` close to its first ones.
+fn strip() -> (sanguine.Matrix, sanguine.Matrix) {
+    let r = sanguine.random.State.seeded(4)
+    let t = [4.0 * u + 1.0 for u in r.units(150)]
+    let z = [3.0 * u for u in r.units(150)]
+    let x = sanguine.Matrix { rows: 150, cols: 3, data: [if k % 3 == 0 { t[k / 3] * t[k / 3].cos() } else if k % 3 == 1 { t[k / 3] * t[k / 3].sin() } else { z[k / 3] } for k in 0u64..450] }
+    let e = r.normals(18)
+    (x, sanguine.Matrix { rows: 6, cols: 3, data: [x.data[k] + 0.05 * e[k] for k in 0u64..18] })
+}
+
+test "ClassicalMDS matches scikit-learn" {
+    provide { sanguine.linalg.Pure, std.tasks.PoolTasks } {
+        let (x, _) = strip()
+        let m = ClassicalMDS { count: 3 }
+        m.fit(x)?
+        assert begins(m.embedding.data, [4.232098033876385, 1.9426012979053224, 1.0248061751175304, -0.7473094260546291, -1.5873824038472772, 1.0956594246434967, 4.097085356010944, 2.1201908832285814, -0.965076615233044, 1.4923250962862369, -1.4405637366927384, -1.1705490713019204, 1.4046104249021027, -1.6052639537033653, 1.0729993208765998, -2.5985675374262507, 1.2778484105779981, -0.7626082731669138, 4.0939555196739565, 2.1961931189432753, -1.102861630806433, -1.5725315297919926, 2.2553910581011167, -0.38184758733835117, -2.5512990330125715, 0.9141627469140606, 0.6952089762238882], 1e-9) && begins(m.eigenvalues, [860.3728251702244, 309.15386757255123, 110.12887432558028], 1e-10)
+        // Three columns hold all distances between rows with three columns.
+        let (far, found) = (sanguine.metrics.euclidean_distances(x, x)?, sanguine.metrics.euclidean_distances(m.embedding, m.embedding)?)
+        for k in 0..far.data.len() { assert (far.data[k] - found.data[k]).abs() < 1e-7 }
+        let other = ClassicalMDS { apart: .By(.Manhattan) }
+        other.fit(x)?
+        assert begins(other.embedding.data, [6.672791417825521, 2.797105333223349, -1.3969243019719475, -2.6248399955284554, 5.888417466350828, 3.1774296289838744, 1.5294106529519826, -3.0910025094075992, 1.9840353336542864, -3.614401052972908, -3.02280532695091, 2.8086486083013766, 5.947310818298441, 3.2854868812653204, -1.6796809333805445, 3.4625030500761893, -2.4047019334772655, 2.0264123136922394], 1e-9) && begins(other.eigenvalues, [1585.8180248005415, 974.2231959611718], 1e-10)
+        let given = ClassicalMDS { apart: .Given, count: 3 }
+        given.fit(far)?
+        assert begins(given.embedding.data, m.embedding.data, 1e-9)
+        assert (try given.fit(x)).is_err()
+        given.count = 0
+        assert (try given.fit(far)).is_err()
+    }
+}
