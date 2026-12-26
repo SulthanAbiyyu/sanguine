@@ -80,3 +80,15 @@ test "pairwise_distances_argmin matches scikit-learn" {
     assert pairwise_distances_argmin(left_rows(), right_rows(), .Manhattan)? == [0, 0, 0]
     assert pairwise_distances_argmin(right_rows(), left_rows(), .Manhattan)? == [0, 0]
 }
+
+test "paired_distances agrees with the diagonal of pairwise_distances" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    let x = sanguine.Matrix { rows: 5, cols: 6, data: r.normals(30) }
+    let y = sanguine.Matrix { rows: 5, cols: 6, data: r.normals(30) }
+    for metric in [sanguine.distance.Metric.Chebyshev, sanguine.distance.Metric.Correlation] {
+        let all = pairwise_distances(x, y, metric)?
+        let paired = paired_distances(x, y, metric)?
+        for i in 0..5 { assert (paired[i] - all.at(i, i)).abs() < 1e-12 }
+    }
+    assert try { paired_distances(left_rows(), right_rows(), .Euclidean)? } is .Err(.Shape { .. })
+}

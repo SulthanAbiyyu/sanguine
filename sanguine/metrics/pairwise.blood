@@ -94,3 +94,11 @@ pub fn pairwise_distances_argmin_min(x: sanguine.Matrix, y: sanguine.Matrix, met
 pub fn pairwise_distances_argmin(x: sanguine.Matrix, y: sanguine.Matrix, metric: sanguine.distance.Metric) -> Vec<u64> fails { sanguine.Error } {
     pairwise_distances_argmin_min(x, y, metric)?.indices.clone()
 }
+
+/// Distance from each row of `x` to the same row of `y`.
+/// sklearn: metrics.pairwise.paired_distances
+pub fn paired_distances(x: sanguine.Matrix, y: sanguine.Matrix, metric: sanguine.distance.Metric) -> Vec<f64> fails { sanguine.Error } {
+    sanguine.check_paired(x.rows, y.rows)?
+    let reference_metric = metric.checked(x, y)?
+    [reference_metric.between(x.row(i), y.row(i)) for i in 0..x.rows]
+}

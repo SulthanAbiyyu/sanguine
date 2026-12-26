@@ -243,3 +243,12 @@ pub fn Metric.between(m: Metric, a: [f64], b: [f64]) -> f64
         }
     }
 }
+
+/// The metric in its fastest form, once both matrices and its parameter are known to be valid.
+pub fn Metric.checked(m: Metric, x: sanguine.Matrix, y: sanguine.Matrix) -> Metric fails { sanguine.Error } {
+    if x.cols != y.cols { fail .Shape { expected: x.cols, actual: y.cols } }
+    let simple = m.simplified()?
+    simple.check(x)?
+    simple.check(y)?
+    simple
+}
