@@ -497,3 +497,9 @@ def additive_chi2_kernel():
 def chi2_kernel():
     x, y = map(np.abs, two_samples(1_000, 20))
     return lambda: metrics.pairwise.chi2_kernel(x, y)
+
+@case("Every kernel by name, 300 by 300 rows, 20 columns", features=['metrics.pairwise.kernel_metrics'], tolerance=1e-10)
+def kernel_metrics():
+    x, y = map(np.abs, two_samples(300, 20))
+    return lambda: [metrics.pairwise.kernel_metrics()[name](x, y).sum() for name in
+                    ("linear", "polynomial", "rbf", "laplacian", "sigmoid", "cosine", "additive_chi2", "chi2")]

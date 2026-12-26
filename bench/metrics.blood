@@ -553,3 +553,10 @@ fn chi2_kernel(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
     y = sanguine.Matrix { rows: 1_000, cols: 20, data: [v.abs() for v in y.data] }
     c.run() { sanguine.metrics.chi2_kernel(x, y, 1.0)?.data }?
 }
+
+fn kernel_metrics(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = two_samples(300, 20)
+    x = sanguine.Matrix { rows: 300, cols: 20, data: [v.abs() for v in x.data] }
+    y = sanguine.Matrix { rows: 300, cols: 20, data: [v.abs() for v in y.data] }
+    c.run() { [sanguine.kernel.sum(sanguine.metrics.pairwise_kernels(x, y, entry.1)?.data) for entry in sanguine.metrics.kernel_metrics()] }?
+}

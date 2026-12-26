@@ -209,3 +209,13 @@ test "chi2_kernel matches scikit-learn" {
         assert try { chi2_kernel(left_rows(), right_rows(), 1.0)? } is .Err(.InvalidParameter { .. })
     }
 }
+
+test "kernel_metrics lists usable kernels" {
+    provide { std.tasks.PoolTasks } {
+        let x = sanguine.Matrix { rows: 2, cols: 2, data: [1.0, 2.0, 3.0, 1.0] }
+        for (name, kernel) in kernel_metrics() {
+            assert !name.is_empty()
+            assert pairwise_kernels(x, x, kernel)?.data.len() == 4
+        }
+    }
+}

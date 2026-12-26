@@ -224,3 +224,18 @@ pub fn additive_chi2_kernel(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.
 pub fn chi2_kernel(x: sanguine.Matrix, y: sanguine.Matrix, gamma: f64) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     pairwise_kernels(x, y, .Chi2(gamma))?
 }
+
+/// Every kernel with its scikit-learn name and default parameters.
+/// sklearn: metrics.pairwise.kernel_metrics
+pub fn kernel_metrics() -> Vec<(str, sanguine.similarity.Kernel)> {
+    [
+        ("linear", .Linear),
+        ("polynomial", .Polynomial { degree: 3, gamma: .None, coef0: 1.0 }),
+        ("rbf", .Rbf(.None)),
+        ("laplacian", .Laplacian(.None)),
+        ("sigmoid", .Sigmoid { gamma: .None, coef0: 1.0 }),
+        ("cosine", .Cosine),
+        ("additive_chi2", .AdditiveChi2),
+        ("chi2", .Chi2(1.0)),
+    ]
+}
