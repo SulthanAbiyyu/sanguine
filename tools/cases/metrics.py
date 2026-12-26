@@ -346,3 +346,8 @@ def coverage_error():
 def label_ranking_average_precision_score():
     relevant, scores = relevance_pair(5_000, 20, 2)
     return lambda: metrics.label_ranking_average_precision_score(relevant, scores)
+
+@case("5000 samples with 20 labels", features=['metrics.label_ranking_loss'], tolerance=1e-12)
+def label_ranking_loss():
+    relevant, scores = relevance_pair(5_000, 20, 2)
+    return lambda: metrics.label_ranking_loss(relevant, scores)

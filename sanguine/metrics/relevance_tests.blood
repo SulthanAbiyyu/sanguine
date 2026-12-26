@@ -45,3 +45,9 @@ test "label_ranking_average_precision_score matches scikit-learn" {
     assert close(label_ranking_average_precision_score(relevant_labels(), label_scores(), [])?, 0.6944444444444443)
     assert label_ranking_average_precision_score(sanguine.Matrix.zeros(3, 3), label_scores(), [])? == 1.0
 }
+
+test "label_ranking_loss matches scikit-learn" {
+    assert close(label_ranking_loss(relevant_labels(), label_scores(), [])?, 0.5)
+    assert label_ranking_loss(sanguine.Matrix.zeros(3, 3), label_scores(), [])? == 0.0
+    assert label_ranking_loss(relevant_labels(), relevant_labels(), [])? == 0.0
+}
