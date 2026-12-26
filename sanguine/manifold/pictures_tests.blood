@@ -1,0 +1,10 @@
+namespace sanguine.manifold
+
+test "trustworthiness matches scikit-learn" {
+    provide { sanguine.linalg.Pure, std.tasks.PoolTasks } {
+        let (x, _) = strip()
+        let few = x.select_rows([0u64 + i for i in 0..40])
+        assert begins([trustworthiness(x, x.select_columns([0, 1]), 5, .By(.Euclidean))?, trustworthiness(x, x.select_columns([1, 2]), 12, .By(.Manhattan))?, trustworthiness(sanguine.metrics.euclidean_distances(few, few)?, few.select_columns([0]), 5, .Given)?], [0.9325446009389672, 0.9531305449936629, 0.74484375], 1e-14)
+        assert trustworthiness(x, x, 5, .By(.Euclidean))? == 1.0 && (try trustworthiness(few, few, 20, .By(.Euclidean))).is_err()
+    }
+}

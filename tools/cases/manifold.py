@@ -54,3 +54,9 @@ def LocallyLinearEmbedding():
     r = np.random.RandomState(0); t = 4.7 * (1 + 2 * r.uniform(size=1000)); z = 21 * r.uniform(size=1000)
     x = np.c_[t * np.cos(t), z, t * np.sin(t)]
     return lambda: [manifold.LocallyLinearEmbedding(n_neighbors=12, method='modified', tol=1e-10).fit(x).reconstruction_error_]
+
+@case("3000 rows on a rolled up strip", features=['manifold.trustworthiness'], tolerance=1e-12)
+def trustworthiness():
+    r = np.random.RandomState(0); t = 4.7 * (1 + 2 * r.uniform(size=3000)); z = 21 * r.uniform(size=3000)
+    x = np.c_[t * np.cos(t), z, t * np.sin(t)]
+    return lambda: [manifold.trustworthiness(x, x[:, :2])]

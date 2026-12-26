@@ -1,0 +1,47 @@
+/// Pictures in two or three columns in which neighbours stay together.
+namespace sanguine.manifold
+
+/// Whether rows that are neighbours in `placed` were close in `x` as well: 1 if so, and less the further
+/// away such rows were. `neighbors` must be less than half the number of rows.
+/// sklearn: manifold.trustworthiness
+pub fn trustworthiness(x: sanguine.Matrix, placed: sanguine.Matrix, neighbors: u64, apart: Apart) -> f64 needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (n, k) = (x.rows, neighbors)
+    sanguine.check_paired(n, placed.rows)?
+    if k == 0 || 2 * k >= n { fail .InvalidParameter { name: "neighbors" } }
+    if apart == .Given && x.cols != n { fail .Shape { expected: n, actual: x.cols } }
+    x.check_finite()?
+    let finder = sanguine.neighbors.NearestNeighbors {}
+    finder.fit(placed)?
+    let near = finder.kneighbors_within(k)?
+    let reference: Option<sanguine.distance.Reference> = match apart {
+        // Squares have the same order.
+        .By(metric) => .Some(sanguine.distance.Reference.new(x, if metric == .Euclidean { .SquaredEuclidean } else { metric })?)
+        .Given => .None
+    }
+    let size = sanguine.parallel.block_rows(n * (x.cols + k))
+    let late: Vec<f64> = Vec.filled(n, 0.0)
+    std.tasks.par_for_chunks_mut(mut late, size) { index, mut block =>
+        let room: Vec<f64> = Vec.filled(n, 0.0)
+        for t in 0..block.len() {
+            let i = index * size + t
+            match reference {
+                .Some(r) => r.measure(x, i, 1, mut room)
+                .None => sanguine.kernel.place(mut room, x.row(i))
+            }
+            room[i] = std.f64.INFINITY
+            for j in near.of(i) {
+                let rank = closer(room, room[j]) + 1
+                for h in 0..j { if room[h] == room[j] { rank += 1 } }
+                block[t] += rank.saturating_sub(k).to_f64()
+            }
+        }
+    }
+    let (rows, size_of) = (n.to_f64(), k.to_f64())
+    1.0 - sanguine.kernel.sum(late) * (2.0 / (rows * size_of * (2.0 * rows - 3.0 * size_of - 1.0)))
+}
+
+/// How many values are less than `than`.
+priv fn closer(xs: [f64], than: f64) -> u64 {
+    let (bound, one, zero) = (std.simd.f64x4.splat(than), std.simd.f64x4.splat(1.0), std.simd.f64x4.splat(0.0))
+    sanguine.kernel.sum_pairs(xs, xs, []) { v, _ => std.simd.f64x4.select(v < bound, one, zero) }.to_u64()
+}
