@@ -107,3 +107,9 @@ fn fetch_rcv1(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std
  out }?
     }
 }
+
+fn load_sample_image(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { [p.to_f64() for p in data.load_sample_image("china.jpg")?.pixels] }?
+    }
+}

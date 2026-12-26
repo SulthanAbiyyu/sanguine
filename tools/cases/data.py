@@ -107,3 +107,7 @@ def fetch_rcv1():
         sums = d.data[some] @ (np.arange(47236) % 1009) + d.target[some] @ np.arange(103) + d.sample_id[some]
         return np.concatenate([[d.data.nnz, d.target.nnz], sums])
     return work
+
+@case("china.jpg, 640 by 427", features=['datasets.load_sample_image'], tolerance=0)
+def load_sample_image():
+    return lambda: datasets.load_sample_image("china.jpg")
