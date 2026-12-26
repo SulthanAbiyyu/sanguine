@@ -1,0 +1,13 @@
+namespace sanguine.utils
+
+/// Values that one thread looks at in one go.
+const FINITE_BLOCK: u64 = 1 << 16
+
+/// Fails with `NonFinite` when there is a NaN or an infinity.
+/// sklearn: utils.assert_all_finite
+pub fn assert_all_finite(xs: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let good = std.tasks.par_map([b for b in 0..(xs.len() + FINITE_BLOCK - 1) / FINITE_BLOCK]) { b =>
+        sanguine.kernel.all_finite(xs[b * FINITE_BLOCK..std.num.min((b + 1) * FINITE_BLOCK, xs.len())])
+    }
+    for g in good { if !g { fail .NonFinite } }
+}

@@ -80,3 +80,8 @@ def randomized_range_finder():
 def randomized_svd():
     x = np.random.RandomState(0).randn(2_000, 200)
     return lambda: utils.extmath.randomized_svd(x, 10, random_state=0)[1]
+
+@case("100000 rows, 50 columns", features=['utils.assert_all_finite'], tolerance=0)
+def assert_all_finite():
+    x = np.random.RandomState(0).random_sample((100_000, 50))
+    return lambda: [1.0, utils.assert_all_finite(x)][:1]

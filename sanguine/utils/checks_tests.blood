@@ -1,0 +1,16 @@
+namespace sanguine.utils
+
+test "assert_all_finite finds one bad value anywhere" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let xs: Vec<f64> = Vec.filled(200_000, 1e300)
+        assert_all_finite(xs)?
+        assert_all_finite([])?
+        for at in [0u64, 65_535, 65_536, 199_999] {
+            for bad in [std.f64.NAN, std.f64.INFINITY, -std.f64.INFINITY] {
+                xs[at] = bad
+                assert try { assert_all_finite(xs)? } is .Err(.NonFinite)
+            }
+            xs[at] = 0.0
+        }
+    }
+}
