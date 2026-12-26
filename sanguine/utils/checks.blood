@@ -41,3 +41,11 @@ pub fn check_array(x: sanguine.Matrix, demand: Demand) needs { std.tasks.Tasks }
         if has_infinity(x.data) { fail .NonFinite }
     } else { assert_all_finite(x.data)? }
 }
+
+/// `check_array` for the rows, and a finite target for each.
+/// sklearn: utils.check_X_y
+pub fn check_x_y(x: sanguine.Matrix, y: [f64], demand: Demand) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    check_array(x, demand)?
+    if y.len() != x.rows { fail .Shape { expected: x.rows, actual: y.len() } }
+    assert_all_finite(y)?
+}

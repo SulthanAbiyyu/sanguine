@@ -108,3 +108,11 @@ fn check_array(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
     c.run() { sanguine.utils.check_array(x, sanguine.utils.Demand {})?
  [x.at(3, 3)] }?
 }
+
+fn check_x_y(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 100_000, cols: 50, data: r.units(5_000_000) }
+    let y = x.column(0)
+    c.run() { sanguine.utils.check_x_y(x, y, sanguine.utils.Demand {})?
+ [x.at(3, 3)] }?
+}

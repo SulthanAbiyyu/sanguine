@@ -37,3 +37,13 @@ test "check_array wants enough rows, columns and usable values" {
         assert (try check_array(x, Demand { allows_missing: true })) == .Err(.NonFinite)
     }
 }
+
+test "check_x_y looks at the target too" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = sanguine.Matrix { rows: 2, cols: 1, data: [1.0, std.f64.NAN] }
+        check_x_y(x, [1.0, 2.0], Demand { allows_missing: true })?
+        assert (try check_x_y(x, [1.0, 2.0], Demand {})) == .Err(.NonFinite)
+        assert (try check_x_y(x, [1.0, std.f64.NAN], Demand { allows_missing: true })) == .Err(.NonFinite)
+        assert (try check_x_y(x, [1.0], Demand { allows_missing: true })) == .Err(.Shape { expected: 2, actual: 1 })
+    }
+}
