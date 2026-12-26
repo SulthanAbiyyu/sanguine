@@ -159,3 +159,16 @@ fn flatten_counts(counts: Vec<sanguine.metrics.BinaryCounts>) -> Vec<f64> {
     }
     out
 }
+
+fn precision_recall_fscore_support(mut c: Case) fails { sanguine.Error } {
+    let (y_true, y_pred) = label_pair(100_000, 10)
+    c.run() { flatten_scores(sanguine.metrics.precision_recall_fscore_support(y_true, y_pred, [], 1.0)?) }?
+}
+
+fn flatten_scores(move scores: sanguine.metrics.ClassScores) -> Vec<f64> {
+    let out = scores.precision.clone()
+    out.append_copy(scores.recall)
+    out.append_copy(scores.fscore)
+    out.append_copy(scores.support)
+    out
+}

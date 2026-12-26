@@ -152,3 +152,54 @@ priv fn class_counts(y_true: [f64], y_pred: [f64], encoder: sanguine.labels.Enco
     }
     out
 }
+
+/// Which classes a score covers and how it combines them.
+@derive(Copy, Eq)
+pub enum Average {
+    /// Only the class labelled `positive`.
+    Binary { positive: f64 }
+    /// Counts from all classes, added up before scoring.
+    Micro
+    /// Mean over classes.
+    Macro
+    /// Mean over classes, weighted by how many samples each has.
+    Weighted
+}
+
+/// Scores for each class. A ratio with a zero denominator is 0.
+@derive(Eq)
+pub struct ClassScores {
+    pub labels: Vec<f64>
+    pub precision: Vec<f64>
+    pub recall: Vec<f64>
+    pub fscore: Vec<f64>
+    /// Weight of the samples that belong to each class.
+    pub support: Vec<f64>
+}
+
+priv fn ratio(numerator: f64, denominator: f64) -> f64 { if denominator == 0.0 { 0.0 } else { numerator / denominator } }
+
+priv fn fscore(c: BinaryCounts, beta: f64) -> f64 {
+    let beta_square = beta * beta
+    let actual = c.true_positive + c.false_negative
+    let predicted = c.true_positive + c.false_positive
+    if beta_square.is_infinite() { return ratio(c.true_positive, actual) }
+    ratio((1.0 + beta_square) * c.true_positive, beta_square * actual + predicted)
+}
+
+/// Precision, recall, F-score and support for every class. `beta` above 1 favours recall.
+/// sklearn: metrics.precision_recall_fscore_support
+pub fn precision_recall_fscore_support(y_true: [f64], y_pred: [f64], weights: [f64], beta: f64) -> ClassScores fails { sanguine.Error } {
+    if !(beta >= 0.0) { fail .InvalidParameter { name: "beta" } }
+    check_targets(y_true, y_pred, weights)?
+    let labels = sanguine.labels.distinct_pair(y_true, y_pred)?
+    let encoder = sanguine.labels.Encoder.new(labels.clone())
+    let counts = class_counts(y_true, y_pred, encoder, labels, weights)
+    ClassScores {
+        labels
+        precision: [ratio(c.true_positive, c.true_positive + c.false_positive) for c in counts]
+        recall: [ratio(c.true_positive, c.true_positive + c.false_negative) for c in counts]
+        fscore: [fscore(c, beta) for c in counts]
+        support: [c.true_positive + c.false_negative for c in counts]
+    }
+}

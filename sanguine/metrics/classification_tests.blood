@@ -64,3 +64,15 @@ test "multilabel_confusion_matrix matches scikit-learn" {
     let absent = multilabel_confusion_matrix(LABELS, GUESSES, [9.0], [])?
     assert absent[0].true_negative == 8.0 && absent[0].true_positive == 0.0
 }
+
+test "precision_recall_fscore_support matches scikit-learn" {
+    let scores = precision_recall_fscore_support(LABELS, GUESSES, [], 1.0)?
+    let want: [[f64; 4]; 3] = [
+        [0.6666666666666666, 1.0, 0.8, 2.0], [0.5, 0.3333333333333333, 0.4, 3.0],
+        [0.6666666666666666, 0.6666666666666666, 0.6666666666666666, 3.0],
+    ]
+    for i in 0..3 {
+        assert close(scores.precision[i], want[i][0]) && close(scores.recall[i], want[i][1])
+        assert close(scores.fscore[i], want[i][2]) && scores.support[i] == want[i][3]
+    }
+}
