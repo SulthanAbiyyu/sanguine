@@ -100,3 +100,25 @@ pub fn load_linnerud() -> Linnerud {
         target_names: ["Weight", "Waist", "Pulse"]
     }
 }
+
+/// 1797 written digits as pictures of 8 by 8 dots, each from 0 to 16. Only those below `classes`.
+/// sklearn: datasets.load_digits
+pub fn load_digits(classes: u64) -> Toy {
+    // A line has a letter per dot, from `a` for 0, and then the digit.
+    let text: [u8] = DIGITS
+    let first: u8 = 'a'
+    let (data, y): (Vec<f64>, Vec<f64>) = ([], [])
+    for i in 0..(text.len() + 1) / 66 {
+        let line = text[i * 66..][..65]
+        let digit = line[64] - ZERO
+        if digit.to_u64() >= classes { continue }
+        for b in line[..64] { data.push((b - first).to_f64()) }
+        y.push(digit.to_f64())
+    }
+    Toy {
+        x: sanguine.Matrix { rows: y.len(), cols: 64, data }
+        y
+        feature_names: ["pixel_${i / 8}_${i % 8}" for i in 0u64..64]
+        target_names: ["${i}" for i in 0..std.num.min(classes, 10)]
+    }
+}

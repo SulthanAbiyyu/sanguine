@@ -127,3 +127,8 @@ def load_diabetes():
 def load_linnerud():
     
     return lambda: (lambda b: b.data * b.target)(datasets.load_linnerud())
+
+@case("1797 rows, 64 columns", features=['datasets.load_digits'], tolerance=0)
+def load_digits():
+    
+    return lambda: datasets.load_digits().data

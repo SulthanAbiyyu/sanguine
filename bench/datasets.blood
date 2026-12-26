@@ -111,3 +111,7 @@ fn load_linnerud(mut c: Case) {
     c.run() { let t = sanguine.datasets.load_linnerud()
  [t.x.data[i] * t.y.data[i] for i in 0..60] }
 }
+
+fn load_digits(mut c: Case) {
+    c.run() { sanguine.datasets.load_digits(10).x.data.clone() }
+}
