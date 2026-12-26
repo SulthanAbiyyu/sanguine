@@ -104,7 +104,7 @@ fn read_sightings(text: [u8]) -> Option<Vec<Sighting>> {
     while at < text.len() {
         let comma = std.bytes.find_byte(text, at, text.len(), ',')
         if comma == text.len() { return .None }
-        let species = std.text.from_utf8(text[at..std.num.min(comma, at + 22)].to_vec()) ?? return .None
+        let species = std.text.from_utf8_slice(text[at..std.num.min(comma, at + 22)]) ?? return .None
         at = comma + 1
         let longitude = next_number(text, mut at)?
         if at == text.len() || text[at] != ',' { return .None }

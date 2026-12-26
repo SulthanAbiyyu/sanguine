@@ -68,3 +68,21 @@ def fetch_kddcup99_http():
     home = data_home()
     datasets.fetch_kddcup99(data_home=home)
     return lambda: datasets.fetch_kddcup99(data_home=home, subset="http", shuffle=True, random_state=3).data
+
+@case("11314 messages, mixed, downloaded before; scikit-learn reads its own cache", features=['datasets.fetch_20newsgroups'], tolerance=0, downloads=["20news-bydate.tar.gz"])
+def fetch_20newsgroups():
+    home = data_home()
+    datasets.fetch_20newsgroups(data_home=home)
+    def work():
+        texts, y = datasets.fetch_20newsgroups(data_home=home, return_X_y=True)
+        return np.array([len(t) for t in texts]) + y
+    return work
+
+@case("both halves of three groups without headers, footers and quotes, downloaded before; scikit-learn reads its own cache", features=['datasets.fetch_20newsgroups'], tolerance=0, downloads=["20news-bydate.tar.gz"])
+def fetch_20newsgroups_stripped():
+    home = data_home()
+    datasets.fetch_20newsgroups(data_home=home)
+    def work():
+        texts, y = datasets.fetch_20newsgroups(data_home=home, subset="all", categories=["sci.space", "rec.autos", "alt.atheism"], remove=("headers", "footers", "quotes"), return_X_y=True)
+        return np.array([len(t) for t in texts]) + y
+    return work

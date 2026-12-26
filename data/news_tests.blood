@@ -1,0 +1,40 @@
+namespace data
+
+const MESSAGE: str = "From: x\nSubject: y\n\nIn article <1> z wrote:\n> old\nnew text\n| bar\n\n--\nJoe\n\u{a0}\n"
+
+test "parts of a message are taken out like in scikit-learn" {
+    assert without_header(MESSAGE) == "In article <1> z wrote:\n> old\nnew text\n| bar\n\n--\nJoe\n\u{a0}\n"
+    assert without_footer(MESSAGE) == "From: x\nSubject: y\n\nIn article <1> z wrote:\n> old\nnew text\n| bar\n"
+    assert without_quotes(MESSAGE) == "From: x\nSubject: y\n\nnew text\n\n--\nJoe\n\u{a0}\n"
+    assert without_footer("one\n---\ntwo") == "one"
+    assert without_footer("---\ntwo") == "---\ntwo"
+    assert without_footer("  a\n\nb\n -- \nc\u{1f}\u{85} ") == "a\n\nb"
+    assert [without_footer(t) for t in ["", "\n\n", "no break"]] == ["", "\n\n", "no break"]
+    assert without_header("no break") == ""
+    assert from_latin1([65, 233, 255, 10]) == "Aéÿ\n"
+}
+
+test "fetch_20newsgroups picks groups and halves" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let raw: Vec<u8> = []
+        let w = tar.Writer.new()
+        for part in ["test", "train"] { for group in ["sci.med", "alt.atheism"] { for i in 0u64..3 {
+            let text = "h\n\n$part $group $i"
+            w.write_entry(tar.Header.file("20news-bydate-$part/$group/$i", text.len()), text, mut raw)?
+        } } }
+        w.finish(mut raw)?
+        std.sys.Fs.write("/x.tgz", std.compress.gzip.compress(raw))?
+        let all = members("/x.tgz", { _ => true })?
+        assert all.len() == 12
+        let train = news(all, NewsFetch { remove_headers: true }, Order {})?
+        // numpy.random.RandomState(0).permutation(6) is 5 2 1 3 0 4.
+        assert train.data == ["train sci.med 2", "train alt.atheism 2", "train alt.atheism 1", "train sci.med 0", "train alt.atheism 0", "train sci.med 1"]
+        assert train.y == [1.0, 0.0, 0.0, 1.0, 0.0, 1.0]
+        assert train.target_names == ["alt.atheism", "sci.med"]
+        let some = news(all, NewsFetch { part: .All, categories: ["sci.med"] }, Order { mix: true, seed: 42 })?
+        assert (some.data.len(), some.target_names.len()) == (6, 1)
+        assert some.y == Vec.filled(6, 0.0)
+        assert [1u64 for p in some.paths if std.text.starts_with(p, "20news-bydate-test/sci.med/")].len() == 3
+        assert (try news(all, NewsFetch { categories: ["sci.space"] }, Order {})).ok() is .None
+    }
+}

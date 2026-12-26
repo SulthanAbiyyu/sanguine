@@ -392,6 +392,8 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "fetch_species_distributions" => fetch_species_distributions(mut c)?
             "fetch_kddcup99" => fetch_kddcup99(mut c)?
             "fetch_kddcup99_http" => fetch_kddcup99_http(mut c)?
+            "fetch_20newsgroups" => fetch_20newsgroups(mut c)?
+            "fetch_20newsgroups_stripped" => fetch_20newsgroups_stripped(mut c)?
             "assert_all_finite" => assert_all_finite(mut c)?
             "check_consistent_length" => check_consistent_length(mut c)?
             "check_array" => check_array(mut c)?

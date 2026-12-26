@@ -65,3 +65,21 @@ fn fetch_kddcup99_http(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys
  d.x.data }?
     }
 }
+
+fn fetch_20newsgroups(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { let d = data.fetch_20newsgroups(data.NewsFetch {}, data.Order { mix: true, seed: 42 }, data.Source { home: DOWNLOADS.clone() })?
+ let out: Vec<f64> = []
+ for i in 0..d.y.len() { out.push(std.text.char_count(d.data[i]).to_f64() + d.y[i]) }
+ out }?
+    }
+}
+
+fn fetch_20newsgroups_stripped(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { let d = data.fetch_20newsgroups(data.NewsFetch { part: .All, categories: ["sci.space", "rec.autos", "alt.atheism"], remove_headers: true, remove_footers: true, remove_quotes: true }, data.Order { mix: true, seed: 42 }, data.Source { home: DOWNLOADS.clone() })?
+ let out: Vec<f64> = []
+ for i in 0..d.y.len() { out.push(std.text.char_count(d.data[i]).to_f64() + d.y[i]) }
+ out }?
+    }
+}

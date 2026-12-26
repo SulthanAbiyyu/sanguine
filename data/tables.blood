@@ -37,7 +37,7 @@ const LONGEST: u64 = 9_007_199_254_740_992
         return .Some(if is_negative { -v } else { v })
     }
     while at < text.len() && text[at] > ' ' && text[at] != ',' && text[at] != ':' { at += 1 }
-    let word = std.text.from_utf8(text[from..at].to_vec()) ?? return .None
+    let word = std.text.from_utf8_slice(text[from..at]) ?? return .None
     .Some(std.num.parse_f64(word) ?? return .None)
 }
 
@@ -112,6 +112,30 @@ fn member(path: str, name: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.
             .Data { at, len } => { if is_it { out.append_move(r.buffer()[at..at + len].to_vec()) } }
             .EntryEnd => { if is_it { return out } }
             .End | .NeedMore => fail Error.Damaged { path: path.clone() }
+        }
+    }
+}
+
+/// The files of an archive that `wants` picks by their path, as pairs of path and content.
+fn members(path: str, wants: |str| -> bool) -> Vec<(str, Vec<u8>)> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let r = tar.Reader.new()
+    r.push(unzipped(path)?)
+    let out: Vec<(str, Vec<u8>)> = []
+    let (name, is_wanted, held): (str, bool, Vec<u8>) = ("", false, [])
+    loop {
+        let step = r.next() ?? fail Error.Damaged { path: path.clone() }
+        match step {
+            .Entry { header } => {
+                is_wanted = header.kind is .Regular && wants(header.path)
+                name = header.path.clone()
+            }
+            .Data { at, len } => { if is_wanted { held.append_move(r.buffer()[at..at + len].to_vec()) } }
+            .EntryEnd => {
+                if is_wanted { out.push((name.clone(), std.mem.replace(mut held, []))) }
+                is_wanted = false
+            }
+            .End => return out
+            .NeedMore => fail Error.Damaged { path: path.clone() }
         }
     }
 }
