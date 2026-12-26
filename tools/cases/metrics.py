@@ -492,3 +492,8 @@ def cosine_similarity():
 def additive_chi2_kernel():
     x, y = map(np.abs, two_samples(1_000, 20))
     return lambda: metrics.pairwise.additive_chi2_kernel(x, y)
+
+@case("1000 by 1000 rows, 20 columns", features=['metrics.pairwise.chi2_kernel'], tolerance=1e-12)
+def chi2_kernel():
+    x, y = map(np.abs, two_samples(1_000, 20))
+    return lambda: metrics.pairwise.chi2_kernel(x, y)

@@ -218,3 +218,9 @@ pub fn cosine_similarity(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Mat
 pub fn additive_chi2_kernel(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     pairwise_kernels(x, y, .AdditiveChi2)?
 }
+
+/// `exp(-gamma sum (x - y)^2 / (x + y))`. Values must not be negative.
+/// sklearn: metrics.pairwise.chi2_kernel
+pub fn chi2_kernel(x: sanguine.Matrix, y: sanguine.Matrix, gamma: f64) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    pairwise_kernels(x, y, .Chi2(gamma))?
+}

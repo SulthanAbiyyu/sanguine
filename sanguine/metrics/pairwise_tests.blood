@@ -200,3 +200,12 @@ test "additive_chi2_kernel matches scikit-learn" {
         assert try { additive_chi2_kernel(left_rows(), right_rows())? } is .Err(.InvalidParameter { .. })
     }
 }
+
+test "chi2_kernel matches scikit-learn" {
+    provide { std.tasks.PoolTasks } {
+        let x = sanguine.Matrix { rows: 3, cols: 2, data: [0.0, 1.0, 2.0, 3.0, 1.0, 0.5] }
+        let y = sanguine.Matrix { rows: 2, cols: 2, data: [1.0, 2.0, 3.0, 1.0] }
+        assert close_all(chi2_kernel(x, y, 1.0)?.data, [0.26359713811572677, 0.049787068367863944, 0.5866462195100318, 0.30119421191220214, 0.4065696597405991, 0.3114032239145977])
+        assert try { chi2_kernel(left_rows(), right_rows(), 1.0)? } is .Err(.InvalidParameter { .. })
+    }
+}
