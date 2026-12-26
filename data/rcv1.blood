@@ -1,0 +1,240 @@
+namespace data
+
+/// Which stories to load. The first 23149 are for training.
+@derive(Copy, Eq)
+pub enum Rcv1Part { All, Train, Test }
+
+/// News stories by their words and topics.
+pub struct Rcv1 {
+    pub x: sanguine.Sparse
+    /// A 1 for every topic of a story.
+    pub y: sanguine.Sparse
+    /// The number of every story.
+    pub ids: Vec<u64>
+    /// The topic of every column of `y`.
+    pub target_names: Vec<str>
+}
+
+const WORDS: u64 = 47_236
+const TRAINING: u64 = 23_149
+/// How much unpacked text a task holds at a time.
+const STEP: u64 = 1_048_576
+
+/// Rows that one task has read, and the hash of the file.
+struct Rows {
+    ids: Vec<u64> = []
+    starts: Vec<u64> = [0]
+    /// Every word and topic fits into 16 bits, which keeps the memory low until all files are read.
+    places: Vec<u16> = []
+    values: Vec<f64> = []
+    /// The topics, in the order in which they come up. Only for the file with the topics.
+    topics: Words = Words {}
+    is_good: bool = true
+    sha256: str = ""
+}
+
+/// Unpacks a file step by step, so that little of it is held at a time. `read` gets the text that is there,
+/// and leaves what it could not use yet. Returns the hash of the file.
+fn each_unpacked(path: str, read: |mut Vec<u8>| -> Result<(), Error>) -> str needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let h = std.crypto.Sha256.new()
+    let d = std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: std.u64.MAX })
+    let text: Vec<u8> = Vec.with_capacity<u8>(2 * STEP)
+    each_chunk(path, { piece =>
+        h.update(piece)
+        let left = piece
+        loop {
+            let (_, made) = d.push_bounded(left, STEP, mut text) ?? return .Err(.Damaged { path: path.clone() })
+            left = left[left.len()..]
+            if read(mut text) is .Err(e) { return .Err(e) }
+            if made < STEP { break }
+        }
+        .Ok(())
+    })?
+    let _ = d.finish(mut text) ?? fail Error.Damaged { path: path.clone() }
+    if read(mut text) is .Err(e) { fail e }
+    hex(h.finish())
+}
+
+/// Unpacks a file step by step and gives `read` whole lines. Returns the hash of the file.
+fn each_lines(path: str, read: |[u8]|) -> str needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let left: Vec<u8> = []
+    let hash = each_unpacked(path, { mut text =>
+        let stop = text.len()
+        while stop > 0 && text[stop - 1] != '\n' { stop -= 1 }
+        read(text[..stop])
+        let rest = text[stop..].to_vec()
+        text.clear()
+        text.append_copy(rest)
+        left = rest
+        .Ok(())
+    })?
+    let last = left.clone()
+    read(last)
+    hash
+}
+
+priv fn next_whole(text: [u8], mut at: u64) -> u64 {
+    let v: u64 = 0
+    while at < text.len() {
+        let d = text[at].wrapping_sub(48)
+        if d > 9 { break }
+        v = v.wrapping_mul(10).wrapping_add(d.to_u64())
+        at += 1
+    }
+    v
+}
+
+/// Reads lines like `2286  864:0.05 1523:0.045`, with words from 1.
+fn Rows.read_stories(mut r: Rows, text: [u8]) {
+    let k: u64 = 0
+    while k < text.len() {
+        r.ids.push(next_whole(text, mut k))
+        loop {
+            while k < text.len() && text[k] == ' ' { k += 1 }
+            if k >= text.len() || text[k] == '\n' { break }
+            let place = next_whole(text, mut k)
+            if k >= text.len() || text[k] != ':' || place == 0 || place > WORDS { r.is_good = false; return }
+            k += 1
+            match next_number(text, mut k) {
+                .Some(v) => { r.places.push((place - 1).to_u16()); r.values.push(v) }
+                .None => { r.is_good = false; return }
+            }
+        }
+        r.starts.push(r.places.len())
+        k += 1
+    }
+}
+
+/// Reads lines like `ECAT 2286 1`, where a story takes several lines.
+fn Rows.read_topics(mut r: Rows, text: [u8]) {
+    let k: u64 = 0
+    while k < text.len() {
+        let from = k
+        while k < text.len() && text[k] != ' ' && text[k] != '\n' { k += 1 }
+        let topic = r.topics.place(text[from..k]) ?? { r.is_good = false; return }
+        if topic > 65535 || k >= text.len() || text[k] != ' ' { r.is_good = false; return }
+        k += 1
+        let id = next_whole(text, mut k)
+        if r.ids.is_empty() || r.ids[r.ids.len() - 1] != id {
+            if !r.ids.is_empty() { r.starts.push(r.places.len()) }
+            r.ids.push(id)
+        }
+        r.places.push(topic.to_u16())
+        while k < text.len() && text[k] != '\n' { k += 1 }
+        k += 1
+    }
+}
+
+/// Reads all files at the same time. The last one holds the topics.
+fn read_rcv1(paths: [str]) -> Vec<Rows> needs { std.tasks.Tasks, std.sys.Fs } {
+    let last = paths.len() - 1
+    std.tasks.par_map([i for i in 0..paths.len()]) { i =>
+        let r = Rows {}
+        // Room for the biggest file. Only what is used takes memory.
+        if i < last {
+            r.places = Vec.with_capacity<u16>(18_000_000)
+            r.values = Vec.with_capacity<f64>(18_000_000)
+        }
+        // A file that cannot be read has no hash, so it is not taken for the right one.
+        match (try each_lines(paths[i], { text => if i == last { r.read_topics(text) } else { r.read_stories(text) } })).ok() {
+            .Some(hash) => { r.sha256 = hash }
+            .None => { r.is_good = false }
+        }
+        r
+    }
+}
+
+/// Joins the rows of all files. The last one holds the topics.
+fn joined_rcv1(move parts: Vec<Rows>) -> Option<Rcv1> {
+    for p in parts { if !p.is_good { return .None } }
+    let topics = parts.pop() ?? return .None
+    topics.starts.push(topics.places.len())
+    let (names, to) = merged([topics.topics.list])
+    let (rows, size) = (0u64, 0u64)
+    for p in parts { rows += p.ids.len(); size += p.values.len() }
+    let ids = Vec.with_capacity<u64>(rows)
+    let starts = Vec.with_capacity<u64>(rows + 1)
+    starts.push(0)
+    let (places, values) = (Vec.with_capacity<u64>(size), Vec.with_capacity<f64>(size))
+    for p in move parts {
+        let shift = values.len()
+        for s in p.starts[1..] { starts.push(s + shift) }
+        ids.append_copy(p.ids)
+        for v in p.places { places.push(v.to_u64()) }
+        values.append_copy(p.values)
+    }
+    // Where the topics of every story are.
+    let highest: u64 = 0
+    for id in topics.ids { highest = std.num.max(highest, id) }
+    let seat: Vec<u32> = Vec.filled(highest + 1, 0)
+    for k in 0..topics.ids.len() { seat[topics.ids[k]] = (k + 1).to_u32() }
+    let y = sanguine.Sparse { rows, cols: names.len(), starts: [0], places: [], values: [] }
+    for id in ids {
+        if id > highest || seat[id] == 0 { return .None }
+        let k = seat[id].to_u64() - 1
+        let from = y.places.len()
+        for t in topics.places[topics.starts[k]..topics.starts[k + 1]] {
+            // Topics of a story are few, so putting each in its place is quick.
+            let (place, at) = (to[0][t.to_u64()], y.places.len())
+            y.places.push(place)
+            while at > from && y.places[at - 1] > place {
+                y.places[at] = y.places[at - 1]
+                at -= 1
+            }
+            y.places[at] = place
+        }
+        y.starts.push(y.places.len())
+    }
+    y.values = Vec.filled(y.places.len(), 1.0)
+    .Some(Rcv1 { x: sanguine.Sparse { rows, cols: WORDS, starts, places, values }, y, ids, target_names: names })
+}
+
+/// Some rows of a sparse matrix.
+fn picked(m: sanguine.Sparse, rows: [u64]) -> sanguine.Sparse {
+    let size: u64 = 0
+    for i in rows { size += m.starts[i + 1] - m.starts[i] }
+    let out = sanguine.Sparse { rows: rows.len(), cols: m.cols, starts: Vec.with_capacity<u64>(rows.len() + 1), places: Vec.with_capacity<u64>(size), values: Vec.with_capacity<f64>(size) }
+    out.starts.push(0)
+    for i in rows {
+        for p in m.row_places(i) { out.places.push(p) }
+        for v in m.row_values(i) { out.values.push(v) }
+        out.starts.push(out.places.len())
+    }
+    out
+}
+
+/// 804414 news stories by 47236 words, of which each has up to 103 topics.
+/// sklearn: datasets.fetch_rcv1
+pub fn fetch_rcv1(part: Rcv1Part, order: Order, source: Source) -> Rcv1 needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, Error } {
+    let folder = std.path.join(sanguine.datasets.get_data_home(source.home)?, "RCV1")
+    let url = "https://ndownloader.figshare.com/files"
+    let files: Vec<Remote> = [
+        Remote { name: "lyrl2004_vectors_train.dat.gz", url: "$url/5976057", sha256: "5468f656d0ba7a83afc7ad44841cf9a53048a5c083eedc005dcdb5cc768924ae" }
+        Remote { name: "lyrl2004_vectors_test_pt0.dat.gz", url: "$url/5976069", sha256: "ed40f7e418d10484091b059703eeb95ae3199fe042891dcec4be6696b9968374" }
+        Remote { name: "lyrl2004_vectors_test_pt1.dat.gz", url: "$url/5976066", sha256: "87700668ae45d45d5ca1ef6ae9bd81ab0f5ec88cc95dcef9ae7838f727a13aa6" }
+        Remote { name: "lyrl2004_vectors_test_pt2.dat.gz", url: "$url/5976063", sha256: "48143ac703cbe33299f7ae9f4995db49a258690f60e5debbff8995c34841c7f5" }
+        Remote { name: "lyrl2004_vectors_test_pt3.dat.gz", url: "$url/5976060", sha256: "dfcb0d658311481523c6e6ca0c3f5a3e1d3d12cde5d7a8ce629a9006ec7dbb39" }
+        Remote { name: "rcv1v2.topics.qrels.gz", url: "$url/5976048", sha256: "2a98e5e5d8b770bded93afc8930d88299474317fe14181aee1466cc754d0d1c1" }
+    ]
+    // The files with the rest of the stories are not needed for training.
+    let used: Vec<u64> = match part { .All => [0, 1, 2, 3, 4, 5], .Train => [0, 5], .Test => [1, 2, 3, 4, 5] }
+    let paths: Vec<str> = []
+    for i in used {
+        let path = std.path.join(folder, files[i].name)
+        // The hash of a file that is there is found while reading it, which is quicker than reading it twice.
+        if !std.sys.Fs.exists(path)? { path = save(files[i], folder, source)? }
+        paths.push(path)
+    }
+    let read = read_rcv1(paths)
+    let is_right = true
+    for k in 0..used.len() { is_right = is_right && read[k].sha256 == files[used[k]].sha256 }
+    if !is_right {
+        for i in used { let _ = save(files[i], folder, source)? }
+        read = read_rcv1(paths)
+    }
+    let all = joined_rcv1(move read) ?? fail Error.Damaged { path: folder }
+    if !order.mix { return all }
+    let r = sanguine.random.State.seeded(order.seed)
+    let to = r.permutation(all.ids.len())
+    Rcv1 { x: picked(all.x, to), y: picked(all.y, to), ids: [all.ids[i] for i in to], target_names: all.target_names }
+}

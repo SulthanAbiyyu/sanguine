@@ -1,0 +1,86 @@
+namespace data
+
+/// A table of which some columns hold words. These have the place of the word in `categories` instead.
+pub struct Table {
+    pub x: sanguine.Matrix
+    /// Numbers, or places in `target_names` if that is not empty.
+    pub y: Vec<f64>
+    pub feature_names: Vec<str>
+    /// The words of every column, sorted. Empty for a column of numbers.
+    pub categories: Vec<Vec<str>>
+    pub target_names: Vec<str>
+}
+
+/// Gives a number to every different word, in the order in which they come up.
+struct Words {
+    list: Vec<str> = []
+    places: std.Map<u64, u64> = std.Map.new<u64, u64>()
+    last: u64 = 0
+}
+
+priv fn is_word(text: str, word: [u8]) -> bool {
+    let raw: [u8] = text
+    raw == word
+}
+
+/// The place of a word that is there.
+fn Words.find(w: Words, word: [u8]) -> Option<u64> {
+    let key = std.hash.wyhash(word, 0)
+    loop {
+        let k = w.places.get(key) ?? return .None
+        if is_word(w.list[k], word) { return .Some(k) }
+        key = key.wrapping_add(1)
+    }
+}
+
+/// `None` if the word is not UTF-8.
+fn Words.place(mut w: Words, word: [u8]) -> Option<u64> {
+    if w.last < w.list.len() && is_word(w.list[w.last], word) { return .Some(w.last) }
+    let key = std.hash.wyhash(word, 0)
+    // Two words with one hash are as good as impossible, but they must not be mixed up.
+    loop {
+        match (try w.places.get(key)).ok() {
+            .Some(k) => {
+                if is_word(w.list[k], word) {
+                    w.last = k
+                    return .Some(k)
+                }
+                key = key.wrapping_add(1)
+            }
+            .None => {
+                let text = std.text.from_utf8_slice(word) ?? return .None
+                let _ = w.places.insert(key, w.list.len())
+                w.last = w.list.len()
+                w.list.push(text)
+                return .Some(w.last)
+            }
+        }
+    }
+}
+
+/// All words of many lists, sorted, and where the words of each list are among them.
+fn merged(lists: [Vec<str>]) -> (Vec<str>, Vec<Vec<u64>>) {
+    let all: Vec<str> = []
+    for l in lists { all.append_cloned(l) }
+    all.sort_by({ a, b => std.Ord.cmp(a, b) })
+    all.dedup()
+    let to: Vec<Vec<u64>> = []
+    for l in lists { to.push([word_at(all, w) for w in l]) }
+    (all, to)
+}
+
+/// How many words of a sorted list come before this one.
+fn word_at(all: [str], w: str) -> u64 {
+    let (low, high) = (0u64, all.len())
+    while low < high {
+        let mid = (low + high) / 2
+        if std.Ord.cmp(all[mid], w) == .Less { low = mid + 1 } else { high = mid }
+    }
+    low
+}
+
+/// The place of a word in a sorted list as a number, or -1 if it is not there.
+fn code_of(all: [str], w: str) -> f64 {
+    let at = word_at(all, w)
+    if at < all.len() && all[at] == w { at.to_f64() } else { -1.0 }
+}

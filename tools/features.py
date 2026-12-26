@@ -1,7 +1,7 @@
 """Track which scikit-learn features sanguine implements.
 
 docs/features.tsv lists every public scikit-learn name. A feature counts as done when:
-  1. a definition in sanguine/ carries the doc line `/// sklearn: <module>.<name>`,
+  1. a definition in sanguine/ or data/ carries the doc line `/// sklearn: <module>.<name>`,
   2. that definition's name appears in a *_tests.blood file,
   3. docs/benchmarks/<module>/ has a report whose `features:` field lists it.
 
@@ -26,7 +26,7 @@ def inventory():
 
 def implemented(known, problems):
     done = {}
-    for path in sorted((ROOT / "sanguine").rglob("*.blood")):
+    for path in sorted(p for part in ("sanguine", "data") for p in (ROOT / part).rglob("*.blood")):
         if path.name.endswith("_tests.blood"):
             continue
         pending = []
@@ -88,7 +88,7 @@ def main():
     rows = inventory()
     problems = []
     done = implemented({f"{m}.{n}" for _, m, n in rows}, problems)
-    tests = "\n".join(p.read_text() for p in (ROOT / "sanguine").rglob("*_tests.blood"))
+    tests = "\n".join(p.read_text() for part in ("sanguine", "data") for p in (ROOT / part).rglob("*_tests.blood"))
     words = set(re.findall(r"[A-Za-z0-9_]+", tests))
     tested = {f for f, (symbol, _) in done.items() if symbol.rsplit(".", 1)[-1] in words}
     reports = benchmarked()

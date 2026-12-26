@@ -1,0 +1,333 @@
+namespace data
+
+/// What a column of an ARFF file holds.
+enum Kind {
+    Real
+    /// Numbers of which only the part before the point counts.
+    Integer
+    /// One of some words.
+    Nominal { words: Words }
+    /// Any text.
+    Text
+}
+
+/// The columns that were asked for, in that order.
+struct Arff {
+    /// Every column of every row. Empty if all rows are sparse.
+    dense: sanguine.Matrix
+    /// `None` if a row is not sparse.
+    sparse: Option<sanguine.Sparse>
+    /// The words of every column, and nothing for numbers.
+    words: Vec<Vec<str>>
+}
+
+/// A value in a line, without its quotes.
+struct Token {
+    from: u64
+    to: u64
+    is_quoted: bool
+    has_escape: bool
+}
+
+priv fn is_space(c: u8) -> bool { c == ' ' || c >= 9 && c <= 13 }
+
+priv fn skip_space(line: [u8], mut at: u64) { while at < line.len() && is_space(line[at]) { at += 1 } }
+
+/// The value at `at`, which moves to the comma or brace after it. `None` if it is not written right.
+priv fn next_token(line: [u8], mut at: u64) -> Option<Token> {
+    skip_space(line, mut at)
+    let t = Token { from: at, to: at, is_quoted: false, has_escape: false }
+    if at < line.len() && (line[at] == '"' || line[at] == '\'') {
+        let quote = line[at]
+        t.is_quoted = true
+        t.from = at + 1
+        at += 1
+        while at < line.len() && line[at] != quote {
+            if line[at] == '\\' { t.has_escape = true; at += 1 }
+            at += 1
+        }
+        if at >= line.len() { return .None }
+        t.to = at
+        at += 1
+    } else {
+        while at < line.len() {
+            let c = line[at]
+            if c == ',' || c == '}' || is_space(c) { break }
+            if c == '"' || c == '\'' || c == '{' { return .None }
+            at += 1
+        }
+        t.to = at
+    }
+    skip_space(line, mut at)
+    if at < line.len() && line[at] != ',' && line[at] != '}' { return .None }
+    .Some(t)
+}
+
+/// Turns `\t`, `\"`, `\101` and `\u00e9` into what they stand for.
+priv fn unescaped(raw: [u8]) -> Option<Vec<u8>> {
+    let k: u64 = 0
+    let plain = k
+    let bytes: Vec<u8> = []
+    while k < raw.len() {
+        if raw[k] != '\\' { k += 1; continue }
+        bytes.append_move(raw[plain..k].to_vec())
+        k += 1
+        if k >= raw.len() { return .None }
+        let c = raw[k]
+        k += 1
+        let code: u32 = 0
+        if c >= '0' && c <= '9' {
+            k -= 1
+            let stop = k + 3
+            while k < raw.len() && k < stop && raw[k] >= '0' && raw[k] <= '9' {
+                if raw[k] > '7' { return .None }
+                code = code * 8 + (raw[k] - 48).to_u32()
+                k += 1
+            }
+        } else if c == 'u' {
+            if k + 4 > raw.len() { return .None }
+            for h in raw[k..k + 4] {
+                let digit = if h >= '0' && h <= '9' { h - 48 } else if h >= 'a' && h <= 'f' { h - 87 } else { return .None }
+                code = code * 16 + digit.to_u32()
+            }
+            k += 4
+        } else {
+            code = match c { '\\' | '"' | '\'' | '%' => c.to_u32(), 't' => 9, 'n' => 10, 'r' => 13, 'b' => 8, 'f' => 12, _ => return .None }
+        }
+        // These halves of a pair are not characters.
+        if code >= 0xD800 && code < 0xE000 { return .None }
+        let letter = std.text.from_scalar(code)
+        let one: [u8] = letter
+        bytes.append_move(one.to_vec())
+        plain = k
+    }
+    bytes.append_move(raw[plain..].to_vec())
+    .Some(bytes)
+}
+
+/// Rows that one task has read.
+struct Part {
+    values: Vec<f64> = []
+    places: Vec<u64> = []
+    /// The end of every sparse row in `places`.
+    ends: Vec<u64> = []
+    rows: u64 = 0
+    is_dense: bool = false
+    is_good: bool = true
+    /// The words of the columns of text.
+    words: Vec<Words> = []
+}
+
+/// The number that stands for a value, or `None` if the value does not fit the column.
+priv fn value_of(line: [u8], t: Token, kind: Kind, mut words: Words) -> Option<f64> {
+    let raw = line[t.from..t.to]
+    if !t.is_quoted && (raw.is_empty() || raw.len() == 1 && raw[0] == '?') { return .Some(std.f64.NAN) }
+    if t.has_escape {
+        let whole = unescaped(raw) ?? return .None
+        return value_of(whole, Token { from: 0, to: whole.len(), is_quoted: true, has_escape: false }, kind, mut words)
+    }
+    match kind {
+        .Nominal { words: known } => .Some((known.find(raw) ?? return .None).to_f64())
+        .Text => .Some((words.place(raw) ?? return .None).to_f64())
+        .Real => plain_number(raw)
+        .Integer => {
+            let v = plain_number(raw) ?? return .None
+            if v.is_finite() { .Some(v.trunc()) } else { .None }
+        }
+    }
+}
+
+priv fn plain_number(raw: [u8]) -> Option<f64> {
+    let (from, to) = (0u64, raw.len())
+    skip_space(raw, mut from)
+    while to > from && is_space(raw[to - 1]) { to -= 1 }
+    let at = from
+    let v = next_number(raw[..to], mut at) ?? return .None
+    if at == to { .Some(v) } else { .None }
+}
+
+/// Reads one row. `to` has the wanted place of every column, or something past `width`.
+priv fn Part.read_row(mut p: Part, line: [u8], kinds: [Kind], to: [u64], width: u64) -> bool {
+    let k: u64 = 0
+    if line[0] != '{' {
+        p.is_dense = true
+        let start = p.values.len()
+        for _ in 0..width { p.values.push(0.0) }
+        for j in 0..kinds.len() {
+            let t = next_token(line, mut k) ?? return false
+            let is_last = j + 1 == kinds.len()
+            if is_last != (k == line.len()) || !is_last && line[k] != ',' { return false }
+            k += 1
+            if to[j] < width { p.values[start + to[j]] = value_of(line, t, kinds[j], mut p.words[to[j]]) ?? return false }
+        }
+        return true
+    }
+    let start = p.places.len()
+    k = 1
+    skip_space(line, mut k)
+    while k < line.len() && line[k] != '}' {
+        let (j, digits) = (0u64, k)
+        while k < line.len() && line[k] >= '0' && line[k] <= '9' && k < digits + 18 { j = j * 10 + (line[k] - 48).to_u64(); k += 1 }
+        if k == digits || k >= line.len() || !is_space(line[k]) || j >= kinds.len() { return false }
+        let t = next_token(line, mut k) ?? return false
+        if t.from == t.to && !t.is_quoted || k >= line.len() { return false }
+        if line[k] == ',' {
+            k += 1
+            skip_space(line, mut k)
+            if k >= line.len() || line[k] == '}' { return false }
+        }
+        if to[j] >= width { continue }
+        let v = value_of(line, t, kinds[j], mut p.words[to[j]]) ?? return false
+        // The places of a row go up, and the last of two values for one place counts.
+        let at = p.places.len()
+        while at > start && p.places[at - 1] > to[j] { at -= 1 }
+        if at > start && p.places[at - 1] == to[j] { p.values[at - 1] = v; continue }
+        p.places.push(0)
+        p.values.push(0.0)
+        let m = p.places.len() - 1
+        while m > at {
+            p.places[m] = p.places[m - 1]
+            p.values[m] = p.values[m - 1]
+            m -= 1
+        }
+        p.places[at] = to[j]
+        p.values[at] = v
+    }
+    if k + 1 != line.len() { return false }
+    p.ends.push(p.places.len())
+    true
+}
+
+/// Whether a line starts with this word, whatever the case.
+priv fn starts(line: [u8], word: str) -> bool {
+    let want: [u8] = word
+    if line.len() < want.len() { return false }
+    for k in 0..want.len() { if std.text.ascii_lower(line[k]) != want[k] { return false } }
+    true
+}
+
+/// The line from `from` to `to` without the space around it.
+priv fn inner(text: [u8], from: u64, to: u64) -> (u64, u64) {
+    let (a, b) = (from, to)
+    while a < b && is_space(text[a]) { a += 1 }
+    while b > a && is_space(text[b - 1]) { b -= 1 }
+    (a, b)
+}
+
+/// Reads what follows `@attribute`.
+priv fn read_kind(line: [u8]) -> Option<Kind> {
+    let k: u64 = 0
+    skip_space(line, mut k)
+    if k < line.len() && (line[k] == '"' || line[k] == '\'') {
+        let quote = line[k]
+        k += 1
+        while k < line.len() && line[k] != quote { k += if line[k] == '\\' { 2 } else { 1 } }
+        k += 1
+    } else { while k < line.len() && !is_space(line[k]) { k += 1 } }
+    skip_space(line, mut k)
+    if k >= line.len() { return .None }
+    if line[k] == '{' {
+        let words = Words {}
+        loop {
+            k += 1
+            let t = next_token(line, mut k) ?? return .None
+            if k >= line.len() { return .None }
+            let raw = line[t.from..t.to]
+            if t.has_escape {
+                let whole = unescaped(raw) ?? return .None
+                let _ = words.place(whole) ?? return .None
+            } else { let _ = words.place(raw) ?? return .None }
+            if line[k] == '}' { return if k + 1 == line.len() { .Some(.Nominal { words }) } else { .None } }
+        }
+    }
+    let rest = line[k..]
+    if starts(rest, "numeric") || starts(rest, "real") { .Some(.Real) }
+    else if starts(rest, "integer") { .Some(.Integer) }
+    else if starts(rest, "string") || starts(rest, "date") { .Some(.Text) }
+    else { .None }
+}
+
+/// The number of a word among those of all parts instead of those of part `c`.
+priv fn renamed(moved: [Vec<Vec<u64>>], c: u64, i: u64, v: f64) -> f64 {
+    if moved[i].is_empty() || v.is_nan() { v } else { moved[i][c][v.to_u64()].to_f64() }
+}
+
+/// Reads the columns in `wanted` from an ARFF file. `None` if the file is not written right.
+/// A value that is not known is NaN. Words become their place in `words`.
+fn read_arff(text: [u8], wanted: [u64]) -> Option<Arff> needs { std.tasks.Tasks } {
+    let kinds: Vec<Kind> = []
+    let k: u64 = 0
+    loop {
+        if k >= text.len() { return .None }
+        let stop = std.bytes.find_byte(text, k, text.len(), '\n')
+        let (a, b) = inner(text, k, stop)
+        let line = text[a..b]
+        k = stop + 1
+        if starts(line, "@attribute") { kinds.push(read_kind(line[10..]) ?? return .None) }
+        if starts(line, "@data") { break }
+    }
+    let width = wanted.len()
+    let to: Vec<u64> = Vec.filled(kinds.len(), width)
+    for i in 0..width {
+        if wanted[i] >= kinds.len() || to[wanted[i]] != width { return .None }
+        to[wanted[i]] = i
+    }
+    let rest = text[std.num.min(k, text.len())..]
+    let each: u64 = 1024
+    let (from, _) = line_starts(rest, each)
+    let parts = std.tasks.par_map([c for c in 0..from.len()]) { c =>
+        let p = Part {}
+        for _ in 0..width { p.words.push(Words {}) }
+        let end = if c + 1 < from.len() { from[c + 1] } else { rest.len() }
+        let at = from[c]
+        while at < end {
+            let stop = std.bytes.find_byte(rest, at, end, '\n')
+            let (a, b) = inner(rest, at, stop)
+            at = stop + 1
+            if a == b || rest[a] == '%' { continue }
+            p.rows += 1
+            if !p.read_row(rest[a..b], kinds, to, width) { p.is_good = false; break }
+        }
+        p
+    }
+    let (rows, any_dense) = (0u64, false)
+    for p in parts {
+        if !p.is_good { return .None }
+        rows += p.rows
+        any_dense = any_dense || p.is_dense
+    }
+    // Text gets its number once all of it is known.
+    let words: Vec<Vec<str>> = []
+    let moved: Vec<Vec<Vec<u64>>> = []
+    for i in 0..width {
+        match kinds[wanted[i]] {
+            .Nominal { words: known } => { words.push(known.list.clone()); moved.push([]) }
+            .Text => {
+                let (all, places) = merged([p.words[i].list.clone() for p in parts])
+                words.push(all)
+                moved.push(places)
+            }
+            .Real | .Integer => { words.push([]); moved.push([]) }
+        }
+    }
+    if any_dense {
+        let data = Vec.with_capacity<f64>(rows * width)
+        for c in 0..parts.len() {
+            // Sparse and dense rows in one file do not come up.
+            if parts[c].ends.len() > 0 { return .None }
+            for m in 0..parts[c].values.len() { data.push(renamed(moved, c, m % width, parts[c].values[m])) }
+        }
+        return .Some(Arff { dense: sanguine.Matrix { rows, cols: width, data }, sparse: .None, words })
+    }
+    let s = sanguine.Sparse { rows, cols: width, starts: [0], places: [], values: [] }
+    for c in 0..parts.len() {
+        let shift = s.places.len()
+        for e in parts[c].ends { s.starts.push(e + shift) }
+        for m in 0..parts[c].places.len() {
+            let i = parts[c].places[m]
+            s.places.push(i)
+            s.values.push(renamed(moved, c, i, parts[c].values[m]))
+        }
+    }
+    .Some(Arff { dense: sanguine.Matrix { rows: 0, cols: width, data: [] }, sparse: .Some(s), words })
+}

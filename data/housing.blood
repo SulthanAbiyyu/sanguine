@@ -1,0 +1,24 @@
+namespace data
+
+fn housing(text: [u8], path: str) -> sanguine.datasets.Toy needs { std.tasks.Tasks } fails { Error } {
+    let raw = read_table(text, 9, 9, path)?
+    let x = Vec.with_capacity<f64>(raw.rows * 8)
+    let y = Vec.with_capacity<f64>(raw.rows)
+    for i in 0..raw.rows {
+        // Place, age, rooms, bedrooms, people, households, income and price.
+        let r = raw.row(i)
+        for v in [r[7], r[2], r[3] / r[6], r[4] / r[6], r[5], r[5] / r[6], r[1], r[0]] { x.push(v) }
+        y.push(r[8] / 100_000.0)
+    }
+    let names = ["MedInc", "HouseAge", "AveRooms", "AveBedrms", "Population", "AveOccup", "Latitude", "Longitude"]
+    sanguine.datasets.Toy { x: sanguine.Matrix { rows: raw.rows, cols: 8, data: x }, y, feature_names: names.to_vec(), target_names: [] }
+}
+
+/// 20640 blocks of houses in California in 1990, by who lives there and where they are. The target is the
+/// median price, in units of 100000 dollars.
+/// sklearn: datasets.fetch_california_housing
+pub fn fetch_california_housing(source: Source) -> sanguine.datasets.Toy needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, Error } {
+    let file = Remote { name: "cal_housing.tgz", url: "https://ndownloader.figshare.com/files/5976036", sha256: "aaa5c9a6afe2225cc2aed2723682ae403280c4a3695a2ddda4ffb5d8215ea681" }
+    let path = save(file, sanguine.datasets.get_data_home(source.home)?, source)?
+    housing(member(path, "CaliforniaHousing/cal_housing.data")?, path)?
+}

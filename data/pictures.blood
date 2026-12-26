@@ -1,0 +1,40 @@
+namespace data
+
+/// A picture, line by line from the top, with red, green and blue from 0 to 255 for every point.
+@derive(Eq)
+pub struct Picture {
+    pub pixels: Vec<u8>
+    pub height: u64
+    pub width: u64
+}
+
+/// The red, green and blue of a JPEG picture, without the fourth byte that the decoder adds.
+fn read_picture(raw: [u8]) -> Option<Picture> {
+    let full = image.decode(raw, image.Caps.default()) ?? return .None
+    let points = full.pixels
+    let pixels = Vec.with_capacity<u8>(points.len() / 4 * 3)
+    for i in 0..points.len() / 4 { for c in 0u64..3 { pixels.push(points[4 * i + c]) } }
+    .Some(Picture { pixels, height: full.h.to_u64(), width: full.w.to_u64() })
+}
+
+/// One of the pictures that come with scikit-learn: `china.jpg` or `flower.jpg`.
+/// sklearn: datasets.load_sample_image
+pub fn load_sample_image(name: str) -> Picture fails { Error } {
+    let text = match name {
+        "china.jpg" => CHINA
+        "flower.jpg" => FLOWER
+        _ => fail Error.InvalidParameter { name: "name" }
+    }
+    let raw = std.enc.base64_decode_vec(std.text.replace(text, "\n", ""), .Standard) ?? fail Error.Damaged { path: name.clone() }
+    read_picture(raw) ?? fail Error.Damaged { path: name.clone() }
+}
+
+/// The pictures that come with scikit-learn, with their names.
+/// sklearn: datasets.load_sample_images
+pub fn load_sample_images() -> Vec<(str, Picture)> needs { std.tasks.Tasks } fails { Error } {
+    let names: Vec<str> = ["china.jpg", "flower.jpg"]
+    let read = std.tasks.par_map(names) { n => (try load_sample_image(n)).ok() }
+    let out: Vec<(str, Picture)> = []
+    for i in 0..names.len() { out.push((names[i].clone(), read[i].clone() ?? fail Error.Damaged { path: names[i].clone() })) }
+    out
+}

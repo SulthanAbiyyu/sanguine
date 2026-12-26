@@ -40,7 +40,7 @@ priv fn Case.report(c: Case) -> str {
     "{\"wall_ns\":[${std.text.join(times, ",")}],\"heap_allocs\":${c.heap_allocs},\"heap_bytes\":${c.heap_bytes},\"output\":[${std.text.join(picked, ",")}]}\n"
 }
 
-pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys.IoError } {
+pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overflow, std.sys.IoError } {
     provide { std.sys.Host, std.tasks.PoolTasks, blas.cblas.Sys, blas.cblas.Live, native.Blas } {
         let args = std.os.args()
         if args.len() != 2 {
@@ -385,6 +385,25 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "load_files" => load_files(mut c)?
             "get_data_home" => get_data_home(mut c)?
             "clear_data_home" => clear_data_home(mut c)?
+            "fetch_file" => fetch_file(mut c)?
+            "fetch_california_housing" => fetch_california_housing(mut c)?
+            "fetch_covtype" => fetch_covtype(mut c)?
+            "fetch_olivetti_faces" => fetch_olivetti_faces(mut c)?
+            "fetch_species_distributions" => fetch_species_distributions(mut c)?
+            "fetch_kddcup99" => fetch_kddcup99(mut c)?
+            "fetch_kddcup99_http" => fetch_kddcup99_http(mut c)?
+            "fetch_20newsgroups" => fetch_20newsgroups(mut c)?
+            "fetch_20newsgroups_stripped" => fetch_20newsgroups_stripped(mut c)?
+            "fetch_20newsgroups_vectorized" => fetch_20newsgroups_vectorized(mut c)?
+            "fetch_rcv1" => fetch_rcv1(mut c)?
+            "load_sample_image" => load_sample_image(mut c)?
+            "load_sample_images" => load_sample_images(mut c)?
+            "fetch_lfw_people" => fetch_lfw_people(mut c)?
+            "fetch_lfw_people_color" => fetch_lfw_people_color(mut c)?
+            "fetch_lfw_pairs" => fetch_lfw_pairs(mut c)?
+            "fetch_lfw_pairs_folds" => fetch_lfw_pairs_folds(mut c)?
+            "fetch_openml" => fetch_openml(mut c)?
+            "fetch_openml_sparse" => fetch_openml_sparse(mut c)?
             "assert_all_finite" => assert_all_finite(mut c)?
             "check_consistent_length" => check_consistent_length(mut c)?
             "check_array" => check_array(mut c)?

@@ -1,0 +1,248 @@
+namespace data
+
+/// Which columns a model should predict.
+pub enum OpenMlTargets {
+    /// Those that the dataset names itself.
+    Default
+    None
+    Names { names: Vec<str> }
+}
+
+/// Which dataset to load. Either `name` or `id` is needed, but not both.
+pub struct OpenMlFetch {
+    pub name: str = ""
+    /// Only with `name`. `None` for the first version that is active.
+    pub version: Option<u64> = .None
+    pub id: Option<u64> = .None
+    pub targets: OpenMlTargets = .Default
+}
+
+pub enum OpenMlRows {
+    Dense { x: sanguine.Matrix }
+    Sparse { x: sanguine.Sparse }
+}
+
+/// A dataset from openml.org. A value that is not known is NaN.
+pub struct OpenMl {
+    pub x: OpenMlRows
+    /// One column per target.
+    pub y: sanguine.Matrix
+    pub feature_names: Vec<str>
+    pub target_names: Vec<str>
+    /// The words that the numbers in a column of `x` stand for. Empty for a column of numbers.
+    pub categories: Vec<Vec<str>>
+    /// The same for `y`.
+    pub target_categories: Vec<Vec<str>>
+    /// All that OpenML says about the dataset, such as `description` and `licence`.
+    pub details: std.json.Value
+    pub url: str
+    /// Reasons to look twice at the dataset, such as a version that was withdrawn.
+    pub warnings: Vec<str>
+}
+
+/// A column as OpenML describes it.
+struct OpenMlColumn {
+    index: u64
+    name: str
+    is_number: bool
+    is_target: bool
+    is_ignored: bool
+    is_row_id: bool
+    missing: u64
+}
+
+const OPENML: str = "https://www.openml.org/api/v1/json/data"
+
+/// The text of a value in JSON, whether it has quotes or not. Empty if it is not there.
+priv fn text_at(v: std.json.Value, key: str) -> str {
+    let found = v.get(key) ?? return ""
+    match found {
+        .Str { value } => value
+        .Number { value } => value.text
+        .Bool { value } => if value { "true" } else { "false" }
+        .Null | .List { .. } | .Object { .. } => ""
+    }
+}
+
+priv fn items_at(v: std.json.Value, key: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    let found = v.get(key) ?? return out
+    let k: u64 = 0
+    loop {
+        out.push(found.at(k) ?? return out)
+        k += 1
+    }
+}
+
+/// Where the answer from an address is kept. scikit-learn uses the same place, so both share what is there.
+fn openml_path(url: str, home: str) -> Option<str> {
+    let start = (std.text.find(url, "://") ?? return .None) + 3
+    let slash = std.text.find(url[start..], "/") ?? return .None
+    let rest = url[start + slash + 1..].clone()
+    let path = rest[..std.text.find(rest, "?") ?? rest.len()].clone()
+    if path == "" { return .None }
+    for part in std.text.split(path, "/") { if part == ".." || part == "." { return .None } }
+    .Some(std.path.join(home, "openml/openml.org/$path.gz"))
+}
+
+/// What an address answers, from the disk if it is there. If `is_right` does not like that, it is loaded again.
+fn openml_get(url: str, home: str, is_right: |[u8]| -> bool, source: Source) -> Vec<u8> needs { http.Client, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Error } {
+    let path = openml_path(url, home) ?? fail Error.Damaged { path: url.clone() }
+    if std.sys.Fs.exists(path)? {
+        let packed = std.sys.Fs.read(path)?
+        if (try std.compress.gzip.decompress(packed, std.u64.MAX)).ok() is .Some(raw) { if is_right(raw) { return raw } }
+        if !source.download { fail Error.Damaged { path } }
+    }
+    if !source.download { fail Error.Missing { path } }
+    let slash = std.text.rfind(path, "/") ?? 0
+    let plain = save(Remote { name: "${path[slash + 1..]}.raw", url: url.clone() }, path[..slash].clone(), source)?
+    let raw = std.sys.Fs.read(plain)?
+    std.sys.Fs.remove(plain)?
+    if !is_right(raw) { fail Error.Damaged { path: url.clone() } }
+    std.sys.Fs.write_atomic(path, std.compress.gzip.compress(raw))?
+    raw
+}
+
+priv fn openml_json(url: str, home: str, source: Source) -> std.json.Value needs { http.Client, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Error } {
+    let raw = openml_get(url, home, { raw => (try std.json.decode_value_bytes(raw, 64)).ok() is .Some(_) }, source)?
+    std.json.decode_value_bytes(raw, 64) ?? fail Error.Damaged { path: url.clone() }
+}
+
+/// The number of a dataset with this name. Adds to `warnings` if there are several.
+priv fn openml_id(name: str, version: Option<u64>, home: str, mut warnings: Vec<str>, source: Source) -> str needs { http.Client, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Error } {
+    let url = "$OPENML/list/data_name/"
+    std.enc.push_percent(mut url, std.text.lower(name), .Component)
+    url.push("/limit/2")
+    let found = if version is .Some(v) {
+        let exact = "$url/data_version/$v"
+        let withdrawn = "$exact/status/deactivated"
+        // Once a version is known to be withdrawn, there is no need to ask for an active one.
+        if std.sys.Fs.exists(openml_path(withdrawn, home) ?? "")? { openml_json(withdrawn, home, source)? }
+        else { try { openml_json(exact, home, source)? } catch { Error.Unknown { .. } => openml_json(withdrawn, home, source)?, _ => ? } }
+    } else { openml_json("$url/status/active/", home, source)? }
+    let all = items_at(found.get("data") ?? fail Error.Damaged { path: url }, "dataset")
+    if all.is_empty() { fail Error.Unknown { url } }
+    if version is .None && all.len() > 1 {
+        warnings.push("There are more active versions of $name, which may be very different. This is version ${text_at(all[0], "version")}.")
+    }
+    text_at(all[0], "did")
+}
+
+fn openml_columns(answer: std.json.Value) -> Option<Vec<OpenMlColumn>> {
+    let out: Vec<OpenMlColumn> = []
+    for c in items_at(answer.get("data_features") ?? return .None, "feature") {
+        out.push(OpenMlColumn {
+            index: std.text.parse_u64(text_at(c, "index")) ?? return .None
+            name: text_at(c, "name")
+            is_number: text_at(c, "data_type") == "numeric"
+            is_target: text_at(c, "is_target") == "true"
+            is_ignored: text_at(c, "is_ignore") == "true"
+            is_row_id: text_at(c, "is_row_identifier") == "true"
+            missing: std.text.parse_u64(text_at(c, "number_of_missing_values")) ?? 0
+        })
+    }
+    if out.is_empty() { .None } else { .Some(out) }
+}
+
+priv fn holds(list: [u64], v: u64) -> bool {
+    for w in list { if w == v { return true } }
+    false
+}
+
+/// The places in `columns` of the features and of the targets.
+fn openml_split(columns: [OpenMlColumn], targets: OpenMlTargets, mut warnings: Vec<str>) -> (Vec<u64>, Vec<u64>) fails { Error } {
+    let y: Vec<u64> = []
+    match targets {
+        .Default => { for i in 0..columns.len() { if columns[i].is_target { y.push(i) } } }
+        .None => {}
+        .Names { names } => {
+            for name in names {
+                let at = [i for i in 0..columns.len() if columns[i].name == name]
+                if at.is_empty() || holds(y, at[0]) { fail Error.InvalidParameter { name: "targets" } }
+                y.push(at[0])
+            }
+        }
+    }
+    for i in y {
+        let c = columns[i]
+        if c.is_ignored { warnings.push("The target ${c.name} is marked as one to ignore.") }
+        if c.is_row_id { warnings.push("The target ${c.name} is marked as the number of the row.") }
+        // Numbers and words cannot be predicted together, and what is missing cannot be learned.
+        if c.is_number != columns[y[0]].is_number || c.missing > 0 { fail Error.InvalidParameter { name: "targets" } }
+    }
+    let x = [i for i in 0..columns.len() if !holds(y, i) && !columns[i].is_ignored && !columns[i].is_row_id]
+    (x, y)
+}
+
+/// The first `keep` columns, and the others as a matrix without gaps.
+fn split_sparse(all: sanguine.Sparse, keep: u64) -> (sanguine.Sparse, sanguine.Matrix) {
+    let rest = all.cols - keep
+    let y = sanguine.Matrix { rows: all.rows, cols: rest, data: Vec.filled(all.rows * rest, 0.0) }
+    let x = sanguine.Sparse { rows: all.rows, cols: keep, starts: [0], places: [], values: [] }
+    for i in 0..all.rows {
+        for k in all.starts[i]..all.starts[i + 1] {
+            let j = all.places[k]
+            if j < keep { x.places.push(j); x.values.push(all.values[k]) } else { y.data[i * rest + j - keep] = all.values[k] }
+        }
+        x.starts.push(x.places.len())
+    }
+    (x, y)
+}
+
+fn split_dense(all: sanguine.Matrix, keep: u64) -> (sanguine.Matrix, sanguine.Matrix) {
+    let rest = all.cols - keep
+    let x = Vec.with_capacity<f64>(all.rows * keep)
+    let y = Vec.with_capacity<f64>(all.rows * rest)
+    for i in 0..all.rows {
+        for j in 0..keep { x.push(all.data[i * all.cols + j]) }
+        for j in keep..all.cols { y.push(all.data[i * all.cols + j]) }
+    }
+    (sanguine.Matrix { rows: all.rows, cols: keep, data: x }, sanguine.Matrix { rows: all.rows, cols: rest, data: y })
+}
+
+/// Any dataset from openml.org by its name or number. Words become their place in `categories`: in the order
+/// of the file for columns with a list of words, and sorted for columns of free text.
+/// sklearn: datasets.fetch_openml
+pub fn fetch_openml(o: OpenMlFetch, source: Source) -> OpenMl needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, Error } {
+    let home = sanguine.datasets.get_data_home(source.home)?
+    let warnings: Vec<str> = []
+    let id = if o.id is .Some(id) {
+        if o.name != "" { fail Error.InvalidParameter { name: "name" } }
+        if o.version is .Some(_) { fail Error.InvalidParameter { name: "version" } }
+        "$id"
+    } else {
+        if o.name == "" { fail Error.InvalidParameter { name: "name" } }
+        openml_id(o.name, o.version, home, mut warnings, source)?
+    }
+    let about = openml_json("$OPENML/$id", home, source)?
+    let details = about.get("data_set_description") ?? fail Error.Damaged { path: "$OPENML/$id" }
+    if text_at(details, "status") != "active" { warnings.push("This version is not active, so something is wrong with it. A newer one may be better.") }
+    for key in ["error", "warning"] {
+        let said = text_at(details, key)
+        if said != "" { warnings.push("OpenML has a remark about this dataset: $said") }
+    }
+    let list = "$OPENML/features/$id"
+    let columns = openml_columns(openml_json(list, home, source)?) ?? fail Error.Damaged { path: list }
+    let (x, y) = openml_split(columns, o.targets, mut warnings)?
+
+    let (url, sum) = (text_at(details, "url"), std.text.ascii_lower_str(text_at(details, "md5_checksum")))
+    let raw = openml_get(url, home, { raw => hex(std.crypto.md5(raw)) == sum }, source)?
+    let wanted = [columns[i].index for i in x]
+    for i in y { wanted.push(columns[i].index) }
+    let all = read_arff(raw, wanted) ?? fail Error.Damaged { path: url }
+    let is_sparse = std.text.ascii_lower_str(text_at(details, "format")) == "sparse_arff"
+    let (values, targets) = if all.sparse is .Some(s) {
+        let (left, right) = split_sparse(s, x.len())
+        (if is_sparse { OpenMlRows.Sparse { x: left } } else { OpenMlRows.Dense { x: left.to_dense() } }, right)
+    } else {
+        if is_sparse { fail Error.Damaged { path: url } }
+        let (left, right) = split_dense(all.dense, x.len())
+        (OpenMlRows.Dense { x: left }, right)
+    }
+    OpenMl {
+        x: values, y: targets
+        feature_names: [columns[i].name.clone() for i in x], target_names: [columns[i].name.clone() for i in y]
+        categories: all.words[..x.len()].to_vec(), target_categories: all.words[x.len()..].to_vec()
+        details, url: "https://www.openml.org/d/$id", warnings
+    }
+}

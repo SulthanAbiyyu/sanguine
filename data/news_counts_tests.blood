@@ -1,0 +1,20 @@
+namespace data
+
+test "fetch_20newsgroups_vectorized counts the words of the train part" {
+    provide { std.tasks.PoolTasks } {
+        let all: Vec<(str, Vec<u8>)> = [("20news-bydate-train/a/1", b"red red blue".to_vec()), ("20news-bydate-train/b/2", b"!".to_vec()), ("20news-bydate-test/a/3", b"red".to_vec()), ("20news-bydate-test/b/3", b"blue green blue".to_vec())]
+        let both = count_news(all, NewsFetch { part: .All }, false)?
+        assert both.feature_names == ["blue", "red"]
+        assert (both.x.rows, both.x.cols, both.y.len()) == (4, 2, 4)
+        let dense = both.x.to_dense()
+        let red = if both.y[0] == 0.0 { 0u64 } else { 1 }
+        assert dense.row(red) == [1.0, 2.0]
+        assert dense.row(1 - red) == [0.0, 0.0]
+        assert dense.row(if both.y[2] == 1.0 { 2 } else { 3 }) == [2.0, 0.0]
+        let later = count_news(all, NewsFetch { part: .Test }, true)?
+        for i in 0u64..2 { assert later.x.to_dense().row(i) == (if later.y[i] == 1.0 { [1.0, 0.0] } else { [0.0, 1.0] }) }
+        assert later.target_names == ["a", "b"]
+        let first = count_news(all, NewsFetch {}, true)?.x.to_dense()
+        assert first.row(red)[1] == 2.0 / 5.0f64.sqrt()
+    }
+}

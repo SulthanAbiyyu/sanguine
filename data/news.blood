@@ -1,0 +1,157 @@
+namespace data
+
+/// Which half of the messages to load. The test part is of a later time.
+@derive(Copy, Eq)
+pub enum NewsPart { Train, Test, All }
+
+/// Which messages to load, and what to take out of them.
+pub struct NewsFetch {
+    pub part: NewsPart = .Train
+    /// The groups to load. Empty for all 20.
+    pub categories: Vec<str> = []
+    /// Takes out everything up to the first empty line.
+    pub remove_headers: bool = false
+    /// Takes out what looks like a signature.
+    pub remove_footers: bool = false
+    /// Takes out lines that quote another message.
+    pub remove_quotes: bool = false
+}
+
+/// Messages from newsgroups.
+pub struct News {
+    pub data: Vec<str>
+    /// Where each message is in the archive.
+    pub paths: Vec<str>
+    /// The place of each message's group in `target_names`.
+    pub y: Vec<f64>
+    pub target_names: Vec<str>
+}
+
+/// Text in which every byte is the character with that number.
+fn from_latin1(raw: [u8]) -> str {
+    let high: u64 = 0
+    for b in raw { high += (b >> 7).to_u64() }
+    if high == 0 { return std.text.from_utf8_slice(raw) ?? "" }
+    let out: Vec<u8> = Vec.with_capacity<u8>(raw.len() + high)
+    for b in raw {
+        if b < 128 { out.push(b) } else {
+            out.push(192 | b >> 6)
+            out.push(128 | b & 63)
+        }
+    }
+    std.text.from_utf8_slice(out) ?? ""
+}
+
+/// Everything after the first empty line.
+fn without_header(text: str) -> str {
+    let raw: [u8] = text
+    for k in 1..raw.len() { if raw[k] == '\n' && raw[k - 1] == '\n' { return text[k + 1..].clone() } }
+    ""
+}
+
+const QUOTING: [str; 5] = ["writes in", "writes:", "wrote:", "says:", "said:"]
+
+/// The lines that do not quote someone.
+fn without_quotes(text: str) -> str {
+    let out = ""
+    let is_first = true
+    for line in std.text.split(text, "\n") {
+        let quotes = std.text.starts_with(line, ">") || std.text.starts_with(line, "|") || std.text.starts_with(line, "In article") || std.text.starts_with(line, "Quoted from")
+        for q in QUOTING { quotes = quotes || std.text.contains(line, q) }
+        if quotes { continue }
+        if !is_first { out.push("\n") }
+        out.push(line)
+        is_first = false
+    }
+    out
+}
+
+/// Whether Python counts a character of Latin-1 as blank. The second byte is only looked at after 194.
+priv fn blank_size(raw: [u8], at: u64) -> u64 {
+    let b = raw[at]
+    if b == ' ' || (b >= 9 && b <= 13) || (b >= 28 && b <= 31) { return 1 }
+    if b == 194 && (raw[at + 1] == 133 || raw[at + 1] == 160) { 2 } else { 0 }
+}
+
+/// Where a text starts and ends without the blanks around it.
+priv fn trimmed(raw: [u8], start: u64, stop: u64) -> (u64, u64) {
+    let (from, to) = (start, stop)
+    while from < to && blank_size(raw, from) > 0 { from += blank_size(raw, from) }
+    while to > from {
+        if blank_size(raw, to - 1) == 1 { to -= 1 }
+        else if to - from >= 2 && raw[to - 2] == 194 && blank_size(raw, to - 2) == 2 { to -= 2 }
+        else { break }
+    }
+    (from, to)
+}
+
+/// Everything before the last line that is empty or a row of dashes.
+fn without_footer(text: str) -> str {
+    let raw: [u8] = text
+    let (from, end) = trimmed(raw, 0, raw.len())
+    let stop = end
+    loop {
+        let start = stop
+        while start > from && raw[start - 1] != '\n' { start -= 1 }
+        // On the first line there is nothing in front to keep.
+        if start == from { return text.clone() }
+        let (a, b) = trimmed(raw, start, stop)
+        let is_rule = true
+        for k in a..b { is_rule = is_rule && raw[k] == '-' }
+        if is_rule { return text[from..start - 1].clone() }
+        stop = start - 1
+    }
+}
+
+/// The messages of one half of the archive, in the order in which scikit-learn keeps them.
+fn half(all: [(str, Vec<u8>)], folder: str) -> Vec<u64> {
+    let some: Vec<u64> = [i for i in 0..all.len() if std.text.starts_with(all[i].0, folder)]
+    // Every group is a folder, and a path holds the group before the name.
+    some.sort_by({ a, b => std.Ord.cmp(all[a].0, all[b].0) })
+    let r = sanguine.random.State.seeded(0)
+    [some[i] for i in r.permutation(some.len())]
+}
+
+fn group_of(path: str) -> str {
+    let from = (std.text.find(path, "/") ?? 0) + 1
+    path[from..from + (std.text.find(path[from..], "/") ?? 0)].clone()
+}
+
+fn news(all: [(str, Vec<u8>)], o: NewsFetch, order: Order) -> News needs { std.tasks.Tasks } fails { Error } {
+    let picked: Vec<u64> = []
+    if o.part != .Test { picked.append_move(half(all, "20news-bydate-train/")) }
+    if o.part != .Train { picked.append_move(half(all, "20news-bydate-test/")) }
+    let names: Vec<str> = [group_of(all[i].0) for i in picked]
+    names.sort_by({ a, b => std.Ord.cmp(a, b) })
+    names.dedup()
+    if !o.categories.is_empty() {
+        for c in o.categories { if code_of(names, c) < 0.0 { fail Error.InvalidParameter { name: "categories" } } }
+        names = [n.clone() for n in names if o.categories.contains(n)]
+        picked = [i for i in picked if o.categories.contains(group_of(all[i].0))]
+    }
+    if order.mix {
+        let r = sanguine.random.State.seeded(order.seed)
+        picked = [picked[i] for i in r.permutation(picked.len())]
+    }
+    let data = std.tasks.par_map(picked) { i =>
+        let text = from_latin1(all[i].1)
+        if o.remove_headers { text = without_header(text) }
+        if o.remove_footers { text = without_footer(text) }
+        if o.remove_quotes { text = without_quotes(text) }
+        text
+    }
+    News { data, paths: [all[i].0.clone() for i in picked], y: [code_of(names, group_of(all[i].0)) for i in picked], target_names: names }
+}
+
+fn save_news(source: Source) -> str needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, Error } {
+    let file = Remote { name: "20news-bydate.tar.gz", url: "https://ndownloader.figshare.com/files/5975967", sha256: "8f1b2514ca22a5ade8fbb9cfa5727df95fa587f4c87b786e15c759fa66d95610" }
+    save(file, sanguine.datasets.get_data_home(source.home)?, source)?
+}
+
+/// 18846 messages from 20 newsgroups. scikit-learn mixes them with seed 42 unless asked not to.
+/// sklearn: datasets.fetch_20newsgroups
+pub fn fetch_20newsgroups(o: NewsFetch, order: Order, source: Source) -> News needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, Error } {
+    let path = save_news(source)?
+    let folder = match o.part { .Train => "20news-bydate-train/", .Test => "20news-bydate-test/", .All => "" }
+    news(members(path, { name => std.text.starts_with(name, folder) })?, o, order)?
+}

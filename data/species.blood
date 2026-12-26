@@ -1,0 +1,146 @@
+namespace data
+
+const NO_DATA: i64 = -9999
+
+/// Where animals of a kind were seen.
+@derive(Eq)
+pub struct Sighting {
+    pub species: str
+    pub longitude: f32
+    pub latitude: f32
+}
+
+/// Two mammals of South America: where they were seen, and maps of the land.
+pub struct Species {
+    /// 14 maps, line by line from the north, with -9999 for the sea.
+    pub coverages: Vec<Vec<i16>>
+    pub train: Vec<Sighting>
+    pub test_part: Vec<Sighting>
+    /// How many places a map has from west to east.
+    pub width: u64
+    /// How many places a map has from north to south.
+    pub height: u64
+    pub west: f64
+    pub south: f64
+    /// The size of a place in degrees.
+    pub grid_size: f64
+}
+
+/// Reads a map of whole numbers with six lines on top, the last of which names the number that stands for no data.
+fn read_map(text: [u8], width: u64, height: u64, mend: bool) -> Option<Vec<i16>> {
+    let at: u64 = 0
+    let missing = NO_DATA
+    for line in 0u64..6 {
+        let stop = std.bytes.find_byte(text, at, text.len(), '\n')
+        if line == 5 {
+            let k = stop
+            while k > at && text[k - 1] > ' ' { k -= 1 }
+            missing = (next_number(text, mut k)?).to_i64()
+        }
+        at = std.num.min(stop + 1, text.len())
+    }
+    let out: Vec<i16> = Vec.filled(width * height, 0)
+    // Most numbers equal the one before. Those are found by comparing eight bytes instead of reading digits.
+    let (count, last, last_word, last_mask, last_size) = (0u64, 0i16, 1u64, 0u64, 0u64)
+    while at < text.len() {
+        if at + 8 <= text.len() {
+            let ahead = std.bytes.load_u64_le(text, at)
+            if ahead & last_mask == last_word && count < out.len() {
+                out[count] = last
+                count += 1
+                at += last_size
+                continue
+            }
+        }
+        let from = at
+        let is_negative = text[at] == '-'
+        if is_negative { at += 1 }
+        let digits = at
+        let v: i32 = 0
+        while at < text.len() {
+            let d = text[at].wrapping_sub(48)
+            if d > 9 { break }
+            v = v.wrapping_mul(10).wrapping_add(d.to_i32())
+            at += 1
+        }
+        if at == digits {
+            if is_negative || text[at] > ' ' { return .None }
+            at += 1
+            continue
+        }
+        if at - digits > 5 || v > 32767 || count == out.len() || (at < text.len() && text[at] > ' ') { return .None }
+        last = (if is_negative { -v } else { v }).to_i16()
+        out[count] = last
+        count += 1
+        // With the blank that follows, so that 12 is not taken for the start of 123.
+        last_size = at + 1 - from
+        if last_size < 8 && from + 8 <= text.len() {
+            last_mask = (1u64 << (8 * last_size)) - 1
+            last_word = std.bytes.load_u64_le(text, from) & last_mask
+        } else {
+            last_mask = 0
+            last_word = 1
+        }
+        at += 1
+    }
+    if count != out.len() { return .None }
+    if missing != NO_DATA {
+        if mend {
+            for k in 0..out.len() { if out[k].to_i64() == missing { out[k] = NO_DATA.to_i16() } }
+        } else {
+            // scikit-learn takes the number for a line, counted from the end if it is negative.
+            let line = if missing < 0 { missing + height.to_i64() } else { missing }
+            if line < 0 || line >= height.to_i64() { return .None }
+            for k in 0..width { out[line.to_u64() * width + k] = NO_DATA.to_i16() }
+        }
+    }
+    .Some(out)
+}
+
+/// Reads lines like `bradypus_variegatus_0,-65.3833,-10.3833` below a line of titles.
+fn read_sightings(text: [u8]) -> Option<Vec<Sighting>> {
+    let out: Vec<Sighting> = []
+    let at = std.bytes.find_byte(text, 0, text.len(), '\n') + 1
+    while at < text.len() {
+        let comma = std.bytes.find_byte(text, at, text.len(), ',')
+        if comma == text.len() { return .None }
+        let species = std.text.from_utf8_slice(text[at..std.num.min(comma, at + 22)]) ?? return .None
+        at = comma + 1
+        let longitude = next_number(text, mut at)?
+        if at == text.len() || text[at] != ',' { return .None }
+        at += 1
+        let latitude = next_number(text, mut at)?
+        out.push(Sighting { species, longitude: longitude.to_f32(), latitude: latitude.to_f32() })
+        while at < text.len() && text[at] <= ' ' { at += 1 }
+    }
+    .Some(out)
+}
+
+/// Where a sloth and a rice rat were seen, and 14 maps of the climate and the land. Two of the maps have -128
+/// for the sea. scikit-learn overwrites one line of them instead of these places. `mend` puts -9999 there and
+/// keeps the line.
+/// sklearn: datasets.fetch_species_distributions
+pub fn fetch_species_distributions(mend: bool, source: Source) -> Species needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, Error } {
+    let home = sanguine.datasets.get_data_home(source.home)?
+    let samples = save(Remote { name: "samples.zip", url: "https://ndownloader.figshare.com/files/5976075", sha256: "abb07ad284ac50d9e6d20f1c4211e0fd3c098f7f85955e89d321ee8efe37ac28" }, home, source)?
+    let maps = save(Remote { name: "coverages.zip", url: "https://ndownloader.figshare.com/files/5976078", sha256: "4d862674d72e79d6cee77e63b98651ec7926043ba7d39dcb31329cf3f6073807" }, home, source)?
+    let seen = zip.Archive.from_bytes(std.sys.Fs.read(samples)?) ?? fail Error.Damaged { path: samples }
+    let train = sightings(seen, "samples/alltrain.csv", samples)?
+    let test_part = sightings(seen, "samples/alltest.csv", samples)?
+    let (width, height) = (1212u64, 1592u64)
+    let archive = zip.Archive.from_bytes(std.sys.Fs.read(maps)?) ?? fail Error.Damaged { path: maps }
+    let read = std.tasks.par_map([i for i in 0..archive.entries().len()]) { i =>
+        match (try archive.bytes_at(i, zip.Options.default())).ok() {
+            .Some(text) => read_map(text, width, height, mend)
+            .None => Option.None
+        }
+    }
+    let coverages: Vec<Vec<i16>> = []
+    for m in move read { coverages.push(m ?? fail Error.Damaged { path: maps }) }
+    Species { coverages, train, test_part, width, height, west: -94.8, south: -56.05, grid_size: 0.05 }
+}
+
+priv fn sightings(archive: zip.Archive, name: str, path: str) -> Vec<Sighting> fails { Error } {
+    let text = archive.bytes(name, zip.Options.default()) ?? fail Error.Damaged { path: path.clone() }
+    read_sightings(text) ?? fail Error.Damaged { path: path.clone() }
+}

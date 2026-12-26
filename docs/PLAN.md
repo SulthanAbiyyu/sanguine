@@ -40,6 +40,16 @@ git commit                                                        # the hook run
 | Models are plain structs, and model selection takes closures | Blood traits cannot use threads or BLAS, but a closure can use the services of its caller. Only `Transformer` and `FitCallback` are traits |
 | Matrix products say `needs { sanguine.linalg.Products }` | `main` picks `sanguine.linalg.Pure`, which is Blood, or `native.Blas`, which calls Accelerate or OpenBLAS |
 | `caps: [.Env, .Fs]` | Only the readers and writers in `datasets` use files, and they say so with `needs { std.sys.Fs }`. The library cannot touch the network or the clock |
+| The `fetch_*` functions and the two sample pictures are in the package `data` | Only programs that download need the network, `tar`, `zip` and `image`. `main` brings the network with `http.Client.Host` |
+
+## Downloaded datasets
+
+- Every archive is checked against the SHA-256 that scikit-learn has for it, and again each time it is read. OpenML only gives an MD5, so that is what `fetch_openml` checks.
+- Blood calls its own TLS client pre-alpha and unaudited, and it only speaks TLS 1.3. The hashes catch a changed file, but not a changed answer from OpenML about which file to load.
+- The archives stay in the data folder, and there is no second copy of the result. Only the faces of `fetch_lfw_*` are kept decoded, one file for each size.
+- `fetch_species_distributions` gives the same maps as scikit-learn, which overwrites row 1464 of two of them by accident. `mend: true` gives the right ones.
+- `fetch_openml` also reads datasets with columns of free text, which scikit-learn only does with pandas.
+- If a sparse dataset leaves out a target, `fetch_openml` gives 0. scikit-learn gives whatever was in memory there.
 
 ## Order of work
 
@@ -56,9 +66,7 @@ Each wave uses only what earlier waves built.
 
 ## What is left
 
-All waves are done except for these names. They stay unticked in [FEATURES.md](FEATURES.md).
-
-**Needs a download.** The twelve `fetch_*` functions get their data from the network, which the library cannot reach. They will go in a separate package. `load_sample_image` and `load_sample_images` need a JPEG decoder, and Pillow to check it against.
+All waves are done, and so are the datasets to download. These names stay unticked in [FEATURES.md](FEATURES.md).
 
 **Only makes sense in Python.** These have no honest counterpart here:
 
@@ -105,4 +113,12 @@ Speed is a goal for every feature, so these are open work, not accepted results.
 | `murmurhash3_32`, 1 MB | about 1.0x | Each word needs the hash of the one before, so both sides wait for the same multiplications |
 | `GammaRegressor` | about 1.0x | Even, not faster |
 | Eigenvectors of a 1000 x 1000 matrix | about 0.9x | Not a feature of its own. Smaller ones are faster than LAPACK |
+| `fetch_file` | about 1.0x | Nearly all of the time is the SHA-256 of the file. It takes 26 times less memory |
 | `clear_data_home` | about 1.0x | Nearly all of the time is the system deleting files |
+
+Two more are faster, but take more memory:
+
+| Case | Memory | Why |
+|---|---|---|
+| `fetch_rcv1` | about 2x | Column numbers take 64 bits here and 32 bits in SciPy |
+| `fetch_20newsgroups_vectorized` | about 1.2x | It counts the words each time, where scikit-learn reads the counts that it kept |

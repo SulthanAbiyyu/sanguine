@@ -1,0 +1,216 @@
+namespace bench
+
+/// Datasets that `tools/downloads.py` has put there. The client answers nothing, so no case can reach the network.
+const DOWNLOADS: str = ".build/downloads"
+
+fn fetch_file(mut c: Case) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    let file = std.fs_ops.TempFile.create("sanguine")?
+    let folder = "${file.path()}-files"
+    defer file.remove()
+    defer { let _ = (try std.sys.Fs.remove_tree(folder)).ok() }
+    std.sys.Fs.make_dir_all(folder)?
+    let zeros = std.sys.Fs.open("$folder/zeros", .Truncate)?
+    defer std.sys.Fs.close_quiet(move zeros)
+    let piece: Vec<u8> = Vec.filled(1_000_000, 0)
+    for _ in 0..64 { std.sys.Fs.write_all(zeros, piece)? }
+    let o = data.FileFetch { folder: folder.clone(), name: "zeros", sha256: "dbcb3a959f7dba70347a2e6f528f421c67701b8ed5dbed575ff22f6eb4fb94b7" }
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { [data.fetch_file("https://example.com/zeros", o, data.Source {})?.len().to_f64() - folder.len().to_f64()] }?
+    }
+}
+
+fn fetch_california_housing(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { let d = data.fetch_california_housing(data.Source { home: DOWNLOADS.clone() })?
+ d.x.data.append_copy(d.y)
+ d.x.data }?
+    }
+}
+
+fn fetch_covtype(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { let d = data.fetch_covtype(data.Order {}, data.Source { home: DOWNLOADS.clone() })?
+ [d.x.data[i * 7919] + d.y[i] for i in 0..3961] }?
+    }
+}
+
+fn fetch_olivetti_faces(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { data.fetch_olivetti_faces(data.Order { mix: true }, data.Source { home: DOWNLOADS.clone() })?.x.data }?
+    }
+}
+
+fn fetch_species_distributions(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { let d = data.fetch_species_distributions(false, data.Source { home: DOWNLOADS.clone() })?
+ let out: Vec<f64> = [s.longitude.to_f64() + s.latitude.to_f64() for s in d.train]
+ for m in d.coverages { for i in 0u64..1000 { out.push(m[i * 1929].to_f64()) } }
+ for m in d.coverages { for i in 0u64..1212 { out.push(m[1464 * 1212 + i].to_f64()) } }
+ out }?
+    }
+}
+
+fn fetch_kddcup99(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { let d = data.fetch_kddcup99(data.KddFetch {}, data.Order {}, data.Source { home: DOWNLOADS.clone() })?
+ let out: Vec<f64> = [d.x.data[i * 997] for i in 0u64..20316]
+ for i in 0u64..4941 { out.push(d.y[i * 99]) }
+ out }?
+    }
+}
+
+fn fetch_kddcup99_http(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { let d = data.fetch_kddcup99(data.KddFetch { which: .Http }, data.Order { mix: true, seed: 3 }, data.Source { home: DOWNLOADS.clone() })?
+ d.x.data }?
+    }
+}
+
+fn fetch_20newsgroups(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { let d = data.fetch_20newsgroups(data.NewsFetch {}, data.Order { mix: true, seed: 42 }, data.Source { home: DOWNLOADS.clone() })?
+ let out: Vec<f64> = []
+ for i in 0..d.y.len() { out.push(std.text.char_count(d.data[i]).to_f64() + d.y[i]) }
+ out }?
+    }
+}
+
+fn fetch_20newsgroups_stripped(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { let d = data.fetch_20newsgroups(data.NewsFetch { part: .All, categories: ["sci.space", "rec.autos", "alt.atheism"], remove_headers: true, remove_footers: true, remove_quotes: true }, data.Order { mix: true, seed: 42 }, data.Source { home: DOWNLOADS.clone() })?
+ let out: Vec<f64> = []
+ for i in 0..d.y.len() { out.push(std.text.char_count(d.data[i]).to_f64() + d.y[i]) }
+ out }?
+    }
+}
+
+fn fetch_20newsgroups_vectorized(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error, sanguine.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { let d = data.fetch_20newsgroups_vectorized(data.NewsFetch { part: .All }, true, data.Source { home: DOWNLOADS.clone() })?
+ let out: Vec<f64> = [d.x.values.len().to_f64()]
+ for i in 0..d.x.rows { let sum = 0.0
+ for k in d.x.starts[i]..d.x.starts[i + 1] { sum += d.x.values[k] * (d.x.places[k] % 1009).to_f64() }
+ out.push(sum + d.y[i]) }
+ out }?
+    }
+}
+
+fn fetch_rcv1(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { let d = data.fetch_rcv1(.All, data.Order {}, data.Source { home: DOWNLOADS.clone() })?
+ let out: Vec<f64> = [d.x.values.len().to_f64(), d.y.values.len().to_f64()]
+ for k in 0u64..4000 { let i = k * 201
+ let sum = d.ids[i].to_f64()
+ for p in d.x.starts[i]..d.x.starts[i + 1] { sum += d.x.values[p] * (d.x.places[p] % 1009).to_f64() }
+ for t in d.y.row_places(i) { sum += t.to_f64() }
+ out.push(sum) }
+ out }?
+    }
+}
+
+fn load_sample_image(mut c: Case) fails { data.Error } {
+    c.run() { [p.to_f64() for p in data.load_sample_image("china.jpg")?.pixels] }?
+}
+
+fn load_sample_images(mut c: Case) needs { std.tasks.Tasks } fails { data.Error } {
+    // A running total, so that every point counts even though only some of the output is compared.
+    c.run() { let (out, sum): (Vec<f64>, u64) = ([], 0)
+ for p in data.load_sample_images()? { for i in 0..p.1.height {
+ for k in 0..p.1.width * 3 { sum += p.1.pixels[i * p.1.width * 3 + k].to_u64() * (k % 1009 + 1) }
+ out.push(sum.to_f64()) } }
+ out }?
+}
+
+fn fetch_lfw_people(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { let d = data.fetch_lfw_people(data.LfwFetch {}, data.Source { home: DOWNLOADS.clone() })?
+ let out: Vec<f64> = [d.x.rows.to_f64(), d.x.cols.to_f64(), d.target_names.len().to_f64()]
+ for i in 0..d.x.rows { let sum = d.y[i]
+ let k: u64 = 0
+ for v in d.x.row(i) { sum += v * (k % 1009).to_f64()
+ k += 1 }
+ out.push(sum) }
+ out }?
+    }
+}
+
+fn fetch_lfw_people_color(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { let o = data.LfwFetch { least_pictures: 20, color: true, funneled: false, resize: .Some(0.8) }
+ let d = data.fetch_lfw_people(o, data.Source { home: DOWNLOADS.clone() })?
+ let out: Vec<f64> = [d.x.rows.to_f64(), d.x.cols.to_f64(), d.target_names.len().to_f64()]
+ for i in 0..d.x.rows { let sum = d.y[i]
+ let k: u64 = 0
+ for v in d.x.row(i) { sum += v * (k % 1009).to_f64()
+ k += 1 }
+ out.push(sum) }
+ out }?
+    }
+}
+
+fn fetch_lfw_pairs(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { let d = data.fetch_lfw_pairs(.Train, data.LfwFetch {}, data.Source { home: DOWNLOADS.clone() })?
+ let out: Vec<f64> = [d.x.rows.to_f64(), d.x.cols.to_f64()]
+ for i in 0..d.x.rows { let sum = d.y[i]
+ let k: u64 = 0
+ for v in d.x.row(i) { sum += v * (k % 1009).to_f64()
+ k += 1 }
+ out.push(sum) }
+ out }?
+    }
+}
+
+fn fetch_lfw_pairs_folds(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { let d = data.fetch_lfw_pairs(.TenFolds, data.LfwFetch {}, data.Source { home: DOWNLOADS.clone() })?
+ let out: Vec<f64> = [d.x.rows.to_f64(), d.x.cols.to_f64()]
+ for i in 0..d.x.rows { let sum = d.y[i]
+ let k: u64 = 0
+ for v in d.x.row(i) { sum += v * (k % 1009).to_f64()
+ k += 1 }
+ out.push(sum) }
+ out }?
+    }
+}
+
+fn fetch_openml(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { let d = data.fetch_openml(data.OpenMlFetch { id: .Some(1590) }, data.Source { home: DOWNLOADS.clone(), download: false })?
+ openml_sums(d) }?
+    }
+}
+
+fn fetch_openml_sparse(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { let d = data.fetch_openml(data.OpenMlFetch { id: .Some(292) }, data.Source { home: DOWNLOADS.clone(), download: false })?
+ openml_sums(d) }?
+    }
+}
+
+/// A number per row. What is not known counts as 7.25.
+priv fn openml_sums(d: data.OpenMl) -> Vec<f64> {
+    let out: Vec<f64> = []
+    // scikit-learn gives the words of the target, which are compared by their place in the alphabet.
+    let words = d.target_categories[0].clone()
+    let place: Vec<f64> = []
+    for a in words {
+        let before: f64 = 0.0
+        for b in words { if std.Ord.cmp(b, a) == .Less { before += 1.0 } }
+        place.push(before)
+    }
+    let size = d.y.rows
+    match d.x {
+        .Dense { x } => { for i in 0..size {
+            let sum = place[d.y.data[i].to_u64()]
+            for j in 0..x.cols { let v = x.data[i * x.cols + j]; sum += (if v.is_nan() { 7.25 } else { v }) * (j + 1).to_f64() }
+            out.push(sum)
+        } }
+        .Sparse { x } => { for i in 0..size {
+            let sum = place[d.y.data[i].to_u64()]
+            for k in x.starts[i]..x.starts[i + 1] { sum += x.values[k] * (x.places[k] + 1).to_f64() }
+            out.push(sum)
+        } }
+    }
+    out
+}

@@ -1,7 +1,7 @@
 """Benchmark sanguine against scikit-learn and write one Markdown report per case.
 
 usage: bench.py run CASE... [--parity-only]
-       bench.py run --all [--parity-only] [--shard 2/4]
+       bench.py run --all [--parity-only] [--offline] [--shard 2/4]
        bench.py parse [CASE...]    print the reports as JSON
        bench.py index              rebuild docs/benchmarks/README.md
 
@@ -24,6 +24,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import cases
+import downloads
 
 ROOT = Path(__file__).resolve().parent.parent
 REPORTS = ROOT / "docs/benchmarks"
@@ -53,7 +54,7 @@ def execute(command, extra_env):
     cpu = usage.ru_utime + usage.ru_stime
     counter = lambda label: int(found[1]) if (found := re.search(rf"(\d+)\s+{label}", err)) else None
     rss = counter("maximum resident set size") if darwin else usage.ru_maxrss * 1024
-    return json.loads(out), cpu, rss, counter("instructions retired"), counter("cycles elapsed")
+    return json.loads(out.splitlines()[-1]), cpu, rss, counter("instructions retired"), counter("cycles elapsed")
 
 
 def measure(impl, command, extra_env, setup):
@@ -228,6 +229,7 @@ def check_all(names):
 
 def run(names, parity_only):
     BINARY.parent.mkdir(exist_ok=True)
+    downloads.ensure({f for name in names for f in cases.REGISTRY[name].downloads})
     subprocess.run(["blood", "build", "bench.main", "-o", str(BINARY)], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
     if parity_only:
         return check_all(names)
@@ -240,6 +242,8 @@ def run(names, parity_only):
             ("sklearn", python, {}),
             ("sklearn_1t", python, SINGLE_THREAD),
         ]
+        if case.downloads:
+            execute([*python, "0"], {})  # Fills scikit-learn's cache, which two programs cannot do at once.
         # Setup runs report no wall time, so they can share the machine. Timed runs never do.
         with ThreadPoolExecutor(len(programs)) as pool:
             setups = list(pool.map(lambda p: execute([*p[1], "0"], p[2]), programs))
@@ -264,6 +268,7 @@ def main():
     parser.add_argument("names", nargs="*")
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--parity-only", action="store_true")
+    parser.add_argument("--offline", action="store_true", help="with --all: leave out cases that need a download")
     parser.add_argument("--shard", default="1/1", help="with --all: which part of the cases to run, such as 2/4")
     args = parser.parse_args()
     if unknown := [n for n in args.names if n not in cases.REGISTRY]:
@@ -274,7 +279,8 @@ def main():
         write_index()
     else:
         part, parts = map(int, args.shard.split("/"))
-        names = list(cases.REGISTRY)[part - 1 :: parts] if args.all else args.names
+        every = [n for n, c in cases.REGISTRY.items() if not (args.offline and c.downloads)]
+        names = every[part - 1 :: parts] if args.all else args.names
         if not names:
             sys.exit("bench: name at least one case, or pass --all")
         sys.exit(not run(names, args.parity_only))

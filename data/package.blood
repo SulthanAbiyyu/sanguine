@@ -1,0 +1,13 @@
+/// The datasets that scikit-learn downloads. They are apart from `sanguine` so that only programs that want them get network access.
+Package {
+    name: "data"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler]
+    test_caps: [.Clock, .Env, .Fs, .Process, .Random, .Scheduler]
+    deps: [
+        Dep { name: "sanguine", caps: [.Env, .Fs] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "tar", source: .Blood }
+        Dep { name: "zip", source: .Blood }
+    ]
+}

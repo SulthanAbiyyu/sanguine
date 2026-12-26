@@ -1,0 +1,76 @@
+namespace data
+
+/// An archive with one picture of a single shade per name.
+fn small_archive(faces: [(str, u8)]) -> Vec<u8> fails { Error } {
+    let w = tar.Writer.new()
+    let out: Vec<u8> = []
+    for f in faces {
+        let pixels: Vec<u8> = Vec.filled(SIDE * SIDE * 4, 255)
+        for i in 0..SIDE * SIDE { pixels[4 * i] = f.1; pixels[4 * i + 1] = 0; pixels[4 * i + 2] = 0 }
+        let raw = image.png_encode(image.Image { w: SIDE.to_u32(), h: SIDE.to_u32(), pixels }) ?? fail Error.Damaged { path: "" }
+        w.write_entry(tar.Header.file(f.0, raw.len()), raw, mut out) ?? fail Error.Damaged { path: "entry" }
+    }
+    w.finish(mut out) ?? fail Error.Damaged { path: "" }
+    std.compress.gzip.compress(out)
+}
+
+test "fetch_lfw_people sorts, picks and mixes the faces" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.write("/a.tgz", small_archive([("lfw/Bo_Li/Bo_Li_0002.jpg", 51), ("lfw/Al_Fa/Al_Fa_0001.jpg", 255), ("lfw/Bo_Li/Bo_Li_0001.jpg", 0)])?)?
+        let a = album("/a.tgz", LfwFetch {})?
+        assert [n.1.clone() for n in a.names] == ["Al_Fa_0001.jpg", "Bo_Li_0001.jpg", "Bo_Li_0002.jpg"]
+        assert (a.height, a.width) == (62, 47)
+        // np.random.RandomState(42).permutation(3) is 0, 1, 2.
+        let all = people(a, LfwFetch {})?
+        assert all.target_names == ["Al Fa", "Bo Li"]
+        assert all.y == [0.0, 1.0, 1.0]
+        assert (all.x.rows, all.x.cols) == (3, 62 * 47)
+        assert [all.x.row(i)[100] for i in 0u64..3] == [(1.0f32 / 3.0).to_f64(), 0.0, (0.2f32 / 3.0).to_f64()]
+        let some = people(a, LfwFetch { least_pictures: 2, color: true })?
+        assert some.target_names == ["Bo Li"]
+        assert (some.x.rows, some.x.cols, some.channels) == (2, 62 * 47 * 3, 3)
+        assert (try people(a, LfwFetch { least_pictures: 3 })).ok() is .None
+
+        // What is kept gives the same faces, and nothing else is taken for it.
+        let kept = a.to_bytes()
+        let again = Album.from_bytes(kept.clone()) ?? fail Error.Damaged { path: "" }
+        assert people(again, LfwFetch {})?.x.data == all.x.data
+        assert Album.from_bytes(kept[..kept.len() - 1].to_vec()) is .None
+        assert Album.from_bytes([]) is .None
+        kept[60] = kept[60] ^ 1
+        assert Album.from_bytes(move kept) is .None
+    }
+}
+
+test "fetch_lfw_people refuses sizes that do not fit" {
+    for o in [LfwFetch { bottom: 251 }, LfwFetch { top: 195 }, LfwFetch { right: 78 }, LfwFetch { resize: .Some(0.0) }, LfwFetch { resize: .Some(0.001) }] {
+        assert (try o.size()).ok() is .None
+    }
+    assert LfwFetch { resize: .None }.size()? == (125, 94)
+}
+
+test "a picture of another size is damage" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.write("/a.tgz", std.compress.gzip.compress(b"not a tar file"))?
+        assert (try album("/a.tgz", LfwFetch {})).ok() is .None
+        assert cut_face(b"no picture", LfwFetch {}, 62, 47) is .None
+    }
+}
+
+test "fetch_lfw_pairs puts two faces into a row" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.write("/a.tgz", small_archive([("lfw/Bo_Li/Bo_Li_0001.jpg", 0), ("lfw/Al_Fa/Al_Fa_0001.jpg", 255), ("lfw/Bo_Li/Bo_Li_0002.jpg", 51)])?)?
+        let a = album("/a.tgz", LfwFetch {})?
+        let damage = Error.Damaged { path: "" }
+        let two = pairs(a, "2\nBo_Li\t2\t1\nAl_Fa\t1\tBo_Li\t2\n", LfwFetch {}) ?? fail damage
+        assert two.y == [1.0, 0.0]
+        let face = two.height * two.width
+        assert (two.x.rows, two.x.cols) == (2, 2 * face)
+        let (light, dark) = ((1.0f32 / 3.0).to_f64(), (0.2f32 / 3.0).to_f64())
+        assert (two.x.row(0)[0], two.x.row(0)[face]) == (dark, 0.0)
+        assert (two.x.row(1)[0], two.x.row(1)[face]) == (light, dark)
+        for bad in ["", "Bo_Li\t0\t1\n", "Bo_Li\t1\t3\n", "Cy\t1\t1\n", "Bo_Li\t1\tx\n", "Bo_Li\t1\tAl_Fa\t1\t1\n"] {
+            assert pairs(a, bad, LfwFetch {}) is .None
+        }
+    }
+}

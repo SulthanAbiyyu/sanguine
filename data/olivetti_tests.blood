@@ -1,0 +1,24 @@
+namespace data
+
+priv fn push_word(mut out: Vec<u8>, v: u64) { for k in 0u64..4 { out.push((v >> (24 - 8 * k) & 255).to_u8()) } }
+
+test "fetch_olivetti_faces turns the pictures upright" {
+    provide { std.tasks.PoolTasks } {
+        let raw: Vec<u8> = Vec.filled(126, 32)
+        raw.append_move(b"MI".to_vec())
+        for v in [14u64, 0, 6, 8, 6, 0, 5, 8, 4096, 400, 1, 5] { push_word(mut raw, v) }
+        raw.append_move(b"faces\0\0\0".to_vec())
+        for v in [2u64, 4096 * 400] { push_word(mut raw, v) }
+        for i in 0u64..400 { for k in 0u64..4096 { raw.push(if i == 0 && k < 64 { 10 + (k % 2).to_u8() } else if i == 399 { 60 } else { 10 }) } }
+        let faces = olivetti(raw, "x")?
+        // The first 64 bytes are the left side of the first picture.
+        assert faces.x.row(0)[0] == 0.0
+        assert faces.x.row(0)[64] == 0.02f32.to_f64()
+        assert faces.x.row(0)[1] == 0.0
+        assert faces.x.row(399)[7] == 1.0
+        assert (faces.y[9], faces.y[10], faces.y[399]) == (0.0, 1.0, 39.0)
+        assert (try olivetti(raw[..500_000], "x")).ok() is .None
+        raw[128 + 3] = 9
+        assert (try olivetti(raw, "x")).ok() is .None
+    }
+}

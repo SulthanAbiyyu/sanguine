@@ -1,0 +1,141 @@
+namespace data
+
+const TENS: [f64; 23] = [1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22]
+/// How much text one task reads.
+const BLOCK: u64 = 131_072
+const LONGEST: u64 = 9_007_199_254_740_992
+
+/// Reads the number that starts at `at` and moves `at` to the byte after it. `None` if there is no number.
+@inline fn next_number(text: [u8], mut at: u64) -> Option<f64> {
+    let from = at
+    let is_negative = at < text.len() && text[at] == '-'
+    if is_negative { at += 1 }
+    let (digits, decimals, count) = (0u64, 0u64, 0u64)
+    while at < text.len() {
+        let d = text[at].wrapping_sub(48)
+        if d > 9 { break }
+        digits = digits.wrapping_mul(10).wrapping_add(d.to_u64())
+        count += 1
+        at += 1
+    }
+    if at < text.len() && text[at] == '.' {
+        at += 1
+        let point = at
+        while at < text.len() {
+            let d = text[at].wrapping_sub(48)
+            if d > 9 { break }
+            digits = digits.wrapping_mul(10).wrapping_add(d.to_u64())
+            at += 1
+        }
+        decimals = at - point
+        count += decimals
+    }
+    let is_plain = at == text.len() || (text[at] | 32) != 'e'
+    // Both parts are exact, so one division rounds correctly.
+    if is_plain && count > 0 && count < 19 && digits <= LONGEST && decimals < 23 {
+        let v = digits.to_f64() / TENS[decimals]
+        return .Some(if is_negative { -v } else { v })
+    }
+    while at < text.len() && text[at] > ' ' && text[at] != ',' && text[at] != ':' { at += 1 }
+    let word = std.text.from_utf8_slice(text[from..at]) ?? return .None
+    .Some(std.num.parse_f64(word) ?? return .None)
+}
+
+/// Where every `each`-th line starts, and how many lines there are. The last line needs no line break.
+fn line_starts(text: [u8], each: u64) -> (Vec<u64>, u64) needs { std.tasks.Tasks } {
+    let blocks = [(b * BLOCK, std.num.min((b + 1) * BLOCK, text.len())) for b in 0..(text.len() + BLOCK - 1) / BLOCK]
+    let counts = std.tasks.par_map(blocks) { b => std.bytes.count_byte(text[b.0..b.1], '\n') }
+    let lines: u64 = 0
+    let before: Vec<u64> = []
+    for c in counts {
+        before.push(lines)
+        lines += c
+    }
+    if !text.is_empty() && text[text.len() - 1] != '\n' { lines += 1 }
+    let block: u64 = 0
+    let wanted: Vec<(u64, u64)> = []
+    for k in 1..(lines + each - 1) / each {
+        // The line starts after this many line breaks.
+        let nth = k * each
+        while block + 1 < before.len() && before[block + 1] < nth { block += 1 }
+        wanted.push((blocks[block].0, nth - before[block]))
+    }
+    let starts: Vec<u64> = [0]
+    let rest = std.tasks.par_map(wanted) { w =>
+        let (at, left) = w
+        for _ in 0..left { at = std.bytes.find_byte(text, at, text.len(), '\n') + 1 }
+        at
+    }
+    starts.append_copy(rest)
+    (starts, lines)
+}
+
+/// Reads lines of numbers with a comma between them. Every line must have `cols` of them, of which the
+/// first `keep` are kept.
+fn read_table(text: [u8], cols: u64, keep: u64, path: str) -> sanguine.Matrix needs { std.tasks.Tasks } fails { Error } {
+    let each = std.num.max(1, BLOCK / (cols * 4))
+    let (starts, rows) = line_starts(text, each)
+    let x = sanguine.Matrix { rows, cols: keep, data: Vec.filled(rows * keep, 0.0) }
+    let bad = std.sync.Atomic.new<u64>(0)
+    std.tasks.par_for_chunks_mut(mut x.data, each * keep) { c, mut out =>
+        let k = starts[c]
+        for i in 0..out.len() / keep {
+            for j in 0..cols {
+                let v = next_number(text, mut k)
+                let ends = k == text.len() || text[k] == '\n' || text[k] == '\r'
+                if v is .None || ends != (j + 1 == cols) { let _ = bad.fetch_add(1, .Relaxed); return }
+                if j < keep { out[i * keep + j] = v ?? 0.0 }
+                k += 1
+            }
+            if k < text.len() && text[k - 1] == '\r' { k += 1 }
+        }
+    }
+    if bad.load(.Relaxed) > 0 { fail Error.Damaged { path: path.clone() } }
+    x
+}
+
+/// Unpacks a file that gzip packed.
+fn unzipped(path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    std.compress.gzip.decompress(std.sys.Fs.read(path)?, std.u64.MAX) ?? fail Error.Damaged { path: path.clone() }
+}
+
+/// The content of one file in an archive that tar and gzip packed.
+fn member(path: str, name: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let r = tar.Reader.new()
+    r.push(unzipped(path)?)
+    let out: Vec<u8> = []
+    let is_it = false
+    loop {
+        let step = r.next() ?? fail Error.Damaged { path: path.clone() }
+        match step {
+            .Entry { header } => { is_it = header.path == name }
+            .Data { at, len } => { if is_it { out.append_move(r.buffer()[at..at + len].to_vec()) } }
+            .EntryEnd => { if is_it { return out } }
+            .End | .NeedMore => fail Error.Damaged { path: path.clone() }
+        }
+    }
+}
+
+/// The files of an archive that `wants` picks by their path, as pairs of path and content.
+fn members(path: str, wants: |str| -> bool) -> Vec<(str, Vec<u8>)> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let r = tar.Reader.new()
+    r.push(unzipped(path)?)
+    let out: Vec<(str, Vec<u8>)> = []
+    let (name, is_wanted, held): (str, bool, Vec<u8>) = ("", false, [])
+    loop {
+        let step = r.next() ?? fail Error.Damaged { path: path.clone() }
+        match step {
+            .Entry { header } => {
+                is_wanted = header.kind is .Regular && wants(header.path)
+                name = header.path.clone()
+            }
+            .Data { at, len } => { if is_wanted { held.append_move(r.buffer()[at..at + len].to_vec()) } }
+            .EntryEnd => {
+                if is_wanted { out.push((name.clone(), std.mem.replace(mut held, []))) }
+                is_wanted = false
+            }
+            .End => return out
+            .NeedMore => fail Error.Damaged { path: path.clone() }
+        }
+    }
+}
