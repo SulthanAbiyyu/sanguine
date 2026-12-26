@@ -21,3 +21,8 @@ test "mean_absolute_error matches scikit-learn" {
     assert close(mean_absolute_error(TRUE, PRED, [])?, 0.5)
     assert close(mean_absolute_error(TRUE, PRED, WEIGHTS)?, 0.6)
 }
+
+test "mean_squared_error matches scikit-learn" {
+    assert close(mean_squared_error(TRUE, PRED, [])?, 0.35)
+    assert close(mean_squared_error(TRUE, PRED, WEIGHTS)?, 0.45)
+}

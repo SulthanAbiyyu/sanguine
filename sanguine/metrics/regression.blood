@@ -21,3 +21,11 @@ pub fn mean_absolute_error(y_true: [f64], y_pred: [f64], weights: [f64]) -> f64 
     let sum = sanguine.kernel.sum_pairs(y_true, y_pred, weights) { t, p => (t - p).abs() }
     check_score(sum / sanguine.kernel.total_weight(y_true.len(), weights), y_true, y_pred)?
 }
+
+/// Mean of `(y_true - y_pred)^2`.
+/// sklearn: metrics.mean_squared_error
+pub fn mean_squared_error(y_true: [f64], y_pred: [f64], weights: [f64]) -> f64 fails { sanguine.Error } {
+    check_targets(y_true, y_pred, weights)?
+    let sum = sanguine.kernel.sum_pairs(y_true, y_pred, weights) { t, p => (t - p) * (t - p) }
+    check_score(sum / sanguine.kernel.total_weight(y_true.len(), weights), y_true, y_pred)?
+}
