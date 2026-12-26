@@ -17,3 +17,8 @@ def classification(rows, cols, classes):
 def LinearRegression():
     x, y = regression(20_000, 50)
     return lambda: linear_model.LinearRegression().fit(x, y).predict(x)
+
+@case("20000 rows, 50 columns", features=['linear_model.ridge_regression'], tolerance=1e-9)
+def ridge_regression():
+    x, y = regression(20_000, 50)
+    return lambda: linear_model.ridge_regression(x, y, 1.0)

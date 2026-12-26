@@ -196,6 +196,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "randomized_range_finder" => randomized_range_finder(mut c)?
             "randomized_svd" => randomized_svd(mut c)?
             "LinearRegression" => LinearRegression(mut c)?
+            "ridge_regression" => ridge_regression(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

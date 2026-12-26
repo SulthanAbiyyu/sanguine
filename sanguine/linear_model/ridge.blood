@@ -81,3 +81,113 @@ pub fn LinearRegression.fit(mut m: LinearRegression, x: sanguine.Matrix, y: [f64
 }
 
 pub fn LinearRegression.predict(m: LinearRegression, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
+
+/// What ridge regression needs to know about `x` and `y`.
+struct Moments {
+    /// `x^T x` after centering and weighting.
+    gram: Vec<f64>
+    /// `x^T y` for every target.
+    products: Vec<Vec<f64>>
+    x_mean: Vec<f64>
+    y_mean: Vec<f64>
+}
+
+/// Works through `x` a few rows at a time, so that it never copies all of it.
+priv fn measure(x: sanguine.Matrix, y: Vec<Vec<f64>>, weights: [f64], intercept: bool) -> Moments needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    for target in y {
+        sanguine.check_paired(x.rows, target.len())?
+        if !sanguine.kernel.all_finite(target) { fail .NonFinite }
+    }
+    check_weights(x.rows, weights)?
+    let n = x.cols
+    let x_mean = if intercept { column_means(x, weights) } else { Vec.filled(n, 0.0) }
+    let y_mean = [if intercept { sanguine.kernel.mean(target, weights) } else { 0.0 } for target in y]
+    let gram: Vec<f64> = Vec.filled(n * n, 0.0)
+    let products: Vec<Vec<f64>> = [Vec.filled(n, 0.0) for _ in y]
+    if !intercept && weights.is_empty() {
+        sanguine.linalg.Products.multiply(n, x.rows, n, x.data, .Flipped, x.data, .AsStored, mut gram)
+        for t in 0..y.len() { products[t] = sanguine.linalg.times_flipped(x, y[t]) }
+    } else {
+        let step = std.num.max(512, n)
+        let part = Vec.with_capacity<f64>(step * n)
+        let part_gram: Vec<f64> = Vec.filled(n * n, 0.0)
+        let start: u64 = 0
+        while start < x.rows {
+            let end = std.num.min(start + step, x.rows)
+            part.clear()
+            for i in start..end {
+                let row = x.row(i)
+                let weight = if weights.is_empty() { 1.0 } else { weights[i] }
+                let root = weight.sqrt()
+                for j in 0..n { part.push((row[j] - x_mean[j]) * root) }
+                let ready = part[(i - start) * n..]
+                for t in 0..y.len() { sanguine.kernel.add_scaled(mut products[t], (y[t][i] - y_mean[t]) * root, ready) }
+            }
+            sanguine.linalg.Products.multiply(n, end - start, n, part, .Flipped, part, .AsStored, mut part_gram)
+            sanguine.kernel.add_scaled(mut gram, 1.0, part_gram)
+            start = end
+        }
+    }
+    // A bad value in `x` always reaches the diagonal, so good inputs need no separate check.
+    if !sanguine.kernel.all_finite(gram) { x.check_finite()? }
+    Moments { gram, products, x_mean, y_mean }
+}
+
+/// Coefficients and intercepts for every target, from the system over the columns, or the smaller one
+/// over the rows when `x` is wide.
+priv fn shrink(x: sanguine.Matrix, y: Vec<Vec<f64>>, weights: [f64], alpha: f64, intercept: bool) -> (Vec<Vec<f64>>, Vec<f64>) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if !(alpha >= 0.0 && alpha < std.f64.INFINITY) { fail .InvalidParameter { name: "alpha" } }
+    if x.cols <= x.rows {
+        let m = measure(x, y, weights, intercept)?
+        for i in 0..x.cols { m.gram[i * x.cols + i] += alpha }
+        let factor = try sanguine.linalg.Cholesky.new(m.gram, x.cols)
+        if factor is .Ok(c) {
+            let coefs = m.products.clone()
+            for coef in mut coefs { c.solve(mut coef) }
+            let intercepts = [m.y_mean[t] - sanguine.kernel.dot(m.x_mean, coefs[t]) for t in 0..coefs.len()]
+            return (coefs, intercepts)
+        }
+    }
+    let ready = prepare(x, y, weights, intercept)?
+    let coefs = solve_rows(ready.x, ready.y, alpha)?
+    let intercepts = [ready.y_mean[t] - sanguine.kernel.dot(ready.x_mean, coefs[t]) for t in 0..coefs.len()]
+    (coefs, intercepts)
+}
+
+priv fn solve_rows(x: sanguine.Matrix, y: Vec<Vec<f64>>, alpha: f64) -> Vec<Vec<f64>> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let out: Vec<Vec<f64>> = []
+    if x.rows < x.cols {
+        let n = x.rows
+        let gram: Vec<f64> = Vec.filled(n * n, 0.0)
+        sanguine.linalg.Products.multiply(n, x.cols, n, x.data, .AsStored, x.data, .Flipped, mut gram)
+        for i in 0..n { gram[i * n + i] += alpha }
+        let factor = try sanguine.linalg.Cholesky.new(gram, n)
+        if factor is .Ok(c) {
+            for target in y {
+                let solution = target.clone()
+                c.solve(mut solution)
+                out.push(sanguine.linalg.times_flipped(x, solution))
+            }
+            return out
+        }
+    }
+    // Without a penalty the columns may depend on each other. The singular values sort that out.
+    let parts = sanguine.linalg.svd(x)?
+    for target in y {
+        let coef: Vec<f64> = Vec.filled(x.cols, 0.0)
+        for k in 0..parts.s.len() {
+            let s = parts.s[k]
+            if s <= 1e-15 { continue }
+            sanguine.kernel.add_scaled(mut coef, s / (s * s + alpha) * sanguine.kernel.dot(parts.u.column(k), target), parts.vt.row(k))
+        }
+        out.push(coef)
+    }
+    out
+}
+
+/// Coefficients that keep both the squared errors and `alpha |coef|^2` small, without an intercept.
+/// sklearn: linear_model.ridge_regression
+pub fn ridge_regression(x: sanguine.Matrix, y: [f64], alpha: f64, weights: [f64]) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (coefs, _) = shrink(x, [y.to_vec()], weights, alpha, false)?
+    coefs[0].clone()
+}

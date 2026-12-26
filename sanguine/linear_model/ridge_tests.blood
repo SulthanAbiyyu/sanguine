@@ -50,3 +50,13 @@ test "LinearRegression recovers an exact line" (seed: u64) {
         assert close(model.coef, coef, 1e-10) && (model.intercept - 7.0).abs() < 1e-10
     }
 }
+
+test "ridge_regression matches scikit-learn on tall and wide inputs" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        assert close(ridge_regression(points(), Y, 0.5, [])?, [0.3640334910811803, 0.840917364397524], 1e-12)
+        assert close(ridge_regression(points(), Y, 0.5, W)?, [0.43339840816939534, 0.8103318816639131], 1e-12)
+        let wide = points().transpose()
+        assert close(ridge_regression(wide, [1.0, 2.0], 0.5, [])?, [0.04077175100109213, 0.07935930105569716, -0.004368401892974189, 0.07499089916272297, -0.008736803785948377, 0.15216599927193303], 1e-12)
+        assert try { ridge_regression(points(), Y, -1.0, [])? } is .Err(.InvalidParameter { .. })
+    }
+}
