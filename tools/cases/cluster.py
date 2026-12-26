@@ -13,3 +13,8 @@ def clumps(rows, cols, count):
 def kmeans_plusplus():
     x = clumps(100_000, 20, 8)
     return lambda: cluster.kmeans_plusplus(x, 20, random_state=0)[1]
+
+@case("100000 rows, 20 columns, 8 clusters", features=['cluster.KMeans'], tolerance=1e-9)
+def KMeans():
+    x = clumps(100_000, 20, 8)
+    return lambda: (lambda m: [m.inertia_, m.n_iter_])(cluster.KMeans(8, random_state=0).fit(x))

@@ -14,3 +14,10 @@ fn kmeans_plusplus(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Task
     let x = clumps(100_000, 20, 8)
     c.run() { [v.to_f64() for v in sanguine.cluster.kmeans_plusplus(x, [], 20, 0)?] }?
 }
+
+fn KMeans(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = clumps(100_000, 20, 8)
+    c.run() { let m = sanguine.cluster.KMeans {}
+ m.fit(x, [])?
+ [m.inertia, m.rounds.to_f64()] }?
+}

@@ -163,3 +163,226 @@ priv fn draw_far(far: [f64], weights: [f64], potential: [f64], count: u64, mut r
     }
     out
 }
+
+/// Where the centres start.
+pub enum Seeding {
+    /// Rows far from each other, by `kmeans_plusplus`.
+    Spread
+    /// Any rows.
+    Random
+    Given(sanguine.Matrix)
+}
+
+/// What one run of the algorithm ended with.
+priv struct Run {
+    places: Vec<u32>
+    inertia: f64
+    centers: sanguine.Matrix
+    rounds: u64
+}
+
+/// The closest centre of each row, and the weighted sum of the rows of each centre.
+priv struct Shares {
+    places: Vec<u32>
+    sums: Vec<f64>
+    mass: Vec<f64>
+}
+
+/// Finds the closest centre of every row. Only adds up the rows when asked to.
+priv fn assign(x: sanguine.Matrix, weights: [f64], centers: sanguine.Matrix, adding: bool) -> Shares needs { sanguine.linalg.Products, std.tasks.Tasks } {
+    let (k, p) = (centers.rows, x.cols)
+    let halves = [0.5 * v for v in sizes_of(centers)]
+    let out = Shares { places: Vec.with_capacity<u32>(x.rows), sums: Vec.filled(if adding { k * p } else { 0 }, 0.0), mass: Vec.filled(k, 0.0) }
+    let products: Vec<f64> = Vec.filled(std.num.min(x.rows, STRETCH) * k, 0.0)
+    for start in stretches(x.rows) {
+        let count = std.num.min(STRETCH, x.rows - start)
+        sanguine.linalg.Products.multiply(count, p, k, x.data[start * p..][..count * p], .AsStored, centers.data, .Flipped, mut products[..count * k])
+        let parts = std.tasks.par_map(blocks(count)) { b => share(x, weights, products, start, start + b * BLOCK, halves, adding) }
+        for part in parts {
+            for v in part.places { out.places.push(v) }
+            sanguine.kernel.add_scaled(mut out.sums, 1.0, part.sums)
+            sanguine.kernel.add_scaled(mut out.mass, 1.0, part.mass)
+        }
+    }
+    out
+}
+
+/// `assign` for the block of rows from `start` on, with their products with the centres.
+priv fn share(x: sanguine.Matrix, weights: [f64], products: [f64], first: u64, start: u64, halves: [f64], adding: bool) -> Shares {
+    let (k, p, count) = (halves.len(), x.cols, std.num.min(BLOCK, x.rows - start))
+    let out = Shares { places: Vec.with_capacity<u32>(count), sums: Vec.filled(if adding { k * p } else { 0 }, 0.0), mass: Vec.filled(k, 0.0) }
+    for i in 0..count {
+        let own = products[(start - first + i) * k..][..k]
+        let (best, most) = (0u64, own[0] - halves[0])
+        for c in 1..k {
+            let v = own[c] - halves[c]
+            if v > most {
+                most = v
+                best = c
+            }
+        }
+        out.places.push(best.to_u32())
+        if adding {
+            let w = weights[start + i]
+            out.mass[best] += w
+            sanguine.kernel.add_scaled(mut out.sums[best * p..][..p], w, x.row(start + i))
+        }
+    }
+    out
+}
+
+/// Gives centres without rows the rows that are furthest from their own centre.
+priv fn relocate(x: sanguine.Matrix, weights: [f64], centers: sanguine.Matrix, mut s: Shares) {
+    let empty = [c for c in 0..centers.rows if s.mass[c] == 0.0]
+    if empty.is_empty() { return }
+    let p = x.cols
+    let far = [-square_between(x.row(i), centers.row(s.places[i].to_u64())) for i in 0..x.rows]
+    let order = sanguine.stats.argsort(far)
+    if far[order[0]] == 0.0 { return }
+    for t in 0..empty.len() {
+        let (row, w, old) = (order[t], weights[order[t]], s.places[order[t]].to_u64())
+        for j in 0..p {
+            s.sums[old * p + j] -= w * x.at(row, j)
+            s.sums[empty[t] * p + j] = w * x.at(row, j)
+        }
+        s.mass[empty[t]] = w
+        s.mass[old] -= w
+    }
+}
+
+/// For each centre, the weighted squared distances of its rows.
+priv fn inertias(x: sanguine.Matrix, weights: [f64], centers: sanguine.Matrix, places: [u32]) -> Vec<f64> needs { std.tasks.Tasks } {
+    let parts = std.tasks.par_map(blocks(x.rows)) { b =>
+        let sums: Vec<f64> = Vec.filled(centers.rows, 0.0)
+        for i in b * BLOCK..std.num.min((b + 1) * BLOCK, x.rows) {
+            let c = places[i].to_u64()
+            sums[c] += weights[i] * square_between(x.row(i), centers.row(c))
+        }
+        sums
+    }
+    let out: Vec<f64> = Vec.filled(centers.rows, 0.0)
+    for part in parts { sanguine.kernel.add_scaled(mut out, 1.0, part) }
+    out
+}
+
+priv fn inertia_of(x: sanguine.Matrix, weights: [f64], centers: sanguine.Matrix, places: [u32]) -> f64 needs { std.tasks.Tasks } { sanguine.kernel.sum(inertias(x, weights, centers, places)) }
+
+/// Moves the centres to the mean of their rows until the rows stay with their centres, or all centres
+/// together move by less than `tolerance`, squared.
+priv fn settle(x: sanguine.Matrix, weights: [f64], start: sanguine.Matrix, max_rounds: u64, tolerance: f64) -> Run needs { sanguine.linalg.Products, std.tasks.Tasks } {
+    let (k, p) = (start.rows, x.cols)
+    let centers = sanguine.Matrix { rows: k, cols: p, data: start.data.clone() }
+    let (places, rounds, steady): (Vec<u32>, u64, bool) = ([], 0, false)
+    while rounds < max_rounds {
+        rounds += 1
+        let s = assign(x, weights, centers, true)
+        relocate(x, weights, centers, mut s)
+        let heaviest: u64 = 0
+        for c in 1..k { if s.mass[c] > s.mass[heaviest] { heaviest = c } }
+        let next = sanguine.Matrix.zeros(k, p)
+        for c in 0..k {
+            let from = if s.mass[c] > 0.0 { c } else { heaviest }
+            for j in 0..p { next.data[c * p + j] = s.sums[from * p + j] / s.mass[from] }
+        }
+        let moved = square_between(next.data, centers.data)
+        steady = !places.is_empty() && s.places == places
+        centers = next
+        places = s.places.clone()
+        if steady || moved <= tolerance { break }
+    }
+    if !steady { places = assign(x, weights, centers, false).places.clone() }
+    Run { inertia: inertia_of(x, weights, centers, places), places, centers, rounds }
+}
+
+/// Whether two divisions only differ in the numbers of the clusters.
+priv fn is_same(a: [u32], b: [u32], count: u64) -> bool {
+    let partner: Vec<u32> = Vec.filled(count, 0xffff_ffff)
+    for i in 0..a.len() {
+        let own = a[i].to_u64()
+        if partner[own] == 0xffff_ffff { partner[own] = b[i] } else if partner[own] != b[i] { return false }
+    }
+    true
+}
+
+/// `x` less the mean of each column, and those means.
+priv fn centered(x: sanguine.Matrix) -> (sanguine.Matrix, Vec<f64>) needs { std.tasks.Tasks } {
+    let mean: Vec<f64> = Vec.filled(x.cols, 0.0)
+    for i in 0..x.rows { sanguine.kernel.add_scaled(mut mean, 1.0, x.row(i)) }
+    for v in mut mean { v = v / x.rows.to_f64() }
+    let out = sanguine.Matrix.zeros(x.rows, x.cols)
+    std.tasks.par_for_chunks_mut(mut out.data, BLOCK * x.cols) { b, mut block =>
+        for i in 0..block.len() / x.cols { sanguine.kernel.shifted(mut block[i * x.cols..][..x.cols], x.row(b * BLOCK + i), mean, 1.0) }
+    }
+    (out, mean)
+}
+
+/// The rows that the centres start from.
+priv fn starting_rows(x: sanguine.Matrix, sizes: [f64], weights: [f64], spread: bool, count: u64, mut r: sanguine.random.State) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    x.select_rows(if spread { spread_out(x, sizes, weights, count, mut r) } else { r.places(weights, count)? })
+}
+
+/// Divides rows into clusters with the least squared distances to the cluster means.
+/// sklearn: cluster.KMeans
+pub struct KMeans {
+    pub count: u64 = 8
+    pub seeding: Seeding = .Spread
+    /// Runs to pick the best from. 0 stands for 10 with random centres and 1 otherwise.
+    pub tries: u64 = 0
+    pub max_rounds: u64 = 300
+    /// Stops when the centres move less than this, relative to the variance.
+    pub tolerance: f64 = 1e-4
+    pub seed: u64 = 0
+    pub centers: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// The cluster of each training row.
+    pub labels: Vec<f64> = []
+    /// The weighted squared distances to the centres.
+    pub inertia: f64 = 0.0
+    pub rounds: u64 = 0
+}
+
+/// The weights in `given` may be empty, for equal ones.
+pub fn KMeans.fit(mut m: KMeans, x: sanguine.Matrix, given: [f64]) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let weights = full_weights(x, given)?
+    if m.count == 0 || m.count > x.rows { fail .InvalidParameter { name: "count" } }
+    if m.max_rounds == 0 { fail .InvalidParameter { name: "max_rounds" } }
+    let (moved, mean) = centered(x)
+    let sizes = sizes_of(moved)
+    let tolerance = m.tolerance * sanguine.kernel.sum(sizes) / (x.rows * x.cols).to_f64()
+    let r = sanguine.random.State.seeded(m.seed)
+    let best = Run { places: [], inertia: std.f64.INFINITY, centers: sanguine.Matrix.zeros(0, 0), rounds: 0 }
+    let tries = if m.seeding is .Given(_) { 1 } else if m.tries > 0 { m.tries } else if m.seeding is .Random { 10 } else { 1 }
+    for _ in 0..tries {
+        let start = if m.seeding is .Given(own) {
+            if own.rows != m.count || own.cols != x.cols { fail .InvalidParameter { name: "seeding" } }
+            let shifted = sanguine.Matrix { rows: own.rows, cols: own.cols, data: own.data.clone() }
+            for c in 0..own.rows { sanguine.kernel.add_scaled(mut shifted.data[c * x.cols..][..x.cols], -1.0, mean) }
+            shifted
+        } else {
+            starting_rows(moved, sizes, weights, m.seeding is .Spread, m.count, mut r)?
+        }
+        let run = settle(moved, weights, start, m.max_rounds, tolerance)
+        if best.places.is_empty() || (run.inertia < best.inertia && !is_same(run.places, best.places, m.count)) { best = run }
+    }
+    for c in 0..m.count { sanguine.kernel.add_scaled(mut best.centers.data[c * x.cols..][..x.cols], 1.0, mean) }
+    m.labels = [v.to_f64() for v in best.places]
+    m.inertia = best.inertia
+    m.rounds = best.rounds
+    m.centers = best.centers
+}
+
+/// The closest centre of each row.
+priv fn closest(x: sanguine.Matrix, centers: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if centers.rows == 0 { fail .NotFitted }
+    if x.cols != centers.cols { fail .Shape { expected: centers.cols, actual: x.cols } }
+    x.check_finite()?
+    [v.to_f64() for v in assign(x, [], centers, false).places]
+}
+
+/// The cluster of each row.
+pub fn KMeans.predict(m: KMeans, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { closest(x, m.centers)? }
+
+/// The distance of each row to each centre.
+pub fn KMeans.transform(m: KMeans, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if m.centers.rows == 0 { fail .NotFitted }
+    sanguine.metrics.euclidean_distances(x, m.centers)?
+}

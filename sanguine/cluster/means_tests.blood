@@ -25,3 +25,33 @@ test "kmeans_plusplus matches scikit-learn" {
         assert try { kmeans_plusplus(x, w, 601, 3)? } is .Err(.InvalidParameter { .. })
     }
 }
+
+test "KMeans matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, w) = lumps(300, 3, 5, 1)
+        let m = KMeans { count: 5, seed: 1 }
+        m.fit(x, w)?
+        assert near(m.centers.data, [-0.07588669872629694, 0.09206287733595708, 0.03253190650134563, 5.068494207697791, 9.87973705907481, 15.112700548879996, 20.16736881037456, 15.203714288671863, 10.088063751806407, 14.945658123379806, 5.0097696660408335, 19.987155771726563, 10.037519388378405, 20.094677077441716, 5.16704530135286], 1e-10) && near([m.inertia, m.rounds.to_f64()], [1765.6224522421148, 2.0], 1e-10)
+        assert m.predict(x)? == m.labels && near(m.transform(x.select_rows([0]))?.data, [1.9236785732792525, 19.146030473410665, 26.583402497783513, 25.098557578542533, 23.06454817200961], 1e-10)
+        let random = KMeans { count: 7, seeding: .Random, tries: 3, seed: 2 }
+        random.fit(x, [])?
+        assert near(random.centers.data, [-0.07260160915393676, 0.12993144753301067, -0.013498496911818592, 9.9669319876273, 20.073287767628894, 5.176837871554812, 19.695859159154487, 15.537288348445951, 9.333641004053687, 4.147624205860736, 10.314072948220687, 15.141690510260304, 20.547041903433403, 14.799250645076523, 10.847717966662433, 5.64850723159598, 9.65857206369888, 14.910367940001489, 14.998677914687221, 5.049279768253884, 19.94429111296671], 1e-10) && near([random.inertia], [784.6185653085024], 1e-10)
+        let given = KMeans { count: 3, seeding: .Given(x.select_rows([0, 1, 2])), max_rounds: 2 }
+        given.fit(x, [])?
+        assert near(given.centers.data, [-0.07260160915393676, 0.12993144753301067, -0.013498496911818592, 9.985893892351172, 7.501413614993788, 17.47937710479233, 15.044191259460622, 17.620778632195062, 7.633758678456436], 1e-10) && near([given.inertia], [9884.30231544003], 1e-10)
+    }
+}
+
+test "KMeans fills empty clusters" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = sanguine.Matrix.from_vec(6, 1, [0.0, 1.0, 2.0, 10.0, 11.0, 30.0])?
+        let m = KMeans { count: 3, seeding: .Given(sanguine.Matrix.from_vec(3, 1, [0.0, 100.0, 200.0])?) }
+        m.fit(x, [])?
+        assert near(m.centers.data, [1.0, 30.0, 10.5], 1e-12) && m.labels == [0.0, 0.0, 0.0, 2.0, 2.0, 1.0]
+        // More clusters than different rows.
+        let same = KMeans { count: 3 }
+        same.fit(sanguine.Matrix.from_vec(4, 1, [1.0, 1.0, 2.0, 2.0])?, [])?
+        assert same.inertia == 0.0
+        assert try { same.fit(sanguine.Matrix.zeros(2, 1), [])? } is .Err(.InvalidParameter { .. })
+    }
+}
