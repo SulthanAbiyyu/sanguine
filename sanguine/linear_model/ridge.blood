@@ -226,19 +226,7 @@ pub struct RidgeClassifier {
 }
 
 pub fn RidgeClassifier.fit(mut m: RidgeClassifier, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
-    sanguine.check_paired(x.rows, y.len())?
-    let classes = sanguine.labels.distinct(y)?
-    if classes.len() < 2 { fail .InvalidTarget }
-    let positive: Vec<f64> = if classes.len() == 2 { [classes[1]] } else { classes.clone() }
-    let targets = [[if v == class { 1.0 } else { -1.0 } for v in y] for class in positive]
-    let share = weights.to_vec()
-    if !(m.class_weight is .Equal) {
-        share = sanguine.utils.compute_sample_weight(m.class_weight, y)?
-        if !weights.is_empty() {
-            sanguine.check_paired(y.len(), weights.len())?
-            for i in 0..share.len() { share[i] *= weights[i] }
-        }
-    }
+    let (classes, targets, share) = class_targets(x.rows, y, weights, m.class_weight)?
     let (lines, intercepts) = shrink(x, targets, share, m.alpha, m.fit_intercept)?
     let coef = sanguine.Matrix { rows: lines.len(), cols: x.cols, data: Vec.with_capacity<f64>(lines.len() * x.cols) }
     for part in lines {
@@ -247,6 +235,25 @@ pub fn RidgeClassifier.fit(mut m: RidgeClassifier, x: sanguine.Matrix, y: [f64],
     m.intercept = intercepts
     m.coef = coef
     m.classes = classes
+}
+
+/// The classes, then 1 for the rows of each class and -1 for the others, and the weight of every row. Two
+/// classes share one target. `weights` may be empty.
+priv fn class_targets(rows: u64, y: [f64], weights: [f64], balance: sanguine.utils.ClassWeight) -> (Vec<f64>, Vec<Vec<f64>>, Vec<f64>) fails { sanguine.Error } {
+    sanguine.check_paired(rows, y.len())?
+    let classes = sanguine.labels.distinct(y)?
+    if classes.len() < 2 { fail .InvalidTarget }
+    let positive: Vec<f64> = if classes.len() == 2 { [classes[1]] } else { classes.clone() }
+    let targets: Vec<Vec<f64>> = [[if v == class { 1.0 } else { -1.0 } for v in y] for class in positive]
+    let share = weights.to_vec()
+    if !(balance is .Equal) {
+        share = sanguine.utils.compute_sample_weight(balance, y)?
+        if !weights.is_empty() {
+            sanguine.check_paired(y.len(), weights.len())?
+            for i in 0..share.len() { share[i] *= weights[i] }
+        }
+    }
+    (classes, targets, share)
 }
 
 /// How far each row is on the side of each class. Two classes give one column, positive for the second.
