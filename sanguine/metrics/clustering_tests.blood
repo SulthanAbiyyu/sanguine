@@ -64,3 +64,9 @@ test "homogeneity_completeness_v_measure matches scikit-learn" {
     assert merged.completeness == 1.0
     assert merged.v_measure == 0.0
 }
+
+test "homogeneity_score separates splitting from merging" {
+    let split: [f64; 4] = [0.0, 1.0, 2.0, 3.0]
+    assert homogeneity_score(HALVES, split)? == 1.0
+    assert homogeneity_score(split, HALVES)? == 0.5
+}

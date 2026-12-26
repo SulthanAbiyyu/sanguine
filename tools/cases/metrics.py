@@ -296,3 +296,8 @@ def mutual_info_score():
 def homogeneity_completeness_v_measure():
     y_true, y_pred = label_pair(100_000, 10)
     return lambda: metrics.homogeneity_completeness_v_measure(y_true, y_pred, beta=2.0)[2]
+
+@case("100000 labels in 10 classes", features=['metrics.homogeneity_score'], tolerance=1e-12)
+def homogeneity_score():
+    y_true, y_pred = label_pair(100_000, 10)
+    return lambda: metrics.homogeneity_score(y_true, y_pred)
