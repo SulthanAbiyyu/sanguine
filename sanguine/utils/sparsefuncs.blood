@@ -160,3 +160,7 @@ priv fn normalize(mut x: sanguine.Sparse, by_length: bool) needs { std.tasks.Tas
 /// Divides every row by the sum of its absolute values. Rows of zeros stay.
 /// sklearn: utils.sparsefuncs_fast.inplace_csr_row_normalize_l1
 pub fn inplace_csr_row_normalize_l1(mut x: sanguine.Sparse) needs { std.tasks.Tasks } { normalize(mut x, false) }
+
+/// Divides every row by its length. Rows of zeros stay.
+/// sklearn: utils.sparsefuncs_fast.inplace_csr_row_normalize_l2
+pub fn inplace_csr_row_normalize_l2(mut x: sanguine.Sparse) needs { std.tasks.Tasks } { normalize(mut x, true) }

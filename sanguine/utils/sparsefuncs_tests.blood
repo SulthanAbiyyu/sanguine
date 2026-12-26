@@ -66,3 +66,11 @@ test "inplace_csr_row_normalize_l1 makes absolute values add up to 1" {
         assert x.values == [0.25, -0.75, 0.0]
     }
 }
+
+test "inplace_csr_row_normalize_l2 makes rows one long" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = sanguine.Sparse { rows: 3, cols: 3, starts: [0, 2, 3, 3], places: [0, 1, 2], values: [3.0, -4.0, 0.0] }
+        inplace_csr_row_normalize_l2(mut x)
+        assert alike(x.values, [0.6, -0.8, 0.0])
+    }
+}
