@@ -503,3 +503,13 @@ def kernel_metrics():
     x, y = map(np.abs, two_samples(300, 20))
     return lambda: [metrics.pairwise.kernel_metrics()[name](x, y).sum() for name in
                     ("linear", "polynomial", "rbf", "laplacian", "sigmoid", "cosine", "additive_chi2", "chi2")]
+
+def labelled_points(rows, cols, clusters):
+    r = np.random.RandomState(0)
+    labels = r.randint(0, clusters, rows)
+    return r.randn(rows, cols) + labels[:, None], labels
+
+@case("2000 samples, 10 columns, 5 clusters", features=['metrics.silhouette_samples'], tolerance=1e-9)
+def silhouette_samples():
+    x, labels = labelled_points(2_000, 10, 5)
+    return lambda: metrics.silhouette_samples(x, labels)

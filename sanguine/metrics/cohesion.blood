@@ -1,0 +1,67 @@
+/// How tight and well separated clusters are, judged from the data alone.
+namespace sanguine.metrics
+
+/// The cluster index of every sample, and how many samples each cluster has. Fails unless there are
+/// at least 2 clusters and fewer clusters than samples.
+priv fn cluster_codes(x: sanguine.Matrix, labels: [f64]) -> (Vec<u32>, Vec<u64>) fails { sanguine.Error } {
+    sanguine.check_paired(x.rows, labels.len())?
+    let encoder = sanguine.labels.Encoder.new(sanguine.labels.distinct(labels)?)
+    let sizes: Vec<u64> = Vec.filled(encoder.classes.len(), 0)
+    if sizes.len() < 2 || sizes.len() >= x.rows { fail .InvalidTarget }
+    let codes = encoder.encode(labels)?
+    for c in codes { sizes[c.to_u64()] += 1 }
+    (codes, sizes)
+}
+
+/// The score of one sample. `starts[c]..starts[c + 1]` holds its distances to cluster `c`.
+priv fn silhouette(distances: [f64], starts: [u64], own: u64) -> f64 {
+    let own_size = starts[own + 1] - starts[own]
+    if own_size == 1 { return 0.0 }
+    let inside = 0.0
+    let outside = std.f64.INFINITY
+    for c in 0..starts.len() - 1 {
+        let total = sanguine.kernel.sum(distances[starts[c]..starts[c + 1]])
+        if c == own {
+            inside = total / (own_size - 1).to_f64()
+        } else {
+            outside = std.f64.min(outside, total / (starts[c + 1] - starts[c]).to_f64())
+        }
+    }
+    ratio(outside - inside, std.f64.max(inside, outside))
+}
+
+/// For each sample, `(b - a) / max(a, b)`, where `a` is its mean distance to its own cluster and `b` to the nearest other one. A sample alone in its cluster scores 0.
+/// sklearn: metrics.silhouette_samples
+pub fn silhouette_samples(x: sanguine.Matrix, labels: [f64], metric: sanguine.distance.Metric) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (codes, sizes) = cluster_codes(x, labels)?
+    let k = sizes.len()
+    // Rows sorted by cluster, so that each cluster is one run of distances to add up.
+    let starts: Vec<u64> = Vec.filled(k + 1, 0)
+    for c in 0..k { starts[c + 1] = starts[c] + sizes[c] }
+    let next = starts.clone()
+    let order: Vec<u64> = Vec.filled(x.rows, 0)
+    for i in 0..x.rows {
+        let c = codes[i].to_u64()
+        order[next[c]] = i
+        next[c] += 1
+    }
+    let reference = sanguine.distance.Reference.new(x.select_rows(order), metric)?
+    reference.check(x)?
+    let scores: Vec<f64> = Vec.filled(x.rows, 0.0)
+    let rows = sanguine.parallel.block_rows(x.cols * x.rows)
+    std.tasks.par_for_chunks_mut(mut scores, rows) { index, mut block =>
+        let distances: Vec<f64> = Vec.filled(2 * x.rows, 0.0)
+        let done: u64 = 0
+        while done < block.len() {
+            let first = index * rows + done
+            let count = std.num.min(2, block.len() - done)
+            reference.measure(x, first, count, mut distances[..count * x.rows])
+            for i in 0..count {
+                let row = distances[i * x.rows..][..x.rows]
+                block[done + i] = silhouette(row, starts, codes[first + i].to_u64())
+            }
+            done += count
+        }
+    }
+    scores
+}

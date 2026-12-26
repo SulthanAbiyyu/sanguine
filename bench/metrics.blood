@@ -560,3 +560,19 @@ fn kernel_metrics(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error 
     y = sanguine.Matrix { rows: 300, cols: 20, data: [v.abs() for v in y.data] }
     c.run() { [sanguine.kernel.sum(sanguine.metrics.pairwise_kernels(x, y, entry.1)?.data) for entry in sanguine.metrics.kernel_metrics()] }?
 }
+
+/// Normal points around a different centre for each label.
+fn labelled_points(rows: u64, cols: u64, clusters: u64) -> (sanguine.Matrix, Vec<f64>) {
+    let r = sanguine.random.State.seeded(0)
+    let labels = [v.to_f64() for v in r.integers(clusters, rows)]
+    let data = r.normals(rows * cols)
+    for i in 0..rows {
+        for j in 0..cols { data[i * cols + j] += labels[i] }
+    }
+    (sanguine.Matrix { rows, cols, data }, labels)
+}
+
+fn silhouette_samples(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, labels) = labelled_points(2_000, 10, 5)
+    c.run() { sanguine.metrics.silhouette_samples(x, labels, .Euclidean)? }?
+}
