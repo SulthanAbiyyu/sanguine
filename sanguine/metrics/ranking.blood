@@ -120,3 +120,41 @@ pub fn auc(x: [f64], y: [f64]) -> f64 fails { sanguine.Error } {
     if rises && falls { fail .InvalidParameter { name: "x" } }
     if falls { -area } else { area }
 }
+
+/// True positive rate against false positive rate, from the highest threshold down.
+@derive(Eq)
+pub struct RocCurve {
+    pub false_positive_rate: Vec<f64>
+    pub true_positive_rate: Vec<f64>
+    /// Starts at infinity, where nothing is predicted positive.
+    pub thresholds: Vec<f64>
+}
+
+/// ROC curve. `drop_collinear` leaves out points in the middle of a straight line. A rate is NaN when its class is absent.
+/// sklearn: metrics.roc_curve
+pub fn roc_curve(y_true: [f64], y_score: [f64], positive: f64, weights: [f64], drop_collinear: bool) -> RocCurve fails { sanguine.Error } {
+    let run = run_thresholds(y_true, y_score, positive, weights)?
+    let n = run.thresholds.len()
+    let false_positives = Vec.with_capacity<f64>(n + 1)
+    let true_positives = Vec.with_capacity<f64>(n + 1)
+    let thresholds = Vec.with_capacity<f64>(n + 1)
+    false_positives.push(0.0)
+    true_positives.push(0.0)
+    thresholds.push(std.f64.INFINITY)
+    for i in 0..n {
+        let inner = drop_collinear && i > 0 && i + 1 < n
+        if inner {
+            let bends = run.negatives[i + 1] - run.negatives[i] != run.negatives[i] - run.negatives[i - 1]
+                || run.positives[i + 1] - run.positives[i] != run.positives[i] - run.positives[i - 1]
+            if !bends { continue }
+        }
+        false_positives.push(run.negatives[i])
+        true_positives.push(run.positives[i])
+        thresholds.push(run.thresholds[i])
+    }
+    RocCurve {
+        false_positive_rate: divided(false_positives, last_of(false_positives))
+        true_positive_rate: divided(true_positives, last_of(true_positives))
+        thresholds
+    }
+}

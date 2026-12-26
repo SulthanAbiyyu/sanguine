@@ -33,3 +33,13 @@ test "auc matches scikit-learn in both directions" {
     assert try { auc([0.0, 1.0, 0.5], [0.0, 1.0, 1.0])? } is .Err(.InvalidParameter { .. })
     assert try { auc([0.0], [0.0])? } is .Err(.Empty)
 }
+
+test "roc_curve matches scikit-learn" {
+    let third = 1.0 / 3.0
+    let curve = roc_curve(BINARY, SCORES, 1.0, [], true)?
+    assert close_all(curve.false_positive_rate, [0.0, 0.0, third, third, 1.0])
+    assert close_all(curve.true_positive_rate, [0.0, 2.0 * third, 2.0 * third, 1.0, 1.0])
+    assert close_all(curve.thresholds, [1.0 / 0.0, 0.8, 0.6, 0.4, 0.1])
+    assert roc_curve(BINARY, SCORES, 1.0, [], false)?.thresholds.len() == 6
+    assert roc_curve([1.0, 1.0], [0.1, 0.2], 1.0, [], true)?.false_positive_rate[0].is_nan()
+}

@@ -266,3 +266,8 @@ fn auc(mut c: Case) fails { sanguine.Error } {
     let x = [i.to_f64() for i in 0..score.len()]
     c.run() { [sanguine.metrics.auc(x, score)?] }?
 }
+
+fn roc_curve(mut c: Case) fails { sanguine.Error } {
+    let (y_true, score) = binary_scores(50_000)
+    c.run() { sanguine.metrics.roc_curve(y_true, score, 1.0, [], true)?.true_positive_rate }?
+}

@@ -236,3 +236,8 @@ def auc():
     _, score = binary_scores(50_000)
     x = np.arange(50_000.0)
     return lambda: metrics.auc(x, score)
+
+@case("50000 binary labels and distinct scores", features=['metrics.roc_curve'], tolerance=1e-12)
+def roc_curve():
+    y_true, score = binary_scores(50_000)
+    return lambda: metrics.roc_curve(y_true, score)[1]
