@@ -1,0 +1,83 @@
+/// Classes as normal distributions.
+namespace sanguine.discriminant_analysis
+
+/// How much to pull a covariance towards equal, separate columns.
+@derive(Copy)
+pub enum Shrink {
+    None
+    /// From 0 to 1.
+    Amount(f64)
+    /// The best amount on average, by Ledoit and Wolf.
+    Auto
+}
+
+/// Rows sorted by class.
+priv struct Classes {
+    names: Vec<f64>
+    /// Row numbers of each class.
+    rows: Vec<Vec<u64>>
+    /// Which class each row has.
+    of: Vec<u32>
+    shares: Vec<f64>
+    /// One mean per row.
+    means: sanguine.Matrix
+}
+
+/// Sorts the rows. Empty `priors` stand for the shares of the classes.
+priv fn sort_out(x: sanguine.Matrix, y: [f64], priors: [f64]) -> Classes needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows < 2 || x.cols == 0 { fail .Empty }
+    if x.rows != y.len() { fail .Shape { expected: x.rows, actual: y.len() } }
+    x.check_finite()?
+    let names = sanguine.labels.distinct(y)?
+    let k = names.len()
+    let of = sanguine.labels.Encoder.new(names.clone()).encode(y)?
+    let rows: Vec<Vec<u64>> = [[] for _ in 0..k]
+    for i in 0..x.rows { rows[of[i].to_u64()].push(i) }
+    let shares = priors.to_vec()
+    if priors.is_empty() { shares = [r.len().to_f64() / x.rows.to_f64() for r in rows] } else {
+        if priors.len() != k { fail .Shape { expected: k, actual: priors.len() } }
+        for v in priors { if !(v >= 0.0) { fail .InvalidParameter { name: "priors" } } }
+        let total = sanguine.kernel.sum(priors)
+        if (total - 1.0).abs() > 1e-5 { for v in mut shares { v = v / total } }
+    }
+    let size: u64 = 2048
+    let parts = std.tasks.par_map([b for b in 0..(x.rows + size - 1) / size]) { b =>
+        let sum: Vec<f64> = Vec.filled(k * x.cols, 0.0)
+        for i in b * size..std.num.min((b + 1) * size, x.rows) { sanguine.kernel.add_scaled(mut sum[of[i].to_u64() * x.cols..][..x.cols], 1.0, x.row(i)) }
+        sum
+    }
+    let means = sanguine.Matrix.zeros(k, x.cols)
+    for part in parts { sanguine.kernel.add_scaled(mut means.data, 1.0, part) }
+    for t in 0..k * x.cols { means.data[t] /= rows[t / x.cols].len().to_f64() }
+    Classes { names, rows, of, shares, means }
+}
+
+priv fn check_shrink(s: Shrink) fails { sanguine.Error } {
+    match s {
+        .Amount(v) => if !(v >= 0.0 && v <= 1.0) { fail .InvalidParameter { name: "shrink" } }
+        _ => {}
+    }
+}
+
+priv fn spread_of(x: sanguine.Matrix, shrink: Shrink) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    match shrink {
+        .None => sanguine.covariance.empirical_covariance(x, true)?
+        .Amount(v) => sanguine.covariance.shrunk_covariance(sanguine.covariance.empirical_covariance(x, true)?, v)?
+        .Auto => {
+            let raw = sanguine.covariance.empirical_covariance(x, true)?
+            let scale = [if raw.at(j, j) > 0.0 { raw.at(j, j).sqrt() } else { 1.0 } for j in 0..x.cols]
+            let even = x.clone()
+            for i in 0..x.rows { for j in 0..x.cols { even.data[i * x.cols + j] /= scale[j] } }
+            let (out, _) = sanguine.covariance.ledoit_wolf(even, true)?
+            for i in 0..x.cols { for j in 0..x.cols { out.data[i * x.cols + j] *= scale[i] * scale[j] } }
+            out
+        }
+    }
+}
+
+priv fn product(a: sanguine.Matrix, b: sanguine.Matrix, order: sanguine.linalg.Order) -> sanguine.Matrix needs { sanguine.linalg.Products } {
+    let cols = if order == .Flipped { b.rows } else { b.cols }
+    let out = sanguine.Matrix.zeros(a.rows, cols)
+    if a.cols > 0 && cols > 0 { sanguine.linalg.Products.multiply(a.rows, a.cols, cols, a.data, .AsStored, b.data, order, mut out.data) }
+    out
+}

@@ -1,0 +1,86 @@
+namespace sanguine.discriminant_analysis
+
+/// Tells classes apart that are normal, each with its own covariance.
+/// sklearn: discriminant_analysis.QuadraticDiscriminantAnalysis
+pub struct QuadraticDiscriminantAnalysis {
+    pub shrink: Shrink = .None
+    /// Mixes this share of a covariance of 1 into each class. From 0 to 1.
+    pub mix: f64 = 0.0
+    /// The shares of the classes in the training rows when empty.
+    pub priors: Vec<f64> = []
+    /// Fails for classes with less variance than this in some direction.
+    pub tolerance: f64 = 1e-4
+    pub classes: Vec<f64> = []
+    pub means: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// Variance along the directions of each class, from smallest to largest.
+    pub spreads: Vec<Vec<f64>> = []
+    /// The directions of each class, one per row, over the root of their variance.
+    scaled: Vec<sanguine.Matrix> = []
+    shares: Vec<f64> = []
+}
+
+pub fn QuadraticDiscriminantAnalysis.fit(mut m: QuadraticDiscriminantAnalysis, x: sanguine.Matrix, y: [f64]) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    check_shrink(m.shrink)?
+    if !(m.mix >= 0.0 && m.mix <= 1.0) { fail .InvalidParameter { name: "mix" } }
+    let c = sort_out(x, y, m.priors)?
+    let (p, k) = (x.cols, c.names.len())
+    if k < 2 { fail .InvalidTarget }
+    let (spreads, scaled): (Vec<Vec<f64>>, Vec<sanguine.Matrix>) = ([], [])
+    for g in 0..k {
+        if c.rows[g].len() < 2 { fail .InvalidTarget }
+        let parts = sanguine.linalg.symmetric(spread_of(x.select_rows(c.rows[g]), m.shrink)?.data, p)?
+        let values = [(1.0 - m.mix) * v + m.mix for v in parts.values]
+        if !(values[0] > m.tolerance) { fail .Singular }
+        let lines = parts.vectors.clone()
+        for t in 0..p * p { lines.data[t] /= values[t / p].sqrt() }
+        spreads.push(values)
+        scaled.push(lines)
+    }
+    m.classes = c.names.clone()
+    m.means = c.means.clone()
+    m.shares = c.shares.clone()
+    m.spreads = spreads
+    m.scaled = scaled
+}
+
+/// Logarithm of the chance of each row together with each class, up to a constant.
+priv fn QuadraticDiscriminantAnalysis.joint(m: QuadraticDiscriminantAnalysis, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (k, p) = (m.classes.len(), x.cols)
+    if k == 0 { fail .NotFitted }
+    if p != m.means.cols { fail .Shape { expected: m.means.cols, actual: p } }
+    x.check_finite()?
+    let out = sanguine.Matrix.zeros(x.rows, k)
+    for g in 0..k {
+        let turned = product(x, m.scaled[g], .Flipped)
+        let center: Vec<f64> = Vec.filled(p, 0.0)
+        sanguine.kernel.dot_rows(mut center, m.scaled[g].data, p, m.means.row(g))
+        let flat = m.shares[g].ln()
+        for v in m.spreads[g] { flat -= 0.5 * v.ln() }
+        let far: Vec<f64> = Vec.filled(x.rows, 0.0)
+        std.tasks.par_for_chunks_mut(mut far, sanguine.parallel.block_rows(p)) { b, mut block =>
+            for t in 0..block.len() { block[t] = sanguine.kernel.sum_pairs(turned.row(b * sanguine.parallel.block_rows(p) + t), center, []) { v, w => (v - w) * (v - w) } }
+        }
+        for i in 0..x.rows { out.data[i * k + g] = flat - 0.5 * far[i] }
+    }
+    out
+}
+
+/// A column of scores per class, or a single column for two classes, above 0 for the second.
+pub fn QuadraticDiscriminantAnalysis.decision_function(m: QuadraticDiscriminantAnalysis, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let scores = m.joint(x)?
+    if m.classes.len() != 2 { return scores }
+    sanguine.Matrix { rows: x.rows, cols: 1, data: [scores.data[2 * i + 1] - scores.data[2 * i] for i in 0..x.rows] }
+}
+
+pub fn QuadraticDiscriminantAnalysis.predict(m: QuadraticDiscriminantAnalysis, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let scores = m.joint(x)?
+    if scores.cols != m.classes.len() || m.classes.is_empty() { fail .NotFitted }
+    sanguine.scores.leaders(scores, m.classes)
+}
+
+/// The chance of each class.
+pub fn QuadraticDiscriminantAnalysis.predict_proba(m: QuadraticDiscriminantAnalysis, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let scores = m.joint(x)?
+    sanguine.scores.to_shares(mut scores)
+    scores
+}

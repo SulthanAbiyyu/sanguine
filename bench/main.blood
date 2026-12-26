@@ -357,6 +357,8 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "FactorAnalysis" => FactorAnalysis(mut c)?
             "FastICA_model" => FastICA_model(mut c)?
             "fastica" => fastica(mut c)?
+            "LinearDiscriminantAnalysis" => LinearDiscriminantAnalysis(mut c)?
+            "QuadraticDiscriminantAnalysis" => QuadraticDiscriminantAnalysis(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

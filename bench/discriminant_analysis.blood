@@ -1,0 +1,29 @@
+namespace bench
+
+/// Five overlapping classes whose columns go together.
+fn grouped(rows: u64, cols: u64) -> (sanguine.Matrix, Vec<f64>) {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows, cols, data: r.normals(rows * cols) }
+    let centers = r.normals(5 * cols)
+    for i in 0..rows {
+        for j in 0..cols {
+            let before = if j == 0 { 0.0 } else { x.at(i, j - 1) }
+            x.set(i, j, x.at(i, j) + 0.3 * before + centers[i % 5 * cols + j])
+        }
+    }
+    (x, [(i % 5).to_f64() for i in 0..rows])
+}
+
+fn LinearDiscriminantAnalysis(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = grouped(20_000, 40)
+    c.run() { let m = sanguine.discriminant_analysis.LinearDiscriminantAnalysis {}
+ m.fit(x, y)?
+ m.predict_proba(x)?.data.clone() }?
+}
+
+fn QuadraticDiscriminantAnalysis(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = grouped(20_000, 40)
+    c.run() { let m = sanguine.discriminant_analysis.QuadraticDiscriminantAnalysis {}
+ m.fit(x, y)?
+ m.predict_proba(x)?.data.clone() }?
+}
