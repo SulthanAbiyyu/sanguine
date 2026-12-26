@@ -46,3 +46,8 @@ def LeavePOut():
 def LeaveOneGroupOut():
     y = classes_of(200_000, 5)
     return lambda: summary(model_selection.LeaveOneGroupOut().split(y, groups=y))
+
+@case("200000 rows, every pair of 5 groups", features=['model_selection.LeavePGroupsOut'], tolerance=1e-12)
+def LeavePGroupsOut():
+    y = classes_of(200_000, 5)
+    return lambda: summary(model_selection.LeavePGroupsOut(2).split(y, groups=y))

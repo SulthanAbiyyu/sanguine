@@ -50,3 +50,8 @@ fn LeaveOneGroupOut(mut c: Case) fails { sanguine.Error } {
     let y = classes_of(200_000, 5)
     c.run() { summary(sanguine.model_selection.LeaveOneGroupOut {}.split(y)?) }?
 }
+
+fn LeavePGroupsOut(mut c: Case) fails { sanguine.Error } {
+    let y = classes_of(200_000, 5)
+    c.run() { summary(sanguine.model_selection.LeavePGroupsOut { left_out: 2 }.split(y)?) }?
+}

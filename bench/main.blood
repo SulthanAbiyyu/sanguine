@@ -210,6 +210,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "LeaveOneOut" => LeaveOneOut(mut c)?
             "LeavePOut" => LeavePOut(mut c)?
             "LeaveOneGroupOut" => LeaveOneGroupOut(mut c)?
+            "LeavePGroupsOut" => LeavePGroupsOut(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

@@ -394,3 +394,13 @@ pub fn LeaveOneGroupOut.split(_: LeaveOneGroupOut, groups: [f64]) -> Plan fails 
     if count < 2 { fail .InvalidParameter { name: "groups" } }
     Plan { kind: .Parts { of: [codes], count } }
 }
+
+/// Tests on every choice of `left_out` groups.
+/// sklearn: model_selection.LeavePGroupsOut
+pub struct LeavePGroupsOut { pub left_out: u64 }
+
+pub fn LeavePGroupsOut.split(m: LeavePGroupsOut, groups: [f64]) -> Plan fails { sanguine.Error } {
+    let (of, count) = coded(groups)?
+    if m.left_out == 0 || m.left_out >= count { fail .InvalidParameter { name: "left_out" } }
+    Plan { kind: .Choices { of, count, chosen: m.left_out } }
+}
