@@ -67,3 +67,10 @@ test "get_scorer knows all of get_scorer_names" {
         assert i == 0 || std.Ord.cmp(names[i - 1], names[i]) == .Less
     }
 }
+
+test "check_scoring gives what each scorer gives alone" {
+    let names = ["neg_log_loss", "accuracy", "roc_auc", "f1", "neg_brier_score"]
+    let all = check_scoring(names)?.score<sanguine.Error>(TWO_TRUE, [], two_answers)?
+    for k in 0..names.len() { assert all[k] == get_scorer(names[k])?.score<sanguine.Error>(TWO_TRUE, [], two_answers)? }
+    assert (try check_scoring([])).is_err() && (try check_scoring(["accuracy", "what"])).is_err()
+}

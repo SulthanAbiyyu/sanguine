@@ -653,3 +653,9 @@ fn get_scorer(mut c: Case) fails { sanguine.Error } {
 fn get_scorer_names(mut c: Case) {
     c.run() { [name.len().to_f64() for name in sanguine.metrics.get_scorer_names()] }
 }
+
+fn check_scoring(mut c: Case) fails { sanguine.Error } {
+    let (y, sure) = two_class_answers(100_000)
+    let labels = sanguine.Matrix { rows: 100_000, cols: 1, data: [if v >= 0.5 { 1.0f64 } else { 0.0 } for v in sure.data] }
+    c.run() { sanguine.metrics.check_scoring(["roc_auc", "average_precision", "accuracy", "f1"])?.score<sanguine.Error>(y, [], { kind => if kind == .Predictions { labels.clone() } else { sure.clone() } })? }?
+}

@@ -597,3 +597,9 @@ def get_scorer():
 @case("all names but the four for several labels per row", features=["metrics.get_scorer_names"], tolerance=0)
 def get_scorer_names():
     return lambda: np.array([len(n) for n in metrics.get_scorer_names() if not n.endswith("_samples")])
+
+@case("4 scores of 100000 rows", features=["metrics.check_scoring"], tolerance=1e-12)
+def check_scoring():
+    y, model = two_class_answers(100_000)
+    names = ["roc_auc", "average_precision", "accuracy", "f1"]
+    return lambda: list(metrics.check_scoring(model, scoring=names)(model, None, y).values())
