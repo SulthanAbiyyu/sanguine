@@ -39,3 +39,10 @@ fn RandomTreesEmbedding(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.
  m.fit(x, [])?
  [v.to_f64() for v in m.transform(x)?.places] }?
 }
+
+fn IsolationForest(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = hills(50_000, 20)
+    c.run() { let m = sanguine.ensemble.IsolationForest {}
+ m.fit(x, [])?
+ m.score_samples(x)? }?
+}

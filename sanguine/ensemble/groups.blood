@@ -1,0 +1,44 @@
+namespace sanguine.ensemble
+
+/// Finds unusual rows: few random questions are enough to tell them from the others.
+/// sklearn: ensemble.IsolationForest
+pub struct IsolationForest {
+    pub count: u64 = 100
+    /// Rows for each tree. `.None` stands for 256, or all if there are fewer.
+    pub rows: Option<u64> = .None
+    /// Whether a tree can get the same row more than once.
+    pub repeats: bool = false
+    /// Which columns each tree gets. `.AsLimited` gives all.
+    pub breadth: Breadth = .AsLimited
+    /// The part of the rows that is unusual. `.None` takes the threshold of the original paper.
+    pub contamination: Option<f64> = .None
+    pub seed: u64 = 0
+    pub trees: Vec<sanguine.tree.Nodes> = []
+    /// Rows with a lower score are unusual.
+    pub offset: f64 = -0.5
+    pub usual: f64 = 0.0
+}
+
+/// `weights` may be empty. Rows with more weight are drawn more often.
+pub fn IsolationForest.fit(mut m: IsolationForest, x: sanguine.Matrix, weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if m.contamination is .Some(share) { if !(share > 0.0 && share <= 0.5) { fail .InvalidParameter { name: "contamination" } } }
+    let rows = std.num.min(m.rows ?? 256, x.rows)
+    let depth = std.num.max(rows, 2).to_f64().log2().ceil().to_u64()
+    let cols = limits_for(sanguine.tree.Limits {}, m.breadth, x.cols)?.max_features ?? x.cols
+    let how = sanguine.tree.Isolation { trees: m.count, rows, repeats: m.repeats, cols, depth, seed: m.seed }
+    m.trees = how.grow(x, weights)?
+    m.usual = sanguine.tree.usual_depth(rows.to_f64())
+    m.offset = -0.5
+    if m.contamination is .Some(share) { m.offset = sanguine.stats.interpolated(m.score_samples(x)?, share)? }
+}
+
+/// Between -1 and 0. The lower, the more unusual.
+pub fn IsolationForest.score_samples(m: IsolationForest, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    [if m.usual == 0.0 { -0.5 } else { -(-v / m.usual).exp2() } for v in sanguine.tree.mean_leaves(m.trees, x)?.data]
+}
+
+/// Below 0 for unusual rows.
+pub fn IsolationForest.decision_function(m: IsolationForest, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { [v - m.offset for v in m.score_samples(x)?] }
+
+/// -1 for unusual rows and 1 for others.
+pub fn IsolationForest.predict(m: IsolationForest, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { [if v < 0.0 { -1.0 } else { 1.0 } for v in m.decision_function(x)?] }
