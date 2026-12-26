@@ -1,0 +1,92 @@
+namespace sanguine.feature_extraction
+
+/// Texts with case, accents, several scripts and odd spaces.
+priv const TEXTS: [str; 5] = ["The quick brown fox, the lazy dog!", "Être ou ne pas être — that is THE question; naïve café", "ΟΔΟΣ ΣΑΣ. Σ x İstanbul 東京タワー ﬁne ½ a1_b2 Ångström", " two  spaces\tand\nlines  of fox dog", "한국어 ①② ça va ça va fox"]
+priv const MORE: [str; 3] = ["fox ça dog unknown fox", "", "naïve ΣΑΣ of"]
+
+/// The names with a bar between them.
+fn listed(names: [str]) -> str { std.text.join([n.clone() for n in names], "|") }
+
+/// Whether `x` has these places, row starts and values.
+fn holds(x: sanguine.Sparse, places: [u64], starts: [u64], values: [f64]) -> bool {
+    if x.places != places || x.starts != starts || x.values.len() != values.len() { return false }
+    for i in 0..values.len() { if (x.values[i] - values[i]).abs() > 1e-13 { return false } }
+    true
+}
+
+test "CountVectorizer finds the same terms and counts as scikit-learn" {
+    provide { std.tasks.PoolTasks } {
+    {
+        let m = CountVectorizer {  }
+        let x = m.fit_transform(TEXTS)?
+        assert listed(m.terms()) == "a1_b2|and|brown|café|dog|fox|is|lazy|lines|naïve|ne|of|ou|pas|question|quick|spaces|stanbul|that|the|two|va|ångström|ça|être|οδος|σας|①②|東京タワー|한국어|ﬁne"
+        assert holds(x, [2, 4, 5, 7, 15, 19, 3, 6, 9, 10, 12, 13, 14, 18, 19, 24, 0, 17, 22, 25, 26, 28, 30, 1, 4, 5, 8, 11, 16, 20, 5, 21, 23, 27, 29], [0, 6, 16, 23, 30, 35], [1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 1.0, 1.0]) && holds(m.transform(MORE)?, [4, 5, 23, 9, 11, 26], [0, 3, 3, 6], [1.0, 2.0, 1.0, 1.0, 1.0, 1.0])
+    }
+    {
+        let m = CountVectorizer { reading: Reading { shortest: 1, longest: 3, stop_words: .English, accents: .Drop } }
+        let x = m.fit_transform(TEXTS)?
+        assert listed(m.terms()) == "12|12 ca|12 ca va|a1_b2|a1_b2 angstrom|angstrom|brown|brown fox|brown fox lazy|ca|ca va|ca va ca|ca va fox|cafe|dog|etre|etre ou|etre ou ne|etre question|etre question naive|fine|fine a1_b2|fine a1_b2 angstrom|fox|fox dog|fox lazy|fox lazy dog|istanbul|istanbul 東京タワー|istanbul 東京タワー fine|lazy|lazy dog|lines|lines fox|lines fox dog|naive|naive cafe|ne|ne pas|ne pas etre|ou|ou ne|ou ne pas|pas|pas etre|pas etre question|question|question naive|question naive cafe|quick|quick brown|quick brown fox|spaces|spaces lines|spaces lines fox|va|va ca|va ca va|va fox|οδος|οδος σας|οδος σας istanbul|σας|σας istanbul|σας istanbul 東京タワー|한국어|한국어 12|한국어 12 ca|東京タワー|東京タワー fine|東京タワー fine a1_b2"
+        assert holds(x, [6, 7, 8, 14, 23, 25, 26, 30, 31, 49, 50, 51, 13, 15, 16, 17, 18, 19, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 3, 4, 5, 20, 21, 22, 27, 28, 29, 59, 60, 61, 62, 63, 64, 68, 69, 70, 14, 23, 24, 32, 33, 34, 52, 53, 54, 0, 1, 2, 9, 10, 11, 12, 23, 55, 56, 57, 58, 65, 66, 67], [0, 12, 32, 50, 59, 74], [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]) && holds(m.transform(MORE)?, [9, 14, 23, 35, 62], [0, 3, 3, 5], [1.0, 1.0, 2.0, 1.0, 1.0])
+    }
+    {
+        let m = CountVectorizer { reading: Reading { shortest: 2, longest: 2, accents: .OnlyAscii, lowercase: false } }
+        let x = m.fit_transform(TEXTS)?
+        assert listed(m.terms()) == "12 a1_b2|12 ca|Etre ou|Istanbul fine|THE question|The quick|a1_b2 Angstrom|and lines|brown fox|ca va|etre that|fine 12|fox dog|fox the|is THE|lazy dog|lines of|naive cafe|ne pas|of fox|ou ne|pas etre|question naive|quick brown|spaces and|that is|the lazy|two spaces|va ca|va fox"
+        assert holds(x, [5, 8, 13, 15, 23, 26, 2, 4, 10, 14, 17, 18, 20, 21, 22, 25, 0, 3, 6, 11, 7, 12, 16, 19, 24, 27, 1, 9, 28, 29], [0, 6, 16, 20, 26, 30], [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0]) && holds(m.transform(MORE)?, [], [0, 0, 0, 0], [])
+    }
+    {
+        let m = CountVectorizer { reading: Reading { terms: .Characters, longest: 2 } }
+        let x = m.fit_transform(TEXTS)?
+        assert listed(m.terms()) == "\t|\ta|\n|\nl| | a| b| c| d| f| i| l| n| o| p| q| s| t| v| x| ½| å| ç| ê| σ| —| ①| 東| ﬁ|!|,|, |.|. |1|1_|2|2 |;|; |_|_b|a|a |a1|ac|af|an|as|at|az|aï|b|b2|br|bu|c|ca|ce|ck|d|d\n|do|e|e |es|f|f |fo|fé|g|g!|gs|h|ha|he|i|ic|in|io|is|i̇|k|k |l|l |la|li|m|n|n |n;|na|nb|nd|ne|ng|o|o |of|og|on|ou|ow|ox|p|pa|q|qu|r|re|ro|rö|s|s\t|s |sp|st|t|t |ta|th|ti|tr|tw|u|u |ue|ui|ul|v|va|ve|w|wn|wo|x|x |x,|y|y |z|zy|½|½ |å|ån|ç|ça|é|ê|êt|ï|ïv|ö|öm|̇|̇s|α|ας|δ|δο|ο|οδ|ος|ς|ς |ς.|σ|σ |σα|—|— |①|①②|②|② |タ|タワ|ワ|ワー|ー|ー |京|京タ|東|東京|국|국어|어|어 |한|한국|ﬁ|ﬁn"
+        assert holds(x, [4, 6, 8, 9, 11, 15, 17, 29, 30, 31, 42, 50, 52, 54, 56, 59, 60, 62, 63, 64, 66, 68, 70, 71, 73, 75, 76, 77, 82, 83, 84, 86, 89, 90, 97, 100, 103, 104, 107, 108, 109, 111, 118, 121, 125, 128, 133, 134, 136, 138, 139, 140, 141, 142, 4, 7, 10, 12, 13, 14, 15, 17, 23, 25, 38, 39, 42, 46, 48, 49, 51, 56, 57, 63, 64, 65, 66, 69, 73, 74, 75, 76, 79, 80, 89, 91, 92, 95, 97, 101, 102, 105, 106, 107, 108, 109, 110, 113, 115, 117, 118, 119, 121, 122, 123, 125, 126, 127, 130, 132, 149, 150, 151, 152, 153, 171, 172, 4, 5, 10, 19, 20, 21, 24, 27, 28, 32, 33, 34, 35, 36, 37, 40, 41, 42, 44, 47, 52, 53, 55, 63, 64, 70, 72, 76, 81, 84, 85, 88, 89, 93, 95, 96, 109, 112, 113, 117, 118, 120, 123, 125, 129, 136, 137, 143, 144, 145, 146, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 193, 194, 0, 1, 2, 3, 4, 8, 9, 13, 16, 17, 42, 45, 47, 56, 58, 60, 61, 62, 63, 65, 66, 67, 68, 70, 76, 78, 84, 87, 89, 94, 95, 97, 98, 99, 100, 104, 105, 106, 113, 114, 115, 116, 118, 124, 133, 135, 136, 137, 4, 9, 18, 22, 26, 42, 43, 66, 68, 97, 104, 130, 131, 136, 147, 148, 173, 174, 175, 176, 187, 188, 189, 190, 191, 192], [0, 54, 117, 197, 245, 271], [6.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 3.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 11.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 4.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 6.0, 5.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 2.0, 1.0, 1.0, 3.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 3.0, 2.0, 1.0, 6.0, 1.0, 2.0, 1.0, 2.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 1.0, 1.0, 1.0, 1.0, 9.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 3.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 2.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 5.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 2.0, 2.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 4.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 3.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 6.0, 1.0, 2.0, 2.0, 1.0, 4.0, 4.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 1.0, 2.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]) && holds(m.transform(MORE)?, [4, 8, 9, 22, 42, 43, 60, 62, 66, 68, 70, 82, 89, 90, 97, 100, 103, 104, 125, 133, 134, 136, 137, 147, 148, 4, 13, 24, 42, 51, 63, 64, 66, 89, 92, 97, 99, 130, 132, 152, 153, 158, 159, 165, 166, 168, 170], [0, 25, 25, 47], [4.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 1.0, 1.0, 3.0, 1.0, 4.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0])
+    }
+    {
+        let m = CountVectorizer { reading: Reading { terms: .CharactersInWords, shortest: 2, longest: 5 }, max_terms: .Some(23) }
+        let x = m.fit_transform(TEXTS)?
+        assert listed(m.terms()) == " f| fo| fox| t| th| the| the |a |e |es|fo|fox|he|he |ne|ox|s |st|th|the|the |tr|x "
+        assert holds(x, [0, 1, 2, 3, 4, 5, 6, 8, 10, 11, 12, 13, 15, 18, 19, 20, 3, 4, 5, 6, 8, 9, 12, 13, 14, 16, 17, 18, 19, 20, 21, 8, 14, 17, 21, 22, 0, 1, 2, 3, 9, 10, 11, 14, 15, 16, 22, 0, 1, 2, 7, 10, 11, 15, 22], [0, 16, 31, 36, 47, 55], [1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0, 2.0, 1.0, 1.0, 2.0, 2.0, 1.0, 2.0, 2.0, 2.0, 2.0, 2.0, 1.0, 1.0, 5.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 2.0, 1.0, 1.0, 2.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 4.0, 1.0, 1.0, 1.0, 1.0]) && holds(m.transform(MORE)?, [0, 1, 2, 7, 10, 11, 15, 22, 8], [0, 8, 8, 9], [2.0, 2.0, 2.0, 1.0, 2.0, 2.0, 2.0, 2.0, 1.0])
+    }
+    {
+        let m = CountVectorizer { reading: Reading { terms: .Characters, shortest: 3, longest: 3, accents: .Drop } }
+        let x = m.fit_transform(TEXTS)?
+        assert listed(m.terms()) == "\tan|\nli| 12| 1⁄| a1| an| br| ca| do| et| fi| fo| is| la| na| ne| of| ou| pa| qu| sp| th| tw| va| x | σ | σα| — | 東京|, t|. σ|12 |1_b|1⁄2|2 a|2 c|; n|_b2|a c|a f|a v|a1_|ace|afe|aiv|anb|and|ang|as |at |azy|b2 |bro|bul|ca |caf|ces|ck |d\nl|dog|e 1|e c|e l|e o|e p|e q|e —|es\t|es |est|etr|f f|fin|fox|gst|hat|he |ick|ine|ion|is |ist|ive|k b|l 東|laz|lin|n f|n; |nai|nbu|nd\n|ne |nes|ngs|o s|of |og!|on;|ou |own|ox |ox,|pac|pas|que|qui|re |rom|row|s\ta|s e|s o|s t|spa|sta|sti|str|t i|tan|tha|the|tio|tre|tro|two|u n|ues|uic|ul |va |ve |wn |wo |x d|x i|x, |y d|zy |ας.|δος|οδο|ος |ς σ|ς. |σ x|σας|국|어 |한|ᅡᆫᄀ|ᅥ 1|ᅮᆨᄋ|ᆨ어|ᆫ구|— t|⁄2 |タワー|ワー |ー f|京タワ|東京タ"
+        assert holds(x, [6, 8, 11, 13, 19, 21, 29, 50, 52, 57, 59, 62, 65, 73, 76, 77, 83, 85, 87, 97, 100, 102, 106, 109, 121, 128, 132, 136, 137, 138, 7, 9, 12, 14, 15, 17, 18, 19, 21, 27, 36, 43, 44, 48, 49, 55, 61, 63, 64, 65, 66, 69, 70, 75, 76, 79, 80, 82, 88, 89, 92, 98, 99, 104, 105, 107, 111, 113, 116, 118, 120, 121, 122, 123, 126, 127, 131, 155, 3, 4, 5, 10, 12, 24, 25, 26, 28, 30, 32, 33, 34, 37, 41, 45, 47, 51, 53, 60, 72, 74, 78, 81, 84, 90, 92, 94, 108, 115, 117, 119, 124, 129, 135, 139, 140, 141, 142, 143, 144, 145, 146, 156, 157, 158, 159, 160, 161, 0, 1, 8, 11, 16, 20, 22, 42, 46, 56, 58, 59, 67, 68, 71, 73, 78, 86, 91, 93, 95, 96, 101, 103, 110, 112, 114, 125, 133, 134, 2, 7, 11, 23, 31, 35, 38, 39, 40, 54, 73, 130, 147, 148, 149, 150, 151, 152, 153, 154], [0, 30, 78, 127, 157, 177], [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]) && holds(m.transform(MORE)?, [7, 8, 11, 54, 59, 73, 87, 100, 101, 132, 16, 26, 44, 82, 89, 131, 146], [0, 10, 10, 17], [1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0])
+    }
+    {
+        let m = CountVectorizer { least: .Count(2), most: .Share(0.7) }
+        let x = m.fit_transform(TEXTS)?
+        assert listed(m.terms()) == "dog|fox|the"
+        assert holds(x, [0, 1, 2, 2, 0, 1, 1], [0, 3, 4, 4, 6, 7], [1.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0]) && holds(m.transform(MORE)?, [0, 1], [0, 2, 2, 2], [1.0, 2.0])
+    }
+    {
+        let m = CountVectorizer { given: ["fox", "dog", "va"], binary: true }
+        let x = m.fit_transform(TEXTS)?
+        assert listed(m.terms()) == "fox|dog|va"
+        assert holds(x, [0, 1, 0, 1, 0, 2], [0, 2, 2, 2, 4, 6], [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]) && holds(m.transform(MORE)?, [0, 1], [0, 2, 2, 2], [1.0, 1.0])
+    }
+    {
+        let m = CountVectorizer { reading: Reading { terms: .By({ s => s.split(",") }), stop_words: .These(["the quick brown fox"]) }, binary: true }
+        let x = m.fit_transform(TEXTS)?
+        assert listed(m.terms()) == " the lazy dog!| two  spaces\tand\nlines  of fox dog|être ou ne pas être — that is the question; naïve café|οδος σας. σ x i̇stanbul 東京タワー ﬁne ½ a1_b2 ångström|한국어 ①② ça va ça va fox"
+        assert holds(x, [0, 2, 3, 1, 4], [0, 1, 2, 3, 4, 5], [1.0, 1.0, 1.0, 1.0, 1.0]) && holds(m.transform(MORE)?, [], [0, 0, 0, 0], [])
+    }
+    }
+}
+test "CountVectorizer refuses what makes no sense and finds terms again" {
+    provide { std.tasks.PoolTasks } {
+    let m = CountVectorizer {}
+    assert (try m.transform(MORE)).is_err() && (try m.fit(["a", "!"])).is_err()
+    m.given = ["a", "a"]
+    assert (try m.fit(MORE)).is_err()
+    m.given = []
+    m.least = .Count(9)
+    assert (try m.fit(TEXTS)).is_err()
+    m.least = .Count(1)
+    m.reading.shortest = 2
+    assert (try m.fit(TEXTS)).is_err()
+    m.reading = Reading {}
+    m.fit(TEXTS)?
+    let back = m.inverse_transform(m.transform(MORE)?)?
+    assert listed(back[0]) == "dog|fox|ça" && back[1].is_empty() && (try m.inverse_transform(sanguine.Sparse { rows: 0, cols: 1, starts: [0], places: [], values: [] })).is_err()
+    }
+}

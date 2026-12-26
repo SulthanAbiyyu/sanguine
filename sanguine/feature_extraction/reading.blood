@@ -1,0 +1,360 @@
+/// Turning text into terms: lower case, accents, words and runs of neighbours.
+namespace sanguine.feature_extraction
+
+/// What a term is made of.
+@derive(Copy)
+pub enum Terms {
+    /// Runs of at least two letters, digits or underscores.
+    Words
+    /// What this function makes of the text, after case and accents are dealt with.
+    By(fn(str) -> Vec<str>)
+    /// Single characters. Runs of white space count as one space.
+    Characters
+    /// Characters, but never across words. Every word gets a space on both sides.
+    CharactersInWords
+}
+
+/// What happens to accents.
+@derive(Copy, Eq)
+pub enum Accents {
+    Keep
+    /// `é` turns into `e`; other scripts stay.
+    Drop
+    /// Like `Drop`, and everything that is not ASCII after that goes away.
+    OnlyAscii
+}
+
+/// Words that don't count.
+pub enum StopWords {
+    Nothing
+    /// The list that scikit-learn has.
+    English
+    These(Vec<str>)
+}
+
+/// How a text is read.
+pub struct Reading {
+    pub lowercase: bool = true
+    pub accents: Accents = .Keep
+    pub terms: Terms = .Words
+    /// Terms are runs of this many words or characters.
+    pub shortest: u64 = 1
+    pub longest: u64 = 1
+    /// Only used when terms are made of words.
+    pub stop_words: StopWords = .Nothing
+}
+
+@derive(Copy)
+priv enum Unit {
+    Word
+    Character
+    CharacterInWord
+}
+
+/// A `Reading` with its tables looked up.
+priv struct Reader {
+    lowercase: bool
+    accents: Accents
+    unit: Unit
+    shortest: u64
+    longest: u64
+    stops: Set<str>
+    plain: Map<u32, str>
+    /// The terms of every text, when a function finds them. Threads can't share a function.
+    ready: Vec<Found>
+}
+
+/// The terms of one text, as byte ranges of `text`.
+priv struct Found {
+    text: str
+    spans: Vec<(u64, u64)>
+}
+
+/// Gets ready to read `texts`.
+priv fn reader_of(o: Reading, texts: [str]) -> Reader fails { sanguine.Error } {
+    if o.shortest == 0 || o.shortest > o.longest { fail .InvalidParameter { name: "shortest" } }
+    let stops: Set<str> = Set.new()
+    let by_words = match o.terms { .Words | .By(_) => true, _ => false }
+    if by_words {
+        match o.stop_words {
+            .Nothing => {}
+            .English => { for line in ENGLISH { for w in line.split_whitespace() { let _ = stops.insert_str_view(w) } } }
+            .These(words) => { for w in words { let _ = stops.insert_str_view(w) } }
+        }
+    }
+    let plain: Map<u32, str> = Map.new()
+    if o.accents != .Keep {
+        for line in PLAIN {
+            let at: u64 = 0
+            while at < line.len() {
+                let first = line.decode_char(at)
+                let end = line.find_byte_from(at, { b => b == 9 }) ?? line.len()
+                let key: u32 = first.c
+                plain.insert(key, line[at + first.len..end].clone())
+                at = end + 1
+            }
+        }
+    }
+    let unit: Unit = match o.terms { .Characters => .Character, .CharactersInWords => .CharacterInWord, _ => .Word }
+    let out = Reader { lowercase: o.lowercase, accents: o.accents, unit, shortest: o.shortest, longest: o.longest, stops, plain, ready: [] }
+    if o.terms is .By(cut) { out.ready = [out.gathered(cut(out.cleaned(text))) for text in texts] }
+    out
+}
+
+/// Whether `c` lies in one of the runs.
+priv fn in_runs(runs: [u32], c: u32) -> bool {
+    let (low, high) = (0u64, runs.len() / 2)
+    while low < high {
+        let middle = (low + high) / 2
+        if runs[2 * middle + 1] < c { low = middle + 1 } else { high = middle }
+    }
+    low < runs.len() / 2 && runs[2 * low] <= c
+}
+
+/// Whether `c` is a letter, a digit or an underscore.
+@inline @overflow(wrap)
+priv fn is_word(c: u32) -> bool {
+    if c < 128 { (c | 32) - 97 < 26 || c - 48 < 10 || c == 95 } else { in_runs(WORD_RUNS, c) }
+}
+
+@inline
+priv fn is_space(c: u32) -> bool {
+    if c < 128 { return c == 32 || (c >= 9 && c <= 13) || (c >= 28 && c <= 31) }
+    c == 0x85 || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a) || c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000
+}
+
+priv fn has_case(c: std.text.Char) -> bool { std.text.lower_char(c) != c || std.text.upper_char(c) != c }
+
+/// Marks and signs that a word goes on after, when looking for its end.
+priv fn is_skipped(c: u32) -> bool {
+    c == '\'' || c == '.' || c == ':' || c == '^' || c == '`' || c == 0xad || c == 0xb7 || c == 0x2019 || in_runs(MARK_RUNS, c)
+}
+
+/// Whether the sigma at `at` ends a word.
+priv fn is_final(s: str, at: u64) -> bool {
+    let before = false
+    let k = at
+    while k > 0 {
+        k = s.floor_char_boundary(k - 1)
+        let c = s.decode_char(k).c
+        if !is_skipped(c) {
+            before = has_case(c)
+            break
+        }
+    }
+    if !before { return false }
+    k = at + 2
+    while k < s.len() {
+        let d = s.decode_char(k)
+        if !is_skipped(d.c) { return !has_case(d.c) }
+        k += d.len
+    }
+    true
+}
+
+/// `s` in lower case, with the two special rules of Unicode: dotted capital I and sigma at the end of a word.
+priv fn lowered(s: str) -> str {
+    if s.is_ascii() { return s.ascii_lower_str() }
+    let out = std.text.with_capacity(s.len() + 8)
+    let at: u64 = 0
+    while at < s.len() {
+        let d = s.decode_char(at)
+        let c: u32 = d.c
+        if c == 0x130 { out.push("i\u{307}") } else if c == 0x3a3 && is_final(s, at) { out.push("ς") } else { out.push_char(std.text.lower_char(d.c)) }
+        at += d.len
+    }
+    out
+}
+
+/// `s` without accents.
+priv fn Reader.bare(r: Reader, s: str) -> str {
+    if s.is_ascii() { return s.clone() }
+    let only_ascii = r.accents == .OnlyAscii
+    let out = std.text.with_capacity(s.len())
+    let at: u64 = 0
+    while at < s.len() {
+        let d = s.decode_char(at)
+        let c: u32 = d.c
+        at += d.len
+        if c < 128 { out.push_char(d.c) } else if c >= 0xac00 && c <= 0xd7a3 {
+            if only_ascii { continue }
+            // A Hangul syllable is a number made of its two or three letters.
+            let n = c - 0xac00
+            out.push_scalar(0x1100 + n / 588)
+            out.push_scalar(0x1161 + n % 588 / 28)
+            if n % 28 != 0 { out.push_scalar(0x11a7 + n % 28) }
+        } else if r.plain.get_view(c) is .Some(short) {
+            if !only_ascii || short.is_ascii() { out.push(short) } else {
+                for part in short.chars() { if part < 128 { out.push_char(part) } }
+            }
+        } else if !only_ascii && !in_runs(MARK_RUNS, c) { out.push_char(d.c) }
+    }
+    out
+}
+
+/// Byte ranges of the runs of at least two letters, digits or underscores.
+priv fn words_of(s: str) -> Vec<(u64, u64)> {
+    let bytes: [u8] = s
+    let n = bytes.len()
+    let out: Vec<(u64, u64)> = Vec.with_capacity(n / 6 + 1)
+    let at: u64 = 0
+    while at < n {
+        let start = at
+        let count: u64 = 0
+        while at < n {
+            let b = bytes[at].to_u32()
+            if b < 128 {
+                if !is_word(b) { break }
+                at += 1
+            } else {
+                let d = s.decode_char(at)
+                if !is_word(d.c) { break }
+                at += d.len
+            }
+            count += 1
+        }
+        if count > 1 { out.push((start, at)) }
+        if at < n { at += if bytes[at] < 128 { 1 } else { s.decode_char(at).len } }
+    }
+    out
+}
+
+/// The runs of `shortest` to `longest` neighbours. The neighbours are one space apart.
+priv fn Reader.neighbours(r: Reader, move text: str, move parts: Vec<(u64, u64)>) -> Found {
+    if r.longest == 1 { return Found { text, spans: parts } }
+    let spans: Vec<(u64, u64)> = Vec.with_capacity(parts.len() * (r.longest - r.shortest + 1))
+    for n in r.shortest..std.num.min(r.longest, parts.len()) + 1 {
+        for i in 0..parts.len() - n + 1 { spans.push((parts[i].0, parts[i + n - 1].1)) }
+    }
+    Found { text, spans }
+}
+
+/// The words, joined by one space.
+priv fn Reader.joined(r: Reader, s: str, parts: [(u64, u64)]) -> Found {
+    let text = std.text.with_capacity(s.len() + parts.len())
+    let spans: Vec<(u64, u64)> = Vec.with_capacity(parts.len())
+    for (from, to) in parts {
+        if !spans.is_empty() { text.push(" ") }
+        let start = text.len()
+        text.push(s[from..to])
+        spans.push((start, text.len()))
+    }
+    r.neighbours(text, spans)
+}
+
+/// `s` with every run of white space turned into one space. A white space on its own stays what it is.
+priv fn spaced(s: str) -> str {
+    let out = std.text.with_capacity(s.len())
+    let at: u64 = 0
+    while at < s.len() {
+        let d = s.decode_char(at)
+        let next = at + d.len
+        if is_space(d.c) {
+            let end = next
+            while end < s.len() {
+                let e = s.decode_char(end)
+                if !is_space(e.c) { break }
+                end += e.len
+            }
+            if end > next { out.push(" ") } else { out.push_char(d.c) }
+            at = end
+        } else {
+            out.push_char(d.c)
+            at = next
+        }
+    }
+    out
+}
+
+/// Where every character of `s` starts, and the end.
+priv fn starts_of(s: str) -> Vec<u64> {
+    let out: Vec<u64> = Vec.with_capacity(s.len() + 1)
+    let bytes: [u8] = s
+    for i in 0..bytes.len() { if bytes[i] & 0xc0 != 0x80 { out.push(i) } }
+    out.push(bytes.len())
+    out
+}
+
+priv fn Reader.characters(r: Reader, s: str) -> Found {
+    let text = spaced(s)
+    let at = starts_of(text)
+    let n = at.len() - 1
+    let spans: Vec<(u64, u64)> = Vec.with_capacity(n * (r.longest - r.shortest + 1))
+    for size in r.shortest..std.num.min(r.longest, n) + 1 {
+        for i in 0..n - size + 1 { spans.push((at[i], at[i + size])) }
+    }
+    Found { text, spans }
+}
+
+priv fn Reader.characters_in_words(r: Reader, s: str) -> Found {
+    // Every word stands between two spaces, which it shares with its neighbours.
+    let text = std.text.with_capacity(s.len() + 2)
+    text.push(" ")
+    let at: Vec<u64> = Vec.with_capacity(s.len() + 2)
+    at.push(0)
+    let spans: Vec<(u64, u64)> = Vec.with_capacity(2 * s.len())
+    let k: u64 = 0
+    let first: u64 = 0
+    while k <= s.len() {
+        let is_end = k == s.len()
+        let d = if is_end { std.text.Decoded { c: std.text.Char(32), len: 1 } } else { s.decode_char(k) }
+        k += d.len
+        if !is_end && !is_space(d.c) {
+            at.push(text.len())
+            text.push_char(d.c)
+            continue
+        }
+        if at.len() == first + 1 { continue }
+        at.push(text.len())
+        text.push(" ")
+        let count = at.len() - first
+        for size in r.shortest..r.longest + 1 {
+            if size >= count {
+                // The whole word, once.
+                spans.push((at[first], text.len()))
+                break
+            }
+            for i in 0..count - size + 1 {
+                let from = first + i
+                spans.push((at[from], if from + size < at.len() { at[from + size] } else { text.len() }))
+            }
+        }
+        first = at.len() - 1
+    }
+    Found { text, spans }
+}
+
+/// The text in lower case and without accents, as far as that is wanted.
+priv fn Reader.cleaned(r: Reader, s: str) -> str {
+    let text = if r.lowercase { lowered(s) } else { s.clone() }
+    if r.accents == .Keep { text } else { r.bare(text) }
+}
+
+/// The terms that a text was cut into, without those that don't count.
+priv fn Reader.gathered(r: Reader, words: [str]) -> Found {
+    let whole = ""
+    let spans: Vec<(u64, u64)> = []
+    for w in words {
+        if r.stops.contains_str(w) { continue }
+        if !spans.is_empty() { whole.push(" ") }
+        let start = whole.len()
+        whole.push(w)
+        spans.push((start, whole.len()))
+    }
+    r.neighbours(whole, spans)
+}
+
+/// The terms of text number `i`, in order.
+priv fn read_terms(r: Reader, texts: [str], i: u64) -> Found {
+    if !r.ready.is_empty() { return r.ready[i].clone() }
+    let text = r.cleaned(texts[i])
+    match r.unit {
+        .Character => r.characters(text),
+        .CharacterInWord => r.characters_in_words(text),
+        .Word => {
+            let parts = words_of(text)
+            if !r.stops.is_empty() { parts.retain({ p => !r.stops.contains_str(text[p.0..p.1]) }) }
+            if r.longest == 1 { Found { text, spans: parts } } else { r.joined(text, parts) }
+        }
+    }
+}

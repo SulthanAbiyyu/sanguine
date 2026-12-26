@@ -1,0 +1,33 @@
+namespace bench
+
+
+/// `rows` texts of `words` words that are made up of a few letters. Some words come up much more often than others.
+fn made_texts(rows: u64, words: u64) -> Vec<str> {
+    let r = sanguine.random.State.seeded(0)
+    let out: Vec<str> = Vec.with_capacity(rows)
+    for _ in 0..rows {
+        let text = ""
+        for u in r.units(words) {
+            let k = (20_000.0 * (u * u * u)).to_u64() + 26
+            while k > 0 {
+                text.push_byte((97 + k % 26).to_u8())
+                k /= 26
+            }
+            text.push(" ")
+        }
+        out.push(text)
+    }
+    out
+}
+
+fn column_sums(x: sanguine.Sparse) -> Vec<f64> {
+    let out = Vec.filled(x.cols, 0.0f64)
+    for k in 0..x.places.len() { out[x.places[k]] += x.values[k] }
+    out
+}
+
+fn CountVectorizer(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let x = made_texts(2000, 200)
+    c.run() { let m = sanguine.feature_extraction.CountVectorizer {}
+ column_sums(m.fit_transform(x)?) }?
+}
