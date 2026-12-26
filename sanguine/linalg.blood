@@ -567,3 +567,45 @@ pub fn Cholesky.inverse_factor(c: Cholesky) -> Vec<f64> {
     }
     out
 }
+
+/// The `q` of `x = q r` with the signs that LAPACK gives it, for `x` with at least as many rows as columns.
+pub fn perpendicular_columns(data: [f64], rows: u64, cols: u64) -> Vec<f64> needs { Products }
+    requires rows >= cols && data.len() == rows * cols
+{
+    let once = try whiten(data, rows, cols)
+    if once is .Ok(first) {
+        let twice = try whiten(first, rows, cols)
+        if twice is .Ok(second) {
+            let q = second.clone()
+            let signs = mirror_signs(q, cols, rows == cols)
+            for i in 0..rows {
+                for j in 0..cols { q[i * cols + j] *= signs[j] }
+            }
+            return q
+        }
+    }
+    let q = flip(qr(flip(data, rows, cols), rows, cols).q, cols, rows)
+    // LAPACK leaves the last column of a square matrix alone, as there is nothing below it to clear.
+    if rows == cols && cols > 0 {
+        for i in 0..rows { q[i * cols + cols - 1] = -q[i * cols + cols - 1] }
+    }
+    q
+}
+
+/// Which columns of `q` Householder reflections would flip, given that `r` has a positive diagonal now.
+/// Eliminating the top of `q` minus those signs meets the same pivots as the reflections do.
+priv fn mirror_signs(q: [f64], n: u64, square: bool) -> Vec<f64> requires q.len() >= n * n {
+    let a = q[..n * n].to_vec()
+    let signs = Vec.with_capacity<f64>(n)
+    for k in 0..n {
+        let sign = if a[k * n + k] > 0.0 { -1.0 } else { 1.0 }
+        let pivot = a[k * n + k] - sign
+        signs.push(if square && k + 1 == n { -sign } else { sign })
+        let row = a[k * n + k + 1..(k + 1) * n].to_vec()
+        for i in k + 1..n {
+            let ratio = -a[i * n + k] / pivot
+            sanguine.kernel.add_scaled(mut a[i * n + k + 1..(i + 1) * n], ratio, row)
+        }
+    }
+    signs
+}
