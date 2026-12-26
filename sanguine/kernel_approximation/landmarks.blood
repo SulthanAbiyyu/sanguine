@@ -1,0 +1,45 @@
+/// Columns whose plain products come close to a kernel, so that linear models can stand in for kernel ones.
+namespace sanguine.kernel_approximation
+
+/// Describes rows by their kernel with a few random rows.
+/// sklearn: kernel_approximation.Nystroem
+pub struct Nystroem {
+    pub kernel: sanguine.similarity.Kernel = .Rbf(.None)
+    /// How many rows to pick, at most all.
+    pub count: u64 = 100
+    pub seed: u64 = 0
+    /// The rows that were picked, and which these are.
+    pub components: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub indices: Vec<u64> = []
+    pub normalization: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+}
+
+pub fn Nystroem.fit(mut m: Nystroem, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    if m.count == 0 { fail .InvalidParameter { name: "count" } }
+    x.check_finite()?
+    let r = sanguine.random.State.seeded(m.seed)
+    let n = std.num.min(m.count, x.rows)
+    m.indices = r.permutation(x.rows)
+    m.indices.truncate(n)
+    m.components = x.select_rows(m.indices)
+    let similar = sanguine.metrics.pairwise_kernels(m.components, m.components, m.kernel)?
+    let parts = sanguine.linalg.symmetric(similar.data, n)?
+    // One over the root of the kernel. Directions without any length stay finite.
+    let scaled = parts.vectors.clone()
+    for t in 0..n {
+        let by = (if parts.values[t] < 0.0 { -1.0 } else { 1.0 }) / parts.values[t].abs().max(1e-12).sqrt()
+        for j in t * n..(t + 1) * n { scaled.data[j] *= by }
+    }
+    m.normalization = sanguine.Matrix.zeros(n, n)
+    sanguine.linalg.Products.multiply(n, n, n, parts.vectors.data, .Flipped, scaled.data, .AsStored, mut m.normalization.data)
+}
+
+pub fn Nystroem.transform(m: Nystroem, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let n = m.components.rows
+    if n == 0 { fail .NotFitted }
+    let similar = sanguine.metrics.pairwise_kernels(x, m.components, m.kernel)?
+    let out = sanguine.Matrix.zeros(x.rows, n)
+    sanguine.linalg.Products.multiply(x.rows, n, n, similar.data, .AsStored, m.normalization.data, .Flipped, mut out.data)
+    out
+}

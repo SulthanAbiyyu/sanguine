@@ -456,6 +456,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "johnson_lindenstrauss_min_dim" => johnson_lindenstrauss_min_dim(mut c)?
             "GaussianRandomProjection" => GaussianRandomProjection(mut c)?
             "SparseRandomProjection" => SparseRandomProjection(mut c)?
+            "Nystroem" => Nystroem(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

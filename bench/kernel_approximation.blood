@@ -1,0 +1,9 @@
+namespace bench
+
+fn Nystroem(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 20000, cols: 20, data: r.normals(400000) }
+    c.run() { let m = sanguine.kernel_approximation.Nystroem { count: 300 }
+ m.fit(x)?
+ m.transform(x)?.data }?
+}
