@@ -1,0 +1,43 @@
+namespace sanguine.cluster
+
+test "SpectralCoclustering matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let r = sanguine.random.State.seeded(4)
+        let x = sanguine.Matrix { rows: 18, cols: 12, data: r.units(216) }
+        for i in 0..18 {
+            for j in 0..12 { if i % 3 == j % 3 { x.set(i, j, x.at(i, j) + 2.0) } }
+        }
+        let m = SpectralCoclustering {}
+        m.fit(x)?
+        assert m.row_labels == [2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0] && m.column_labels == [2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0]
+        let (rows, cols) = m.members(m.row_labels[1].to_u64())
+        assert rows == [1, 4, 7, 10, 13, 16] && cols == [1, 4, 7, 10]
+        for v in mut x.data { v -= 0.5 }
+        let four = SpectralCoclustering { count: 4 }
+        four.fit(x)?
+        assert four.row_labels == [2.0, 3.0, 1.0, 2.0, 3.0, 1.0, 2.0, 0.0, 1.0, 2.0, 3.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0] && four.column_labels == [2.0, 3.0, 1.0, 2.0, 0.0, 1.0, 2.0, 3.0, 1.0, 2.0, 3.0, 1.0]
+        let many = SpectralCoclustering { count: 19 }
+        assert (try many.fit(x)).is_err()
+    }
+}
+
+test "SpectralBiclustering matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let r = sanguine.random.State.seeded(4)
+        let noise = r.units(216)
+        let x = sanguine.Matrix { rows: 18, cols: 12, data: [noise[t] + ((t / 12 % 3 + 1) * (t % 12 % 2 + 1)).to_f64() for t in 0u64..216] }
+        let both = SpectralBiclustering { row_count: 3, column_count: 2, leveling: .Both, width: 4, best: 2 }
+        both.fit(x)?
+        assert both.row_labels == [0.0, 1.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0] && both.column_labels == [0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0]
+        let once = SpectralBiclustering { row_count: 3, column_count: 2, leveling: .Once, width: 4, best: 2 }
+        once.fit(x)?
+        assert once.row_labels == [0.0, 2.0, 2.0, 0.0, 1.0, 2.0, 1.0, 1.0, 2.0, 1.0, 1.0, 2.0, 0.0, 1.0, 1.0, 0.0, 1.0, 2.0] && once.column_labels == [0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0]
+        let logs = SpectralBiclustering { row_count: 3, column_count: 2, leveling: .Logs, width: 4, best: 2 }
+        logs.fit(x)?
+        assert logs.row_labels == [0.0, 1.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0] && logs.column_labels == [1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0]
+        let (rows, cols) = logs.members(3)
+        assert rows == [1, 2, 5, 8, 11, 14, 17] && cols == [0, 2, 4, 6, 8, 10]
+        let wrong = SpectralBiclustering { best: 7 }
+        assert (try wrong.fit(x)).is_err()
+    }
+}

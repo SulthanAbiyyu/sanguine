@@ -6,6 +6,8 @@ pub struct Goal {
     /// The largest slope in any direction that still counts as flat.
     pub tolerance: f64 = 1e-4
     pub max_rounds: u64 = 100
+    /// Also stops when a round lowers the value by no more than this part of it, or this much below 1.
+    pub least_gain: f64 = 1.4210854715202004e-14
 }
 
 pub struct Lowest {
@@ -153,7 +155,7 @@ pub fn minimize<E>(start: Vec<f64>, goal: Goal, objective: (Vec<f64>) -> (f64, V
         at = trial.clone()
         value = next
         slope = next_slope.clone()
-        let flat = begun && gain <= 64.0 * std.f64.EPSILON * std.f64.max(value.abs(), 1.0)
+        let flat = begun && gain <= goal.least_gain * std.f64.max(value.abs(), 1.0)
         if flat || steepest(slope) <= goal.tolerance { return Lowest { at, value, rounds, settled: true } }
         if rounds >= goal.max_rounds { return Lowest { at, value, rounds, settled: false } }
         // Nothing is known about the curvature at first, so take care not to jump too far.

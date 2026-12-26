@@ -1,0 +1,45 @@
+namespace sanguine.neighbors
+
+fn close(a: [f64], b: [f64], slack: f64) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if !((a[i] - b[i]).abs() <= slack * (1.0 + b[i].abs())) { return false } }
+    true
+}
+
+test "NeighborhoodComponentsAnalysis matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let r = sanguine.random.State.seeded(2)
+        let x = sanguine.Matrix { rows: 150, cols: 3, data: r.normals(450) }
+        let y = [(i % 3).to_f64() for i in 0u64..150]
+        for i in 0..150 {
+            x.set(i, 0, x.at(i, 0) + y[i])
+            x.set(i, 2, x.at(i, 2) * 2.0)
+        }
+        let (total, slope) = matched(classed(x, y), sanguine.Matrix { rows: 2, cols: 3, data: [0.5, -0.2, 0.1, 0.3, 0.4, -0.6] })?
+        assert (total - 64.00925476371397).abs() < 1e-12 && close(slope.data, [24.647952044680597, -0.4491854536505521, 5.336081132362156, 8.14069229041861, 2.0736992944442165, 3.5745646620619786], 1e-12)
+        {
+            let m = NeighborhoodComponentsAnalysis { count: 2, }
+            m.fit(x, y)?
+            // Not the same steps, but the end is as good.
+            assert m.matches > 89.23945972523211 && m.rounds <= 50
+        }
+        {
+            let m = NeighborhoodComponentsAnalysis { count: 1, beginning: .Principal, }
+            m.fit(x, y)?
+            // Not the same steps, but the end is as good.
+            assert m.matches > 88.26939920110816 && m.rounds <= 50
+        }
+        {
+            let m = NeighborhoodComponentsAnalysis { }
+            m.fit(x, y)?
+            // Not the same steps, but the end is as good.
+            assert m.matches > 86.3294232445705 && m.rounds <= 50
+        }
+        let quick = NeighborhoodComponentsAnalysis { max_rounds: 1, beginning: .Given(sanguine.Matrix { rows: 1, cols: 3, data: [1.0, 0.0, 0.0] }) }
+        assert (try quick.transform(x)).is_err()
+        quick.fit(x, y)?
+        assert quick.rounds == 1 && quick.transform(x)?.cols == 1
+        let wide = NeighborhoodComponentsAnalysis { count: 4 }
+        assert (try wide.fit(x, y)).is_err() && (try wide.fit(x, y[..3])).is_err()
+    }
+}

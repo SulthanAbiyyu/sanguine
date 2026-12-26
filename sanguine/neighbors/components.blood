@@ -1,0 +1,181 @@
+/// Learns which directions matter for telling classes apart by neighbours.
+namespace sanguine.neighbors
+
+/// Where `NeighborhoodComponentsAnalysis` begins.
+pub enum Beginning {
+    /// `Discriminant` with fewer columns than classes, or else `Principal` with fewer columns than `x`, or
+    /// else `Same`.
+    Auto
+    /// The first directions of `PCA`.
+    Principal
+    /// The first directions of `LinearDiscriminantAnalysis`.
+    Discriminant
+    /// The columns as they are.
+    Same
+    Random
+    /// One direction per row.
+    Given(sanguine.Matrix)
+}
+
+/// Finds a linear map after which rows have neighbours of their own class. Each row picks another one as its
+/// neighbour, near ones more likely, and the map makes a neighbour of the same class as likely as it can.
+/// Many maps are the best in their surroundings, so the end depends on the beginning and on every step.
+/// sklearn: neighbors.NeighborhoodComponentsAnalysis
+pub struct NeighborhoodComponentsAnalysis {
+    /// Columns to map to. 0 stands for as many as `x` has.
+    pub count: u64 = 0
+    pub beginning: Beginning = .Auto
+    pub max_rounds: u64 = 50
+    /// Stops when a round gains less than this part, or when no slope is larger.
+    pub tolerance: f64 = 1e-5
+    pub seed: u64 = 0
+    /// One direction per row.
+    pub components: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// How many rows pick a neighbour of their own class, on average.
+    pub matches: f64 = 0.0
+    pub rounds: u64 = 0
+}
+
+/// Rows that are worked on together.
+const ROWS_AT_ONCE: u64 = 128
+
+/// Rows sorted by class, with the first and the last of each row's class.
+priv struct Classed {
+    x: sanguine.Matrix
+    first: Vec<u64>
+    end: Vec<u64>
+}
+
+priv fn classed(x: sanguine.Matrix, y: [f64]) -> Classed {
+    let order = sanguine.stats.argsort(y)
+    let (first, end): (Vec<u64>, Vec<u64>) = ([], [])
+    let start: u64 = 0
+    while start < order.len() {
+        let stop = start
+        while stop < order.len() && y[order[stop]] == y[order[start]] { stop += 1 }
+        for _ in start..stop {
+            first.push(start)
+            end.push(stop)
+        }
+        start = stop
+    }
+    Classed { x: x.select_rows(order), first, end }
+}
+
+/// How many rows pick one of their own class after the map `a`, and the slope of that.
+priv fn matched(c: Classed, a: sanguine.Matrix) -> (f64, sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (n, d, k) = (c.x.rows, c.x.cols, a.rows)
+    let z = sanguine.Matrix.zeros(n, k)
+    sanguine.linalg.Products.multiply(n, d, k, c.x.data, .AsStored, a.data, .Flipped, mut z.data)
+    let reference = sanguine.distance.Reference.new(z, .SquaredEuclidean)?
+    reference.check(z)?
+    // How much each row is pulled, as a sum over the others, and how much the others pull on it.
+    let pulled = sanguine.Matrix.zeros(n, d)
+    let pulls: Vec<f64> = Vec.filled(n, 0.0)
+    let (total, start): (f64, u64) = (0.0, 0)
+    let table: Vec<f64> = Vec.filled(ROWS_AT_ONCE * n, 0.0)
+    while start < n {
+        let rows = std.num.min(ROWS_AT_ONCE, n - start)
+        std.tasks.par_for_chunks_mut(mut table[..rows * n], n) { index, mut row =>
+            let i = start + index
+            reference.measure(z, i, 1, mut row)
+            row[i] = std.f64.INFINITY
+            let near = row[sanguine.kernel.min_index(row)]
+            for v in mut row { v = near - v }
+            sanguine.kernel.exp_all(mut row)
+            row[i] = 0.0
+            let by = 1.0 / sanguine.kernel.sum(row)
+            for v in mut row { v *= by }
+        }
+        let own = [sanguine.kernel.sum(table[(i - start) * n + c.first[i]..(i - start) * n + c.end[i]]) for i in start..start + rows]
+        total += sanguine.kernel.sum(own)
+        std.tasks.par_for_chunks_mut(mut table[..rows * n], n) { index, mut row =>
+            let i = start + index
+            let share = own[index]
+            for j in 0..n { row[j] *= if j >= c.first[i] && j < c.end[i] { 1.0 - share } else { -share } }
+        }
+        sanguine.linalg.Products.multiply(rows, n, d, table[..rows * n], .AsStored, c.x.data, .AsStored, mut pulled.data[start * d..][..rows * d])
+        let ones: Vec<f64> = Vec.filled(rows, 1.0)
+        sanguine.kernel.add_rows(mut pulls, table[..rows * n], ones)
+        start += rows
+    }
+    let (cross, square) = (sanguine.Matrix.zeros(d, d), sanguine.Matrix.zeros(d, d))
+    sanguine.linalg.Products.multiply(d, n, d, c.x.data, .Flipped, pulled.data, .AsStored, mut cross.data)
+    let scaled = c.x.clone()
+    for i in 0..n {
+        let by = pulls[i]
+        for j in 0..d { scaled.data[i * d + j] *= by }
+    }
+    sanguine.linalg.Products.multiply(d, n, d, c.x.data, .Flipped, scaled.data, .AsStored, mut square.data)
+    let turn = sanguine.Matrix { rows: d, cols: d, data: [2.0 * (cross.data[t] + cross.data[t % d * d + t / d] - square.data[t]) for t in 0..d * d] }
+    let slope = sanguine.Matrix.zeros(k, d)
+    sanguine.linalg.Products.multiply(k, d, d, a.data, .AsStored, turn.data, .AsStored, mut slope.data)
+    (total, slope)
+}
+
+priv fn NeighborhoodComponentsAnalysis.begin(m: NeighborhoodComponentsAnalysis, x: sanguine.Matrix, y: [f64]) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let count = if m.count > 0 { m.count } else { x.cols }
+    let kinds = sanguine.labels.distinct(y)?.len()
+    let same = sanguine.Matrix { rows: count, cols: x.cols, data: [if t / x.cols == t % x.cols { 1.0 } else { 0.0 } for t in 0..count * x.cols] }
+    match m.beginning {
+        .Auto => {
+            if count <= std.num.min(x.cols, kinds - 1) { discriminant(x, y, count)? } else if count < std.num.min(x.cols, x.rows) { principal(x, count)? } else { same }
+        }
+        .Principal => principal(x, count)?
+        .Discriminant => discriminant(x, y, count)?
+        .Same => same
+        .Random => {
+            let r = sanguine.random.State.seeded(m.seed)
+            sanguine.Matrix { rows: count, cols: x.cols, data: r.normals(count * x.cols) }
+        }
+        .Given(own) => {
+            if own.cols != x.cols { fail .Shape { expected: x.cols, actual: own.cols } }
+            if own.rows == 0 || own.rows > x.cols || (m.count > 0 && own.rows != m.count) { fail .InvalidParameter { name: "beginning" } }
+            own.check_finite()?
+            own.clone()
+        }
+    }
+}
+
+priv fn principal(x: sanguine.Matrix, count: u64) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let m = sanguine.decomposition.PCA { keep: .Count(count) }
+    m.fit(x)?
+    m.axes.components.clone()
+}
+
+priv fn discriminant(x: sanguine.Matrix, y: [f64], count: u64) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let m = sanguine.discriminant_analysis.LinearDiscriminantAnalysis {}
+    m.fit(x, y)?
+    if m.directions.rows < count { fail .InvalidParameter { name: "count" } }
+    m.directions.select_rows([t for t in 0..count])
+}
+
+pub fn NeighborhoodComponentsAnalysis.fit(mut m: NeighborhoodComponentsAnalysis, x: sanguine.Matrix, y: [f64]) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if y.len() != x.rows { fail .Shape { expected: x.rows, actual: y.len() } }
+    if x.rows < 2 || x.cols == 0 { fail .Empty }
+    x.check_finite()?
+    if m.count > x.cols { fail .InvalidParameter { name: "count" } }
+    if !(m.tolerance >= 0.0) { fail .InvalidParameter { name: "tolerance" } }
+    if m.max_rounds == 0 { fail .InvalidParameter { name: "max_rounds" } }
+    let start = m.begin(x, y)?
+    let (rows, cols) = (start.rows, start.cols)
+    let c = classed(x, y)
+    let goal = sanguine.optimize.Goal { tolerance: m.tolerance, max_rounds: m.max_rounds, least_gain: m.tolerance }
+    let best = sanguine.optimize.minimize<sanguine.Error>(start.data, goal, { at =>
+        let (total, slope) = matched(c, sanguine.Matrix { rows, cols, data: at.clone() })?
+        (-total, [-v for v in slope.data])
+    }, { v => v.clone() })?
+    m.components = sanguine.Matrix { rows, cols, data: best.at.clone() }
+    m.matches = -best.value
+    m.rounds = best.rounds
+}
+
+/// The rows after the map.
+pub fn NeighborhoodComponentsAnalysis.transform(m: NeighborhoodComponentsAnalysis, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if m.components.rows == 0 { fail .NotFitted }
+    if x.cols != m.components.cols { fail .Shape { expected: m.components.cols, actual: x.cols } }
+    x.check_finite()?
+    let out = sanguine.Matrix.zeros(x.rows, m.components.rows)
+    sanguine.linalg.Products.multiply(x.rows, x.cols, out.cols, x.data, .AsStored, m.components.data, .Flipped, mut out.data)
+    out
+}

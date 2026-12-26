@@ -84,3 +84,11 @@ def LocalOutlierFactor():
 def KernelDensity():
     x = np.random.RandomState(0).standard_normal((5000, 3))
     return lambda: neighbors.KernelDensity(bandwidth=0.5).fit(x).score_samples(x)
+
+@case("1000 rows, 10 columns, 3 classes, down to 2 columns; compares how many rows match in the end, because the steps differ", features=['neighbors.NeighborhoodComponentsAnalysis'], tolerance=1e-2)
+def NeighborhoodComponentsAnalysis():
+    x = np.random.RandomState(0).standard_normal((1000, 10))
+    y = np.arange(1000) % 3
+    x[:, 0] += y * 2.0
+    same = y[:, None] == y[None]
+    return lambda: [-(m := neighbors.NeighborhoodComponentsAnalysis(2).fit(x, y))._loss_grad_lbfgs(m.components_.ravel(), x, same, -1.0)[0]]

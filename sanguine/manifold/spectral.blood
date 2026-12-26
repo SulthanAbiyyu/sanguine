@@ -1,0 +1,174 @@
+/// Coordinates for rows from how alike they are.
+namespace sanguine.manifold
+
+/// How alike rows are.
+pub enum Affinity {
+    Kernel(sanguine.similarity.Kernel)
+    /// 1 for this many nearest neighbours, the row itself included, and a half for those that hold one
+    /// way only. 0 stands for a tenth of the rows.
+    Neighbors(u64)
+    /// The table itself says it, for every pair of rows.
+    Given
+}
+
+/// How alike the rows are, for all pairs or only for some.
+pub enum Graph {
+    Full(sanguine.Matrix)
+    Some(sanguine.Sparse)
+}
+
+pub fn Affinity.graph(a: Affinity, x: sanguine.Matrix) -> Graph needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    match a {
+        .Kernel(k) => .Full(sanguine.metrics.pairwise_kernels(x, x, k)?)
+        .Neighbors(k) => {
+            let count = if k > 0 { k } else { std.num.max(x.rows / 10, 1) }
+            .Some(evened(sanguine.neighbors.kneighbors_graph(x, count, .Euclidean, .Ones, true)?))
+        }
+        .Given => .Full(x.clone())
+    }
+}
+
+/// The average with the transpose.
+priv fn evened(s: sanguine.Sparse) -> sanguine.Sparse {
+    let back = s.transpose()
+    let out = sanguine.Sparse { rows: s.rows, cols: s.cols, starts: [0], places: [], values: [] }
+    let sums: Vec<f64> = Vec.filled(s.cols, 0.0)
+    for i in 0..s.rows {
+        let places = s.row_places(i).to_vec()
+        places.append_copy(back.row_places(i).to_vec())
+        places.sort()
+        places.dedup()
+        for side in 0..2 {
+            let (at, values) = if side == 0 { (s.row_places(i), s.row_values(i)) } else { (back.row_places(i), back.row_values(i)) }
+            for t in 0..at.len() { sums[at[t]] += 0.5 * values[t] }
+        }
+        for j in places {
+            out.places.push(j)
+            out.values.push(sums[j])
+            sums[j] = 0.0
+        }
+        out.starts.push(out.places.len())
+    }
+    out
+}
+
+/// What an embedding leaves in.
+pub struct Outline {
+    /// Weighs rows by how much they are linked, so that crowded places do not count for more.
+    pub normalized: bool = true
+    /// The first column is the same for all rows when every row is linked to the others in some way.
+    pub drop_first: bool = true
+}
+
+/// Coordinates in `count` columns, in which rows that are alike are close: the slowest ways for something
+/// to spread over the graph.
+/// sklearn: manifold.spectral_embedding
+pub fn spectral_embedding(graph: Graph, count: u64, outline: Outline) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let n = match graph {
+        .Full(m) => m.rows
+        .Some(s) => s.rows
+    }
+    let skipped: u64 = if outline.drop_first { 1 } else { 0 }
+    if n < 2 { fail .Empty }
+    if count == 0 || count + skipped > n { fail .InvalidParameter { name: "count" } }
+    let (parts, sizes) = match graph {
+        .Full(m) => {
+            let (table, sizes) = spread_table(m, outline.normalized)?
+            (sanguine.linalg.largest_eigen(table.data, n, count + skipped, 1e-11)?, sizes)
+        }
+        .Some(s) => {
+            let (table, sizes) = spread_links(s, outline.normalized)?
+            if n < 200 || count * 8 > n { (sanguine.linalg.largest_eigen(table.to_dense().data, n, count + skipped, 1e-11)?, sizes) } else {
+                (sanguine.linalg.largest_by(n, count + skipped, 1e-11) { v => times(table, v) }?, sizes)
+            }
+        }
+    }
+    let out = sanguine.Matrix.zeros(n, count)
+    for t in 0..count {
+        let v = [a for a in parts.vectors.row(t + skipped)]
+        if outline.normalized { for i in 0..n { v[i] /= sizes[i] } }
+        let sign: f64 = if v[sanguine.kernel.furthest_index(v)] < 0.0 { -1.0 } else { 1.0 }
+        for i in 0..n { out.set(i, t, sign * v[i]) }
+    }
+    out
+}
+
+priv fn times(s: sanguine.Sparse, v: [f64]) -> Vec<f64> needs { std.tasks.Tasks } {
+    let out: Vec<f64> = Vec.filled(s.rows, 0.0)
+    std.tasks.par_for_chunks_mut(mut out, 4096) { index, mut part =>
+        for k in 0..part.len() {
+            let sum: f64 = 0.0
+            for t in s.starts[index * 4096 + k]..s.starts[index * 4096 + k + 1] { sum += s.values[t] * v[s.places[t]] }
+            part[k] = sum
+        }
+    }
+    out
+}
+
+/// The matrix whose largest eigenvalues belong to the smallest of the Laplacian, and the roots of how much
+/// each row is linked.
+priv fn spread_table(graph: sanguine.Matrix, normalized: bool) -> (sanguine.Matrix, Vec<f64>) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if graph.rows != graph.cols { fail .Shape { expected: graph.rows, actual: graph.cols } }
+    graph.check_finite()?
+    let n = graph.rows
+    let m = sanguine.utils.check_symmetric(graph, 1e-10)?
+    for i in 0..n { m.set(i, i, 0.0) }
+    let mass = [sanguine.kernel.sum(m.row(i)) for i in 0..n]
+    let (sizes, shift) = weights_of(mass)
+    if normalized {
+        let by = [1.0 / s for s in sizes]
+        std.tasks.par_for_chunks_mut(mut m.data, n) { i, mut row =>
+            let own = by[i]
+            sanguine.kernel.blend(mut row, by) { a, b => a * b * own }
+        }
+    } else { for i in 0..n { m.set(i, i, shift - mass[i]) } }
+    (m, sizes)
+}
+
+priv fn spread_links(graph: sanguine.Sparse, normalized: bool) -> (sanguine.Sparse, Vec<f64>) fails { sanguine.Error } {
+    if graph.rows != graph.cols { fail .Shape { expected: graph.rows, actual: graph.cols } }
+    if !sanguine.kernel.all_finite(graph.values) { fail .NonFinite }
+    let n = graph.rows
+    let m = evened(graph)
+    let mass: Vec<f64> = Vec.filled(n, 0.0)
+    for i in 0..n {
+        for t in m.starts[i]..m.starts[i + 1] { if m.places[t] != i { mass[i] += m.values[t] } }
+    }
+    let (sizes, shift) = weights_of(mass)
+    let out = sanguine.Sparse { rows: n, cols: n, starts: [0], places: [], values: [] }
+    for i in 0..n {
+        if !normalized {
+            out.places.push(i)
+            out.values.push(shift - mass[i])
+        }
+        for t in m.starts[i]..m.starts[i + 1] {
+            let j = m.places[t]
+            if j == i { continue }
+            out.places.push(j)
+            out.values.push(if normalized { m.values[t] / sizes[i] / sizes[j] } else { m.values[t] })
+        }
+        out.starts.push(out.places.len())
+    }
+    (out, sizes)
+}
+
+/// Roots of the weights, with 1 for rows without links, and a number that is at least twice each weight.
+priv fn weights_of(mass: [f64]) -> (Vec<f64>, f64) {
+    let most: f64 = 0.0
+    for v in mass { most = most.max(v) }
+    ([if v == 0.0 { 1.0 } else { v.sqrt() } for v in mass], 2.0 * most)
+}
+
+/// Coordinates in which rows that are alike are close, also along a bent surface.
+/// sklearn: manifold.SpectralEmbedding
+pub struct SpectralEmbedding {
+    pub count: u64 = 2
+    pub affinity: Affinity = .Neighbors(0)
+    /// The coordinates of the training rows.
+    pub embedding: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+}
+
+pub fn SpectralEmbedding.fit(mut m: SpectralEmbedding, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    x.check_finite()?
+    m.embedding = spectral_embedding(m.affinity.graph(x)?, m.count, Outline {})?
+}

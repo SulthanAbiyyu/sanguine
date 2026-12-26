@@ -1,0 +1,134 @@
+/// Clusters of a graph.
+namespace sanguine.cluster
+
+/// How coordinates turn into clusters.
+@derive(Copy, Eq)
+pub enum Naming {
+    /// `KMeans`.
+    Means
+    /// Turns the coordinates until every row is close to an axis.
+    Turning
+    /// Takes the most different rows as axes. Uses no random numbers.
+    Corners
+}
+
+/// Clusters rows by cutting a graph of how alike they are where it is thinnest. Finds clusters of any shape.
+/// sklearn: cluster.SpectralClustering
+pub struct SpectralClustering {
+    pub count: u64 = 8
+    /// Columns of the embedding. 0 stands for `count`.
+    pub width: u64 = 0
+    pub affinity: sanguine.manifold.Affinity = .Kernel(.Rbf(.Some(1.0)))
+    pub naming: Naming = .Means
+    /// Runs of `KMeans` to pick the best from.
+    pub tries: u64 = 10
+    pub seed: u64 = 0
+    /// The cluster of each training row.
+    pub labels: Vec<f64> = []
+}
+
+pub fn SpectralClustering.fit(mut m: SpectralClustering, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    x.check_finite()?
+    m.fit_graph(m.affinity.graph(x)?)?
+}
+
+/// Clusters from how alike the rows are.
+pub fn SpectralClustering.fit_graph(mut m: SpectralClustering, graph: sanguine.manifold.Graph) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if m.count == 0 { fail .InvalidParameter { name: "count" } }
+    let maps = sanguine.manifold.spectral_embedding(graph, if m.width > 0 { m.width } else { m.count }, sanguine.manifold.Outline { drop_first: false })?
+    let r = sanguine.random.State.seeded(m.seed)
+    // scikit-learn draws a start for its eigenvectors here.
+    let _ = r.units(maps.rows)
+    m.labels = match m.naming {
+        .Means => {
+            let means = KMeans { count: m.count, tries: m.tries }
+            fit_from(mut means, maps, [], mut r)?
+            means.labels
+        }
+        .Turning => turned_to_axes(maps, mut r)?
+        .Corners => from_corners(maps)?
+    }
+}
+
+/// The axis with the largest entry in every row.
+priv fn main_axis(x: sanguine.Matrix) -> Vec<f64> {
+    [{
+        let (row, best) = (x.row(i), 0u64)
+        for j in 1..x.cols { if row[j] > row[best] { best = j } }
+        best.to_f64()
+    } for i in 0..x.rows]
+}
+
+priv fn turned_to_axes(maps: sanguine.Matrix, mut r: sanguine.random.State) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (n, k) = (maps.rows, maps.cols)
+    let v = maps.clone()
+    for j in 0..k {
+        let square: f64 = 0.0
+        for i in 0..n { square += v.at(i, j) * v.at(i, j) }
+        let by = (if v.at(0, j) > 0.0 { -1.0 } else { 1.0 }) * n.to_f64().sqrt() / square.sqrt()
+        for i in 0..n { v.set(i, j, v.at(i, j) * by) }
+    }
+    for i in 0..n {
+        let size = sanguine.kernel.dot(v.row(i), v.row(i)).sqrt()
+        for j in 0..k { v.set(i, j, v.at(i, j) / size) }
+    }
+    let turn = sanguine.Matrix.zeros(k, k)
+    let first = r.integers(n, 1)[0]
+    for a in 0..k { turn.set(a, 0, v.at(first, a)) }
+    let used: Vec<f64> = Vec.filled(n, 0.0)
+    for j in 1..k {
+        for i in 0..n {
+            let along: f64 = 0.0
+            for a in 0..k { along += v.at(i, a) * turn.at(a, j - 1) }
+            used[i] += along.abs()
+        }
+        let next = sanguine.kernel.min_index(used)
+        for a in 0..k { turn.set(a, j, v.at(next, a)) }
+    }
+    let (last, turned): (f64, sanguine.Matrix) = (0.0, sanguine.Matrix.zeros(n, k))
+    for round in 1u64..1000 {
+        sanguine.linalg.Products.multiply(n, k, k, v.data, .AsStored, turn.data, .AsStored, mut turned.data)
+        let labels = main_axis(turned)
+        let sums = sanguine.Matrix.zeros(k, k)
+        for i in 0..n { sanguine.kernel.add_scaled(mut sums.data[labels[i].to_u64() * k..][..k], 1.0, v.row(i)) }
+        let parts = sanguine.linalg.svd(sums)?
+        let cut = 2.0 * (n.to_f64() - sanguine.kernel.sum(parts.s))
+        if (cut - last).abs() < std.f64.EPSILON || round > 20 { return labels }
+        last = cut
+        sanguine.linalg.Products.multiply(k, k, k, parts.vt.data, .Flipped, parts.u.data, .Flipped, mut turn.data)
+    }
+    fail .Singular
+}
+
+priv fn from_corners(maps: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (n, k) = (maps.rows, maps.cols)
+    // The longest row, then the one that is longest at right angles to those before, and so on.
+    let (rest, corners): (sanguine.Matrix, Vec<u64>) = (maps.clone(), [])
+    for _ in 0..k {
+        let sizes = [sanguine.kernel.dot(rest.row(i), rest.row(i)) for i in 0..n]
+        for c in corners { sizes[c] = -1.0 }
+        let next: u64 = 0
+        for i in 1..n { if sizes[i] > sizes[next] { next = i } }
+        corners.push(next)
+        if !(sizes[next] > 0.0) { continue }
+        let axis = [a / sizes[next].sqrt() for a in rest.row(next)]
+        for i in 0..n {
+            let along = sanguine.kernel.dot(rest.row(i), axis)
+            sanguine.kernel.add_scaled(mut rest.data[i * k..][..k], -along, axis)
+        }
+    }
+    let parts = sanguine.linalg.svd(maps.select_rows(corners).transpose())?
+    let (turn, turned) = (sanguine.Matrix.zeros(k, k), sanguine.Matrix.zeros(n, k))
+    sanguine.linalg.Products.multiply(k, k, k, parts.u.data, .AsStored, parts.vt.data, .AsStored, mut turn.data)
+    sanguine.linalg.Products.multiply(n, k, k, maps.data, .AsStored, turn.data, .AsStored, mut turned.data)
+    for v in mut turned.data { v = v.abs() }
+    main_axis(turned)
+}
+
+/// The cluster of every row of a graph that says how alike rows are.
+/// sklearn: cluster.spectral_clustering
+pub fn spectral_clustering(graph: sanguine.manifold.Graph, count: u64, naming: Naming, seed: u64) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let m = SpectralClustering { count, naming, seed }
+    m.fit_graph(graph)?
+    m.labels
+}
