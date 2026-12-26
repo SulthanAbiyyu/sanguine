@@ -402,6 +402,8 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "fetch_lfw_people_color" => fetch_lfw_people_color(mut c)?
             "fetch_lfw_pairs" => fetch_lfw_pairs(mut c)?
             "fetch_lfw_pairs_folds" => fetch_lfw_pairs_folds(mut c)?
+            "fetch_openml" => fetch_openml(mut c)?
+            "fetch_openml_sparse" => fetch_openml_sparse(mut c)?
             "assert_all_finite" => assert_all_finite(mut c)?
             "check_consistent_length" => check_consistent_length(mut c)?
             "check_array" => check_array(mut c)?

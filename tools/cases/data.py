@@ -1,4 +1,5 @@
 import numpy as np
+import scipy.sparse
 from sklearn import datasets
 
 from cases import case
@@ -157,3 +158,24 @@ def fetch_lfw_pairs_folds():
         sums = d.data.astype(float) @ (np.arange(d.data.shape[1]) % 1009.0) + d.target
         return np.concatenate([d.data.shape, sums])
     return work
+
+def openml_sums(number):
+    o = dict(data_id=number, data_home=data_home(), as_frame=False, parser="liac-arff")
+    datasets.fetch_openml(**o)
+
+    def work():
+        d = datasets.fetch_openml(**o)
+        classes = np.unique(d.target)
+        x = d.data if scipy.sparse.issparse(d.data) else np.nan_to_num(d.data, nan=7.25)
+        return x @ np.arange(1.0, x.shape[1] + 1) + np.searchsorted(classes, d.target)
+
+    return work
+
+
+@case("adult, 48842 rows, 14 columns with words and gaps, downloaded before; scikit-learn reads its own cache", features=['datasets.fetch_openml'], tolerance=1e-12, downloads=["openml/1590"])
+def fetch_openml():
+    return openml_sums(1590)
+
+@case("australian, 690 rows, 14 columns, sparse, downloaded before; scikit-learn reads its own cache", features=['datasets.fetch_openml'], tolerance=1e-12, downloads=["openml/292"])
+def fetch_openml_sparse():
+    return openml_sums(292)

@@ -1,0 +1,94 @@
+namespace data
+
+const TINY: str = "@relation t\n@attribute id real\n@attribute color {red, blue}\n@attribute size real\n@attribute kind {no, yes}\n@data\n1,blue,?,yes\n2,red,2.5,no\n"
+
+priv fn answer(path: str, body: str) needs { http.ClientStubCtrl } { http.ClientStubCtrl.on_get("/api/v1/json/data$path", 200, body) }
+
+priv fn column(i: u64, name: str, kind: str, marks: str) -> str { "{\"index\":\"$i\",\"name\":\"$name\",\"data_type\":\"$kind\",$marks}" }
+
+/// A server with the dataset `tiny`, which is number 7.
+priv fn serve(sum: str, status: str) needs { http.ClientStubCtrl } {
+    let none = "\"is_target\":\"false\",\"is_ignore\":\"false\",\"is_row_identifier\":\"false\",\"number_of_missing_values\":\"0\""
+    let columns: Vec<str> = [
+        column(0, "id", "numeric", std.text.replace(none, "row_identifier\":\"false", "row_identifier\":\"true"))
+        column(1, "color", "nominal", none)
+        column(2, "size", "numeric", std.text.replace(none, "values\":\"0", "values\":\"1"))
+        column(3, "kind", "nominal", std.text.replace(none, "target\":\"false", "target\":\"true"))
+    ]
+    answer("/features/7", "{\"data_features\":{\"feature\":[${std.text.join(columns, ",")}]}}")
+    answer("/7", "{\"data_set_description\":{\"id\":\"7\",\"name\":\"tiny\",\"version\":\"1\",\"status\":\"$status\",\"format\":\"ARFF\",\"licence\":\"Public\",\"url\":\"https:\\/\\/www.openml.org\\/data\\/v1\\/download\\/70\\/tiny.arff\",\"md5_checksum\":\"$sum\"}}")
+    http.ClientStubCtrl.on_get("/data/v1/download/70/tiny.arff", 200, TINY)
+}
+
+test "fetch_openml finds a dataset by its name and keeps it" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.tasks.PoolTasks, http.Client.Stub(.empty()) } {
+        serve(hex(std.crypto.md5(TINY)), "active")
+        answer("/list/data_name/tiny/limit/2/status/active/", "{\"data\":{\"dataset\":[{\"did\":7,\"version\":1},{\"did\":9,\"version\":2}]}}")
+        let source = Source { home: "/d" }
+        let d = fetch_openml(OpenMlFetch { name: "Tiny" }, source)?
+        let x = match d.x { .Dense { x } => x, .Sparse { .. } => fail Error.Damaged { path: "" } }
+        assert (x.rows, x.cols) == (2, 2)
+        assert (x.data[0], x.data[2], x.data[3]) == (1.0, 0.0, 2.5)
+        assert x.data[1].is_nan()
+        assert d.y.data == [1.0, 0.0]
+        assert d.feature_names == ["color", "size"]
+        assert d.target_names == ["kind"]
+        assert d.categories == [["red", "blue"], []]
+        assert d.target_categories == [["no", "yes"]]
+        assert (text_at(d.details, "licence"), d.url, d.warnings.len()) == ("Public", "https://www.openml.org/d/7", 1)
+        assert http.ClientStubCtrl.request_count() == 4
+        assert std.sys.Fs.exists("/d/openml/openml.org/data/v1/download/70/tiny.arff.gz")?
+
+        // From here on nothing is asked again.
+        let named = fetch_openml(OpenMlFetch { id: .Some(7), targets: .Names { names: ["id"] } }, Source { home: "/d", download: false })?
+        assert named.y.data == [1.0, 2.0]
+        assert named.feature_names == ["color", "size", "kind"]
+        assert named.warnings.len() == 1
+        let bare = fetch_openml(OpenMlFetch { id: .Some(7), targets: .None }, source)?
+        assert (bare.y.cols, bare.feature_names.len()) == (0, 3)
+        assert http.ClientStubCtrl.request_count() == 4
+
+        // A target with gaps, one that is not there, one that comes twice, and words next to numbers.
+        let wrong: Vec<Vec<str>> = [["size"], ["shape"], ["kind", "kind"], ["kind", "id"]]
+        for names in move wrong {
+            assert (try fetch_openml(OpenMlFetch { id: .Some(7), targets: .Names { names } }, source)).ok() is .None
+        }
+        // What is broken on the disk is loaded again.
+        std.sys.Fs.write("/d/openml/openml.org/data/v1/download/70/tiny.arff.gz", std.compress.gzip.compress(b"other"))?
+        std.sys.Fs.write("/d/openml/openml.org/api/v1/json/data/7.gz", b"no gzip")?
+        assert (try fetch_openml(OpenMlFetch { id: .Some(7) }, Source { home: "/d", download: false })).ok() is .None
+        assert fetch_openml(OpenMlFetch { id: .Some(7) }, source)?.y.data == [1.0, 0.0]
+        assert http.ClientStubCtrl.request_count() == 6
+    }
+}
+
+test "fetch_openml looks among withdrawn versions, too" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.tasks.PoolTasks, http.Client.Stub(.empty()) } {
+        serve(hex(std.crypto.md5(TINY)), "deactivated")
+        http.ClientStubCtrl.on_get("/api/v1/json/data/list/data_name/tiny/limit/2/data_version/1", 412, "{\"error\":{\"code\":\"372\"}}")
+        answer("/list/data_name/tiny/limit/2/data_version/1/status/deactivated", "{\"data\":{\"dataset\":[{\"did\":7,\"version\":1}]}}")
+        let d = fetch_openml(OpenMlFetch { name: "tiny", version: .Some(1) }, Source { home: "/d" })?
+        assert (d.y.rows, d.warnings.len()) == (2, 1)
+        // The server says at once that it knows nothing, so it is not asked again.
+        assert http.ClientStubCtrl.request_count() == 5
+        assert fetch_openml(OpenMlFetch { name: "tiny", version: .Some(1) }, Source { home: "/d", download: false })?.y.rows == 2
+    }
+}
+
+test "fetch_openml refuses a file with the wrong hash and questions that make no sense" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.tasks.PoolTasks, http.Client.Stub(.empty()) } {
+        serve("00", "active")
+        let source = Source { home: "/d" }
+        assert (try fetch_openml(OpenMlFetch { id: .Some(7) }, source)).ok() is .None
+        assert !std.sys.Fs.exists("/d/openml/openml.org/data/v1/download/70/tiny.arff.gz")?
+        for o in [OpenMlFetch {}, OpenMlFetch { name: "tiny", id: .Some(7) }, OpenMlFetch { id: .Some(7), version: .Some(1) }] {
+            let is_refused = try { fetch_openml(o, source)?.y.rows > 9 } catch { Error.InvalidParameter { .. } => true, _ => ? }
+            assert is_refused
+        }
+    }
+}
+
+test "an address cannot leave the folder" {
+    assert openml_path("https://x.org/a/b.arff?k=1", "/d") == .Some("/d/openml/openml.org/a/b.arff.gz")
+    for bad in ["https://x.org/../../b", "https://x.org", "https://x.org/", "b"] { assert openml_path(bad, "/d") is .None }
+}

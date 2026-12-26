@@ -10,6 +10,8 @@ pub enum Error {
     Missing { path: str }
     /// The server could not be reached, or did not answer with the file.
     Network { url: str, reason: str }
+    /// The server knows no such dataset.
+    Unknown { url: str }
     /// The file is not the one that was asked for.
     Checksum { path: str, expected: str, actual: str }
     /// The file does not hold what it should.
@@ -73,6 +75,8 @@ priv fn receive(url: str, path: str) -> Result<str, Error> needs { http.Client, 
     let opened = try { http.Client.open(ask)? } catch { e => return .Err(.Network { url: url.clone(), reason: "$e" }) }
     let (status, _, body) = http.OpenedResponse.into_parts(move opened)
     defer http.Client.close_body(move body) ?? ()
+    // OpenML says so if it does not find anything.
+    if status == 412 { return .Err(.Unknown { url: url.clone() }) }
     if status != 200 { return .Err(.Network { url: url.clone(), reason: "status $status" }) }
     let file = std.sys.Fs.open(path, .Truncate)?
     defer std.sys.Fs.close_quiet(move file)
@@ -99,7 +103,7 @@ pub fn save(remote: Remote, folder: str, source: Source) -> str needs { http.Cli
         let got = provide { http.Client.Redirects(http.RedirectConfig {}) } { receive(remote.url, part)? }
         match got {
             .Ok(hash) => break hash
-            .Err(e) => { if left == 0 { fail e } }
+            .Err(e) => { if left == 0 || e is .Unknown { .. } { fail e } }
         }
         left -= 1
         std.sys.Clock.sleep(std.time.nanos((source.delay * 1e9).to_u64()))

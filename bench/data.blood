@@ -173,3 +173,44 @@ fn fetch_lfw_pairs_folds(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.s
  out }?
     }
 }
+
+fn fetch_openml(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { let d = data.fetch_openml(data.OpenMlFetch { id: .Some(1590) }, data.Source { home: DOWNLOADS.clone(), download: false })?
+ openml_sums(d) }?
+    }
+}
+
+fn fetch_openml_sparse(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { let d = data.fetch_openml(data.OpenMlFetch { id: .Some(292) }, data.Source { home: DOWNLOADS.clone(), download: false })?
+ openml_sums(d) }?
+    }
+}
+
+/// A number per row. What is not known counts as 7.25.
+priv fn openml_sums(d: data.OpenMl) -> Vec<f64> {
+    let out: Vec<f64> = []
+    // scikit-learn gives the words of the target, which are compared by their place in the alphabet.
+    let words = d.target_categories[0].clone()
+    let place: Vec<f64> = []
+    for a in words {
+        let before: f64 = 0.0
+        for b in words { if std.Ord.cmp(b, a) == .Less { before += 1.0 } }
+        place.push(before)
+    }
+    let size = d.y.rows
+    match d.x {
+        .Dense { x } => { for i in 0..size {
+            let sum = place[d.y.data[i].to_u64()]
+            for j in 0..x.cols { let v = x.data[i * x.cols + j]; sum += (if v.is_nan() { 7.25 } else { v }) * (j + 1).to_f64() }
+            out.push(sum)
+        } }
+        .Sparse { x } => { for i in 0..size {
+            let sum = place[d.y.data[i].to_u64()]
+            for k in x.starts[i]..x.starts[i + 1] { sum += x.values[k] * (x.places[k] + 1).to_f64() }
+            out.push(sum)
+        } }
+    }
+    out
+}

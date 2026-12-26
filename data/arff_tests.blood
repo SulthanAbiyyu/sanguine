@@ -1,0 +1,56 @@
+namespace data
+
+test "read_arff reads words, numbers and what is missing" {
+    provide { std.tasks.PoolTasks } {
+        let text = "% about\n@RELATION x\n@Attribute 'a b' {red, 'dark blue', \"it's\"}\r\n@attribute n INTEGER\n@attribute\tr real\n@attribute s string\n\n@DATA\n% none\nred, 2.7,-1e3,zoo\n\n'dark blue',?,,'a\\tb'\n\"it's\",-2.7,.5,\"?\"\n  red ,1,1,?"
+        let a = read_arff(text, [3, 0, 1, 2]) ?? fail Error.Damaged { path: "" }
+        assert a.words == [["?", "a\tb", "zoo"], ["red", "dark blue", "it's"], [], []]
+        assert a.sparse is .None
+        assert (a.dense.rows, a.dense.cols) == (4, 4)
+        assert a.dense.row(0) == [2.0, 0.0, 2.0, -1000.0]
+        assert a.dense.row(1)[..2].to_vec() == [1.0, 1.0]
+        assert a.dense.row(1)[2].is_nan() && a.dense.row(1)[3].is_nan()
+        assert a.dense.row(2) == [0.0, 2.0, -2.0, 0.5]
+        assert a.dense.row(3)[0].is_nan()
+        // Only what is asked for has to make sense.
+        assert (read_arff(text, [2]) ?? fail Error.Damaged { path: "" }).dense.data[2] == 0.5
+    }
+}
+
+test "read_arff reads sparse rows" {
+    provide { std.tasks.PoolTasks } {
+        let head = "@relation x\n@attribute a {u, v}\n@attribute b real\n@attribute c real\n@data\n"
+        let a = read_arff("$head{0 v, 2 5}\n{ }\n{2 ?,1 3 , 1 4}\n", [2, 1, 0]) ?? fail Error.Damaged { path: "" }
+        let s = a.sparse ?? fail Error.Damaged { path: "" }
+        assert s.starts == [0, 2, 2, 4]
+        assert s.places == [0, 2, 0, 1]
+        assert (s.values[0], s.values[1], s.values[3]) == (5.0, 1.0, 4.0)
+        assert s.values[2].is_nan()
+        for bad in ["{0 v", "{0 v,}", "{3 1}", "{0}", "{0 w}", "{1 2 3}", "{1 2} 3", "{x 2}", "{1 2}\nu,1,1"] { assert read_arff("$head$bad\n", [0, 1, 2]) is .None }
+    }
+}
+
+test "read_arff refuses what is not written right" {
+    provide { std.tasks.PoolTasks } {
+        let head = "@relation x\n@attribute a {u, v}\n@attribute b integer\n@data\n"
+        for bad in ["u", "u,1,2", "w,1", "u,x", "u,1x", "'u,1", "u,1 2", "u,inf", "'\\q',1"] { assert read_arff("$head$bad\n", [0, 1]) is .None }
+        for bad in ["", "@relation x\n@attribute a real\n", "@attribute a {u\n@data\n", "@attribute a\n@data\n", "@attribute a nothing\n@data\n"] { assert read_arff(bad, [0]) is .None }
+        assert read_arff("${head}u,1\n", [2]) is .None
+        assert read_arff("${head}u,1\n", [0, 0]) is .None
+    }
+}
+
+test "escapes stand for one character" {
+    assert unescaped(b"a\\\\b\\\"\\'\\%\\n\\101\\u00e9.") == .Some(std.bytes.of_str("a\\b\"'%\nA\u{e9}."))
+    for bad in ["\\", "\\x", "\\u00g9", "\\u12", "\\9", "\\ud800"] { assert unescaped(bad) is .None }
+}
+
+test "text gets the same numbers whatever part it is in" {
+    provide { std.tasks.PoolTasks } {
+        let text = "@relation x\n@attribute s string\n@data\n"
+        for i in 0u64..3000 { text.push("w${(i * 7) % 100 + 100}\n") }
+        let a = read_arff(text, [0]) ?? fail Error.Damaged { path: "" }
+        assert (a.words[0].len(), a.dense.rows) == (100, 3000)
+        for i in 0u64..3000 { assert a.dense.data[i] == ((i * 7) % 100).to_f64() }
+    }
+}
