@@ -12,3 +12,13 @@ test "GridSearchCV matches scikit-learn" {
         assert try { GridSearchCV { grid: ParameterGrid { axes: [("beta", [1.0])] } }.search<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { s, a, b => fitted(s.get("alpha")?, a, b)? }, { m, a, b => r2(m, a, b)? })? } is .Err(.InvalidParameter { .. })
     }
 }
+
+test "RandomizedSearchCV matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = table()
+        let plan = KFold { splits: 4 }.split(40)?
+        let sampler = ParameterSampler { grid: alphas(), count: 3, seed: 1 }
+        let got = RandomizedSearchCV { sampler }.search<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { s, a, b => fitted(s.get("alpha")?, a, b)? }, { m, a, b => r2(m, a, b)? })?
+        assert close(got.mean_scores, [0.8423397509317987, 0.8598641348001275, 0.1725390571658467]) && got.best == 1
+    }
+}

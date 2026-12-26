@@ -73,3 +73,16 @@ priv fn highest(xs: [f64]) -> u64 {
     }
     best
 }
+
+/// Tries some combinations, picked at random.
+/// sklearn: model_selection.RandomizedSearchCV
+pub struct RandomizedSearchCV { pub sampler: ParameterSampler }
+
+pub fn RandomizedSearchCV.search<M, E>(m: RandomizedSearchCV, x: sanguine.Matrix, y: [f64], plan: Plan, fit: (Settings, sanguine.Matrix, Vec<f64>) -> M fails E, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> Search<M> fails { sanguine.Error, E } {
+    let candidates = m.sampler.all()?
+    let scores = try_all<M, E>(x, y, plan, candidates, { s, a, b => fit(s, a, b)? }, { model, a, b => score(model, a, b)? })?
+    let mean_scores = means(scores)
+    let best = highest(mean_scores)
+    let model = fit(candidates[best], x, y.to_vec())?
+    Search { candidates, rounds: Vec.filled(scores.rows, 0), scores, mean_scores, best, model }
+}
