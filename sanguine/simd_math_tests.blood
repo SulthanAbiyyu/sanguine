@@ -1,0 +1,49 @@
+namespace sanguine.simd_math
+
+fn close_lanes(got: simd<f64, 4>, xs: [f64; 4], tolerance: f64, want: f64 -> f64) -> bool {
+    let lanes = std.simd.f64x4.to_array(got)
+    for j in 0..4 {
+        let expected = want(xs[j])
+        let same = lanes[j].to_bits() == expected.to_bits() || (lanes[j].is_nan() && expected.is_nan())
+        if !same && !((lanes[j] - expected).abs() <= tolerance * expected.abs()) { return false }
+    }
+    true
+}
+
+test "ln, exp and log1p agree with std across magnitudes" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    for _ in 0..2000 {
+        let xs: [f64; 4] = [0.0; 4]
+        let small: [f64; 4] = [0.0; 4]
+        for j in 0..4 {
+            xs[j] = (r.unit() * 1400.0 - 700.0).exp()
+            small[j] = (r.unit() * 40.0 - 39.0).exp()
+        }
+        assert close_lanes(ln(std.simd.f64x4.from_array(xs)), xs, 4.5e-16) { x => x.ln() }
+        assert close_lanes(log1p(std.simd.f64x4.from_array(small)), small, 4.5e-16) { x => x.log1p() }
+        for j in 0..4 { xs[j] = r.unit() * 1500.0 - 750.0 }
+        assert close_lanes(exp(std.simd.f64x4.from_array(xs)), xs, 4.5e-16) { x => x.exp() }
+    }
+}
+
+test "ln near one keeps its accuracy" {
+    for i in 1..200 {
+        let x = 1.0 + i.to_f64() * 1e-9
+        let xs: [f64; 4] = [x, 2.0 - x, 0.7071067811865475, 0.7071067811865476]
+        assert close_lanes(ln(std.simd.f64x4.from_array(xs)), xs, 4.5e-16) { v => v.ln() }
+    }
+}
+
+test "special values match std" {
+    let xs: [f64; 4] = [0.0, -1.0, 1.0 / 0.0, 1e-310]
+    assert close_lanes(ln(std.simd.f64x4.from_array(xs)), xs, 0.0) { x => x.ln() }
+    let ys: [f64; 4] = [0.0 / 0.0, 1e9, -1e9, 0.0]
+    assert close_lanes(exp(std.simd.f64x4.from_array(ys)), ys, 0.0) { x => x.exp() }
+}
+
+test "xlogy is zero where x is zero" {
+    let x: [f64; 4] = [0.0, 0.0, 2.0, 1.0]
+    let y: [f64; 4] = [0.0, 5.0, 1.0, 1.0]
+    let got = std.simd.f64x4.to_array(xlogy(std.simd.f64x4.from_array(x), std.simd.f64x4.from_array(y)))
+    for v in got { assert v == 0.0 }
+}

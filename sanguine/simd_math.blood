@@ -1,0 +1,108 @@
+/// `ln`, `exp` and `pow` on four values at once. Blood 0.0.23 has no SIMD bit casts, so the exponent
+/// moves through integer registers and the polynomial, which costs most, runs in SIMD.
+namespace sanguine.simd_math
+
+const LN2_HIGH: f64 = 0.6931471803691238
+const LN2_LOW: f64 = 1.9082149292705877e-10
+const INFINITY_BITS: u64 = 0x7ff0_0000_0000_0000
+const MIN_NORMAL_BITS: u64 = 0x0010_0000_0000_0000
+const ONE_BITS: u64 = 0x3ff0_0000_0000_0000
+/// `ONE_BITS` minus the bits of `sqrt(1/2)`: moves the split between exponents to `sqrt(1/2)`.
+const SPLIT_BITS: u64 = 0x0009_5f61_9980_c433
+/// `1.5 * 2^52`. Adding it rounds to an integer, which then sits in the low bits.
+const ROUNDER: f64 = 6755399441055744.0
+
+@inline
+priv fn splat(x: f64) -> simd<f64, 4> { std.simd.f64x4.splat(x) }
+
+/// `a * b + c`
+@inline
+priv fn fma(a: simd<f64, 4>, b: simd<f64, 4>, c: f64) -> simd<f64, 4> { std.simd.f64x4.fma(a, b, splat(c)) }
+
+@cold
+priv fn each_lane(v: simd<f64, 4>, f: f64 -> f64) -> simd<f64, 4> {
+    let xs = std.simd.f64x4.to_array(v)
+    std.simd.f64x4.from_array([f(xs[0]), f(xs[1]), f(xs[2]), f(xs[3])])
+}
+
+/// Natural logarithm, within 2 units in the last place. Zero, negative, subnormal and non-finite
+/// lanes give the same results as `std.f64.ln`.
+@inline @overflow(wrap)
+pub fn ln(v: simd<f64, 4>) -> simd<f64, 4> {
+    let xs = std.simd.f64x4.to_array(v)
+    let exponents: [f64; 4] = [0.0; 4]
+    let mantissas: [f64; 4] = [0.0; 4]
+    let unusual: u64 = 0
+    for j in 0..4 {
+        let bits = xs[j].to_bits()
+        unusual += if bits - MIN_NORMAL_BITS < INFINITY_BITS - MIN_NORMAL_BITS { 0 } else { 1 }
+        let exponent = (bits + SPLIT_BITS - ONE_BITS) & 0xfff0_0000_0000_0000
+        exponents[j] = (exponent.to_i64() >> 52).to_f64()
+        mantissas[j] = std.f64.from_bits(bits - exponent)
+    }
+    if unusual != 0 { return each_lane(v) { x => x.ln() } }
+    let k = std.simd.f64x4.from_array(exponents)
+    // ln(1 + f) through the atanh series in s = f / (2 + f).
+    let f = std.simd.f64x4.from_array(mantissas) - splat(1.0)
+    let s = f / (f + splat(2.0))
+    let z = s * s
+    let half_square = splat(0.5) * f * f
+    let p = fma(z, splat(0.047619047619047616), 0.05263157894736842)
+    p = fma(p, z, 0.058823529411764705)
+    p = fma(p, z, 0.06666666666666667)
+    p = fma(p, z, 0.07692307692307693)
+    p = fma(p, z, 0.09090909090909091)
+    p = fma(p, z, 0.1111111111111111)
+    p = fma(p, z, 0.14285714285714285)
+    p = fma(p, z, 0.2)
+    p = fma(p, z, 0.3333333333333333)
+    let tail = s * (half_square + splat(2.0) * z * p) + k * splat(LN2_LOW)
+    k * splat(LN2_HIGH) - ((half_square - tail) - f)
+}
+
+/// `e^v`, within 2 units in the last place. Lanes that would overflow or go subnormal give the same
+/// results as `std.f64.exp`.
+@inline @overflow(wrap)
+pub fn exp(v: simd<f64, 4>) -> simd<f64, 4> {
+    let limit = splat(708.0)
+    if !((v < limit) & (v > -limit)).all() { return each_lane(v) { x => x.exp() } }
+    let shifted = v * splat(1.4426950408889634) + splat(ROUNDER)
+    let k = shifted - splat(ROUNDER)
+    let r = (v - k * splat(LN2_HIGH)) - k * splat(LN2_LOW)
+    let p = fma(r, splat(1.6059043836821613e-10), 2.08767569878681e-9)
+    p = fma(p, r, 2.505210838544172e-8)
+    p = fma(p, r, 2.755731922398589e-7)
+    p = fma(p, r, 2.7557319223985893e-6)
+    p = fma(p, r, 2.48015873015873e-5)
+    p = fma(p, r, 1.984126984126984e-4)
+    p = fma(p, r, 1.388888888888889e-3)
+    p = fma(p, r, 8.333333333333333e-3)
+    p = fma(p, r, 4.1666666666666664e-2)
+    p = fma(p, r, 0.16666666666666666)
+    p = fma(p, r, 0.5)
+    p = std.simd.f64x4.fma(p, r * r, r)
+    let words = std.simd.f64x4.to_array(shifted)
+    let scales: [f64; 4] = [0.0; 4]
+    for j in 0..4 { scales[j] = std.f64.from_bits((words[j].to_bits() + 1023) << 52) }
+    let scale = std.simd.f64x4.from_array(scales)
+    std.simd.f64x4.fma(p, scale, scale)
+}
+
+/// `ln(1 + v)`, accurate for small `v`.
+@inline
+pub fn log1p(v: simd<f64, 4>) -> simd<f64, 4> {
+    let sum = v + splat(1.0)
+    // What rounding `1 + v` lost, to first order.
+    ln(sum) + (v - (sum - splat(1.0))) / sum
+}
+
+/// `base^exponent` for positive bases. The relative error grows with `|exponent * ln(base)|`.
+@inline
+pub fn pow(base: simd<f64, 4>, exponent: f64) -> simd<f64, 4> { exp(ln(base) * splat(exponent)) }
+
+/// `x * ln(y)`, or 0 where `x` is 0.
+@inline
+pub fn xlogy(x: simd<f64, 4>, y: simd<f64, 4>) -> simd<f64, 4> {
+    let absent = x == splat(0.0)
+    std.simd.f64x4.select(absent, splat(0.0), x * ln(std.simd.f64x4.select(absent, splat(1.0), y)))
+}
