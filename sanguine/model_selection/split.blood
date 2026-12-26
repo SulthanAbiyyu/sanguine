@@ -306,3 +306,63 @@ pub fn GroupKFold.split(m: GroupKFold, groups: [f64]) -> Plan fails { sanguine.E
     }
     Plan { kind: .Parts { of: [[part_of[c.to_u64()] for c in codes]], count: m.splits } }
 }
+
+/// Parts that never tear a group apart and keep the classes as balanced as that allows.
+/// sklearn: model_selection.StratifiedGroupKFold
+pub struct StratifiedGroupKFold {
+    pub splits: u64 = 5
+    pub shuffle: Option<u64> = .None
+}
+
+pub fn StratifiedGroupKFold.split(m: StratifiedGroupKFold, y: [f64], groups: [f64]) -> Plan fails { sanguine.Error } {
+    sanguine.check_paired(y.len(), groups.len())?
+    let (codes, classes) = coded(y)?
+    let sizes = [v.to_f64() for v in tally(codes, classes)]
+    let (group_codes, count) = coded(groups)?
+    check_splits(m.splits, std.f64.max(0.0, sizes[sanguine.kernel.furthest_index(sizes)]).to_u64())?
+    check_splits(m.splits, count)?
+    let order = [g for g in 0..count]
+    if m.shuffle is .Some(seed) {
+        let r = sanguine.random.State.seeded(seed)
+        order = r.permutation(count)
+    }
+    // Row g holds how often each class occurs in group g.
+    let inside: Vec<f64> = Vec.filled(count * classes, 0.0)
+    for i in 0..codes.len() { inside[group_codes[i].to_u64() * classes + codes[i].to_u64()] += 1.0 }
+    let uneven = [-spread(inside[g * classes..][..classes]) for g in order]
+    // Groups dominated by few classes are the hardest to place, so they go first.
+    let totals: Vec<f64> = Vec.filled(m.splits * classes, 0.0)
+    let part_of: Vec<u32> = Vec.filled(count, 0)
+    let shares: Vec<f64> = Vec.filled(m.splits, 0.0)
+    for place in sanguine.stats.argsort(uneven) {
+        let group = order[place]
+        let row = inside[group * classes..][..classes]
+        let (best, best_uneven, best_rows) = (0u64, std.f64.INFINITY, std.f64.INFINITY)
+        for part in 0..m.splits {
+            let sum: f64 = 0.0
+            for c in 0..classes {
+                for p in 0..m.splits { shares[p] = (totals[p * classes + c] + (if p == part { row[c] } else { 0.0 })) / sizes[c] }
+                sum += spread(shares)
+            }
+            let mean = sum / classes.to_f64()
+            let rows = sanguine.kernel.sum(totals[part * classes..][..classes])
+            let even = best_uneven < std.f64.INFINITY && (mean - best_uneven).abs() <= 1e-8 + 1e-5 * best_uneven
+            if mean < best_uneven || (even && rows < best_rows) {
+                best = part
+                best_uneven = mean
+                best_rows = rows
+            }
+        }
+        for c in 0..classes { totals[best * classes + c] += row[c] }
+        part_of[group] = best.to_u32()
+    }
+    Plan { kind: .Parts { of: [[part_of[g.to_u64()] for g in group_codes]], count: m.splits } }
+}
+
+/// Standard deviation.
+priv fn spread(xs: [f64]) -> f64 {
+    let mean = sanguine.kernel.sum(xs) / xs.len().to_f64()
+    let sum: f64 = 0.0
+    for x in xs { sum += (x - mean) * (x - mean) }
+    (sum / xs.len().to_f64()).sqrt()
+}

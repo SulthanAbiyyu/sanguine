@@ -31,3 +31,9 @@ fn GroupKFold(mut c: Case) fails { sanguine.Error } {
     let groups = classes_of(200_000, 1_000)
     c.run() { summary(sanguine.model_selection.GroupKFold {}.split(groups)?) }?
 }
+
+fn StratifiedGroupKFold(mut c: Case) fails { sanguine.Error } {
+    let y = classes_of(20_000, 5)
+    let groups = [(i % 200).to_f64() for i in 0u64..20_000]
+    c.run() { summary(sanguine.model_selection.StratifiedGroupKFold {}.split(y, groups)?) }?
+}

@@ -38,3 +38,9 @@ test "GroupKFold matches scikit-learn" {
     assert flat(GroupKFold { splits: 3, shuffle: .Some(0) }.split(GROUPS)?) == [2, 3, 4, 7, 8, 9, 10, 11, 99, 0, 1, 5, 6, 99, 0, 1, 5, 6, 7, 8, 9, 10, 99, 2, 3, 4, 11, 99, 0, 1, 2, 3, 4, 5, 6, 11, 99, 7, 8, 9, 10, 99]
     assert try { GroupKFold { splits: 6 }.split(GROUPS)? } is .Err(.InvalidParameter { .. })
 }
+
+test "StratifiedGroupKFold matches scikit-learn" {
+    assert flat(StratifiedGroupKFold { splits: 3 }.split(Y, GROUPS)?) == [0, 1, 7, 8, 9, 10, 11, 99, 2, 3, 4, 5, 6, 99, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 99, 0, 1, 99, 0, 1, 2, 3, 4, 5, 6, 99, 7, 8, 9, 10, 11, 99]
+    assert flat(StratifiedGroupKFold { splits: 2, shuffle: .Some(3) }.split(Y, GROUPS)?) == [2, 3, 4, 5, 6, 11, 99, 0, 1, 7, 8, 9, 10, 99, 0, 1, 7, 8, 9, 10, 99, 2, 3, 4, 5, 6, 11, 99]
+    assert try { StratifiedGroupKFold { splits: 3 }.split(Y, [1.0])? } is .Err(.Shape { .. })
+}
