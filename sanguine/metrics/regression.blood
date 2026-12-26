@@ -116,3 +116,11 @@ pub fn mean_pinball_loss(y_true: [f64], y_pred: [f64], weights: [f64], alpha: f6
     }
     check_score(sum / sanguine.kernel.total_weight(y_true.len(), weights), y_true, y_pred)?
 }
+
+/// Median of `|y_true - y_pred|`, which a few large errors cannot move.
+/// sklearn: metrics.median_absolute_error
+pub fn median_absolute_error(y_true: [f64], y_pred: [f64], weights: [f64]) -> f64 fails { sanguine.Error } {
+    check_targets(y_true, y_pred, weights)?
+    let gaps = [(y_true[i] - y_pred[i]).abs() for i in 0..y_true.len()]
+    if weights.is_empty() { sanguine.stats.median(move gaps)? } else { sanguine.stats.quantile(gaps, weights, 0.5)? }
+}

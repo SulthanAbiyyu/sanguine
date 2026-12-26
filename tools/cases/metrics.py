@@ -60,3 +60,8 @@ def root_mean_squared_log_error():
 def mean_pinball_loss():
     y_true, y_pred = regression_pair(100_000)
     return lambda: metrics.mean_pinball_loss(y_true, y_pred, alpha=0.1)
+
+@case("100000 targets and predictions", features=["metrics.median_absolute_error"], tolerance=1e-12)
+def median_absolute_error():
+    y_true, y_pred = regression_pair(100_000)
+    return lambda: metrics.median_absolute_error(y_true, y_pred)

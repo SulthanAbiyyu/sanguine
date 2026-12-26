@@ -59,3 +59,8 @@ fn mean_pinball_loss(mut c: Case) fails { sanguine.Error } {
     let (y_true, y_pred) = regression_pair(100_000, false)
     c.run() { [sanguine.metrics.mean_pinball_loss(y_true, y_pred, [], 0.1)?] }?
 }
+
+fn median_absolute_error(mut c: Case) fails { sanguine.Error } {
+    let (y_true, y_pred) = regression_pair(100_000, false)
+    c.run() { [sanguine.metrics.median_absolute_error(y_true, y_pred, [])?] }?
+}

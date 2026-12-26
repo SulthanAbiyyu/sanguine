@@ -76,3 +76,8 @@ test "mean_pinball_loss matches scikit-learn" {
     assert close(mean_pinball_loss(TRUE, PRED, [], 0.1)?, 0.29)
     assert close(mean_pinball_loss(TRUE, PRED, WEIGHTS, 0.1)?, 0.46)
 }
+
+test "median_absolute_error matches scikit-learn" {
+    assert close(median_absolute_error(TRUE, PRED, [])?, 0.5)
+    assert close(median_absolute_error(TRUE, PRED, WEIGHTS)?, 0.5)
+}
