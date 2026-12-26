@@ -177,3 +177,8 @@ fn precision_score(mut c: Case) fails { sanguine.Error } {
     let (y_true, y_pred) = label_pair(100_000, 10)
     c.run() { [sanguine.metrics.precision_score(y_true, y_pred, [], .Macro)?] }?
 }
+
+fn recall_score(mut c: Case) fails { sanguine.Error } {
+    let (y_true, y_pred) = label_pair(100_000, 10)
+    c.run() { [sanguine.metrics.recall_score(y_true, y_pred, [], .Macro)?] }?
+}

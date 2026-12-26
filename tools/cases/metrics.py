@@ -157,3 +157,8 @@ def precision_recall_fscore_support():
 def precision_score():
     y_true, y_pred = label_pair(100_000, 10)
     return lambda: metrics.precision_score(y_true, y_pred, average="macro")
+
+@case("100000 labels in 10 classes", features=['metrics.recall_score'], tolerance=1e-12)
+def recall_score():
+    y_true, y_pred = label_pair(100_000, 10)
+    return lambda: metrics.recall_score(y_true, y_pred, average="macro")

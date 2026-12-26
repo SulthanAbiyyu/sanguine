@@ -84,3 +84,11 @@ test "precision_score matches scikit-learn" {
     assert close(precision_score(LABELS, GUESSES, [], .Weighted)?, 0.6041666666666666)
     assert close(precision_score(LABELS, GUESSES, LABEL_WEIGHTS, .Weighted)?, 0.6106922887410692)
 }
+
+test "recall_score matches scikit-learn" {
+    assert close(recall_score(BINARY, BINARY_GUESSES, [], .Binary(1.0))?, 0.6666666666666666)
+    assert close(recall_score(LABELS, GUESSES, [], .Micro)?, 0.625)
+    assert close(recall_score(LABELS, GUESSES, [], .Macro)?, 0.6666666666666666)
+    assert close(recall_score(LABELS, GUESSES, [], .Weighted)?, 0.625)
+    assert close(recall_score(LABELS, GUESSES, LABEL_WEIGHTS, .Macro)?, 0.6692307692307692)
+}
