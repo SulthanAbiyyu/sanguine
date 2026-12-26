@@ -349,6 +349,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "LedoitWolf" => LedoitWolf(mut c)?
             "ledoit_wolf" => ledoit_wolf(mut c)?
             "OAS_estimator" => OAS_estimator(mut c)?
+            "oas" => oas(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

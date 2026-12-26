@@ -58,3 +58,8 @@ fn OAS_estimator(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks 
  m.fit(x)?
  m.gauss.precision()?.data.clone() }?
 }
+
+fn oas(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = mixed(20_000, 60)
+    c.run() { sanguine.covariance.oas(x, true)?.0.data.clone() }?
+}

@@ -161,3 +161,11 @@ pub fn OAS.fit(mut m: OAS, x: sanguine.Matrix) needs { sanguine.linalg.Products,
     m.amount = if x.cols == 1 { 0.0 } else if rest == 0.0 { 1.0 } else { std.f64.min((alpha + mu * mu) / rest, 1.0) }
     m.gauss.covariance = shrunk_covariance(m.gauss.covariance, m.amount)?
 }
+
+/// `OAS` in one call: the covariance and how much it was shrunk.
+/// sklearn: covariance.oas
+pub fn oas(x: sanguine.Matrix, centered: bool) -> (sanguine.Matrix, f64) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let m = OAS { centered }
+    m.fit(x)?
+    (m.gauss.covariance.clone(), m.amount)
+}
