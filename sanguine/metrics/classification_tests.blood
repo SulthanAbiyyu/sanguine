@@ -46,3 +46,8 @@ test "cohen_kappa_score matches scikit-learn" {
     assert close(cohen_kappa_score(LABELS, GUESSES, [], .Quadratic)?, 0.7272727272727273)
     assert cohen_kappa_score([1.0, 1.0], [1.0, 1.0], [], .Equal)?.is_nan()
 }
+
+test "matthews_corrcoef matches scikit-learn" {
+    assert close(matthews_corrcoef(LABELS, GUESSES, [])?, 0.4523809523809524)
+    assert close(matthews_corrcoef(LABELS, GUESSES, LABEL_WEIGHTS)?, 0.4109021004501616)
+}

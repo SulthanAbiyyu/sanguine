@@ -95,3 +95,18 @@ pub fn cohen_kappa_score(y1: [f64], y2: [f64], weights: [f64], disagreement: Dis
     }
     1.0 - observed / expected
 }
+
+/// Correlation between labels and predictions, from -1 to 1. 0 when either is constant.
+/// sklearn: metrics.matthews_corrcoef
+pub fn matthews_corrcoef(y_true: [f64], y_pred: [f64], weights: [f64]) -> f64 fails { sanguine.Error } {
+    let counts = confusion_matrix(y_true, y_pred, [], weights)?
+    let actual = row_sums(counts)
+    let predicted = column_sums(counts)
+    let total = sanguine.kernel.sum(actual)
+    let correct = sanguine.kernel.sum([counts.at(i, i) for i in 0..counts.rows])
+    let covariance = correct * total - sanguine.kernel.dot(actual, predicted)
+    let predicted_spread = total * total - sanguine.kernel.dot(predicted, predicted)
+    let actual_spread = total * total - sanguine.kernel.dot(actual, actual)
+    let spread = predicted_spread * actual_spread
+    if spread == 0.0 { 0.0 } else { covariance / spread.sqrt() }
+}

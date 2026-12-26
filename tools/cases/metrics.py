@@ -137,3 +137,8 @@ def balanced_accuracy_score():
 def cohen_kappa_score():
     y_true, y_pred = label_pair(100_000, 10)
     return lambda: metrics.cohen_kappa_score(y_true, y_pred, weights="quadratic")
+
+@case("100000 labels in 10 classes", features=['metrics.matthews_corrcoef'], tolerance=1e-12)
+def matthews_corrcoef():
+    y_true, y_pred = label_pair(100_000, 10)
+    return lambda: metrics.matthews_corrcoef(y_true, y_pred)
