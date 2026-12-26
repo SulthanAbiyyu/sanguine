@@ -101,3 +101,20 @@ test "Ridge without a penalty copes with equal columns" {
         assert close(model.predict(x)?, [2.0, 4.0, 6.0], 1e-6)
     }
 }
+
+test "RidgeClassifier matches scikit-learn for two and three classes" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let model = RidgeClassifier {}
+        assert try { model.predict(points())? } is .Err(.NotFitted)
+        model.fit(points(), [0.0, 0.0, 1.0, 1.0, 1.0, 1.0], [])?
+        assert close(model.decision_function(points())?.data, [-0.7647058823529412, -0.4509803921568628, 0.33333333333333326, 0.4901960784313726, 1.2745098039215685, 1.1176470588235294], 1e-12)
+        assert model.predict(points())? == [0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+        model.fit(points(), [5.0, 5.0, 2.0, 2.0, 7.0, 7.0], W)?
+        assert close(model.decision_function(points())?.data, [-0.8476928041303646, 1.1168118747983218, -1.2691190706679571, -0.7424975798644724, 0.6805421103581797, -0.9380445304937073, -0.8793159083575346, 0.03323652791222975, -0.15392061955469516, -0.6934494998386576, -0.33268796385930965, 0.02613746369796721, -0.8302678283317197, -0.9799935463052596, 0.8102613746369793, -0.4830590513068731, -1.2052274927395938, 0.6882865440464665], 1e-12)
+        assert model.predict(points())? == [5.0, 5.0, 5.0, 7.0, 7.0, 7.0]
+        let balanced = RidgeClassifier { class_weight: .Balanced }
+        balanced.fit(points(), [0.0, 0.0, 1.0, 1.0, 1.0, 1.0], [])?
+        assert close(balanced.decision_function(points())?.data, [-0.9263024142312575, -0.583227445997458, 0.24015247776365845, 0.42312579415501916, 1.2465057179161354, 1.1092757306226178], 1e-12)
+        assert try { model.fit(points(), [1.0f64; 6], [])? } is .Err(.InvalidTarget)
+    }
+}

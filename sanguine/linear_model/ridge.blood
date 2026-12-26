@@ -208,3 +208,77 @@ pub fn Ridge.fit(mut m: Ridge, x: sanguine.Matrix, y: [f64], weights: [f64]) nee
 }
 
 pub fn Ridge.predict(m: Ridge, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
+
+/// Fits a ridge regression to -1 and 1 for each class against the rest, and picks the highest.
+/// sklearn: linear_model.RidgeClassifier
+pub struct RidgeClassifier {
+    pub alpha: f64 = 1.0
+    pub fit_intercept: bool = true
+    pub class_weight: sanguine.utils.ClassWeight = .Equal
+    pub classes: Vec<f64> = []
+    /// One row per class, or a single row for the second of two classes.
+    pub coef: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub intercept: Vec<f64> = []
+}
+
+pub fn RidgeClassifier.fit(mut m: RidgeClassifier, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    sanguine.check_paired(x.rows, y.len())?
+    let classes = sanguine.labels.distinct(y)?
+    if classes.len() < 2 { fail .InvalidTarget }
+    let positive: Vec<f64> = if classes.len() == 2 { [classes[1]] } else { classes.clone() }
+    let targets = [[if v == class { 1.0 } else { -1.0 } for v in y] for class in positive]
+    let share = weights.to_vec()
+    if !(m.class_weight is .Equal) {
+        share = sanguine.utils.compute_sample_weight(m.class_weight, y)?
+        if !weights.is_empty() {
+            sanguine.check_paired(y.len(), weights.len())?
+            for i in 0..share.len() { share[i] *= weights[i] }
+        }
+    }
+    let (lines, intercepts) = shrink(x, targets, share, m.alpha, m.fit_intercept)?
+    let coef = sanguine.Matrix { rows: lines.len(), cols: x.cols, data: Vec.with_capacity<f64>(lines.len() * x.cols) }
+    for part in lines {
+        for v in part { coef.data.push(v) }
+    }
+    m.intercept = intercepts
+    m.coef = coef
+    m.classes = classes
+}
+
+/// How far each row is on the side of each class. Two classes give one column, positive for the second.
+pub fn RidgeClassifier.decision_function(m: RidgeClassifier, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    scores(x, m.coef, m.intercept)?
+}
+
+pub fn RidgeClassifier.predict(m: RidgeClassifier, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    pick(scores(x, m.coef, m.intercept)?, m.classes)
+}
+
+/// `x . coef + intercept` with a column per row of `coef`.
+pub fn scores(x: sanguine.Matrix, coef: sanguine.Matrix, intercept: [f64]) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if coef.rows == 0 { fail .NotFitted }
+    if x.cols != coef.cols { fail .Shape { expected: coef.cols, actual: x.cols } }
+    x.check_finite()?
+    let out = sanguine.Matrix.zeros(x.rows, coef.rows)
+    sanguine.linalg.Products.multiply(x.rows, x.cols, coef.rows, x.data, .AsStored, coef.data, .Flipped, mut out.data)
+    for i in 0..out.data.len() { out.data[i] += intercept[i % coef.rows] }
+    out
+}
+
+/// The class with the highest score in each row. A single column decides between two classes by its sign.
+pub fn pick(scores: sanguine.Matrix, classes: [f64]) -> Vec<f64> {
+    let out = Vec.with_capacity<f64>(scores.rows)
+    for i in 0..scores.rows {
+        let row = scores.row(i)
+        let best: u64 = 0
+        if row.len() == 1 {
+            best = if row[0] > 0.0 { 1 } else { 0 }
+        } else {
+            for k in 1..row.len() {
+                if row[k] > row[best] { best = k }
+            }
+        }
+        out.push(classes[best])
+    }
+    out
+}

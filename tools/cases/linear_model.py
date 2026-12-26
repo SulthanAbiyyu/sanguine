@@ -27,3 +27,8 @@ def ridge_regression():
 def Ridge():
     x, y = regression(20_000, 50)
     return lambda: linear_model.Ridge().fit(x, y).predict(x)
+
+@case("20000 rows, 50 columns, 4 classes", features=['linear_model.RidgeClassifier'], tolerance=1e-12)
+def RidgeClassifier():
+    x, y = classification(20_000, 50, 4)
+    return lambda: linear_model.RidgeClassifier().fit(x, y).predict(x)
