@@ -11,6 +11,10 @@ pub service Products {
     /// Overwrites `out` with `op(a) op(b)`, which is `rows` by `cols`. `op` transposes a
     /// matrix that is `Flipped`. `inner` is the length of the sums.
     fn multiply(rows: u64, inner: u64, cols: u64, a: [f64], a_order: Order, b: [f64], b_order: Order, mut out: [f64]);
+
+    /// Subtracts `a op(b)` from the `rows` by `cols` corner of a bigger matrix. `out` starts at the
+    /// corner, and its rows are `stride` apart.
+    fn subtract(rows: u64, inner: u64, cols: u64, a: [f64], b: [f64], b_order: Order, mut out: [f64], stride: u64);
 }
 
 /// The transpose of a `rows` by `cols` matrix.
@@ -46,8 +50,23 @@ pub fn multiply_pure(rows: u64, inner: u64, cols: u64, a: [f64], a_order: Order,
     }
 }
 
+/// `Products.subtract` in Blood.
+pub fn subtract_pure(rows: u64, inner: u64, cols: u64, a: [f64], b: [f64], b_order: Order, mut out: [f64], stride: u64) needs { std.tasks.Tasks }
+    requires stride >= cols && (rows == 0 || out.len() >= (rows - 1) * stride + cols)
+{
+    let product: Vec<f64> = Vec.filled(rows * cols, 0.0)
+    multiply_pure(rows, inner, cols, a, .AsStored, b, b_order, mut product)
+    for i in 0..rows {
+        for j in 0..cols { out[i * stride + j] -= product[i * cols + j] }
+    }
+}
+
 pub layer Pure: Products needs { std.tasks.Tasks } {
     fn multiply(rows: u64, inner: u64, cols: u64, a: [f64], a_order: Order, b: [f64], b_order: Order, mut out: [f64]) {
         multiply_pure(rows, inner, cols, a, a_order, b, b_order, mut out)
+    }
+
+    fn subtract(rows: u64, inner: u64, cols: u64, a: [f64], b: [f64], b_order: Order, mut out: [f64], stride: u64) {
+        subtract_pure(rows, inner, cols, a, b, b_order, mut out, stride)
     }
 }

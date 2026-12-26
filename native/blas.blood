@@ -13,4 +13,11 @@ pub layer Blas: sanguine.linalg.Products needs { blas.Blas, std.tasks.Tasks } {
         // BLAS counts in 32 bits and refuses anything longer before it writes.
         if done is .Err(_) { sanguine.linalg.multiply_pure(rows, inner, cols, a, a_order, b, b_order, mut out) }
     }
+
+    fn subtract(rows: u64, inner: u64, cols: u64, a: [f64], b: [f64], b_order: sanguine.linalg.Order, mut out: [f64], stride: u64) {
+        let op_b = if b_order == .Flipped { blas.Transpose.Trans } else { blas.Transpose.NoTrans }
+        let ldb = std.num.max(if b_order == .Flipped { inner } else { cols }, 1)
+        let done = try blas.Blas.dgemm(.NoTrans, op_b, rows, cols, inner, -1.0, a, std.num.max(inner, 1), b, ldb, 1.0, mut out, std.num.max(stride, 1))
+        if done is .Err(_) { sanguine.linalg.subtract_pure(rows, inner, cols, a, b, b_order, mut out, stride) }
+    }
 }

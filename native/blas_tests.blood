@@ -28,3 +28,31 @@ fn check_products(seed: u64) needs { sanguine.linalg.Products } {
 test "Blas multiplies every shape and orientation" (seed: u64) {
     provide { std.tasks.PoolTasks, blas.cblas.Sys, blas.cblas.Live, Blas } { check_products(seed) }
 }
+
+/// Compares a corner of a wider matrix with the textbook sum, and the rest with what was there.
+fn check_subtract(seed: u64) needs { sanguine.linalg.Products } {
+    let r = sanguine.random.State.seeded(seed)
+    let stride: u64 = 20
+    for (rows, inner, cols) in [(1u64, 1u64, 1u64), (3, 2, 5), (7, 4, 17), (4, 0, 3), (6, 9, 20)] {
+        let (a, b) = (r.normals(rows * inner), r.normals(inner * cols))
+        let before = r.normals(rows * stride)
+        let turned = sanguine.linalg.flip(b, inner, cols)
+        for flipped in [false, true] {
+            let out = before.clone()
+            sanguine.linalg.Products.subtract(rows, inner, cols, a, if flipped { turned } else { b }, if flipped { .Flipped } else { .AsStored }, mut out, stride)
+            for i in 0..rows {
+                for j in 0..stride {
+                    let want = before[i * stride + j]
+                    if j < cols {
+                        for k in 0..inner { want -= a[i * inner + k] * b[k * cols + j] }
+                    }
+                    assert (out[i * stride + j] - want).abs() < 1e-12
+                }
+            }
+        }
+    }
+}
+
+test "Blas subtracts from a corner and leaves the rest alone" (seed: u64) {
+    provide { std.tasks.PoolTasks, blas.cblas.Sys, blas.cblas.Live, Blas } { check_subtract(seed) }
+}
