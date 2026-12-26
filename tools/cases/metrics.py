@@ -518,3 +518,8 @@ def silhouette_samples():
 def silhouette_score():
     x, labels = labelled_points(2_000, 10, 5)
     return lambda: metrics.silhouette_score(x, labels)
+
+@case("20000 samples, 10 columns, 5 clusters", features=['metrics.calinski_harabasz_score'], tolerance=1e-12)
+def calinski_harabasz_score():
+    x, labels = labelled_points(20_000, 10, 5)
+    return lambda: metrics.calinski_harabasz_score(x, labels)

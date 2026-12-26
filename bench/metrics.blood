@@ -581,3 +581,8 @@ fn silhouette_score(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Erro
     let (x, labels) = labelled_points(2_000, 10, 5)
     c.run() { [sanguine.metrics.silhouette_score(x, labels, .Euclidean)?] }?
 }
+
+fn calinski_harabasz_score(mut c: Case) fails { sanguine.Error } {
+    let (x, labels) = labelled_points(20_000, 10, 5)
+    c.run() { [sanguine.metrics.calinski_harabasz_score(x, labels)?] }?
+}

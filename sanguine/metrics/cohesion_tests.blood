@@ -44,3 +44,8 @@ test "silhouette_score matches scikit-learn" {
         assert close(silhouette_score(points(), CLUSTERS, .Euclidean)?, 0.6800878362396785)
     }
 }
+
+test "calinski_harabasz_score matches scikit-learn" {
+    assert close(calinski_harabasz_score(points(), CLUSTERS)?, 51.63265306122449)
+    assert calinski_harabasz_score(repeated_points(), [0.0, 0.0, 1.0, 1.0])? == 1.0
+}

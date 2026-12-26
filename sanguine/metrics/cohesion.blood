@@ -71,3 +71,39 @@ pub fn silhouette_samples(x: sanguine.Matrix, labels: [f64], metric: sanguine.di
 pub fn silhouette_score(x: sanguine.Matrix, labels: [f64], metric: sanguine.distance.Metric) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } {
     sanguine.kernel.mean(silhouette_samples(x, labels, metric)?, [])
 }
+
+/// Mean of the rows with each code.
+priv fn centroids(x: sanguine.Matrix, codes: [u32], sizes: [u64]) -> sanguine.Matrix {
+    let sums = sanguine.Matrix.zeros(sizes.len(), x.cols)
+    for i in 0..x.rows {
+        let row = x.row(i)
+        let start = codes[i].to_u64() * x.cols
+        for j in 0..row.len() { sums.data[start + j] += row[j] }
+    }
+    for c in 0..sizes.len() {
+        for j in 0..x.cols { sums.data[c * x.cols + j] /= sizes[c].to_f64() }
+    }
+    sums
+}
+
+priv fn square_gap(a: [f64], b: [f64]) -> f64 requires a.len() == b.len() {
+    let sum = 0.0
+    for j in 0..a.len() { sum += (a[j] - b[j]) * (a[j] - b[j]) }
+    sum
+}
+
+/// Spread between cluster centres over spread within clusters, each per degree of freedom. Higher is better.
+/// sklearn: metrics.calinski_harabasz_score
+pub fn calinski_harabasz_score(x: sanguine.Matrix, labels: [f64]) -> f64 fails { sanguine.Error } {
+    x.check_finite()?
+    let (codes, sizes) = cluster_codes(x, labels)?
+    let centers = centroids(x, codes, sizes)
+    let within = 0.0
+    for i in 0..x.rows { within += square_gap(x.row(i), centers.row(codes[i].to_u64())) }
+    if within == 0.0 { return 1.0 }
+    let everything: Vec<u32> = Vec.filled(x.rows, 0)
+    let mean = centroids(x, everything, [x.rows])
+    let between = 0.0
+    for c in 0..sizes.len() { between += sizes[c].to_f64() * square_gap(centers.row(c), mean.data) }
+    between * (x.rows - sizes.len()).to_f64() / (within * (sizes.len() - 1).to_f64())
+}
