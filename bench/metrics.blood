@@ -514,3 +514,8 @@ fn linear_kernel(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error }
     let (x, y) = two_samples(1_000, 20)
     c.run() { sanguine.metrics.linear_kernel(x, y)?.data }?
 }
+
+fn polynomial_kernel(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = two_samples(1_000, 20)
+    c.run() { sanguine.metrics.polynomial_kernel(x, y, 3, .None, 1.0)?.data }?
+}

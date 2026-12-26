@@ -182,3 +182,9 @@ pub fn pairwise_kernels(x: sanguine.Matrix, y: sanguine.Matrix, kernel: sanguine
 pub fn linear_kernel(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     pairwise_kernels(x, y, .Linear)?
 }
+
+/// `(gamma x . y + coef0)^degree`. `gamma` of `.None` means 1 over the number of columns.
+/// sklearn: metrics.pairwise.polynomial_kernel
+pub fn polynomial_kernel(x: sanguine.Matrix, y: sanguine.Matrix, degree: u64, gamma: Option<f64>, coef0: f64) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    pairwise_kernels(x, y, .Polynomial { degree, gamma, coef0 })?
+}

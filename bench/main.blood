@@ -134,6 +134,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "distance_metrics" => distance_metrics(mut c)?
             "pairwise_kernels" => pairwise_kernels(mut c)?
             "linear_kernel" => linear_kernel(mut c)?
+            "polynomial_kernel" => polynomial_kernel(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

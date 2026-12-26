@@ -462,3 +462,8 @@ def pairwise_kernels():
 def linear_kernel():
     x, y = two_samples(1_000, 20)
     return lambda: metrics.pairwise.linear_kernel(x, y)
+
+@case("1000 by 1000 rows, 20 columns", features=['metrics.pairwise.polynomial_kernel'], tolerance=1e-12)
+def polynomial_kernel():
+    x, y = two_samples(1_000, 20)
+    return lambda: metrics.pairwise.polynomial_kernel(x, y)
