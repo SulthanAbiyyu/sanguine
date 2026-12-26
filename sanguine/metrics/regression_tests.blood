@@ -86,3 +86,8 @@ test "d2_pinball_score matches scikit-learn" {
     assert close(d2_pinball_score(TRUE, PRED, [], 0.1)?, 0.21621621621621623)
     assert close(d2_pinball_score(TRUE, PRED, WEIGHTS, 0.1)?, -0.4375)
 }
+
+test "d2_absolute_error_score matches scikit-learn" {
+    assert close(d2_absolute_error_score(TRUE, PRED, [])?, 0.75)
+    assert close(d2_absolute_error_score(TRUE, PRED, WEIGHTS)?, 0.7777777777777778)
+}

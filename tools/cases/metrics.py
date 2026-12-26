@@ -70,3 +70,8 @@ def median_absolute_error():
 def d2_pinball_score():
     y_true, y_pred = regression_pair(100_000)
     return lambda: metrics.d2_pinball_score(y_true, y_pred, alpha=0.1)
+
+@case("100000 targets and predictions", features=["metrics.d2_absolute_error_score"], tolerance=1e-12)
+def d2_absolute_error_score():
+    y_true, y_pred = regression_pair(100_000)
+    return lambda: metrics.d2_absolute_error_score(y_true, y_pred)
