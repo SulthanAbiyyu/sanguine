@@ -672,3 +672,11 @@ fn RocCurveDisplay(mut c: Case) fails { sanguine.Error } {
  out.append_copy(d.curves[0].true_positive_rate)
  out }?
 }
+
+fn PrecisionRecallDisplay(mut c: Case) fails { sanguine.Error } {
+    let (y_true, score) = binary_scores(50_000)
+    c.run() { let d = sanguine.metrics.PrecisionRecallDisplay.from_predictions(y_true, score, 1.0, [], "")?
+ let out = d.averages.clone()
+ out.append_copy(d.curves[0].precision)
+ out }?
+}

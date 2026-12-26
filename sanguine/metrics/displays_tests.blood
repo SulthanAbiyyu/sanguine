@@ -43,3 +43,14 @@ test "RocCurveDisplay knows its area and draws every curve" {
     assert s.count("<polyline") == 3 && s.contains("AUC = 0.75") && s.contains("other (AUC") && s.contains("Chance level")
     assert (try d.add(t.y, [1.0], 1.0, [], "")).is_err() && d.curves.len() == 2
 }
+
+test "PrecisionRecallDisplay knows its average and draws steps" {
+    let t = judged()
+    let d = PrecisionRecallDisplay.from_predictions(t.y, t.s, 1.0, t.w, "model")?
+    assert (d.averages[0] - 0.5185181537982679).abs() < 1e-14 && (d.prevalences[0] - 0.325).abs() < 1e-15
+    d.chance = true
+    let c = d.chart()
+    assert c.marks.len() == 2 && c.to_svg(400.0, 400.0).contains("model (AP = 0.52)")
+    if c.marks[1] is .Line { x, y, .. } { for i in 1..x.len() { assert x[i] == x[i - 1] || y[i] == y[i - 1] } }
+    assert (try PrecisionRecallDisplay.from_predictions(t.y, [], 1.0, [], "")).is_err()
+}

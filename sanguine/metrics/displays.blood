@@ -117,3 +117,63 @@ pub fn RocCurveDisplay.chart(d: RocCurveDisplay) -> sanguine.plot.Chart {
         marks
     }
 }
+
+/// Precision against recall as a chart, with the average precision of each curve.
+/// sklearn: metrics.PrecisionRecallDisplay
+pub struct PrecisionRecallDisplay {
+    pub curves: Vec<PrecisionRecallCurve> = []
+    pub averages: Vec<f64> = []
+    /// The share of positive rows, which is the precision of guessing.
+    pub prevalences: Vec<f64> = []
+    pub names: Vec<str> = []
+    pub chance: bool = false
+}
+
+pub fn PrecisionRecallDisplay.from_predictions(y_true: [f64], y_score: [f64], positive: f64, weights: [f64], name: str) -> PrecisionRecallDisplay fails { sanguine.Error } {
+    let d = PrecisionRecallDisplay {}
+    d.add(y_true, y_score, positive, weights, name)?
+    d
+}
+
+/// Puts another curve in the same chart.
+pub fn PrecisionRecallDisplay.add(mut d: PrecisionRecallDisplay, y_true: [f64], y_score: [f64], positive: f64, weights: [f64], name: str) fails { sanguine.Error } {
+    let c = precision_recall_curve(y_true, y_score, positive, weights)?
+    // The curve is all that the average needs: a sum over its steps.
+    let sum: f64 = 0.0
+    for i in 1..c.recall.len() { sum += (c.recall[i - 1] - c.recall[i]) * c.precision[i - 1] }
+    d.averages.push(sum)
+    // Like scikit-learn, this counts rows and does not weigh them.
+    let hits: u64 = 0
+    for v in y_true { if v == positive { hits += 1 } }
+    d.prevalences.push(hits.to_f64() / y_true.len().to_f64())
+    d.curves.push(c)
+    d.names.push(name.clone())
+}
+
+pub fn PrecisionRecallDisplay.chart(d: PrecisionRecallDisplay) -> sanguine.plot.Chart {
+    let marks: Vec<sanguine.plot.Mark> = []
+    for k in 0..d.curves.len() {
+        let color = sanguine.plot.color(k)
+        if d.chance {
+            let p = d.prevalences[k]
+            marks.push(.Line { x: [0.0, 1.0], y: [p, p], color: color.clone(), dashed: true, name: named("Chance level", "AP", p) })
+        }
+        // Precision holds until the next recall, so the line has steps.
+        let c = d.curves[k]
+        let (x, y): (Vec<f64>, Vec<f64>) = ([], [])
+        for i in 0..c.recall.len() {
+            if i > 0 {
+                x.push(c.recall[i])
+                y.push(c.precision[i - 1])
+            }
+            x.push(c.recall[i])
+            y.push(c.precision[i])
+        }
+        marks.push(.Line { x, y, color, dashed: false, name: named(d.names[k], "AP", d.averages[k]) })
+    }
+    sanguine.plot.Chart {
+        x: sanguine.plot.Axis { title: "Recall", low: -0.01, high: 1.01 }
+        y: sanguine.plot.Axis { title: "Precision", low: -0.01, high: 1.01 }
+        marks
+    }
+}

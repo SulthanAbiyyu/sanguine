@@ -618,3 +618,13 @@ def roc_display(y_true, score):
 def RocCurveDisplay():
     y_true, score = binary_scores(50_000)
     return lambda: roc_display(y_true, score)
+
+def precision_recall_display(y_true, score):
+    precision, recall, _ = metrics.precision_recall_curve(y_true, score)
+    d = metrics.PrecisionRecallDisplay(precision, recall, average_precision=metrics.average_precision_score(y_true, score))
+    return np.concatenate([np.ravel(d.average_precision), np.ravel(d.precision)])
+
+@case("50000 binary labels and distinct scores; no drawing on either side", features=['metrics.PrecisionRecallDisplay'], tolerance=1e-12)
+def PrecisionRecallDisplay():
+    y_true, score = binary_scores(50_000)
+    return lambda: precision_recall_display(y_true, score)
