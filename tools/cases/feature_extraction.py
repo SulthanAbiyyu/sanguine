@@ -37,3 +37,9 @@ def DictVectorizer():
     r = np.random.RandomState(0); kinds = r.randint(1000, size=100_000); amounts = r.uniform(size=100_000)
     x = [{f'field{j}': f'kind{kinds[i * 10 + j]}' if j < 5 else amounts[i * 10 + j] + 1.0 for j in range(10)} for i in range(10_000)]
     return lambda: feature_extraction.DictVectorizer().fit_transform(x).data
+
+@case("10000 records with 5 texts and 5 numbers", features=['feature_extraction.FeatureHasher'], tolerance=1e-12)
+def FeatureHasher():
+    r = np.random.RandomState(0); kinds = r.randint(1000, size=100_000); amounts = r.uniform(size=100_000)
+    x = [{f'field{j}': f'kind{kinds[i * 10 + j]}' if j < 5 else amounts[i * 10 + j] + 1.0 for j in range(10)} for i in range(10_000)]
+    return lambda: feature_extraction.FeatureHasher().transform(x).data

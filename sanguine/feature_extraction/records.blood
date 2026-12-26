@@ -156,3 +156,63 @@ priv fn in_order(cols: u64, starts: [u64], places: [u64], values: [f64]) -> sang
     }
     out
 }
+
+/// Turns records into rows of a fixed width: the column of a name is its hash. Needs no fitting, but names can
+/// share a column.
+/// sklearn: feature_extraction.FeatureHasher
+pub struct FeatureHasher {
+    pub cols: u64 = 1_048_576
+    /// Whether half of the names count with a minus, so that names that share a column cancel out on average.
+    pub alternates: bool = true
+}
+
+/// The column of a name and the sign it counts with.
+@inline
+priv fn place_of(m: FeatureHasher, name: [u8]) -> (u64, f64) {
+    let h = sanguine.utils.murmurhash3_32(name, 0)
+    let is_negative = h >= 0x8000_0000
+    // The hash is a signed number, of which the size counts.
+    let size: u64 = if is_negative { 0x1_0000_0000 - h.to_u64() } else { h.to_u64() }
+    (size % m.cols, if is_negative && m.alternates { -1.0 } else { 1.0 })
+}
+
+priv fn check_hasher(m: FeatureHasher, rows: u64) fails { sanguine.Error } {
+    if m.cols == 0 || m.cols > 2_147_483_647 { fail .InvalidParameter { name: "cols" } }
+    if rows == 0 { fail .Empty }
+}
+
+/// The rows of records. A text counts as 1 in the column of `name=text`, and zeros are left out.
+pub fn FeatureHasher.transform(m: FeatureHasher, records: [Vec<Field>]) -> sanguine.Sparse fails { sanguine.Error } {
+    check_hasher(m, records.len())?
+    let (starts, places, values): (Vec<u64>, Vec<u64>, Vec<f64>) = ([0], [], [])
+    let namer = DictVectorizer {}
+    let name = ""
+    for record in records {
+        for f in record {
+            namer.columns(f, mut name, { key, v =>
+                if v != 0.0 {
+                    let (c, sign) = place_of(m, key)
+                    places.push(c)
+                    values.push(sign * v)
+                }
+            })
+        }
+        starts.push(places.len())
+    }
+    in_order(m.cols, starts, places, values)
+}
+
+/// The rows of lists of names that count 1 each.
+pub fn FeatureHasher.transform_names(m: FeatureHasher, lists: [Vec<str>]) -> sanguine.Sparse fails { sanguine.Error } {
+    check_hasher(m, lists.len())?
+    let (starts, places, values): (Vec<u64>, Vec<u64>, Vec<f64>) = ([0], [], [])
+    for names in lists {
+        for name in names {
+            let (c, sign) = place_of(m, name)
+            places.push(c)
+            values.push(sign)
+        }
+        starts.push(places.len())
+    }
+    in_order(m.cols, starts, places, values)
+}

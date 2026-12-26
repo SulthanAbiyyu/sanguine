@@ -19,3 +19,17 @@ test "DictVectorizer finds the same columns as scikit-learn" {
     assert listed(other.names()) == "b|city:Paris|tag:x|tag:y|a|city:Oslo|zz" && holds(z, [0, 1, 2, 3, 4, 5, 0, 3, 6], [0, 4, 6, 9], [2.5, 1.0, 1.0, 1.0, 0.0, 1.0, -1.0, 1.0, 3.0])
     }
 }
+
+test "FeatureHasher puts names in the same columns as scikit-learn" {
+    provide { std.tasks.PoolTasks } {
+        let records: Vec<Vec<Field>> = [[field("b", .Number(2.5)), field("city", .Text("Paris"))], [field("a", .Number(0.0)), field("city", .Text("Oslo"))]]
+    let m = FeatureHasher { cols: 8 }
+    assert holds(m.transform(records)?, [1, 5, 1], [0, 2, 3], [-1.0, -2.5, 1.0])
+    m.cols = 5
+    assert holds(m.transform_names([["a", "b", "a", "c", "d"], ["né"]])?, [0, 1, 2, 4, 0], [0, 4, 5], [2.0, -1.0, -1.0, 1.0, -1.0])
+    m.alternates = false
+    assert holds(m.transform_names([["a", "b", "a"], ["né"]])?, [0, 1, 0], [0, 2, 3], [2.0, 1.0, 1.0])
+    m.cols = 0
+    assert (try m.transform(records)).is_err() && (try FeatureHasher {}.transform([])).is_err()
+    }
+}

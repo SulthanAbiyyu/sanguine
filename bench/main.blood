@@ -534,6 +534,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "TfidfTransformer" => TfidfTransformer(mut c)?
             "TfidfVectorizer" => TfidfVectorizer(mut c)?
             "DictVectorizer" => DictVectorizer(mut c)?
+            "FeatureHasher" => FeatureHasher(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2
