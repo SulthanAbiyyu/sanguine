@@ -163,3 +163,13 @@ fn load_files(mut c: Case) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoE
     c.run() { let files = sanguine.datasets.load_files(folder, sanguine.datasets.FileReader {})?
  [files.data[i].len().to_f64() for i in 0..files.y.len()] }?
 }
+
+fn get_data_home(mut c: Case) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let file = std.fs_ops.TempFile.create("sanguine")?
+    let folder = "${file.path()}-home"
+    defer file.remove()
+    std.sys.Fs.make_dir_all(folder)?
+    defer { let _ = (try std.sys.Fs.remove_tree(folder)).ok() }
+    c.run() { let home = sanguine.datasets.get_data_home(folder)?
+ [if std.sys.Fs.exists(home)? { 1.0 } else { 0.0 }] }?
+}

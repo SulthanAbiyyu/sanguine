@@ -177,3 +177,8 @@ def load_files():
             with open(f"{folder}/kind{k}/{i}.txt", "wb") as f:
                 f.write(b"A" * (100 * (i + 1)))
     return lambda: np.array([len(d) for d in datasets.load_files(folder).data])
+
+@case("a folder that is there", features=['datasets.get_data_home'], tolerance=0)
+def get_data_home():
+    folder = fresh_folder()
+    return lambda: np.array([float(os.path.exists(datasets.get_data_home(folder)))])

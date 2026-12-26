@@ -1,0 +1,12 @@
+namespace sanguine.datasets
+
+/// The folder where datasets are kept, which is made if it is not there. An empty `path` stands for the
+/// variable `SCIKIT_LEARN_DATA`, or else for `scikit_learn_data` in the home folder.
+/// sklearn: datasets.get_data_home
+pub fn get_data_home(path: str) -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let asked = if path != "" { path.clone() } else { std.sys.Env.var("SCIKIT_LEARN_DATA").unwrap_or("~/scikit_learn_data") }
+    let home = std.sys.Env.var("HOME").unwrap_or("~")
+    let full = if asked == "~" || std.text.starts_with(asked, "~/") { "$home${asked[1..]}" } else { asked }
+    std.sys.Fs.make_dir_all(full)?
+    full
+}
