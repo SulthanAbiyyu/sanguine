@@ -51,3 +51,9 @@ priv fn toy(text: [u8], cols: u64, feature_names: [str], target_names: [str]) ->
 pub fn load_iris() -> Toy {
     toy(IRIS, 4, ["sepal length (cm)", "sepal width (cm)", "petal length (cm)", "petal width (cm)"], ["setosa", "versicolor", "virginica"])
 }
+
+/// 178 wines of three growers, by what is in them.
+/// sklearn: datasets.load_wine
+pub fn load_wine() -> Toy {
+    toy(WINE, 13, ["alcohol", "malic_acid", "ash", "alcalinity_of_ash", "magnesium", "total_phenols", "flavanoids", "nonflavanoid_phenols", "proanthocyanins", "color_intensity", "hue", "od280/od315_of_diluted_wines", "proline"], ["class_0", "class_1", "class_2"])
+}

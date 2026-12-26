@@ -94,3 +94,7 @@ fn made_sparse_spd_matrix(mut c: Case) fails { sanguine.Error } {
 fn load_iris(mut c: Case) {
     c.run() { sanguine.datasets.load_iris().x.data.clone() }
 }
+
+fn load_wine(mut c: Case) {
+    c.run() { sanguine.datasets.load_wine().x.data.clone() }
+}

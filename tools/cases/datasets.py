@@ -107,3 +107,8 @@ def make_sparse_spd_matrix():
 def load_iris():
     
     return lambda: datasets.load_iris().data
+
+@case("178 rows, 13 columns", features=['datasets.load_wine'], tolerance=0)
+def load_wine():
+    
+    return lambda: datasets.load_wine().data

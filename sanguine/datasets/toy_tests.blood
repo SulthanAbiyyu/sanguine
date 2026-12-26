@@ -9,3 +9,13 @@ test "load_iris holds the table of scikit-learn" {
         assert (sanguine.kernel.sum(t.x.data) - 2078.7).abs() < 1e-6 && sanguine.kernel.sum(t.y) == 150.0
     }
 }
+
+test "load_wine holds the table of scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let t = load_wine()
+        assert (t.x.rows, t.x.cols, t.y.len()) == (178, 13, 178)
+        assert t.feature_names.len() == 13 && t.target_names.len() == 3
+        assert t.x.row(177) == [14.13, 4.1, 2.74, 24.5, 96.0, 2.05, 0.76, 0.56, 1.35, 9.2, 0.61, 1.6, 560.0] && t.y[177] == 2.0
+        assert (sanguine.kernel.sum(t.x.data) - 159975.295999).abs() < 1e-6 && sanguine.kernel.sum(t.y) == 167.0
+    }
+}
