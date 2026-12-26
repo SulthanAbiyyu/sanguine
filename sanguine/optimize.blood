@@ -1,0 +1,169 @@
+/// Finding the lowest point of smooth functions.
+namespace sanguine.optimize
+
+/// When to stop.
+pub struct Goal {
+    /// The largest slope in any direction that still counts as flat.
+    pub tolerance: f64 = 1e-4
+    pub max_rounds: u64 = 100
+}
+
+pub struct Lowest {
+    pub at: Vec<f64>
+    /// NaN when only the slope is known.
+    pub value: f64
+    pub rounds: u64
+    /// Whether it ran out of ways down before running out of rounds.
+    pub settled: bool
+}
+
+/// Largest absolute value.
+pub fn steepest(xs: [f64]) -> f64 {
+    let most: f64 = 0.0
+    for v in xs { most = std.f64.max(most, v.abs()) }
+    most
+}
+
+/// The last steps and how they turned the slope, which together show the curvature.
+priv struct Memory {
+    steps: Vec<Vec<f64>>
+    turns: Vec<Vec<f64>>
+}
+
+/// Keeps the last ten. Skips a step that shows no curvature.
+priv fn Memory.keep(mut m: Memory, move step: Vec<f64>, move turn: Vec<f64>) {
+    if !(sanguine.kernel.dot(step, turn) > 0.0) { return }
+    if m.steps.len() == 10 {
+        for k in 1..m.steps.len() {
+            m.steps.swap(k - 1, k)
+            m.turns.swap(k - 1, k)
+        }
+        m.steps.truncate(9)
+        m.turns.truncate(9)
+    }
+    m.steps.push(step)
+    m.turns.push(turn)
+}
+
+/// The step that leads from this slope to the lowest point, as far as the memory shows. `scale` knows the
+/// rough shape. Without a memory, the step is `first` times as long as `scale` says.
+priv fn Memory.way(m: Memory, slope: [f64], first: f64, scale: (Vec<f64>) -> Vec<f64>) -> Vec<f64> {
+    let count = m.steps.len()
+    let way = slope.to_vec()
+    let shares: Vec<f64> = Vec.filled(count, 0.0)
+    let k = count
+    while k > 0 {
+        k -= 1
+        shares[k] = sanguine.kernel.dot(m.steps[k], way) / sanguine.kernel.dot(m.steps[k], m.turns[k])
+        sanguine.kernel.add_scaled(mut way, -shares[k], m.turns[k])
+    }
+    let size = first
+    if count > 0 {
+        let turn = m.turns[count - 1].clone()
+        size = sanguine.kernel.dot(m.steps[count - 1], turn) / sanguine.kernel.dot(turn, scale(turn))
+    }
+    way = [v * size for v in scale(way)]
+    for i in 0..count {
+        let share = sanguine.kernel.dot(m.turns[i], way) / sanguine.kernel.dot(m.steps[i], m.turns[i])
+        sanguine.kernel.add_scaled(mut way, shares[i] - share, m.steps[i])
+    }
+    [-v for v in way]
+}
+
+/// Finds the lowest point of a smooth function that curves upwards everywhere, from its slope alone.
+/// `carve` measures the curvature at a point, only roughly unless told to be careful, and `scale` uses it
+/// to turn a slope into a step. The curvature is measured again when progress slows down.
+pub fn settle<B, E>(start: Vec<f64>, goal: Goal, slope_at: (Vec<f64>) -> Vec<f64> fails E, carve: (Vec<f64>, bool) -> B fails E, scale: (B, Vec<f64>) -> Vec<f64>) -> Lowest fails E {
+    let at = start.clone()
+    let slope = slope_at(at)?
+    let worst = steepest(slope)
+    let mark = worst
+    let memory = Memory { steps: [], turns: [] }
+    let (rounds, since, patience) = (0u64, 0u64, 2u64)
+    if worst <= goal.tolerance { return Lowest { at, value: std.f64.NAN, rounds, settled: true } }
+    let bowl = carve(at, false)?
+    while worst > goal.tolerance && rounds < goal.max_rounds {
+        // Half the slope should go away in every round. Each new measurement gets a longer trial, so that a
+        // poor one does not keep the memory from filling.
+        if since >= patience && worst > mark * (0.5f64).pow(since.to_f64()) {
+            bowl = carve(at, true)?
+            memory = Memory { steps: [], turns: [] }
+            mark = worst
+            since = 0
+            patience *= 2
+        }
+        let way = memory.way(slope, 1.0, { v => scale(bowl, v) })
+        let fall = sanguine.kernel.dot(slope, way)
+        let part = 1.0f64
+        let (trial, next) = (at.clone(), slope.clone())
+        for tries in 0u64..40 {
+            trial = [at[i] + part * way[i] for i in 0..at.len()]
+            next = slope_at(trial)?
+            // Still falling, or not past the lowest point by much. NaN is neither.
+            if sanguine.kernel.dot(next, way) <= 0.1 * -fall || tries == 39 { break }
+            part *= 0.5
+        }
+        if !(fall < 0.0) || trial == at { return Lowest { at, value: std.f64.NAN, rounds, settled: true } }
+        memory.keep([trial[i] - at[i] for i in 0..at.len()], [next[i] - slope[i] for i in 0..at.len()])
+        at = trial.clone()
+        slope = next.clone()
+        worst = steepest(slope)
+        rounds += 1
+        since += 1
+    }
+    Lowest { at, value: std.f64.NAN, rounds, settled: worst <= goal.tolerance }
+}
+
+/// Limited-memory BFGS. `objective` gives the value and the slope at a point. `scale` turns a slope into a
+/// step and stands in for the curvature: use the identity when nothing better is known.
+pub fn minimize<E>(start: Vec<f64>, goal: Goal, objective: (Vec<f64>) -> (f64, Vec<f64>) fails E, scale: (Vec<f64>) -> Vec<f64>) -> Lowest fails E {
+    let memory = Memory { steps: [], turns: [] }
+    let at = start.clone()
+    let trial = start.clone()
+    let (value, slope) = (std.f64.INFINITY, Vec.filled(at.len(), 0.0f64))
+    let way: Vec<f64> = Vec.filled(at.len(), 0.0)
+    let pace = 1.0f64
+    let (short, long) = (0.0f64, std.f64.INFINITY)
+    let (rounds, tries, begun) = (0u64, 0u64, false)
+    while true {
+        let (next, next_slope) = objective(trial)?
+        let done = false
+        if begun {
+            let fall = sanguine.kernel.dot(slope, way)
+            // Rounding hides changes this small.
+            let slack = 1e-15 * value.abs()
+            if !(next <= value + 1e-4 * pace * fall + slack) {
+                long = pace
+            } else if sanguine.kernel.dot(next_slope, way) < 0.9 * fall {
+                short = pace
+            } else {
+                done = true
+            }
+            if !done {
+                tries += 1
+                if tries >= 40 { return Lowest { at, value, rounds, settled: true } }
+                pace = if long == std.f64.INFINITY { 2.0 * pace } else { (short + long) / 2.0 }
+                for i in 0..at.len() { trial[i] = at[i] + pace * way[i] }
+                continue
+            }
+            memory.keep([trial[i] - at[i] for i in 0..at.len()], [next_slope[i] - slope[i] for i in 0..at.len()])
+            rounds += 1
+        }
+        let gain = value - next
+        at = trial.clone()
+        value = next
+        slope = next_slope.clone()
+        let flat = begun && gain <= 64.0 * std.f64.EPSILON * std.f64.max(value.abs(), 1.0)
+        if flat || steepest(slope) <= goal.tolerance { return Lowest { at, value, rounds, settled: true } }
+        if rounds >= goal.max_rounds { return Lowest { at, value, rounds, settled: false } }
+        // Nothing is known about the curvature at first, so take care not to jump too far.
+        way = memory.way(slope, std.f64.min(1.0, 1.0 / steepest(slope)), { v => scale(v) })
+        begun = true
+        pace = 1.0
+        short = 0.0
+        long = std.f64.INFINITY
+        tries = 0
+        for i in 0..at.len() { trial[i] = at[i] + way[i] }
+    }
+    Lowest { at, value, rounds, settled: false }
+}

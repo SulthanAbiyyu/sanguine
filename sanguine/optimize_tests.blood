@@ -1,0 +1,28 @@
+namespace sanguine.optimize
+
+priv fn valley(p: Vec<f64>) -> (f64, Vec<f64>) {
+    let (a, b) = (1.0 - p[0], p[1] - p[0] * p[0])
+    (a * a + 100.0 * b * b, [-2.0 * a - 400.0 * p[0] * b, 200.0 * b])
+}
+
+test "minimize finds the bottom of a curved valley" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    let found = minimize<sanguine.Error>(r.normals(2), Goal { tolerance: 1e-9, max_rounds: 500 }, { p => valley(p) }, { v => v.clone() })
+    assert found.settled && (found.at[0] - 1.0).abs() < 1e-6 && (found.at[1] - 1.0).abs() < 1e-6
+}
+
+test "the right scale solves a square bowl at once" {
+    let found = minimize<sanguine.Error>([1.0, 1.0], Goal { tolerance: 1e-9 }, { p => (0.5 * p[0] * p[0] + 500.0 * p[1] * p[1], [p[0], 1000.0 * p[1]]) }, { v => [v[0], v[1] / 1000.0] })
+    assert found.settled && found.rounds <= 4 && steepest(found.at) < 1e-9
+}
+
+test "settle finds the bottom of a steep bowl" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    let found = settle<Vec<f64>, sanguine.Error>(r.normals(2), Goal { tolerance: 1e-9 }, { p => [p[0].exp() - 2.0 + 1000.0 * ((p[1] + p[0]).exp() - 1.0), 1000.0 * ((p[1] + p[0]).exp() - 1.0)] }, { p, _ => [p[0].exp() + 1000.0, 1000.0] }, { b, v => [v[0] / b[0], v[1] / b[1]] })
+    assert found.settled && (found.at[0] - (2.0f64).ln()).abs() < 1e-8 && (found.at[0] + found.at[1]).abs() < 1e-8
+}
+
+test "minimize stops when out of rounds" {
+    let found = minimize<sanguine.Error>([-1.2, 1.0], Goal { tolerance: 1e-9, max_rounds: 3 }, { p => valley(p) }, { v => v.clone() })
+    assert !found.settled && found.rounds == 3 && found.value < 24.2
+}
