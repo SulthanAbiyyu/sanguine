@@ -51,3 +51,9 @@ def LeaveOneGroupOut():
 def LeavePGroupsOut():
     y = classes_of(200_000, 5)
     return lambda: summary(model_selection.LeavePGroupsOut(2).split(y, groups=y))
+
+@case("200000 rows, 4 parts", features=['model_selection.PredefinedSplit'], tolerance=1e-12)
+def PredefinedSplit():
+    y = classes_of(200_000, 5)
+    parts = np.where(y == 4, -1, y)
+    return lambda: summary(model_selection.PredefinedSplit(parts).split())

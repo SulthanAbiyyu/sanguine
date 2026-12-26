@@ -55,3 +55,8 @@ fn LeavePGroupsOut(mut c: Case) fails { sanguine.Error } {
     let y = classes_of(200_000, 5)
     c.run() { summary(sanguine.model_selection.LeavePGroupsOut { left_out: 2 }.split(y)?) }?
 }
+
+fn PredefinedSplit(mut c: Case) fails { sanguine.Error } {
+    let parts: Vec<Option<u64>> = [if v == 4.0 { .None } else { .Some(v.to_u64()) } for v in classes_of(200_000, 5)]
+    c.run() { summary(sanguine.model_selection.PredefinedSplit { parts: parts.clone() }.split()?) }?
+}

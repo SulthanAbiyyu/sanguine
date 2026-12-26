@@ -404,3 +404,27 @@ pub fn LeavePGroupsOut.split(m: LeavePGroupsOut, groups: [f64]) -> Plan fails { 
     if m.left_out == 0 || m.left_out >= count { fail .InvalidParameter { name: "left_out" } }
     Plan { kind: .Choices { of, count, chosen: m.left_out } }
 }
+
+/// Parts chosen by the caller: the part of every row, or `.None` for rows that are never tested.
+/// sklearn: model_selection.PredefinedSplit
+pub struct PredefinedSplit { pub parts: Vec<Option<u64>> }
+
+pub fn PredefinedSplit.split(m: PredefinedSplit) -> Plan fails { sanguine.Error } {
+    let named: Vec<f64> = []
+    for part in m.parts {
+        if part is .Some(number) { named.push(number.to_f64()) }
+    }
+    if named.is_empty() { fail .InvalidParameter { name: "parts" } }
+    let (codes, count) = coded(named)?
+    let of = Vec.with_capacity<u32>(m.parts.len())
+    let next: u64 = 0
+    for part in m.parts {
+        if part is .None {
+            of.push(NEVER)
+            continue
+        }
+        of.push(codes[next])
+        next += 1
+    }
+    Plan { kind: .Parts { of: [of], count } }
+}
