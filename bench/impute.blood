@@ -26,3 +26,10 @@ fn SimpleImputer(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error }
  m.fit(x)?
  m.transform(x)?.data }?
 }
+
+fn KNNImputer(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let x = holed(5000, 20)
+    c.run() { let m = sanguine.impute.KNNImputer {}
+ m.fit(x)?
+ m.transform(x)?.data }?
+}

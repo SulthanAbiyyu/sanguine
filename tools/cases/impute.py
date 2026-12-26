@@ -20,3 +20,8 @@ def MissingIndicator():
 def SimpleImputer():
     x = holed(100_000, 20)
     return lambda: impute.SimpleImputer().fit(x).transform(x)
+
+@case("5000 rows, 20 columns, a tenth missing", features=['impute.KNNImputer'], tolerance=1e-9)
+def KNNImputer():
+    x = holed(5000, 20)
+    return lambda: impute.KNNImputer().fit(x).transform(x)
