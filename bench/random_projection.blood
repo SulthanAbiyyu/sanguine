@@ -4,3 +4,11 @@ fn johnson_lindenstrauss_min_dim(mut c: Case) needs { std.tasks.Tasks } fails { 
     let rows = [n + 1 for n in 0u64..1_000_000]
     c.run() { [v.to_f64() for v in sanguine.random_projection.johnson_lindenstrauss_min_dim(rows, 0.1)?] }?
 }
+
+fn GaussianRandomProjection(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 5000, cols: 2000, data: r.normals(10000000) }
+    c.run() { let m = sanguine.random_projection.GaussianRandomProjection { width: .Columns(200) }
+ m.fit(x)?
+ m.transform(x)?.data }?
+}

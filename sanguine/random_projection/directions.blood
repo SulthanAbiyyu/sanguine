@@ -22,3 +22,80 @@ pub fn johnson_lindenstrauss_min_dim(rows: [u64], eps: f64) -> Vec<u64> needs { 
     }
     out
 }
+
+/// How many columns to make.
+@derive(Copy, Eq)
+pub enum Width {
+    Columns(u64)
+    /// What `johnson_lindenstrauss_min_dim` says for this error.
+    Within(f64)
+}
+
+priv fn Width.of(w: Width, x: sanguine.Matrix) -> u64 needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    x.check_finite()?
+    match w {
+        .Columns(count) => {
+            if count == 0 { fail .InvalidParameter { name: "width" } }
+            count
+        }
+        .Within(eps) => {
+            let count = johnson_lindenstrauss_min_dim([x.rows], eps)?[0]
+            if count == 0 || count > x.cols { fail .InvalidParameter { name: "width" } }
+            count
+        }
+    }
+}
+
+/// The matrix that undoes the directions as well as possible, a row per original column. Takes them with
+/// a row per new column.
+priv fn undoing(directions: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let parts = sanguine.linalg.svd_blocked(directions)?
+    let (k, n, p) = (parts.s.len(), directions.rows, directions.cols)
+    let least = std.num.max(n, p).to_f64() * std.f64.EPSILON * parts.s[0]
+    for t in 0..k {
+        let by = if parts.s[t] > least { 1.0 / parts.s[t] } else { 0.0 }
+        for j in t * p..(t + 1) * p { parts.vt.data[j] *= by }
+    }
+    let out = sanguine.Matrix.zeros(p, n)
+    sanguine.linalg.Products.multiply(p, k, n, parts.vt.data, .Flipped, parts.u.data, .Flipped, mut out.data)
+    out
+}
+
+priv fn undone(x: sanguine.Matrix, directions: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if directions.rows == 0 { fail .NotFitted }
+    if x.cols != directions.rows { fail .Shape { expected: directions.rows, actual: x.cols } }
+    let back = undoing(directions)?
+    let out = sanguine.Matrix.zeros(x.rows, directions.cols)
+    sanguine.linalg.Products.multiply(x.rows, x.cols, directions.cols, x.data, .AsStored, back.data, .Flipped, mut out.data)
+    out
+}
+
+/// Projects onto directions with normal numbers.
+/// sklearn: random_projection.GaussianRandomProjection
+pub struct GaussianRandomProjection {
+    pub width: Width = .Within(0.1)
+    pub seed: u64 = 0
+    /// A row per new column.
+    pub components: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+}
+
+pub fn GaussianRandomProjection.fit(mut m: GaussianRandomProjection, x: sanguine.Matrix) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let rows = m.width.of(x)?
+    let (r, scale) = (sanguine.random.State.seeded(m.seed), 1.0 / rows.to_f64().sqrt())
+    let data = r.normals(rows * x.cols)
+    for v in mut data { v *= scale }
+    m.components = sanguine.Matrix { rows, cols: x.cols, data }
+}
+
+pub fn GaussianRandomProjection.transform(m: GaussianRandomProjection, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let c = m.components
+    if c.rows == 0 { fail .NotFitted }
+    if x.cols != c.cols { fail .Shape { expected: c.cols, actual: x.cols } }
+    let out = sanguine.Matrix.zeros(x.rows, c.rows)
+    sanguine.linalg.Products.multiply(x.rows, x.cols, c.rows, x.data, .AsStored, c.data, .Flipped, mut out.data)
+    out
+}
+
+/// Rows with the original columns that `transform` takes close to `x`.
+pub fn GaussianRandomProjection.inverse_transform(m: GaussianRandomProjection, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { undone(x, m.components)? }
