@@ -11,3 +11,14 @@ test "PolynomialFeatures lists products in scikit-learn's order" {
     let none = PolynomialFeatures { degree: 0 }
     assert sanguine.fit_transform(mut none, x)?.data == [1.0]
 }
+
+test "FunctionTransformer runs both functions" {
+    let twice = FunctionTransformer {
+        forward: { x => sanguine.Matrix { rows: x.rows, cols: x.cols, data: [v * 2.0 for v in x.data] } }
+        backward: { x => sanguine.Matrix { rows: x.rows, cols: x.cols, data: [v / 2.0 for v in x.data] } }
+    }
+    let x = sanguine.Matrix { rows: 1, cols: 2, data: [1.5, 3.0] }
+    let out = sanguine.fit_transform(mut twice, x)?
+    assert out.data == [3.0, 6.0]
+    assert twice.inverse_transform(out)? == x
+}

@@ -115,3 +115,8 @@ def one_hot_encoder():
 def polynomial_features():
     x = samples(20_000, 10)
     return lambda: preprocessing.PolynomialFeatures(3).fit_transform(x)
+
+@case("20000 rows, 10 columns", features=['preprocessing.FunctionTransformer'], tolerance=1e-12)
+def function_transformer():
+    x = samples(20_000, 10)
+    return lambda: preprocessing.FunctionTransformer(np.square, validate=True).fit_transform(x)

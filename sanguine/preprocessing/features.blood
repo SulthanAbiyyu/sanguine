@@ -80,3 +80,28 @@ impl sanguine.Transformer for PolynomialFeatures {
         sanguine.Matrix { rows: x.rows, cols: kept, data }
     }
 }
+
+/// Runs plain functions as a transformer. It learns nothing.
+/// sklearn: preprocessing.FunctionTransformer
+pub struct FunctionTransformer {
+    pub forward: fn(sanguine.Matrix) -> sanguine.Matrix
+    pub backward: fn(sanguine.Matrix) -> sanguine.Matrix
+}
+
+impl sanguine.Transformer for FunctionTransformer {
+    fn fit(mut m: Self, x: sanguine.Matrix) fails { sanguine.Error } {
+        if x.data.is_empty() { fail .Empty }
+    }
+
+    fn transform(m: Self, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+        x.check_finite()?
+        let forward = m.forward
+        forward(x).clone()
+    }
+}
+
+pub fn FunctionTransformer.inverse_transform(m: FunctionTransformer, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    x.check_finite()?
+    let backward = m.backward
+    backward(x).clone()
+}

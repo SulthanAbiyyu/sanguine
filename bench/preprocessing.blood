@@ -134,3 +134,14 @@ fn polynomial_features(mut c: Case) fails { sanguine.Error } {
     c.run() { { let encoder = sanguine.preprocessing.PolynomialFeatures { degree: 3 }
  sanguine.fit_transform(mut encoder, x)?.data } }?
 }
+
+fn function_transformer(mut c: Case) fails { sanguine.Error } {
+    let x = samples(20_000, 10)
+    c.run() { {
+        let squares = sanguine.preprocessing.FunctionTransformer {
+            forward: { t => sanguine.Matrix { rows: t.rows, cols: t.cols, data: [v * v for v in t.data] } }
+            backward: { t => sanguine.Matrix { rows: t.rows, cols: t.cols, data: [v.sqrt() for v in t.data] } }
+        }
+        sanguine.fit_transform(mut squares, x)?.data
+    } }?
+}
