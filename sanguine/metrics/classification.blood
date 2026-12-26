@@ -246,3 +246,9 @@ pub fn fbeta_score(y_true: [f64], y_pred: [f64], weights: [f64], average: Averag
     if !(beta >= 0.0) { fail .InvalidParameter { name: "beta" } }
     average_classes(y_true, y_pred, weights, average) { c => fscore(c, beta) }?
 }
+
+/// Harmonic mean of precision and recall.
+/// sklearn: metrics.f1_score
+pub fn f1_score(y_true: [f64], y_pred: [f64], weights: [f64], average: Average) -> f64 fails { sanguine.Error } {
+    fbeta_score(y_true, y_pred, weights, average, 1.0)?
+}

@@ -167,3 +167,8 @@ def recall_score():
 def fbeta_score():
     y_true, y_pred = label_pair(100_000, 10)
     return lambda: metrics.fbeta_score(y_true, y_pred, average="macro", beta=0.5)
+
+@case("100000 labels in 10 classes", features=['metrics.f1_score'], tolerance=1e-12)
+def f1_score():
+    y_true, y_pred = label_pair(100_000, 10)
+    return lambda: metrics.f1_score(y_true, y_pred, average="macro")
