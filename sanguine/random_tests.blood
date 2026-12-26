@@ -1,0 +1,40 @@
+namespace sanguine.random
+
+// Expected values come from numpy.random.RandomState.
+
+test "raw words match NumPy" {
+    let r = State.seeded(0)
+    assert r.next_u32() == 2357136044 && r.next_u32() == 2546248239 && r.next_u32() == 3071714933
+}
+
+test "random_sample matches NumPy" {
+    let r = State.seeded(42)
+    assert r.units(3) == [0.3745401188473625, 0.9507143064099162, 0.7319939418114051]
+}
+
+test "randint matches NumPy on both sides of 32 bits" {
+    let r = State.seeded(7)
+    assert r.integers(10, 8) == [4, 9, 6, 3, 3, 7, 7, 9]
+    let wide = State.seeded(7)
+    assert wide.integers(1_000_000_000_000, 3) == [752595690692, 108744157686, 291964244179]
+}
+
+test "randn matches NumPy, including the saved spare" {
+    let r = State.seeded(3)
+    let got = r.normals(3)
+    let want: Vec<f64> = [1.7886284734303186, 0.43650985051198943, 0.09649746807200862]
+    for i in 0..3 { assert (got[i] - want[i]).abs() < 1e-15 }
+}
+
+test "permutation matches NumPy" {
+    let r = State.seeded(5)
+    assert r.permutation(8) == [7, 2, 4, 1, 0, 5, 6, 3]
+    assert r.permutation(0).is_empty()
+}
+
+test "a permutation holds every index once" (seed: u64) {
+    let r = State.seeded(seed)
+    let order = r.permutation(700)
+    order.sort()
+    for i in 0..700 { assert order[i] == i }
+}

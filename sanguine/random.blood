@@ -1,0 +1,128 @@
+/// Random numbers that match NumPy's `RandomState` draw for draw, so seeded results can be compared
+/// with scikit-learn directly.
+namespace sanguine.random
+
+const STATE_LEN: u64 = 624
+const SHIFT_LEN: u64 = 397
+
+/// A Mersenne Twister (MT19937) generator.
+pub struct State {
+    priv words: Vec<u32>
+    priv next_word: u64
+    priv spare_normal: Option<f64>
+}
+
+/// Same stream as `numpy.random.RandomState(seed)`. NumPy accepts 32-bit seeds; higher bits are dropped.
+@overflow(wrap)
+pub fn State.seeded(seed: u64) -> State {
+    let words = Vec.with_capacity<u32>(STATE_LEN)
+    let word = seed.to_u32()
+    for i in 0..STATE_LEN {
+        words.push(word)
+        word = 1812433253 * (word ^ (word >> 30)) + i.to_u32() + 1
+    }
+    State { words, next_word: STATE_LEN, spare_normal: .None }
+}
+
+@overflow(wrap)
+priv fn twist(high: u32, low: u32) -> u32 {
+    let mixed = (high & 0x80000000) | (low & 0x7fffffff)
+    (mixed >> 1) ^ ((0 - (low & 1)) & 0x9908b0df)
+}
+
+priv fn refill(mut words: [u32]) {
+    for i in 0..STATE_LEN {
+        let low = words[(i + 1) % STATE_LEN]
+        words[i] = words[(i + SHIFT_LEN) % STATE_LEN] ^ twist(words[i], low)
+    }
+}
+
+pub fn State.next_u32(mut r: State) -> u32 {
+    if r.next_word == STATE_LEN {
+        refill(mut r.words)
+        r.next_word = 0
+    }
+    let y = r.words[r.next_word]
+    r.next_word += 1
+    y ^= y >> 11
+    y ^= (y << 7) & 0x9d2c5680
+    y ^= (y << 15) & 0xefc60000
+    y ^ (y >> 18)
+}
+
+/// Uniform in `[0, 1)` with 53 random bits.
+pub fn State.unit(mut r: State) -> f64 {
+    let high = r.next_u32() >> 5
+    let low = r.next_u32() >> 6
+    (high.to_f64() * 67108864.0 + low.to_f64()) / 9007199254740992.0
+}
+
+/// Uniform in `0..n`, the same draw as `randint(0, n)`.
+pub fn State.below(mut r: State, n: u64) -> u64 requires n > 0 {
+    let top = n - 1
+    if top == 0 { return 0 }
+    let mask = top
+    for shift in [1u64, 2, 4, 8, 16, 32] { mask |= mask >> shift }
+    if top <= 0xffffffff {
+        loop {
+            let draw = r.next_u32().to_u64() & mask
+            if draw <= top { return draw }
+        }
+    }
+    loop {
+        let high = r.next_u32().to_u64() << 32
+        let draw = (high | r.next_u32().to_u64()) & mask
+        if draw <= top { return draw }
+    }
+}
+
+/// Standard normal by the polar method, the same draw as `randn()`.
+pub fn State.normal(mut r: State) -> f64 {
+    if r.spare_normal is .Some(spare) {
+        let value = spare
+        r.spare_normal = .None
+        return value
+    }
+    loop {
+        let a = 2.0 * r.unit() - 1.0
+        let b = 2.0 * r.unit() - 1.0
+        let square = a * a + b * b
+        if square < 1.0 && square != 0.0 {
+            let scale = (-2.0 * square.ln() / square).sqrt()
+            r.spare_normal = .Some(scale * a)
+            return scale * b
+        }
+    }
+}
+
+pub fn State.units(mut r: State, n: u64) -> Vec<f64> {
+    let out = Vec.with_capacity<f64>(n)
+    for _ in 0..n { out.push(r.unit()) }
+    out
+}
+
+pub fn State.normals(mut r: State, n: u64) -> Vec<f64> {
+    let out = Vec.with_capacity<f64>(n)
+    for _ in 0..n { out.push(r.normal()) }
+    out
+}
+
+/// `n` draws from `0..bound`, the same as `randint(0, bound, n)`.
+pub fn State.integers(mut r: State, bound: u64, n: u64) -> Vec<u64> requires bound > 0 {
+    let out = Vec.with_capacity<u64>(n)
+    for _ in 0..n { out.push(r.below(bound)) }
+    out
+}
+
+/// `0..n` in random order, the same as `permutation(n)`.
+pub fn State.permutation(mut r: State, n: u64) -> Vec<u64> {
+    let order = [i for i in 0..n]
+    for step in 1..n {
+        let i = n - step
+        let j = r.below(i + 1)
+        let held = order[i]
+        order[i] = order[j]
+        order[j] = held
+    }
+    order
+}
