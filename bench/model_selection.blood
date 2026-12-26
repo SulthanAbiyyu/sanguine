@@ -112,3 +112,19 @@ fn ParameterSampler(mut c: Case) fails { sanguine.Error } {
  let sampler = sanguine.model_selection.ParameterSampler { grid, count: 1_000 }
  [s.get("a")? + 100.0 * s.get("b")? + 10_000.0 * s.get("c")? for s in sampler.all()?] } }?
 }
+
+fn fitted(alpha: f64, x: sanguine.Matrix, y: [f64]) -> sanguine.linear_model.Ridge needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let model = sanguine.linear_model.Ridge { alpha }
+    model.fit(x, y, [])?
+    model
+}
+
+fn r2(model: sanguine.linear_model.Ridge, x: sanguine.Matrix, y: [f64]) -> f64 fails { sanguine.Error } {
+    sanguine.metrics.r2_score(y, model.predict(x)?, [])?
+}
+
+fn cross_val_score(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = regression(20_000, 20)
+    let plan = sanguine.model_selection.KFold {}.split(20_000)?
+    c.run() { sanguine.model_selection.cross_val_score<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })? }?
+}

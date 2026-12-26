@@ -1,0 +1,18 @@
+/// Measuring how well a model does on rows it has not seen.
+///
+/// A model comes in as two closures: one that fits it and one that measures it. They may use the
+/// services of the caller.
+namespace sanguine.model_selection
+
+/// One score per division: fits on the train rows and measures on the others.
+/// sklearn: model_selection.cross_val_score
+pub fn cross_val_score<M, E>(x: sanguine.Matrix, y: [f64], plan: Plan, fit: (sanguine.Matrix, Vec<f64>) -> M fails E, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> Vec<f64> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.rows, y.len())?
+    let out = Vec.with_capacity<f64>(plan.len())
+    for k in 0..plan.len() {
+        let rows = plan.at(k)
+        let model = fit(rows.train.take(x), rows.train.pick(y))?
+        out.push(score(model, rows.held.take(x), rows.held.pick(y))?)
+    }
+    out
+}

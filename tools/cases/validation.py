@@ -1,0 +1,11 @@
+import numpy as np
+from sklearn import linear_model, model_selection
+from sklearn.experimental import enable_halving_search_cv  # noqa: F401
+
+from cases import case
+from cases.linear_model import classification, regression
+
+@case("20000 rows, 20 columns, 5 splits, ridge", features=['model_selection.cross_val_score'], tolerance=1e-9)
+def cross_val_score():
+    x, y = regression(20_000, 20)
+    return lambda: model_selection.cross_val_score(linear_model.Ridge(), x, y)
