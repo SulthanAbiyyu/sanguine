@@ -123,3 +123,8 @@ def check_symmetric():
 def type_of_target():
     y = labels(1_000_000)
     return lambda: [float(multiclass.type_of_target(y) == "multiclass")]
+
+@case("100000 rows, 10 labels", features=['utils.multiclass.is_multilabel'], tolerance=0)
+def is_multilabel():
+    y = (labels(1_000_000) > 2.0).astype(float).reshape(100_000, 10)
+    return lambda: [float(multiclass.is_multilabel(y))]

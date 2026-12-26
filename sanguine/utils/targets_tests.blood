@@ -14,3 +14,11 @@ test "type_of_target matches scikit-learn" {
         for bad in [std.f64.NAN, std.f64.INFINITY] { assert (try type_of_target(column([1.0, bad]))) == .Err(.NonFinite) }
     }
 }
+
+test "is_multilabel wants several columns of up to two whole numbers" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        assert is_multilabel(pairs([1.0, 0.0, 0.0, 1.0])) && is_multilabel(pairs([1.0, 1.0]))
+        assert !is_multilabel(column([1.0, 0.0])) && !is_multilabel(pairs([1.0, 2.0, 0.0, 0.0])) && !is_multilabel(pairs([0.5, 0.0]))
+        assert !is_multilabel(pairs([std.f64.NAN, 0.0]))
+    }
+}

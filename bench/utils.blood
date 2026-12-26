@@ -137,3 +137,8 @@ fn type_of_target(mut c: Case) fails { sanguine.Error } {
     let y = sanguine.Matrix { rows: 1_000_000, cols: 1, data: labels(1_000_000) }
     c.run() { [if sanguine.utils.type_of_target(y)? == .Multiclass { 1.0 } else { 0.0 }] }?
 }
+
+fn is_multilabel(mut c: Case) {
+    let y = sanguine.Matrix { rows: 100_000, cols: 10, data: [if v > 2.0 { 1.0 } else { 0.0 } for v in labels(1_000_000)] }
+    c.run() { [if sanguine.utils.is_multilabel(y) { 1.0 } else { 0.0 }] }
+}

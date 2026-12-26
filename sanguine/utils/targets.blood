@@ -65,3 +65,10 @@ pub fn type_of_target(y: sanguine.Matrix) -> TargetKind fails { sanguine.Error }
     if y.cols > 1 { return if count > 2 { .MulticlassMultioutput } else { .MultilabelIndicator } }
     if count > 2 { .Multiclass } else { .Binary }
 }
+
+/// Whether every column says yes or no to one label.
+/// sklearn: utils.multiclass.is_multilabel
+pub fn is_multilabel(y: sanguine.Matrix) -> bool {
+    let (is_whole, count) = survey(y.data)
+    y.cols > 1 && is_whole && count < 3
+}
