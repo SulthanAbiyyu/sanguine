@@ -40,19 +40,7 @@ pub fn gamma_share(a: f64, x: f64) -> f64 {
         }
         return sum * scale
     }
-    // A continued fraction for the rest.
-    let b = x + 1.0 - a
-    let (c, d) = (1e300f64, 1.0 / b)
-    let out = d
-    for i in 1u64..10_000 {
-        let v = -i.to_f64() * (i.to_f64() - a)
-        b += 2.0
-        d = 1.0 / (v * d + b)
-        c = b + v / c
-        out *= c * d
-        if (c * d - 1.0).abs() < 1e-16 { break }
-    }
-    1.0 - out * scale
+    1.0 - fraction_above(a, x)
 }
 
 /// The share of a chi-square distribution that lies below `x`.
@@ -77,4 +65,74 @@ pub fn chi_square_quantile(share: f64, freedom: f64) -> f64 {
         if step <= 1e-16 * x { break }
     }
     2.0 * x
+}
+
+/// The share of a gamma distribution with shape `a` that lies above `x`, exact also when it is tiny.
+pub fn gamma_tail(a: f64, x: f64) -> f64 {
+    if x.is_nan() { return x }
+    if !(x > 0.0) { return 1.0 }
+    if x == std.f64.INFINITY { return 0.0 }
+    if x < a + 1.0 { return 1.0 - gamma_share(a, x) }
+    fraction_above(a, x)
+}
+
+/// The share of a chi-square distribution that lies above `x`.
+pub fn chi_square_tail(x: f64, freedom: f64) -> f64 { gamma_tail(freedom / 2.0, x / 2.0) }
+
+/// The share of a beta distribution with shapes `a` and `b` that lies below `x`, exact also when it is tiny.
+pub fn beta_share(a: f64, b: f64, x: f64) -> f64 { beta_parts(a, b, x, 1.0 - x) }
+
+/// `beta_share` with `rest` for `1 - x`, which may have lost its digits.
+priv fn beta_parts(a: f64, b: f64, x: f64, rest: f64) -> f64 {
+    if x.is_nan() { return x }
+    if !(x > 0.0) { return 0.0 }
+    if !(rest > 0.0) { return 1.0 }
+    // The fraction converges fast only up to about the mean.
+    if x > (a + 1.0) / (a + b + 2.0) { return 1.0 - beta_parts(b, a, rest, x) }
+    let scale = (a * x.ln() + b * rest.ln() + ln_gamma(a + b) - ln_gamma(a) - ln_gamma(b)).exp() / a
+    let (c, d) = (1.0f64, 1.0 / kept_off(1.0 - (a + b) * x / (a + 1.0)))
+    let out = d
+    for i in 1u64..100_000 {
+        let m = i.to_f64()
+        let even = m * (b - m) * x / ((a + 2.0 * m - 1.0) * (a + 2.0 * m))
+        d = 1.0 / kept_off(1.0 + even * d)
+        c = kept_off(1.0 + even / c)
+        out *= c * d
+        let odd = -(a + m) * (a + b + m) * x / ((a + 2.0 * m) * (a + 2.0 * m + 1.0))
+        d = 1.0 / kept_off(1.0 + odd * d)
+        c = kept_off(1.0 + odd / c)
+        out *= c * d
+        if (c * d - 1.0).abs() < 1e-15 { break }
+    }
+    out * scale
+}
+
+/// Not zero, so that one can divide by it.
+priv fn kept_off(v: f64) -> f64 { if v.abs() < 1e-300 { 1e-300 } else { v } }
+
+/// The share of an F distribution that lies above `f`.
+pub fn f_tail(f: f64, above: f64, below: f64) -> f64 {
+    if f.is_nan() { return f }
+    if !(f > 0.0) { return 1.0 }
+    if f == std.f64.INFINITY { return 0.0 }
+    let all = below + above * f
+    beta_parts(below / 2.0, above / 2.0, below / all, above * f / all)
+}
+
+/// `gamma_tail` for `x` of at least `a + 1`.
+priv fn fraction_above(a: f64, x: f64) -> f64 {
+    let scale = (a * x.ln() - x - ln_gamma(a)).exp()
+    // A continued fraction.
+    let b = x + 1.0 - a
+    let (c, d) = (1e300f64, 1.0 / b)
+    let out = d
+    for i in 1u64..10_000 {
+        let v = -i.to_f64() * (i.to_f64() - a)
+        b += 2.0
+        d = 1.0 / (v * d + b)
+        c = b + v / c
+        out *= c * d
+        if (c * d - 1.0).abs() < 1e-16 { break }
+    }
+    out * scale
 }

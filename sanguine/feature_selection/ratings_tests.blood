@@ -1,0 +1,46 @@
+namespace sanguine.feature_selection
+
+priv fn near(a: [f64], b: [f64], slack: f64) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if !((a[i] - b[i]).abs() <= slack * (1e-6 + b[i].abs())) { return false } }
+    true
+}
+
+/// Names what is not a number.
+fn plain(xs: [f64]) -> Vec<f64> { [if v.is_nan() { -7.0 } else if v == std.f64.INFINITY { -8.0 } else { v } for v in xs] }
+
+/// Noise, noise with a trend over the classes, noise, four kinds and a constant. Then the class and a number.
+fn told() -> (sanguine.Matrix, Vec<f64>, Vec<f64>) {
+    let r = sanguine.random.State.seeded(3)
+    let x = sanguine.Matrix { rows: 60, cols: 5, data: r.normals(300) }
+    let group = [(i % 3).to_f64() for i in 0u64..60]
+    for i in 0..60 {
+        x.set(i, 1, x.at(i, 1) + group[i] * 0.8)
+        x.set(i, 3, (i % 4).to_f64())
+        x.set(i, 4, 7.1)
+    }
+    let noise = r.normals(60)
+    let number = [x.at(i, 0) * 2.0 - x.at(i, 1) * x.at(i, 1) + 0.3 * noise[i] for i in 0u64..60]
+    (x, group, number)
+}
+
+test "f_oneway matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, _, _) = told()
+        let cut = [x.select_rows([i for i in 0u64..20]), x.select_rows([i for i in 20u64..35]), x.select_rows([i for i in 35u64..60])]
+        {
+            let got = f_oneway([c.select_columns([0, 1, 2, 3]) for c in cut])?
+            assert near(plain(got.scores), [2.66709131584777, 0.42591285168645926, 0.9559162244086289, 0.09149277688603878], 1e-9) && near(plain(got.chances), [0.07811505047577522, 0.6552347436807194, 0.39053614471147297, 0.9127016496284985], 1e-9)
+        }
+        assert (try f_oneway(cut[..1])).is_err()
+    }
+}
+test "f_classif matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, group, _) = told()
+        let got = f_classif(x.select_columns([0, 1, 2, 3]), group)?
+        assert near(got.scores, [0.8267259353930645, 8.968370958235402, 0.08743754703894163, 0.0], 1e-9) && near(got.chances, [0.4426561093062644, 0.0004108009005582165, 0.9163987501776903, 1.0], 1e-9)
+        assert f_classif(x, group)?.scores[4].is_nan() && (try f_classif(x, group[..3])).is_err()
+        assert (try f_classif(x, [1.0 for _ in 0u64..60])).is_err()
+    }
+}

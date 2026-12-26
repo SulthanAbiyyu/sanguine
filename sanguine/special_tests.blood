@@ -18,3 +18,10 @@ test "the chi-square distribution matches SciPy" {
     }
     assert chi_square_share(-1.0, 3.0) == 0.0 && chi_square_quantile(1.0, 3.0) == std.f64.INFINITY
 }
+
+test "tails match scipy" {
+    let got = [f_tail(100.0, 1.0, 58.0), f_tail(0.7, 3.0, 2000.0), f_tail(30.0, 40.0, 7.0), chi_square_tail(200.0, 4.0), chi_square_tail(5.0, 9.0), beta_share(2.5, 60.0, 0.01), beta_share(300.0, 2.0, 0.999)]
+    let want: [f64] = [3.104089988461605e-14, 0.5520295354568439, 5.166233170141401e-05, 3.75727673578106e-42, 0.8343082601934075, 0.057156097345016754, 0.9629191418029293]
+    for i in 0..want.len() { assert (got[i] / want[i] - 1.0).abs() < 1e-10 }
+    assert f_tail(0.0, 2.0, 3.0) == 1.0 && f_tail(std.f64.INFINITY, 2.0, 3.0) == 0.0 && beta_share(2.0, 3.0, 1.0) == 1.0
+}

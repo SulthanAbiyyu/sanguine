@@ -1,0 +1,16 @@
+import numpy as np
+from sklearn import feature_selection, linear_model, model_selection
+
+from cases import case
+
+
+def kinds(rows, cols):
+    x = np.random.RandomState(0).standard_normal((rows, cols))
+    y = np.arange(rows) % 4
+    x[:, ::3] += y[:, None] * 0.02
+    return x, y.astype(float)
+
+@case("20000 rows, 100 columns, 4 classes", features=['feature_selection.f_classif'], tolerance=1e-7)
+def f_classif():
+    x, y = kinds(20_000, 100)
+    return lambda: np.concatenate(feature_selection.f_classif(x, y))
