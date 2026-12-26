@@ -130,3 +130,38 @@ pub fn chi2(x: sanguine.Matrix, y: [f64]) -> Rated needs { std.tasks.Tasks } fai
     }
     out
 }
+
+/// Whether a correlation is about the means or about zero.
+@derive(Copy, Eq)
+pub enum About { Means, Zero }
+
+/// The correlation of every column with the target. 0 for columns that do not vary.
+/// sklearn: feature_selection.r_regression
+pub fn r_regression(x: sanguine.Matrix, y: [f64], about: About) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    check_table(x, y)?
+    let (n, p) = (x.rows, x.cols)
+    let centered = about == .Means
+    let shift = if centered { x.row(0).to_vec() } else { Vec.filled(p, 0.0f64) }
+    let mean = if centered { sanguine.kernel.sum(y) / n.to_f64() } else { 0.0 }
+    let target = [v - mean for v in y]
+    let parts = std.tasks.par_map(stretches(n)) { start =>
+        let end = std.num.min(start + STRETCH, n)
+        let (sums, squares, products): (Vec<f64>, Vec<f64>, Vec<f64>) = (Vec.filled(p, 0.0), Vec.filled(p, 0.0), Vec.filled(p, 0.0))
+        let block = x.data[start * p..end * p]
+        sanguine.kernel.add_moments(mut sums, mut squares, block, shift)
+        sanguine.kernel.add_rows(mut products, block, target[start..end])
+        (sums, squares, products)
+    }
+    let (sums, squares, products): (Vec<f64>, Vec<f64>, Vec<f64>) = (Vec.filled(p, 0.0), Vec.filled(p, 0.0), Vec.filled(p, 0.0))
+    for part in parts {
+        sanguine.kernel.add_scaled(mut sums, 1.0, part.0)
+        sanguine.kernel.add_scaled(mut squares, 1.0, part.1)
+        sanguine.kernel.add_scaled(mut products, 1.0, part.2)
+    }
+    let size = sanguine.kernel.dot(target, target).sqrt()
+    [{
+        let square = if centered { squares[j] - sums[j] * sums[j] / n.to_f64() } else { squares[j] }
+        let r = products[j] / square.sqrt() / size
+        if r.is_nan() || square <= 1e-15 * squares[j] { 0.0 } else { r.max(-1.0).min(1.0) }
+    } for j in 0..p]
+}

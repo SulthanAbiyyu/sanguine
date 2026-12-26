@@ -24,3 +24,8 @@ fn chi2(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
  out.append_copy(got.chances)
  out }?
 }
+
+fn r_regression(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = kinds(20_000, 100)
+    c.run() { sanguine.feature_selection.r_regression(x, y, .Means)? }?
+}

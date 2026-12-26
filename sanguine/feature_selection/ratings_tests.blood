@@ -57,3 +57,12 @@ test "chi2 matches scikit-learn" {
 }
 
 fn counts_of(x: sanguine.Matrix) -> sanguine.Matrix { sanguine.Matrix { rows: x.rows, cols: x.cols, data: [(v * 3.0).round().abs() for v in x.data] } }
+
+test "r_regression matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, _, number) = told()
+        assert near(r_regression(x.select_columns([0, 1, 2, 3]), number, .Means)?, [0.6607537497318982, -0.6137029334814288, 0.021050776717884013, -0.13445502741320464], 1e-10)
+        assert near(r_regression(x, number, .Zero)?, [0.5255867908310651, -0.7404676084414465, 0.09176955644152493, -0.5073756648938316, -0.549048324286639], 1e-10)
+        assert r_regression(x, number, .Means)?[4] == 0.0
+    }
+}

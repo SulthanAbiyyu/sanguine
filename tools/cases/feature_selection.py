@@ -20,3 +20,8 @@ def chi2():
     x, y = kinds(20_000, 100)
     x = np.abs(x)
     return lambda: np.concatenate(feature_selection.chi2(x, y))
+
+@case("20000 rows, 100 columns, 4 classes", features=['feature_selection.r_regression'], tolerance=1e-9)
+def r_regression():
+    x, y = kinds(20_000, 100)
+    return lambda: feature_selection.r_regression(x, y)
