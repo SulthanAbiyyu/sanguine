@@ -1,0 +1,150 @@
+namespace data
+
+/// Which connections `fetch_kddcup99` gives.
+@derive(Copy, Eq)
+pub enum Connections {
+    All
+    /// The normal ones, and 3377 of the others.
+    SA
+    /// Those of people who logged in, with four columns.
+    SF
+    /// Those of SF to web servers, with three columns.
+    Http
+    /// Those of SF to mail servers, with three columns.
+    Smtp
+}
+
+const WORDS_AT: [u64; 4] = [1, 2, 3, 41]
+const LOGGED_IN: u64 = 11
+const KDD_NAMES: [str; 41] = ["duration", "protocol_type", "service", "flag", "src_bytes", "dst_bytes", "land", "wrong_fragment", "urgent", "hot", "num_failed_logins", "logged_in", "num_compromised", "root_shell", "su_attempted", "num_root", "num_file_creations", "num_shells", "num_access_files", "num_outbound_cmds", "is_host_login", "is_guest_login", "count", "srv_count", "serror_rate", "srv_serror_rate", "rerror_rate", "srv_rerror_rate", "same_srv_rate", "diff_srv_rate", "srv_diff_host_rate", "dst_host_count", "dst_host_srv_count", "dst_host_same_srv_rate", "dst_host_diff_srv_rate", "dst_host_same_src_port_rate", "dst_host_srv_diff_host_rate", "dst_host_serror_rate", "dst_host_srv_serror_rate", "dst_host_rerror_rate", "dst_host_srv_rerror_rate"]
+
+/// What one task found: its place, the words of each column of words, and the target of every row.
+struct KddPart { chunk: u64, words: Vec<Vec<str>>, y: Vec<u64> }
+
+/// Reads some lines. Fails if they are not all complete.
+priv fn read_connections(text: [u8], start: u64, mut out: [f64]) -> Option<(Vec<Vec<str>>, Vec<u64>)> {
+    let k = start
+    let words = [Words {} for _ in 0..WORDS_AT.len()]
+    let y = Vec.with_capacity<u64>(out.len() / 41)
+    for i in 0..out.len() / 41 {
+        let next = 0u64
+        for j in 0u64..42 {
+            let from = k
+            let v = 0.0
+            if j == WORDS_AT[next] {
+                while k < text.len() && text[k] != ',' && text[k] != '\n' { k += 1 }
+                let place = words[next].place(text[from..k])?
+                if j == 41 { y.push(place) } else { v = place.to_f64() }
+                if next < 3 { next += 1 }
+            } else { v = next_number(text, mut k)? }
+            if j < 41 { out[i * 41 + j] = v }
+            let ends = k == text.len() || text[k] == '\n'
+            if ends != (j == 41) || (!ends && text[k] != ',') { return .None }
+            k += 1
+        }
+    }
+    .Some(([w.list.clone() for w in words], y))
+}
+
+fn connections(text: [u8], path: str) -> Table needs { std.tasks.Tasks } fails { Error } {
+    let each: u64 = 4096
+    let (starts, rows) = line_starts(text, each)
+    let x = sanguine.Matrix { rows, cols: 41, data: Vec.filled(rows * 41, 0.0) }
+    let found = std.sync.Mutex.new<Vec<KddPart>>([])
+    std.tasks.par_for_chunks_mut(mut x.data, each * 41) { c, mut out =>
+        if read_connections(text, starts[c], mut out) is .Some(got) {
+            let (words, y) = got
+            found.with { mut f => f.push(KddPart { chunk: c, words, y }) }
+        }
+    }
+    let parts = std.sync.Mutex.into_inner(move found)
+    if parts.len() != starts.len() || rows == 0 { fail Error.Damaged { path: path.clone() } }
+    parts.sort_by({ a, b => std.Ord.cmp(a.chunk, b.chunk) })
+    let categories: Vec<Vec<str>> = [[] for _ in 0u64..41]
+    let to: Vec<Vec<Vec<u64>>> = []
+    let kinds: Vec<str> = []
+    for k in 0..WORDS_AT.len() {
+        let (all, places) = merged([p.words[k].clone() for p in parts])
+        to.push(places)
+        if k < 3 { categories[WORDS_AT[k]] = all } else { kinds = all }
+    }
+    std.tasks.par_for_chunks_mut(mut x.data, each * 41) { c, mut out =>
+        for i in 0..out.len() / 41 { for k in 0u64..3 {
+            let at = i * 41 + WORDS_AT[k]
+            out[at] = to[k][c][out[at].to_u64()].to_f64()
+        } }
+    }
+    let y = Vec.with_capacity<f64>(rows)
+    for c in 0..parts.len() { for v in parts[c].y { y.push(to[3][c][v].to_f64()) } }
+    Table { x, y, feature_names: KDD_NAMES.to_vec(), categories, target_names: kinds }
+}
+
+/// Some rows and some columns of a table.
+fn Table.part(t: Table, rows: [u64], cols: [u64]) -> Table needs { std.tasks.Tasks } {
+    let data: Vec<f64> = Vec.filled(rows.len() * cols.len(), 0.0)
+    std.tasks.par_for_chunks_mut(mut data, 1024 * cols.len()) { c, mut out =>
+        for i in 0..out.len() / cols.len() {
+            let row = t.x.row(rows[c * 1024 + i])
+            for j in 0..cols.len() { out[i * cols.len() + j] = row[cols[j]] }
+        }
+    }
+    Table {
+        x: sanguine.Matrix { rows: rows.len(), cols: cols.len(), data }
+        y: [t.y[i] for i in rows]
+        feature_names: [t.feature_names[j].clone() for j in cols]
+        categories: [t.categories[j].clone() for j in cols]
+        target_names: t.target_names.clone()
+    }
+}
+
+fn chosen(move t: Table, which: Connections, order: Order) -> Table needs { std.tasks.Tasks } {
+    let r = sanguine.random.State.seeded(order.seed)
+    let all: Vec<u64> = [j for j in 0u64..41]
+    let some: Vec<u64> = []
+    if which == .SA {
+        let normal = code_of(t.target_names, "normal.")
+        some = [i for i in 0..t.y.len() if t.y[i] == normal]
+        let others: Vec<u64> = [i for i in 0..t.y.len() if t.y[i] != normal]
+        if !others.is_empty() { for k in r.integers(others.len(), 3377) { some.push(others[k]) } }
+    } else if which != .All {
+        let service = match which { .Http => "http", .Smtp => "smtp", _ => "" }
+        let place = code_of(t.categories[2], service)
+        for i in 0..t.x.rows {
+            let row = t.x.row(i)
+            if row[LOGGED_IN] == 1.0 && (which == .SF || row[2] == place) { some.push(i) }
+        }
+        all = if which == .SF { [0, 2, 4, 5] } else { [0, 4, 5] }
+    } else { some = [i for i in 0..t.y.len()] }
+    if order.mix {
+        let to = r.permutation(some.len())
+        some = [some[i] for i in to]
+    } else if which == .All { return t }
+    let out = t.part(some, all)
+    if all.len() < 41 {
+        for j in 0..all.len() {
+            if all[j] == 2 { continue }
+            for i in 0..out.x.rows { out.x.data[i * all.len() + j] = (out.x.data[i * all.len() + j] + 0.1).ln() }
+        }
+    }
+    out
+}
+
+/// Which connections to load.
+pub struct KddFetch {
+    pub which: Connections = .All
+    /// A tenth of all connections, 494021 of them, instead of 4898431.
+    pub tenth: bool = true
+}
+
+/// Connections to a network, some of which are attacks. The target is the kind of attack, or `normal.`.
+/// All but `All` and `SA` have the logarithm of the time and the bytes, after adding 0.1.
+/// sklearn: datasets.fetch_kddcup99
+pub fn fetch_kddcup99(o: KddFetch, order: Order, source: Source) -> Table needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, Error } {
+    let file = if o.tenth {
+        Remote { name: "kddcup99_10_data", url: "https://ndownloader.figshare.com/files/5976042", sha256: "8045aca0d84e70e622d1148d7df782496f6333bf6eb979a1b0837c42a9fd9561" }
+    } else {
+        Remote { name: "kddcup99_data", url: "https://ndownloader.figshare.com/files/5976045", sha256: "3b6c942aa0356c0ca35b7b595a26c89d343652c9db428893e7494f837b274292" }
+    }
+    let path = save(file, sanguine.datasets.get_data_home(source.home)?, source)?
+    chosen(connections(unzipped(path)?, path)?, o.which, order)
+}

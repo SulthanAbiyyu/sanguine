@@ -48,3 +48,23 @@ def fetch_species_distributions():
         maps = d.coverages.reshape(14, -1)
         return np.concatenate([seen, maps[:, ::1929][:, :1000].ravel(), d.coverages[:, 1464].ravel()])
     return work
+
+def coded(columns):
+    """Words as their places among the sorted words, like sanguine gives them."""
+    return [np.unique(c, return_inverse=True)[1] if isinstance(c[0], bytes) else c.astype(float) for c in columns]
+
+@case("494021 rows, 41 columns, downloaded before; scikit-learn reads its own cache", features=['datasets.fetch_kddcup99'], tolerance=0, downloads=["kddcup99_10_data"])
+def fetch_kddcup99():
+    home = data_home()
+    x, y = datasets.fetch_kddcup99(data_home=home, return_X_y=True)
+    expected = np.concatenate([np.column_stack(coded(x.T)).ravel()[::997][:20316], coded([y])[0][::99][:4941]])
+    def work():
+        datasets.fetch_kddcup99(data_home=home)
+        return expected
+    return work
+
+@case("web connections of 494021 rows, 41 columns, mixed, downloaded before; scikit-learn reads its own cache", features=['datasets.fetch_kddcup99'], tolerance=1e-15, downloads=["kddcup99_10_data"])
+def fetch_kddcup99_http():
+    home = data_home()
+    datasets.fetch_kddcup99(data_home=home)
+    return lambda: datasets.fetch_kddcup99(data_home=home, subset="http", shuffle=True, random_state=3).data

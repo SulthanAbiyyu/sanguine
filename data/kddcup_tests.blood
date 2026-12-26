@@ -1,0 +1,44 @@
+namespace data
+
+/// A connection with few interesting fields.
+priv fn connection(time: u64, service: str, logged_in: u64, kind: str) -> str {
+    "$time,tcp,$service,SF,9,99,0,0,0,0,0,$logged_in,0,0,0,0,0,0,0,0,0,0,1,1,0.5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.25,$kind\n"
+}
+
+test "words get numbers in the order they come up, and merged ones in alphabetical order" {
+    let w = Words {}
+    assert [w.place(b"b,a,"[s.0..s.1]) ?? 99 for s in [(0u64, 1u64), (2, 3), (0, 1), (4, 4), (2, 3)]] == [0, 1, 0, 2, 1]
+    let (all, to) = merged([["b", "a"], ["c", "b"]])
+    assert all == ["a", "b", "c"]
+    assert to == [[1, 0], [2, 1]]
+    assert (code_of(all, "b"), code_of(all, "bb"), code_of(all, "z")) == (1.0, -1.0, -1.0)
+}
+
+test "fetch_kddcup99 reads words and picks connections" {
+    provide { std.tasks.PoolTasks } {
+        let text = ""
+        for i in 0u64..5000 {
+            text.push(connection(i, ["smtp", "http", "ftp"][i % 3], if i % 2 == 0 { 1 } else { 0 }, if i % 5 == 4 { "back." } else { "normal." }))
+        }
+        let all = connections(text, "x")?
+        assert (all.x.rows, all.x.cols) == (5000, 41)
+        assert all.categories[2] == ["ftp", "http", "smtp"]
+        assert all.target_names == ["back.", "normal."]
+        assert [all.x.row(4999)[j] for j in [0u64, 1, 2, 5, 11, 40]] == [4999.0, 0.0, 1.0, 99.0, 0.0, 0.25]
+        assert (all.y[4], all.y[5]) == (0.0, 1.0)
+
+        let http_only = chosen(all.clone(), .Http, Order {})
+        assert http_only.feature_names == ["duration", "src_bytes", "dst_bytes"]
+        // Rows 4, 10, 16 and so on.
+        assert http_only.x.rows == 833
+        assert (http_only.x.row(0)[0] - 4.1f64.ln()).abs() < 1e-15
+        assert chosen(all.clone(), .SF, Order {}).x.rows == 2500
+        assert chosen(all.clone(), .SF, Order {}).x.row(1)[1] == 0.0
+        let sa = chosen(all.clone(), .SA, Order {})
+        assert sa.x.rows == 4000 + 3377
+        assert [sa.y[i] for i in [3999u64, 4000]] == [1.0, 0.0]
+        // The first of numpy.random.RandomState(0).randint(0, 1000, 3377) is 684.
+        assert sa.x.row(4000)[0] == 684.0 * 5.0 + 4.0
+        assert (try connections("$text,1\n", "x")).ok() is .None
+    }
+}

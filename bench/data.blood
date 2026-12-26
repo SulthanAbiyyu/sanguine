@@ -49,3 +49,19 @@ fn fetch_species_distributions(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs,
  out }?
     }
 }
+
+fn fetch_kddcup99(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { let d = data.fetch_kddcup99(data.KddFetch {}, data.Order {}, data.Source { home: DOWNLOADS.clone() })?
+ let out: Vec<f64> = [d.x.data[i * 997] for i in 0u64..20316]
+ for i in 0u64..4941 { out.push(d.y[i * 99]) }
+ out }?
+    }
+}
+
+fn fetch_kddcup99_http(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { let d = data.fetch_kddcup99(data.KddFetch { which: .Http }, data.Order { mix: true, seed: 3 }, data.Source { home: DOWNLOADS.clone() })?
+ d.x.data }?
+    }
+}
