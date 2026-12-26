@@ -358,3 +358,32 @@ pub fn CCA.inverse_transform(m: CCA, z: sanguine.Matrix) -> sanguine.Matrix need
 
 /// The `y` that goes with every row.
 pub fn CCA.predict(m: CCA, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { m.found.predict(x)? }
+
+/// Directions with the largest covariance, all from a single decomposition.
+/// sklearn: cross_decomposition.PLSSVD
+pub struct PLSSVD {
+    /// How many directions.
+    pub count: u64 = 2
+    /// Whether columns count the same whatever their spread.
+    pub scaled: bool = true
+    /// Has no loadings and does not predict.
+    pub found: Directions = Directions {}
+}
+
+/// Both tables have a row per sample.
+pub fn PLSSVD.fit(mut m: PLSSVD, x: sanguine.Matrix, y: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows != y.rows { fail .Shape { expected: x.rows, actual: y.rows } }
+    if x.rows < 2 || x.cols == 0 || y.cols == 0 { fail .Empty }
+    x.check_finite()?
+    y.check_finite()?
+    if m.count == 0 || m.count > std.num.min(x.rows, std.num.min(x.cols, y.cols)) { fail .InvalidParameter { name: "count" } }
+    let (a, b) = (even(x, m.scaled), even(y, m.scaled))
+    let parts = sanguine.linalg.svd(times(a.table, .Flipped, b.table, .AsStored))?
+    parts.fix_signs(false)
+    let kept: Vec<u64> = [t for t in 0..m.count]
+    let (u, v) = (parts.u.select_columns(kept), parts.vt.select_rows(kept).transpose())
+    m.found = Directions { x_weights: u.clone(), y_weights: v.clone(), x_rotations: u, y_rotations: v, x_mean: a.mean.clone(), y_mean: b.mean.clone(), x_scale: a.scale.clone(), y_scale: b.scale.clone() }
+}
+
+/// The rows of `x` along the directions. `found.transform_y` does the same for `y`.
+pub fn PLSSVD.transform(m: PLSSVD, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { m.found.transform_x(x)? }

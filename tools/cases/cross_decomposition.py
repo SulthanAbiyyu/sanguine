@@ -25,3 +25,8 @@ def PLSCanonical():
 def CCA():
     x, y = twins(20_000, 50, 10)
     return lambda: cross_decomposition.CCA(3).fit(x, y).coef_.T
+
+@case("20000 rows, 50 and 10 columns, 3 directions", features=['cross_decomposition.PLSSVD'], tolerance=1e-9)
+def PLSSVD():
+    x, y = twins(20_000, 50, 10)
+    return lambda: cross_decomposition.PLSSVD(3).fit(x, y).x_weights_

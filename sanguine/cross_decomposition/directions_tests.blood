@@ -120,3 +120,16 @@ test "CCA matches scikit-learn, also with few rows" {
         }
     }
 }
+
+test "PLSSVD matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = twins()
+        let m = PLSSVD {}
+        assert (try m.transform(x)).is_err()
+        m.fit(x, y)?
+        assert near(m.found.x_weights.data, [0.5392551926705789, -0.08099489427206925, -0.4778935052720464, -0.41836124693946536, 0.40152787226847036, -0.4269297492481411, 0.546323755799412, -0.17902244115189994, 0.14535252470250615, 0.7772359030127504], 1e-10) && near(m.found.y_weights.data, [0.6560812437961019, -0.2814263875934611, -0.3343662992258981, -0.9402268967985818, -0.6765771053478954, 0.19176175557864492], 1e-10)
+        assert near(m.transform(x)?.data[..4], [-0.5984057821616722, -0.17926438930866895, 1.1648609400254066, -0.23632310403849355], 1e-10) && near(m.found.transform_y(y)?.data[..4], [-1.1354050440092518, 0.2615148895360776, 1.3979981833156179, -0.8495000108272723], 1e-10)
+        let many = PLSSVD { count: 4 }
+        assert (try many.fit(x, y)).is_err()
+    }
+}
