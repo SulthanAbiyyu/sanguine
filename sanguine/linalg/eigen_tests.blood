@@ -1,0 +1,89 @@
+namespace sanguine.linalg
+
+fn made_symmetric(n: u64, rank: u64, seed: u64) -> Vec<f64> needs { Products } {
+    let r = sanguine.random.State.seeded(seed)
+    let x = r.normals(n * rank)
+    let out: Vec<f64> = Vec.filled(n * n, 0.0)
+    Products.multiply(n, rank, n, x, .AsStored, x, .Flipped, mut out)
+    out
+}
+
+/// The largest entry of `a v - value v` and of `v v^T - 1`, for vectors in rows.
+fn eigen_error(a: [f64], n: u64, parts: Symmetric) -> f64 needs { Products } {
+    let k = parts.values.len()
+    let (turned, square): (Vec<f64>, Vec<f64>) = (Vec.filled(k * n, 0.0), Vec.filled(k * k, 0.0))
+    Products.multiply(k, n, n, parts.vectors.data, .AsStored, a, .AsStored, mut turned)
+    Products.multiply(k, n, k, parts.vectors.data, .AsStored, parts.vectors.data, .Flipped, mut square)
+    let worst: f64 = 0.0
+    for i in 0..k {
+        for j in 0..n { worst = std.f64.max(worst, (turned[i * n + j] - parts.values[i] * parts.vectors.at(i, j)).abs()) }
+        for j in 0..k { worst = std.f64.max(worst, (square[i * k + j] - (if i == j { 1.0 } else { 0.0 })).abs()) }
+    }
+    worst
+}
+
+test "symmetric splits any size and rank" {
+    provide { std.tasks.PoolTasks, Pure } {
+        for (n, rank) in [(1u64, 1u64), (2, 2), (3, 1), (7, 9), (33, 40), (70, 20), (65, 90), (200, 250), (330, 100)] {
+            let a = made_symmetric(n, rank, n)
+            let parts = symmetric(a, n)?
+            assert eigen_error(a, n, parts) < 1e-11 * (1.0 + parts.values[n - 1])
+            for i in 1..n { assert parts.values[i - 1] <= parts.values[i] }
+        }
+        let flat = symmetric([2.0, 0.0, 0.0, 1.0], 2)?
+        assert flat.values == [1.0, 2.0]
+        assert try { symmetric([std.f64.NAN], 1)? } is .Err(_)
+    }
+}
+
+test "symmetric survives equal values and tiny links" {
+    provide { std.tasks.PoolTasks, Pure } {
+        for link in [0.0f64, 1e-200, 1e-15, 1e-7, 1.0, -1.0] {
+            for slope in [0.0f64, 1.0] {
+                let (n, a) = (150u64, Vec.filled<f64>(150 * 150, 0.0))
+                for i in 0..n {
+                    a[i * n + i] = slope * (i.to_f64() - 74.5).abs()
+                    if i > 0 {
+                        a[i * n + i - 1] = link
+                        a[(i - 1) * n + i] = link
+                    }
+                }
+                assert eigen_error(a, n, symmetric(a, n)?) < 1e-11
+            }
+        }
+    }
+}
+
+test "largest_eigen agrees with symmetric" {
+    provide { std.tasks.PoolTasks, Pure } {
+        for rank in [3u64, 200] {
+            let a = made_symmetric(90, rank, 5)
+            let (some, all) = (largest_eigen(a, 90, 5, 1e-13)?, symmetric(a, 90)?)
+            for i in 0u64..5 { assert (some.values[i] - all.values[89 - i]).abs() < 1e-9 }
+            assert eigen_error(a, 90, some) < 1e-8
+        }
+    }
+}
+
+test "svd_blocked agrees with svd" {
+    provide { std.tasks.PoolTasks, Pure } {
+        let r = sanguine.random.State.seeded(3)
+        for (rows, cols, rank) in [(60u64, 30u64, 40u64), (30, 45, 40), (40, 40, 7)] {
+            let (left, right) = (r.normals(rows * rank), r.normals(rank * cols))
+            let x = sanguine.Matrix.zeros(rows, cols)
+            Products.multiply(rows, rank, cols, left, .AsStored, right, .AsStored, mut x.data)
+            // Columns of very different size, which a plain product of `x` with itself would lose.
+            for i in 0..rows { for j in 0..cols { x.data[i * cols + j] *= (0.5f64).pow(j.to_f64()) } }
+            let (a, b) = (svd(x)?, svd_blocked(x)?)
+            let k = a.s.len()
+            for i in 0..k { assert (a.s[i] - b.s[i]).abs() <= 1e-12 * a.s[0] }
+            let scaled = b.u.data.clone()
+            for i in 0..rows { for j in 0..k { scaled[i * k + j] *= b.s[j] } }
+            let (back, square): (Vec<f64>, Vec<f64>) = (Vec.filled(rows * cols, 0.0), Vec.filled(k * k, 0.0))
+            Products.multiply(rows, k, cols, scaled, .AsStored, b.vt.data, .AsStored, mut back)
+            for i in 0..back.len() { assert (back[i] - x.data[i]).abs() < 1e-12 * (1.0 + a.s[0]) }
+            Products.multiply(k, rows, k, b.u.data, .Flipped, b.u.data, .AsStored, mut square)
+            for i in 0..k { for j in 0..k { assert (square[i * k + j] - (if i == j { 1.0 } else { 0.0 })).abs() < 1e-10 } }
+        }
+    }
+}

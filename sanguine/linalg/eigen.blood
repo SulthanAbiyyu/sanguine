@@ -1,0 +1,563 @@
+/// Eigenvalues of symmetric matrices, and singular values through them.
+namespace sanguine.linalg
+
+/// `a = vectors^T diag(values) vectors`, with the values from smallest to largest.
+pub struct Symmetric {
+    pub values: Vec<f64>
+    /// One eigenvector per row.
+    pub vectors: sanguine.Matrix
+}
+
+/// Columns taken out before the rest of the matrix is brought up to date.
+const PANEL: u64 = 32
+/// Matrices up to this size are not split any further.
+const LEAF: u64 = 40
+
+/// Splits a symmetric matrix into its eigenvectors. Reads all of `a`.
+pub fn symmetric(a: [f64], n: u64) -> Symmetric needs { Products, std.tasks.Tasks } fails { sanguine.Error } requires a.len() == n * n {
+    if n == 0 { fail .Empty }
+    if !sanguine.kernel.all_finite(a) { fail .NonFinite }
+    let thin = tridiagonal(a, n)
+    let whole = split_and_join(thin.diagonal, thin.beside)?
+    thin.mirror_back(mut whole.vectors.data)
+    whole
+}
+
+/// A matrix with entries only on and beside the diagonal, and the mirrors that made it so.
+priv struct Thin {
+    n: u64
+    diagonal: Vec<f64>
+    /// `beside[i]` is left of `diagonal[i]`.
+    beside: Vec<f64>
+    /// Row `k` is the mirror that cleared column `k`, with zeros up to `k`. Scaled so that the mirror is
+    /// `1 - scale v v^T`.
+    mirrors: Vec<f64>
+    scales: Vec<f64>
+}
+
+/// Clears everything but the diagonal and the entries beside it, with mirrors on both sides.
+priv fn tridiagonal(from: [f64], n: u64) -> Thin needs { Products, std.tasks.Tasks } {
+    let a = from.to_vec()
+    let out = Thin { n, diagonal: Vec.filled(n, 0.0), beside: Vec.filled(n, 0.0), mirrors: Vec.filled(n * n, 0.0), scales: Vec.filled(n, 0.0) }
+    let start: u64 = 0
+    while start < n {
+        let count = std.num.min(PANEL, n - start)
+        // The part of the matrix that is left changes by `-v w^T - w v^T` for every mirror `v` of the panel.
+        let partners: Vec<f64> = Vec.filled(count * n, 0.0)
+        for t in 0..count {
+            let k = start + t
+            let row = a[k * n..][..n].to_vec()
+            for earlier in 0..t {
+                let (v, w) = (out.mirrors[(start + earlier) * n + k], partners[earlier * n + k])
+                sanguine.kernel.add_scaled(mut row[k..], -v, partners[earlier * n + k..][..n - k])
+                sanguine.kernel.add_scaled(mut row[k..], -w, out.mirrors[(start + earlier) * n + k..][..n - k])
+            }
+            out.diagonal[k] = row[k]
+            if k + 1 >= n { continue }
+            let rest = row[k + 1..]
+            let size = sanguine.kernel.dot(rest, rest).sqrt()
+            if k + 2 >= n || size == rest[0].abs() {
+                out.beside[k + 1] = rest[0]
+                continue
+            }
+            // Scaling first keeps tiny columns from vanishing.
+            let target = if rest[0] > 0.0 { -size } else { size }
+            out.beside[k + 1] = target
+            let v: Vec<f64> = Vec.filled(n, 0.0)
+            let head = rest[0] - target
+            v[k + 1] = 1.0
+            for j in k + 2..n { v[j] = row[j] / head }
+            let scale = -head / target
+            out.scales[k] = scale
+            sanguine.kernel.place(mut out.mirrors[k * n..][..n], v)
+            let w = times_symmetric(a, n, k + 1, v)
+            let (along_v, along_w): (Vec<f64>, Vec<f64>) = (Vec.filled(t, 0.0), Vec.filled(t, 0.0))
+            if t > 0 {
+                sanguine.kernel.dot_rows(mut along_v, out.mirrors[start * n + k + 1..], n, v[k + 1..])
+                sanguine.kernel.dot_rows(mut along_w, partners[k + 1..], n, v[k + 1..])
+            }
+            for earlier in 0..t {
+                let (old_v, old_w) = (out.mirrors[(start + earlier) * n + k + 1..][..n - k - 1], partners[earlier * n + k + 1..][..n - k - 1])
+                sanguine.kernel.add_scaled(mut w[k + 1..], -along_w[earlier], old_v)
+                sanguine.kernel.add_scaled(mut w[k + 1..], -along_v[earlier], old_w)
+            }
+            for x in mut w { x = x * scale }
+            let half = -0.5 * scale * sanguine.kernel.dot(w[k + 1..], v[k + 1..])
+            sanguine.kernel.add_scaled(mut w[k + 1..], half, v[k + 1..])
+            sanguine.kernel.place(mut partners[t * n..][..n], w)
+        }
+        let next = start + count
+        if next < n {
+            let left = n - next
+            let (vs, ws): (Vec<f64>, Vec<f64>) = (Vec.filled(left * count, 0.0), Vec.filled(count * left, 0.0))
+            let (back_v, back_w): (Vec<f64>, Vec<f64>) = (Vec.filled(count * left, 0.0), Vec.filled(left * count, 0.0))
+            for t in 0..count {
+                for j in 0..left {
+                    let (v, w) = (out.mirrors[(start + t) * n + next + j], partners[t * n + next + j])
+                    vs[j * count + t] = v
+                    back_v[t * left + j] = v
+                    ws[t * left + j] = w
+                    back_w[j * count + t] = w
+                }
+            }
+            Products.subtract(left, count, left, vs, ws, .AsStored, mut a[next * n + next..], n)
+            Products.subtract(left, count, left, back_w, back_v, .AsStored, mut a[next * n + next..], n)
+        }
+        start = next
+    }
+    out
+}
+
+/// The product of the lower right corner of `a`, from `top` on, with `v`.
+priv fn times_symmetric(a: [f64], n: u64, top: u64, v: [f64]) -> Vec<f64> needs { std.tasks.Tasks } {
+    let out: Vec<f64> = Vec.filled(n, 0.0)
+    let left = n - top
+    // Waking other cores only pays for enough work.
+    let rows = std.num.max(16, 200_000 / left)
+    if rows >= left {
+        sanguine.kernel.dot_rows(mut out[top..], a[top * n + top..], n, v[top..])
+        return out
+    }
+    std.tasks.par_for_chunks_mut(mut out[top..], rows) { index, mut block =>
+        sanguine.kernel.dot_rows(mut block, a[(top + index * rows) * n + top..], n, v[top..])
+    }
+    out
+}
+
+/// Applies the mirrors to rows of `x`, last one first, a panel at a time.
+priv fn Thin.mirror_back(m: Thin, mut x: [f64]) needs { Products } {
+    let n = m.n
+    let rows = x.len() / n
+    let end = n
+    while end > 0 {
+        let start = (end - 1) / PANEL * PANEL
+        let count = end - start
+        let wide = n - start
+        let v: Vec<f64> = Vec.filled(count * wide, 0.0)
+        for t in 0..count { sanguine.kernel.place(mut v[t * wide..][..wide], m.mirrors[(start + t) * n + start..][..wide]) }
+        // The mirrors together are `1 - v^T t v` with a triangular `t`.
+        let gram: Vec<f64> = Vec.filled(count * count, 0.0)
+        Products.multiply(count, wide, count, v, .AsStored, v, .Flipped, mut gram)
+        let t: Vec<f64> = Vec.filled(count * count, 0.0)
+        for i in 0..count {
+            let scale = m.scales[start + i]
+            t[i * count + i] = scale
+            for r in 0..i {
+                let sum: f64 = 0.0
+                for c in r..i { sum += t[r * count + c] * gram[c * count + i] }
+                t[r * count + i] = -scale * sum
+            }
+        }
+        let corner: Vec<f64> = Vec.filled(rows * wide, 0.0)
+        for i in 0..rows { sanguine.kernel.place(mut corner[i * wide..][..wide], x[i * n + start..][..wide]) }
+        let (along, mixed): (Vec<f64>, Vec<f64>) = (Vec.filled(rows * count, 0.0), Vec.filled(rows * count, 0.0))
+        Products.multiply(rows, wide, count, corner, .AsStored, v, .Flipped, mut along)
+        Products.multiply(rows, count, count, along, .AsStored, t, .Flipped, mut mixed)
+        Products.subtract(rows, count, wide, mixed, v, .AsStored, mut x[start..], n)
+        end = start
+    }
+}
+
+/// Eigenvectors of a matrix with `beside` next to its diagonal: cuts it into small ones, and joins their
+/// eigenvectors in pairs.
+priv fn split_and_join(diagonal: [f64], beside: [f64]) -> Symmetric needs { Products, std.tasks.Tasks } fails { sanguine.Error } requires diagonal.len() == beside.len() {
+    let n = diagonal.len()
+    let count: u64 = 1
+    while n / count > LEAF { count *= 2 }
+    let d = diagonal.to_vec()
+    for b in 1..count {
+        let cut = b * n / count
+        d[cut - 1] -= beside[cut].abs()
+        d[cut] -= beside[cut].abs()
+    }
+    let found = std.tasks.par_map([b for b in 0..count]) { b =>
+        let (from, to) = (b * n / count, (b + 1) * n / count)
+        let (values, turned) = (d[from..to].to_vec(), sanguine.Matrix.identity(to - from))
+        let is_done = turn_to_diagonal(mut values, beside[from..to].to_vec(), mut turned.data)
+        let out: Option<Symmetric> = if is_done { .Some(sorted(values, turned)) } else { .None }
+        out
+    }
+    let parts: Vec<Symmetric> = []
+    for part in move found {
+        match part {
+            .Some(p) => parts.push(move p)
+            .None => fail .Singular
+        }
+    }
+    let wide = count
+    while parts.len() > 1 {
+        let next: Vec<Symmetric> = []
+        for pair in 0..parts.len() / 2 {
+            let cut = (2 * pair + 1) * n * (count / wide) / count
+            next.push(join(parts[2 * pair], parts[2 * pair + 1], beside[cut]))
+        }
+        wide /= 2
+        parts = next
+    }
+    parts.pop() catch { _ => fail .Empty }
+}
+
+priv fn sorted(values: [f64], vectors: sanguine.Matrix) -> Symmetric {
+    let order = sanguine.stats.argsort(values)
+    Symmetric { values: [values[i] for i in order], vectors: vectors.select_rows(order) }
+}
+
+/// Eigenvectors of two matrices on one diagonal with `link` between them. In terms of the eigenvectors of
+/// both that is a diagonal matrix plus `rho z z^T`.
+priv fn join(a: Symmetric, b: Symmetric, link: f64) -> Symmetric needs { Products, std.tasks.Tasks } {
+    let (left, right) = (a.values.len(), b.values.len())
+    let n = left + right
+    let both: Vec<f64> = [v for v in a.values]
+    for v in b.values { both.push(v) }
+    let order = sanguine.stats.argsort(both)
+    let d = [both[i] for i in order]
+    let sign = if link < 0.0 { -1.0 } else { 1.0 }
+    let half = (0.5f64).sqrt()
+    let z = [if i < left { a.vectors.at(i, left - 1) * half } else { sign * b.vectors.at(i - left, 0) * half } for i in order]
+    let rho = 2.0 * link.abs()
+    let rows = sanguine.Matrix.zeros(n, n)
+    // Whether a row reaches into the left and the right part.
+    let (in_left, in_right) = ([i < left for i in order], [i >= left for i in order])
+    for to in 0..n {
+        let i = order[to]
+        if i < left { sanguine.kernel.place(mut rows.data[to * n..][..left], a.vectors.row(i)) }
+        else { sanguine.kernel.place(mut rows.data[to * n + left..][..right], b.vectors.row(i - left)) }
+    }
+    // Rows without a share in the link are done. Of two with nearly equal values, one can be turned out of it.
+    let most: f64 = 0.0
+    for i in 0..n { most = std.f64.max(most, std.f64.max(d[i].abs(), z[i].abs())) }
+    let slack = 8.0 * std.f64.EPSILON * most
+    let (kept, done): (Vec<u64>, Vec<u64>) = ([], [])
+    for i in 0..n {
+        if rho * z[i].abs() <= slack {
+            done.push(i)
+            continue
+        }
+        if kept.len() > 0 {
+            let j = kept[kept.len() - 1]
+            let size = length(z[i], z[j])
+            let (c, s) = (z[i] / size, -z[j] / size)
+            let gap = d[i] - d[j]
+            if (gap * c * s).abs() <= slack {
+                z[i] = size
+                z[j] = 0.0
+                for t in 0..n {
+                    let (x, y) = (rows.data[j * n + t], rows.data[i * n + t])
+                    rows.data[j * n + t] = c * x + s * y
+                    rows.data[i * n + t] = c * y - s * x
+                }
+                let low = d[j] * c * c + d[i] * s * s
+                d[i] = d[j] * s * s + d[i] * c * c
+                d[j] = low
+                in_left[i] = in_left[i] || in_left[j]
+                in_right[i] = in_right[i] || in_right[j]
+                kept.truncate(kept.len() - 1)
+                done.push(j)
+            }
+        }
+        kept.push(i)
+    }
+    let k = kept.len()
+    let (poles, shares) = ([d[i] for i in kept], [z[i] for i in kept])
+    // Row `j` holds the poles less value `j`, exact to the last digits, and then value `j`.
+    let line = k + 1
+    let gaps: Vec<f64> = Vec.filled(k * line, 0.0)
+    let squares = [rho * v * v for v in shares]
+    if k > 0 {
+        std.tasks.par_for_chunks_mut(mut gaps, line * std.num.max(1, 32_768 / line)) { index, mut block =>
+            let first = index * std.num.max(1, 32_768 / line)
+            for t in 0..block.len() / line { block[t * line + k] = find_root(poles, squares, first + t, mut block[t * line..][..k]) }
+        }
+    }
+    // The shares for which the found values are exact. They make the vectors perpendicular.
+    let exact: Vec<f64> = Vec.filled(k, 1.0)
+    for j in 0..k {
+        let row = gaps[j * line..][..k]
+        for i in 0..j { exact[i] *= row[i] / (poles[i] - poles[j]) }
+        exact[j] *= row[j]
+        for i in j + 1..k { exact[i] *= row[i] / (poles[i] - poles[j]) }
+    }
+    for i in 0..k { exact[i] = if shares[i] < 0.0 { -exact[i].abs().sqrt() } else { exact[i].abs().sqrt() } }
+    let values = [gaps[j * line + k] for j in 0..k]
+    let (from_left, from_right) = ([i for i in 0..k if in_left[kept[i]]], [i for i in 0..k if in_right[kept[i]]])
+    let (p, q) = (from_left.len(), from_right.len())
+    let (mix_left, mix_right): (Vec<f64>, Vec<f64>) = (Vec.filled(k * p, 0.0), Vec.filled(k * q, 0.0))
+    let mix: Vec<f64> = Vec.filled(k, 0.0)
+    for j in 0..k {
+        for i in 0..k { mix[i] = exact[i] / gaps[j * line + i] }
+        let scale = 1.0 / sanguine.kernel.dot(mix, mix).sqrt()
+        for t in 0..p { mix_left[j * p + t] = mix[from_left[t]] * scale }
+        for t in 0..q { mix_right[j * q + t] = mix[from_right[t]] * scale }
+    }
+    let (old_left, old_right): (Vec<f64>, Vec<f64>) = (Vec.filled(p * left, 0.0), Vec.filled(q * right, 0.0))
+    for t in 0..p { sanguine.kernel.place(mut old_left[t * left..][..left], rows.data[kept[from_left[t]] * n..][..left]) }
+    for t in 0..q { sanguine.kernel.place(mut old_right[t * right..][..right], rows.data[kept[from_right[t]] * n + left..][..right]) }
+    let (new_left, new_right): (Vec<f64>, Vec<f64>) = (Vec.filled(k * left, 0.0), Vec.filled(k * right, 0.0))
+    if p > 0 { Products.multiply(k, p, left, mix_left, .AsStored, old_left, .AsStored, mut new_left) }
+    if q > 0 { Products.multiply(k, q, right, mix_right, .AsStored, old_right, .AsStored, mut new_right) }
+    for i in done { values.push(d[i]) }
+    let place = sanguine.stats.argsort(values)
+    let out = sanguine.Matrix.zeros(n, n)
+    for to in 0..n {
+        let i = place[to]
+        if i < k {
+            sanguine.kernel.place(mut out.data[to * n..][..left], new_left[i * left..][..left])
+            sanguine.kernel.place(mut out.data[to * n + left..][..right], new_right[i * right..][..right])
+        } else { sanguine.kernel.place(mut out.data[to * n..][..n], rows.row(done[i - k])) }
+    }
+    Symmetric { values: [values[i] for i in place], vectors: out }
+}
+
+/// Sums `s / g` and `s / g^2` over two lists.
+@inline(always)
+priv fn pull(s: [f64], g: [f64]) -> (f64, f64) requires s.len() == g.len() {
+    let (sum, slope) = (std.simd.f64x4.splat(0.0), std.simd.f64x4.splat(0.0))
+    let wide = s.len() & ~3
+    let i: u64 = 0
+    while i < wide {
+        let gap = std.simd.f64x4.load_slice(g, i)
+        let part = std.simd.f64x4.load_slice(s, i) / gap
+        sum = sum + part
+        slope = slope + part / gap
+        i += 4
+    }
+    let (total, steep) = (std.simd.f64x4.reduce_add(sum), std.simd.f64x4.reduce_add(slope))
+    for t in wide..s.len() {
+        let part = s[t] / g[t]
+        total += part
+        steep += part / g[t]
+    }
+    (total, steep)
+}
+
+/// Finds the root number `j` of `1 + sum squares / (poles - x)`, which lies right of pole `j`. Leaves
+/// `poles - x` in `gaps`.
+priv fn find_root(poles: [f64], squares: [f64], j: u64, mut gaps: [f64]) -> f64 requires poles.len() == squares.len() && poles.len() == gaps.len() && j < poles.len() {
+    let k = poles.len()
+    if k == 1 {
+        gaps[0] = -squares[0]
+        return poles[0] + squares[0]
+    }
+    let is_last = j + 1 == k
+    // Measured from the nearer pole, the root keeps all its digits.
+    let (origin, low, high) = (j, 0.0f64, 0.0f64)
+    if is_last { high = sanguine.kernel.sum(squares) } else {
+        let middle = 0.5 * (poles[j + 1] - poles[j])
+        for i in 0..k { gaps[i] = poles[i] - poles[j] - middle }
+        if 1.0 + pull(squares, gaps).0 >= 0.0 { high = middle } else {
+            origin = j + 1
+            low = -middle
+        }
+    }
+    let split = if is_last { j } else { j + 1 }
+    let x = 0.5 * (low + high)
+    for round in 0u64..100 {
+        for i in 0..k { gaps[i] = poles[i] - poles[origin] - x }
+        let (below, steep_below) = pull(squares[..split], gaps[..split])
+        let (above, steep_above) = pull(squares[split..], gaps[split..])
+        let value = 1.0 + below + above
+        let noise = std.f64.EPSILON * (1.0 + 8.0 * (below.abs() + above.abs()) + x.abs() * (steep_below + steep_above))
+        if value.abs() <= noise { break }
+        if value < 0.0 { low = x } else { high = x }
+        // The root of a function with two poles that has the same value and slopes here.
+        let (near, far) = (gaps[split - 1], gaps[split])
+        let c = value - near * steep_below - far * steep_above
+        let a = (near + far) * value - near * far * (steep_below + steep_above)
+        let b = near * far * value
+        let root = std.f64.max(a * a - 4.0 * b * c, 0.0).sqrt()
+        let step = if is_last {
+            if a >= 0.0 { (a + root) / (2.0 * c) } else { 2.0 * b / (a - root) }
+        } else if a <= 0.0 { (a - root) / (2.0 * c) } else { 2.0 * b / (a + root) }
+        let next = x + step
+        if !(next > low && next < high) || round % 10 == 9 { next = 0.5 * (low + high) }
+        if next == x || next == low || next == high { break }
+        x = next
+    }
+    for i in 0..k { gaps[i] = poles[i] - poles[origin] - x }
+    poles[origin] + x
+}
+
+/// Turns neighbouring rows until nothing is left beside the diagonal (the QL algorithm with implicit
+/// shifts), and turns the rows of `vectors` along. False if that takes too long.
+priv fn turn_to_diagonal(mut d: [f64], from: Vec<f64>, mut vectors: [f64]) -> bool {
+    let n = d.len()
+    let e: Vec<f64> = Vec.filled(n, 0.0)
+    for i in 1..n { e[i - 1] = from[i] }
+    let (shift, scale) = (0.0f64, 0.0f64)
+    for l in 0..n {
+        scale = std.f64.max(scale, d[l].abs() + e[l].abs())
+        let m = l
+        while e[m].abs() > std.f64.EPSILON * scale { m += 1 }
+        let rounds: u64 = 0
+        while m > l {
+            if rounds == 60 { return false }
+            rounds += 1
+            let g = d[l]
+            let p = (d[l + 1] - g) / (2.0 * e[l])
+            let r = (p * p + 1.0).sqrt()
+            if p < 0.0 { r = -r }
+            d[l] = e[l] / (p + r)
+            d[l + 1] = e[l] * (p + r)
+            let beyond = d[l + 1]
+            let h = g - d[l]
+            for i in l + 2..n { d[i] -= h }
+            shift += h
+            p = d[m]
+            let (c, c2, c3, s, s2) = (1.0f64, 1.0f64, 1.0f64, 0.0f64, 0.0f64)
+            let first = e[l + 1]
+            for back in 1..=m - l {
+                let i = m - back
+                c3 = c2
+                c2 = c
+                s2 = s
+                let (over, under) = (c * e[i], c * p)
+                r = length(p, e[i])
+                e[i + 1] = s * r
+                s = e[i] / r
+                c = p / r
+                p = c * d[i] - s * over
+                d[i + 1] = under + s * (c * over + s * d[i])
+                sanguine.kernel.rotate(mut vectors, i * n, (i + 1) * n, n, c, s)
+            }
+            p = -s * s2 * c3 * first * e[l] / beyond
+            e[l] = s * p
+            d[l] = c * p
+            if e[l].abs() <= std.f64.EPSILON * scale { break }
+        }
+        d[l] += shift
+        e[l] = 0.0
+    }
+    true
+}
+
+/// `sqrt(a^2 + b^2)` without overflow.
+@inline
+priv fn length(a: f64, b: f64) -> f64 {
+    let (x, y) = (a.abs(), b.abs())
+    let most = std.f64.max(x, y)
+    if most == 0.0 || (most > 1e-140 && most < 1e140) { return (x * x + y * y).sqrt() }
+    let ratio = std.f64.min(x, y) / most
+    most * (1.0 + ratio * ratio).sqrt()
+}
+
+/// The `count` largest eigenvalues of a symmetric matrix and their vectors, largest first (Lanczos). Much
+/// faster than `symmetric` when `count` is small.
+pub fn largest_eigen(a: [f64], n: u64, count: u64, tolerance: f64) -> Symmetric needs { Products, std.tasks.Tasks } fails { sanguine.Error } requires a.len() == n * n {
+    if count == 0 || count > n { fail .InvalidParameter { name: "count" } }
+    if !sanguine.kernel.all_finite(a) { fail .NonFinite }
+    if n < 64 || count * 4 > n {
+        let all = symmetric(a, n)?
+        let from = [n - 1 - i for i in 0..count]
+        return Symmetric { values: [all.values[i] for i in from], vectors: all.vectors.select_rows(from) }
+    }
+    let r = sanguine.random.State.seeded(0)
+    let (basis, diagonal, beside): (Vec<f64>, Vec<f64>, Vec<f64>) = ([], [], [0.0])
+    let v = r.normals(n)
+    let size = sanguine.kernel.dot(v, v).sqrt()
+    for x in v { basis.push(x / size) }
+    let look = 2 * count + 20
+    while true {
+        let k = diagonal.len()
+        let own = basis[k * n..][..n].to_vec()
+        let next = times_symmetric(a, n, 0, own)
+        diagonal.push(sanguine.kernel.dot(next, own))
+        // Taking out all earlier directions, twice, keeps rounding from bringing them back.
+        for _ in 0..2 {
+            let along: Vec<f64> = Vec.filled(k + 1, 0.0)
+            Products.multiply(k + 1, n, 1, basis, .AsStored, next, .AsStored, mut along)
+            Products.subtract(1, k + 1, n, along, basis, .AsStored, mut next, n)
+        }
+        let left = sanguine.kernel.dot(next, next).sqrt()
+        let steps = k + 1
+        let is_done = steps == n || left <= 1e-300
+        if is_done || steps >= look {
+            let small: Vec<f64> = Vec.filled(steps * steps, 0.0)
+            for i in 0..steps {
+                small[i * steps + i] = diagonal[i]
+                if i > 0 {
+                    small[i * steps + i - 1] = beside[i]
+                    small[(i - 1) * steps + i] = beside[i]
+                }
+            }
+            let parts = symmetric(small, steps)?
+            let settled = is_done
+            if !settled {
+                // How far each vector is from a true one shows in its last entry.
+                settled = true
+                let top = parts.values[steps - 1].abs()
+                for t in 0..count { settled = settled && left * parts.vectors.at(steps - 1 - t, steps - 1).abs() <= tolerance * std.f64.max(top, 1e-300) }
+            }
+            if settled {
+                let wanted = parts.vectors.select_rows([steps - 1 - t for t in 0..std.num.min(count, steps)])
+                let out = sanguine.Matrix.zeros(wanted.rows, n)
+                Products.multiply(wanted.rows, steps, n, wanted.data, .AsStored, basis, .AsStored, mut out.data)
+                // A start without a part along some vector cannot find it.
+                if wanted.rows < count {
+                    let all = symmetric(a, n)?
+                    let from = [n - 1 - i for i in 0..count]
+                    return Symmetric { values: [all.values[i] for i in from], vectors: all.vectors.select_rows(from) }
+                }
+                return Symmetric { values: [parts.values[steps - 1 - t] for t in 0..count], vectors: out }
+            }
+            look = steps + std.num.max(count, steps / 4)
+        }
+        beside.push(left)
+        for x in next { basis.push(x / left) }
+    }
+    fail .Singular
+}
+
+/// Like `svd`, but faster for more than a few columns: starts from the eigenvectors of `x^T x`, after which
+/// few turns are left to do.
+pub fn svd_blocked(x: sanguine.Matrix) -> Svd needs { Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if std.num.min(x.rows, x.cols) < 24 { return svd(x)? }
+    x.check_finite()?
+    if x.rows < x.cols {
+        let flipped = svd_blocked(x.transpose())?
+        return Svd { u: flipped.vt.transpose(), s: flipped.s.clone(), vt: flipped.u.transpose() }
+    }
+    let (m, n) = (x.rows, x.cols)
+    let gram: Vec<f64> = Vec.filled(n * n, 0.0)
+    Products.multiply(n, m, n, x.data, .Flipped, x.data, .AsStored, mut gram)
+    let vt = symmetric(gram, n)?.vectors
+    // Rows are the columns of `u`, not scaled yet.
+    let long: Vec<f64> = Vec.filled(n * m, 0.0)
+    Products.multiply(n, n, m, vt.data, .AsStored, x.data, .Flipped, mut long)
+    let slack = m.to_f64().sqrt() * std.f64.EPSILON
+    let largest: f64 = 0.0
+    for sweep in 0u64..30 {
+        Products.multiply(n, m, n, long, .AsStored, long, .Flipped, mut gram)
+        largest = 0.0
+        for i in 0..n { largest = std.f64.max(largest, gram[i * n + i]) }
+        let nothing = largest * (m.to_f64() * std.f64.EPSILON) * (m.to_f64() * std.f64.EPSILON)
+        let settled = true
+        for i in 0..n {
+            for j in i + 1..n {
+                let guess = gram[i * n + j].abs()
+                if guess <= slack * (gram[i * n + i] * gram[j * n + j]).sqrt() || gram[i * n + i] <= nothing || gram[j * n + j] <= nothing { continue }
+                let (p, q) = (long[i * m..][..m], long[j * m..][..m])
+                let (a, b, cross) = (sanguine.kernel.dot(p, p), sanguine.kernel.dot(q, q), sanguine.kernel.dot(p, q))
+                if cross.abs() <= slack * (a * b).sqrt() { continue }
+                settled = false
+                let zeta = (b - a) / (2.0 * cross)
+                let t = (if zeta >= 0.0 { 1.0 } else { -1.0 }) / (zeta.abs() + (1.0 + zeta * zeta).sqrt())
+                let c = 1.0 / (1.0 + t * t).sqrt()
+                sanguine.kernel.rotate(mut long, i * m, j * m, m, c, c * t)
+                sanguine.kernel.rotate(mut vt.data, i * n, j * n, n, c, c * t)
+            }
+        }
+        if settled { break }
+    }
+    let sizes = [sanguine.kernel.dot(long[i * m..][..m], long[i * m..][..m]).sqrt() for i in 0..n]
+    let order = sanguine.stats.argsort([-v for v in sizes])
+    let noise = m.to_f64() * std.f64.EPSILON * sizes[order[0]]
+    let columns: Vec<f64> = []
+    for from in order {
+        if sizes[from] > noise {
+            for v in long[from * m..][..m] { columns.push(v / sizes[from]) }
+        } else {
+            for v in perpendicular(columns, m) { columns.push(v) }
+        }
+    }
+    Svd { u: sanguine.Matrix { rows: m, cols: n, data: flip(columns, n, m) }, s: [sizes[i] for i in order], vt: vt.select_rows(order) }
+}
