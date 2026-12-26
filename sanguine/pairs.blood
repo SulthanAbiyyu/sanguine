@@ -1,0 +1,102 @@
+/// Runs a small computation on every pair of rows from two matrices.
+namespace sanguine.pairs
+
+/// Rows handled together. With two rows of the other matrix this makes eight running sums, enough to
+/// keep the adders busy while earlier additions finish.
+const LANES: u64 = 16
+
+/// Rows stored sixteen at a time with their columns interleaved, so that one SIMD load reads the
+/// same column of four rows. The last panel is padded with copies of the last row.
+pub struct Panels {
+    pub rows: u64
+    pub cols: u64
+    priv data: Vec<f64>
+}
+
+/// `data` holds the rows one after another, `cols` values each.
+pub fn Panels.new(data: [f64], cols: u64) -> Panels
+    requires cols > 0
+    requires data.len() % cols == 0
+{
+    let rows = data.len() / cols
+    let count = (rows + LANES - 1) / LANES
+    let packed: Vec<f64> = Vec.filled(count * LANES * cols, 0.0)
+    for lane in 0..count * LANES {
+        let row = data[std.num.min(lane, rows - 1) * cols..][..cols]
+        let start = lane / LANES * LANES * cols + lane % LANES
+        for j in 0..cols { packed[start + j * LANES] = row[j] }
+    }
+    Panels { rows, cols, data: packed }
+}
+
+/// For every row `a` of `x` and every row `b` of `y`, folds `fold(sum, a[j], b[j])` over the columns,
+/// starting at 0, and writes `finish(sum)` to `out`, one row of `x` after another.
+@inline(always)
+pub fn each_pair(x: [f64], y: Panels, mut out: [f64], fold: (simd<f64, 4>, simd<f64, 4>, simd<f64, 4>) -> simd<f64, 4>, finish: simd<f64, 4> -> simd<f64, 4>)
+    requires x.len() % y.cols == 0
+    requires out.len() == x.len() / y.cols * y.rows
+{
+    let cols = y.cols
+    let rows = x.len() / cols
+    let spill: [f64; 16] = [0.0; 16]
+    let i: u64 = 0
+    while i < rows {
+        // Two rows share each load of `y`. The last row pairs with itself when the count is odd.
+        let second = std.num.min(i + 1, rows - 1)
+        let row0 = x[i * cols..][..cols]
+        let row1 = x[second * cols..][..cols]
+        let first: u64 = 0
+        while first < y.rows {
+            let panel = y.data[first * cols..][..cols * LANES]
+            let s0 = std.simd.f64x4.splat(0.0)
+            let s1 = s0
+            let s2 = s0
+            let s3 = s0
+            let s4 = s0
+            let s5 = s0
+            let s6 = s0
+            let s7 = s0
+            // `fold` has one call site, so that it inlines. Eight turns bring the sums back in place.
+            for j in 0..cols {
+                let a0 = std.simd.f64x4.splat(row0[j])
+                let a1 = std.simd.f64x4.splat(row1[j])
+                for group in 0..4 {
+                    let b = std.simd.f64x4.load_slice(panel, j * LANES + group * 4)
+                    for side in 0..2 {
+                        let next = fold(s0, if side == 0 { a0 } else { a1 }, b)
+                        s0 = s1
+                        s1 = s2
+                        s2 = s3
+                        s3 = s4
+                        s4 = s5
+                        s5 = s6
+                        s6 = s7
+                        s7 = next
+                    }
+                }
+            }
+            let whole = first + LANES <= y.rows
+            for group in 0..4 {
+                for side in 0..2 {
+                    let value = finish(s0)
+                    s0 = s1
+                    s1 = s2
+                    s2 = s3
+                    s3 = s4
+                    s4 = s5
+                    s5 = s6
+                    s6 = s7
+                    let at = (if side == 0 { i } else { second }) * y.rows + first
+                    if whole {
+                        std.simd.f64x4.store_slice(value, mut out, at + group * 4)
+                    } else {
+                        std.simd.f64x4.store_slice(value, mut spill, group * 4)
+                        for k in group * 4..std.num.min(group * 4 + 4, y.rows - first) { out[at + k] = spill[k] }
+                    }
+                }
+            }
+            first += LANES
+        }
+        i += 2
+    }
+}

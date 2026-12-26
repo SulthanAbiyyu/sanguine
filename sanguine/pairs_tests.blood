@@ -1,0 +1,21 @@
+namespace sanguine.pairs
+
+test "each_pair matches a plain loop for every shape" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    for rows in [1u64, 2, 3, 4] {
+        for y_rows in [1u64, 3, 4, 15, 16, 17, 33] {
+            let cols = rows + 1
+            let x = r.normals(rows * cols)
+            let y = r.normals(y_rows * cols)
+            let out: Vec<f64> = Vec.filled(rows * y_rows, 0.0)
+            each_pair(x, Panels.new(y, cols), mut out, { sum, a, b => sum + a * b }, { sum => sum + sum })
+            for i in 0..rows {
+                for j in 0..y_rows {
+                    let want: f64 = 0.0
+                    for k in 0..cols { want += x[i * cols + k] * y[j * cols + k] }
+                    assert (out[i * y_rows + j] - 2.0 * want).abs() < 1e-12
+                }
+            }
+        }
+    }
+}
