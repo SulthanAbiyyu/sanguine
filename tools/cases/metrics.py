@@ -266,3 +266,8 @@ def det_curve():
 def contingency_matrix():
     y_true, y_pred = label_pair(100_000, 10)
     return lambda: metrics.cluster.contingency_matrix(y_true, y_pred)
+
+@case("100000 labels in 10 classes", features=['metrics.cluster.pair_confusion_matrix'], tolerance=1e-12)
+def pair_confusion_matrix():
+    y_true, y_pred = label_pair(100_000, 10)
+    return lambda: metrics.cluster.pair_confusion_matrix(y_true, y_pred)

@@ -65,3 +65,27 @@ pub fn contingency_matrix(y_true: [f64], y_pred: [f64]) -> sanguine.Matrix fails
     for c in table.cells { out.set(c.row, c.col, c.count.to_f64()) }
     out
 }
+
+/// Counts ordered pairs of samples by whether each grouping puts the two together.
+priv fn count_grouped_pairs(table: Overlap) -> BinaryCounts {
+    let n = table.samples.to_f64()
+    let both = 0.0
+    for c in table.cells { both += c.count.to_f64() * c.count.to_f64() }
+    let in_true = 0.0
+    for t in table.row_totals { in_true += t.to_f64() * t.to_f64() }
+    let in_pred = 0.0
+    for t in table.col_totals { in_pred += t.to_f64() * t.to_f64() }
+    BinaryCounts {
+        true_negative: n * n - in_true - in_pred + both
+        false_positive: in_pred - both
+        false_negative: in_true - both
+        true_positive: both - n
+    }
+}
+
+/// Counts ordered pairs of different samples. Row 1 holds pairs that `y_true` puts together, and column 1 pairs that `y_pred` puts together.
+/// sklearn: metrics.cluster.pair_confusion_matrix
+pub fn pair_confusion_matrix(y_true: [f64], y_pred: [f64]) -> sanguine.Matrix fails { sanguine.Error } {
+    let c = count_grouped_pairs(overlap(y_true, y_pred)?)
+    sanguine.Matrix { rows: 2, cols: 2, data: [c.true_negative, c.false_positive, c.false_negative, c.true_positive] }
+}

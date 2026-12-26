@@ -22,3 +22,7 @@ test "contingency_matrix keeps every sample and transposes with its inputs" (see
     assert sanguine.kernel.sum(table.data) == 50.0
     assert table.transpose() == contingency_matrix(b, a)?
 }
+
+test "pair_confusion_matrix matches scikit-learn" {
+    assert pair_confusion_matrix(GROUPS, OTHER_GROUPS)?.data == [26.0, 6.0, 6.0, 4.0]
+}
