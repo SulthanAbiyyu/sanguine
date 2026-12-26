@@ -80,3 +80,8 @@ def SelectPercentile():
 def SelectKBest():
     x, y = kinds(20_000, 100)
     return lambda: feature_selection.SelectKBest().fit(x, y).get_support(indices=True)
+
+@case("20000 rows, 100 columns, 4 classes", features=['feature_selection.SelectFpr'], tolerance=0)
+def SelectFpr():
+    x, y = kinds(20_000, 100)
+    return lambda: feature_selection.SelectFpr().fit(x, y).get_support(indices=True)

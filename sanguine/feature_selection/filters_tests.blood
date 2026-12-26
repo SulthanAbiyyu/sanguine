@@ -75,3 +75,14 @@ test "SelectKBest matches scikit-learn" {
         assert m.selection.kept == [true, true, true, false] && m.transform(four)?.cols == m.selection.places().len()
     }
 }
+
+test "SelectFpr matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, group, _) = told()
+        let four = x.select_columns([0, 1, 2, 3])
+        let m = SelectFpr { alpha: 0.2 }
+        assert (try m.transform(four)).is_err()
+        m.fit(four, group)?
+        assert m.selection.kept == [false, true, false, false] && m.transform(four)?.cols == m.selection.places().len()
+    }
+}
