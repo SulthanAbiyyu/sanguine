@@ -25,7 +25,7 @@ priv fn prepare(x: sanguine.Matrix, y: Vec<Vec<f64>>, weights: [f64], intercept:
     for i in 0..x.rows {
         let root = if weights.is_empty() { 1.0 } else { weights[i].sqrt() }
         let start = i * x.cols
-        for j in 0..x.cols { data[start + j] = (data[start + j] - x_mean[j]) * root }
+        sanguine.kernel.shifted(mut data[start..][..x.cols], x.row(i), x_mean, root)
     }
     let targets: Vec<Vec<f64>> = []
     for t in 0..y.len() {
@@ -37,7 +37,7 @@ priv fn prepare(x: sanguine.Matrix, y: Vec<Vec<f64>>, weights: [f64], intercept:
 /// Weighted mean of every column.
 priv fn column_means(x: sanguine.Matrix, weights: [f64]) -> Vec<f64> {
     let out: Vec<f64> = Vec.filled(x.cols, 0.0)
-    for i in 0..x.rows { sanguine.kernel.add_scaled(mut out, if weights.is_empty() { 1.0 } else { weights[i] }, x.row(i)) }
+    sanguine.kernel.add_rows(mut out, x.data, if weights.is_empty() { Vec.filled(x.rows, 1.0f64) } else { weights.to_vec() })
     let total = if weights.is_empty() { x.rows.to_f64() } else { sanguine.kernel.sum(weights) }
     for v in mut out { v = v / total }
     out
@@ -61,7 +61,9 @@ pub fn line(x: sanguine.Matrix, coef: [f64], intercept: f64) -> Vec<f64> fails {
     if coef.is_empty() { fail .NotFitted }
     if x.cols != coef.len() { fail .Shape { expected: coef.len(), actual: x.cols } }
     x.check_finite()?
-    [sanguine.kernel.dot(x.row(i), coef) + intercept for i in 0..x.rows]
+    let out: Vec<f64> = Vec.filled(x.rows, intercept)
+    sanguine.kernel.add_lines(mut out, x.data, coef)
+    out
 }
 
 /// The line that brings the squared errors to their minimum.
@@ -109,21 +111,23 @@ priv fn measure(x: sanguine.Matrix, y: Vec<Vec<f64>>, weights: [f64], intercept:
         for t in 0..y.len() { products[t] = sanguine.linalg.times_flipped(x, y[t]) }
     } else {
         let step = std.num.max(512, n)
-        let part = Vec.with_capacity<f64>(step * n)
+        let part: Vec<f64> = Vec.filled(step * n, 0.0)
+        let roots: Vec<f64> = Vec.filled(step, 1.0)
+        let aims: Vec<f64> = Vec.filled(step, 0.0)
         let part_gram: Vec<f64> = Vec.filled(n * n, 0.0)
         let start: u64 = 0
         while start < x.rows {
             let end = std.num.min(start + step, x.rows)
-            part.clear()
-            for i in start..end {
-                let row = x.row(i)
-                let weight = if weights.is_empty() { 1.0 } else { weights[i] }
-                let root = weight.sqrt()
-                for j in 0..n { part.push((row[j] - x_mean[j]) * root) }
-                let ready = part[(i - start) * n..]
-                for t in 0..y.len() { sanguine.kernel.add_scaled(mut products[t], (y[t][i] - y_mean[t]) * root, ready) }
+            let count = end - start
+            for i in 0..count {
+                if !weights.is_empty() { roots[i] = weights[start + i].sqrt() }
+                sanguine.kernel.shifted(mut part[i * n..][..n], x.row(start + i), x_mean, roots[i])
             }
-            sanguine.linalg.Products.multiply(n, end - start, n, part, .Flipped, part, .AsStored, mut part_gram)
+            for t in 0..y.len() {
+                for i in 0..count { aims[i] = (y[t][start + i] - y_mean[t]) * roots[i] }
+                sanguine.kernel.add_rows(mut products[t], part[..count * n], aims[..count])
+            }
+            sanguine.linalg.Products.multiply(n, count, n, part[..count * n], .Flipped, part[..count * n], .AsStored, mut part_gram)
             sanguine.kernel.add_scaled(mut gram, 1.0, part_gram)
             start = end
         }

@@ -483,7 +483,7 @@ pub fn least_squares(x: sanguine.Matrix, y: [f64], tolerance: f64) -> Vec<f64> n
 /// `x^T y`
 pub fn times_flipped(x: sanguine.Matrix, y: [f64]) -> Vec<f64> requires x.rows == y.len() {
     let out: Vec<f64> = Vec.filled(x.cols, 0.0)
-    for i in 0..x.rows { sanguine.kernel.add_scaled(mut out, y[i], x.row(i)) }
+    sanguine.kernel.add_rows(mut out, x.data, y)
     out
 }
 
