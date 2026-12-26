@@ -428,6 +428,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "spectral_clustering" => spectral_clustering(mut c)?
             "SpectralCoclustering" => SpectralCoclustering(mut c)?
             "SpectralBiclustering" => SpectralBiclustering(mut c)?
+            "NeighborhoodComponentsAnalysis" => NeighborhoodComponentsAnalysis(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

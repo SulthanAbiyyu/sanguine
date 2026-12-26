@@ -117,3 +117,13 @@ fn KernelDensity(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error }
  m.fit(x, [])?
  m.score_samples(x)? }?
 }
+
+fn NeighborhoodComponentsAnalysis(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 1000, cols: 10, data: r.normals(10_000) }
+    let y = [(i % 3).to_f64() for i in 0u64..1000]
+    for i in 0..1000 { x.set(i, 0, x.at(i, 0) + y[i] * 2.0) }
+    c.run() { let m = sanguine.neighbors.NeighborhoodComponentsAnalysis { count: 2 }
+ m.fit(x, y)?
+ [m.matches] }?
+}
