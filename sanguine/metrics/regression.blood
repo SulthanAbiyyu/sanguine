@@ -88,12 +88,14 @@ pub fn explained_variance_score(y_true: [f64], y_pred: [f64], weights: [f64]) ->
 /// sklearn: metrics.mean_squared_log_error
 pub fn mean_squared_log_error(y_true: [f64], y_pred: [f64], weights: [f64]) -> f64 fails { sanguine.Error } {
     check_targets(y_true, y_pred, weights)?
-    if y_true.any({ v => v <= -1.0 }) || y_pred.any({ v => v <= -1.0 }) { fail .InvalidTarget }
-    let sum = sanguine.kernel.sum_pairs_scalar(y_true, y_pred, weights) { t, p =>
-        let gap = t.log1p() - p.log1p()
+    let sum = sanguine.kernel.sum_pairs(y_true, y_pred, weights) { t, p =>
+        let gap = sanguine.simd_math.log1p(t) - sanguine.simd_math.log1p(p)
         gap * gap
     }
-    check_score(sum / sanguine.kernel.total_weight(y_true.len(), weights), y_true, y_pred)?
+    // The logarithm of anything at or below zero is not finite, so valid scores skip the scan.
+    let score = check_score(sum / sanguine.kernel.total_weight(y_true.len(), weights), y_true, y_pred)?
+    if !score.is_finite() { fail .InvalidTarget }
+    score
 }
 
 /// Square root of the mean squared log error.
