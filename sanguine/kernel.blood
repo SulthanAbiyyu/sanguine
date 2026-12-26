@@ -1,0 +1,80 @@
+/// Loops shared by many features. Each takes `weights` that are either empty, meaning one per row,
+/// or as long as the data.
+namespace sanguine.kernel
+
+/// Loads `xs[at..at + 4]`. Past the end of `xs`, the lanes hold `pad`.
+@inline
+priv fn load_lanes(xs: [f64], at: u64, pad: f64) -> simd<f64, 4> {
+    if at + 4 <= xs.len() { return std.simd.f64x4.load_slice(xs, at) }
+    let lanes: [f64; 4] = [pad; 4]
+    for k in at..xs.len() { lanes[k - at] = xs[k] }
+    std.simd.f64x4.from_array(lanes)
+}
+
+/// Sum of `term(a[i], b[i]) * weights[i]`. The last, partial group is padded with ones at weight zero.
+///
+/// The four running sums take turns, so that each addition does not wait for the one before it.
+@inline
+pub fn sum_pairs(a: [f64], b: [f64], weights: [f64], term: (simd<f64, 4>, simd<f64, 4>) -> simd<f64, 4>) -> f64
+    requires a.len() == b.len()
+    requires weights.len() == 0 || weights.len() == a.len()
+{
+    let n = a.len()
+    let unweighted = weights.is_empty()
+    let s0 = std.simd.f64x4.splat(0.0)
+    let s1 = s0
+    let s2 = s0
+    let s3 = s0
+    let i: u64 = 0
+    while i < n {
+        let value = term(load_lanes(a, i, 1.0), load_lanes(b, i, 1.0))
+        if !unweighted {
+            value = value * load_lanes(weights, i, 0.0)
+        } else if i + 4 > n {
+            let used: [f64; 4] = [0.0; 4]
+            for k in i..n { used[k - i] = 1.0 }
+            value = value * std.simd.f64x4.from_array(used)
+        }
+        let next = s0 + value
+        s0 = s1
+        s1 = s2
+        s2 = s3
+        s3 = next
+        i += 4
+    }
+    std.simd.f64x4.reduce_add((s0 + s1) + (s2 + s3))
+}
+
+/// Sum of `term(a[i], b[i]) * weights[i]` for terms that have no SIMD form, such as logarithms.
+@inline
+pub fn sum_pairs_scalar(a: [f64], b: [f64], weights: [f64], term: (f64, f64) -> f64) -> f64
+    requires a.len() == b.len()
+    requires weights.len() == 0 || weights.len() == a.len()
+{
+    let unweighted = weights.is_empty()
+    let sum = 0.0
+    for i in 0..a.len() {
+        let value = term(a[i], b[i])
+        sum += if unweighted { value } else { value * weights[i] }
+    }
+    sum
+}
+
+pub fn sum(xs: [f64]) -> f64 { sum_pairs(xs, xs, []) { x, _ => x } }
+
+pub fn dot(a: [f64], b: [f64]) -> f64 requires a.len() == b.len() { sum_pairs(a, b, []) { x, y => x * y } }
+
+/// Sum of the weights, or the row count when there are none.
+pub fn total_weight(rows: u64, weights: [f64]) -> f64 {
+    if weights.is_empty() { rows.to_f64() } else { sum(weights) }
+}
+
+pub fn mean(xs: [f64], weights: [f64]) -> f64 {
+    sum_pairs(xs, xs, weights) { x, _ => x } / total_weight(xs.len(), weights)
+}
+
+/// Whether every value is finite. A NaN or an infinity times zero is NaN, which survives the sum.
+pub fn all_finite(xs: [f64]) -> bool {
+    let zero = std.simd.f64x4.splat(0.0)
+    sum_pairs(xs, xs, []) { x, _ => x * zero } == 0.0
+}

@@ -1,0 +1,38 @@
+namespace sanguine.kernel
+
+test "sums match a plain loop at every length around the lane width" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    for n in 0..40 {
+        let a = r.normals(n)
+        let b = r.normals(n)
+        let w = r.units(n)
+        let plain = 0.0
+        let weighted = 0.0
+        for i in 0..n {
+            plain += a[i] * b[i]
+            weighted += (a[i] - b[i]) * w[i]
+        }
+        assert (dot(a, b) - plain).abs() < 1e-12
+        assert (sum_pairs(a, b, w) { x, y => x - y } - weighted).abs() < 1e-12
+        assert (sum_pairs_scalar(a, b, w) { x, y => x - y } - weighted).abs() < 1e-12
+    }
+}
+
+test "mean uses the weights" {
+    assert mean([1.0, 2.0, 6.0], []) == 3.0
+    assert mean([1.0, 2.0, 6.0], [1.0, 1.0, 0.0]) == 1.5
+}
+
+test "all_finite finds a bad value in any position" {
+    for n in 1..20 {
+        for at in 0..n {
+            let xs: Vec<f64> = Vec.filled(n, 1e300)
+            assert all_finite(xs)
+            xs[at] = 0.0 / 0.0
+            assert !all_finite(xs)
+            xs[at] = -1.0 / 0.0
+            assert !all_finite(xs)
+        }
+    }
+    assert all_finite([])
+}
