@@ -87,3 +87,13 @@ test "inplace_swap_row swaps rows of different lengths" {
         }
     }
 }
+
+test "inplace_swap_column swaps columns" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = holes()
+        inplace_swap_column(mut x, 0, 2)
+        assert alike(x.to_dense().data, holes().to_dense().select_columns([2, 1, 0, 3]).data)
+        inplace_swap_column(mut x, 3, 3)
+        assert x.places == [2, 0, 2, 1, 0, 1]
+    }
+}

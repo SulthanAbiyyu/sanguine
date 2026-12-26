@@ -195,3 +195,11 @@ pub fn inplace_swap_row(mut x: sanguine.Sparse, a: u64, b: u64) requires a < x.r
     }
     for i in first + 1..last + 1 { x.starts[i] = x.starts[i] + long - short }
 }
+
+/// Swaps two columns.
+/// sklearn: utils.sparsefuncs.inplace_swap_column
+pub fn inplace_swap_column(mut x: sanguine.Sparse, a: u64, b: u64) needs { std.tasks.Tasks } requires a < x.cols && b < x.cols {
+    std.tasks.par_for_chunks_mut(mut x.places, VALUES) { _, mut part =>
+        for j in mut part { j = if j == a { b } else if j == b { a } else { j } }
+    }
+}
