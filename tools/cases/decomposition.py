@@ -73,3 +73,15 @@ def non_negative_factorization():
 def MiniBatchNMF():
     x = topics(10_000, 200)
     return lambda: (lambda m: (lambda w: [m.reconstruction_err_, w.sum()])(m.fit_transform(x)))(decomposition.MiniBatchNMF(10, max_iter=10, random_state=0))
+
+def worded(rows, cols, count):
+    r = np.random.RandomState(0)
+    words = r.standard_normal((count, cols))
+    words /= np.sqrt((words**2).sum(axis=1))[:, None]
+    code = r.standard_normal((rows, count))
+    code[r.random_sample((rows, count)) >= 0.1] = 0
+    return code @ words + 0.02 * r.standard_normal((rows, cols)), words
+@case("2000 rows, 64 columns, 50 words, lasso by angles", features=['decomposition.sparse_encode'], tolerance=1e-8)
+def sparse_encode():
+    x, words = worded(2_000, 64, 50)
+    return lambda: decomposition.sparse_encode(x, words, algorithm="lasso_lars", alpha=0.1)

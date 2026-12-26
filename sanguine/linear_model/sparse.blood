@@ -534,3 +534,14 @@ priv fn descend(q: Quadratic, start: [f64], l1: f64, l2: f64, limits: Limits) ->
     d.run(q, l1, l2, limits)
     d.coef.clone()
 }
+
+/// The lasso for a compact problem with one target, from these coefficients or from zero.
+priv fn lasso_from(q: Quadratic, start: [f64], l1: f64, limits: Limits) -> Vec<f64> {
+    let d = Descent.start(q)
+    for j in 0..start.len() {
+        if start[j] != 0.0 { sanguine.kernel.add_scaled(mut d.left[0], -start[j], q.lines[j * q.len..][..q.len]) }
+        d.coef[j] = start[j]
+    }
+    let _ = d.run(q, l1, 0.0, limits)
+    d.coef.clone()
+}

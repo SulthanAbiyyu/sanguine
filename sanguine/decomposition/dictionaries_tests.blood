@@ -1,0 +1,38 @@
+namespace sanguine.decomposition
+
+/// Rows made of a few of five words each, and the words.
+fn worded() -> (sanguine.Matrix, sanguine.Matrix) {
+    let r = sanguine.random.State.seeded(5)
+    let words = sanguine.Matrix { rows: 5, cols: 8, data: r.normals(40) }
+    for t in 0u64..5 {
+        let length = sanguine.kernel.dot(words.row(t), words.row(t)).sqrt()
+        for j in 0u64..8 { words.set(t, j, words.at(t, j) / length) }
+    }
+    let (code, pick) = (r.normals(120), r.units(120))
+    let x = sanguine.Matrix { rows: 24, cols: 8, data: [0.05 * v for v in r.normals(192)] }
+    for i in 0u64..24 {
+        for t in 0u64..5 {
+            if pick[i * 5 + t] < 0.4 { sanguine.kernel.add_scaled(mut x.data[i * 8..][..8], code[i * 5 + t], words.row(t)) }
+        }
+    }
+    (x, words)
+}
+
+test "sparse_encode matches scikit-learn for every method" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, words) = worded()
+        let few = x.select_rows([0, 1, 2, 3, 4, 5])
+        assert near(sparse_encode(few, words, sanguine.linear_model.CodeOptions { alpha: .Some(0.2) })?.data, [0.0, 0.0, 0.0, 0.0019509538636724442, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -0.9941828194778042, 0.0, -0.39238562100541496, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -0.12773877875665038, 0.0, 0.3778860134541874, 0.0, 0.9804683514433585, 0.0, -2.822587956746671, 0.6711706819217164], 1e-9)
+        assert near(sparse_encode(few, words, sanguine.linear_model.CodeOptions { alpha: .Some(0.2), positive: true })?.data, [0.0, 0.0, 0.0, 0.0019509538636724442, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2276424346485018, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.41407000126565463, 0.0, 1.6123075700601626, 0.0, 0.0, 1.6864385336280259], 1e-9)
+        assert near(sparse_encode(few, words, sanguine.linear_model.CodeOptions { by: .LassoDescent, alpha: .Some(0.2) })?.data, [0.0, 0.0, 0.0, 0.001950953863672444, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -0.9941828196165743, 0.0, -0.39238562104472385, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -0.1277387789926409, 0.0, 0.3778860133873393, 0.0, 0.9804683554684078, 0.0, -2.8225879531213165, 0.6711706835189132], 1e-6)
+        assert near(sparse_encode(few, words, sanguine.linear_model.CodeOptions { by: .LassoDescent, alpha: .Some(0.1), positive: true })?.data, [0.0, 0.0, 0.0, 0.1328325963757932, 0.07695144021550356, 0.0, 0.0, 0.0, 0.0, 0.0, 0.41920886595897233, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5140700012656545, 0.0, 1.8609069512109115, 0.0, 0.0, 1.935037914780432], 1e-6)
+        assert near(sparse_encode(few, words, sanguine.linear_model.CodeOptions { by: .Angles, count: .Some(2) })?.data, [0.0, 0.0, 0.0, 0.15249645088917896, 0.09661529469393189, 0.0, 0.0, 0.030493108293837622, 0.0, -0.05242153014422414, 0.0, 0.0, -1.0724004623921617, 0.0, -0.4706032639197724, 0.0, 0.0, 0.02590041865445888, -0.006966334517644273, 0.0, 0.0, 0.0, -0.23952102140473633, 0.0, 0.4896682561022734, 0.0, 0.26610572221059386, 0.0, -2.5046329064775303, 0.0], 1e-9)
+        assert near(sparse_encode(few, words, sanguine.linear_model.CodeOptions { by: .Pursuit, count: .Some(3) })?.data, [0.0, -0.04908486834258898, 0.0, 0.28378375060854116, 0.23579492911720532, 0.06956669774711294, 0.0, 0.0919446387110451, 0.0, -0.08835819979332178, 0.0, 0.25455175685553105, -1.377791597384069, 0.0, -0.6920499357973904, 0.0, -0.09043263813501863, 0.1608360305892627, -0.1333708503859098, 0.0, -0.10299507944857532, 0.0, -0.32681175197048845, 0.0, 0.5391836545474223, 0.0, 1.1651735758170294, 0.0, -2.904798246727515, 0.844708219195363], 1e-9)
+        assert near(sparse_encode(few, words, sanguine.linear_model.CodeOptions { by: .Pursuit })?.data, [0.0, 0.0, 0.0, 0.20195095386367246, 0.0, 0.0, 0.0, 0.0, 0.0, -0.10245571396202818, 0.0, 0.0, -1.0830335141059164, 0.0, 0.0, 0.0, 0.0, 0.0793474390198032, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.6140700012656547, 0.0, 0.0, 0.0, -3.5475146308429064, 0.0], 1e-9)
+        assert near(sparse_encode(few, words, sanguine.linear_model.CodeOptions { by: .Threshold, alpha: .Some(0.3) })?.data, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.21920886595897243, 0.0, -0.7830335141059164, 0.0, -0.010767937068679012, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -0.134780845684493, -0.01458657492448201, 0.3140700012656545, 0.0, 1.592500250213263, -0.46716458089191476, -3.2475146308429066, 1.6692518625140769], 1e-9)
+        assert near(sparse_encode(few, words, sanguine.linear_model.CodeOptions { by: .Threshold, alpha: .Some(0.3), positive: true })?.data, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.21920886595897243, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.3140700012656545, 0.0, 1.592500250213263, 0.0, 0.0, 1.6692518625140769], 1e-9)
+        assert (try sparse_encode(few, words, sanguine.linear_model.CodeOptions { by: .Pursuit, count: .Some(6) })).is_err()
+        assert (try sparse_encode(few, words, sanguine.linear_model.CodeOptions { by: .Angles, positive: true })).is_err()
+        assert (try sparse_encode(words, sanguine.Matrix.zeros(2, 3), sanguine.linear_model.CodeOptions {})).is_err()
+    }
+}

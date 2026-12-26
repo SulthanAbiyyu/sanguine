@@ -107,3 +107,25 @@ fn MiniBatchNMF(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks }
  let w = m.fit_transform(x)?
  [m.error, sanguine.kernel.sum(w.data)] }?
 }
+
+/// Rows made of a few of `count` words each, with noise.
+fn worded(rows: u64, cols: u64, count: u64) -> (sanguine.Matrix, sanguine.Matrix) needs { sanguine.linalg.Products } {
+    let r = sanguine.random.State.seeded(0)
+    let words = sanguine.Matrix { rows: count, cols, data: r.normals(count * cols) }
+    for t in 0..count {
+        let length = sanguine.kernel.dot(words.row(t), words.row(t)).sqrt()
+        for j in 0..cols { words.set(t, j, words.at(t, j) / length) }
+    }
+    let (code, pick) = (r.normals(rows * count), r.units(rows * count))
+    for i in 0..code.len() { if pick[i] >= 0.1 { code[i] = 0.0 } }
+    let x = sanguine.Matrix { rows, cols, data: r.normals(rows * cols) }
+    let clean: Vec<f64> = Vec.filled(rows * cols, 0.0)
+    sanguine.linalg.Products.multiply(rows, count, cols, code, .AsStored, words.data, .AsStored, mut clean)
+    for i in 0..clean.len() { x.data[i] = clean[i] + 0.02 * x.data[i] }
+    (x, words)
+}
+
+fn sparse_encode(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, words) = worded(2_000, 64, 50)
+    c.run() { sanguine.decomposition.sparse_encode(x, words, sanguine.linear_model.CodeOptions { alpha: .Some(0.1) })?.data.clone() }?
+}

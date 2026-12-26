@@ -1,0 +1,11 @@
+/// Tables as sums of a few words from a dictionary.
+namespace sanguine.decomposition
+
+/// How much of each word every row of `x` needs. The dictionary has one word per row, and most of the
+/// result is zero.
+/// sklearn: decomposition.sparse_encode
+pub fn sparse_encode(x: sanguine.Matrix, dictionary: sanguine.Matrix, options: sanguine.linear_model.CodeOptions) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    x.check_finite()?
+    dictionary.check_finite()?
+    sanguine.linear_model.encode(x, dictionary, options, [])?
+}
