@@ -105,3 +105,8 @@ def dict_learning():
 def MiniBatchDictionaryLearning():
     x, _ = worded(5_000, 64, 20)
     return lambda: decomposition.MiniBatchDictionaryLearning(20, alpha=0.1, max_iter=5, random_state=0).fit(x).components_
+
+@case("2000 rows, 30 columns, 10 words, up to 100 rounds", features=['decomposition.dict_learning_online'], tolerance=1e-5)
+def dict_learning_online():
+    x, _ = worded(2_000, 30, 10)
+    return lambda: decomposition.dict_learning_online(x, 10, alpha=0.1, random_state=0)[1]

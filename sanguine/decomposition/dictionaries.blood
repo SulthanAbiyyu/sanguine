@@ -301,3 +301,11 @@ pub fn MiniBatchDictionaryLearning.inverse_transform(m: MiniBatchDictionaryLearn
     if m.components.rows == 0 { fail .NotFitted }
     decode(code, m.components, m.signs)?
 }
+
+/// `MiniBatchDictionaryLearning` as a function, for up to 100 rounds. The code uses the same lasso.
+/// sklearn: decomposition.dict_learning_online
+pub fn dict_learning_online(x: sanguine.Matrix, count: u64, alpha: f64, by: sanguine.linear_model.Coding, seed: u64) -> (sanguine.Matrix, sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let m = MiniBatchDictionaryLearning { count: .Some(count), alpha, max_rounds: 100, fit_by: by, options: sanguine.linear_model.CodeOptions { by }, seed }
+    m.fit(x)?
+    (m.transform(x)?, m.components.clone())
+}

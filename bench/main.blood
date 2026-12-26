@@ -413,6 +413,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "DictionaryLearning" => DictionaryLearning(mut c)?
             "dict_learning" => dict_learning(mut c)?
             "MiniBatchDictionaryLearning" => MiniBatchDictionaryLearning(mut c)?
+            "dict_learning_online" => dict_learning_online(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

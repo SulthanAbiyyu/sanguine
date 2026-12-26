@@ -154,3 +154,9 @@ fn MiniBatchDictionaryLearning(mut c: Case) needs { sanguine.linalg.Products, st
  m.fit(x)?
  m.components.data.clone() }?
 }
+
+fn dict_learning_online(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = worded(2_000, 30, 10)
+    c.run() { let (_, words) = sanguine.decomposition.dict_learning_online(x, 10, 0.1, .LassoAngles, 0)?
+ words.data.clone() }?
+}
