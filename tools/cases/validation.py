@@ -29,3 +29,8 @@ def learning_curve():
 def validation_curve():
     x, y = regression(20_000, 20)
     return lambda: model_selection.validation_curve(linear_model.Ridge(), x, y, param_name="alpha", param_range=[0.1, 1.0, 10.0])[1]
+
+@case("20000 rows, 20 columns, 5 splits, ridge", features=['model_selection.permutation_test_score'], tolerance=1e-9)
+def permutation_test_score():
+    x, y = regression(20_000, 20)
+    return lambda: model_selection.permutation_test_score(linear_model.Ridge(), x, y, n_permutations=10, random_state=0)[1]

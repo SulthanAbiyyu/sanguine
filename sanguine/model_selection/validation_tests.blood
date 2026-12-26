@@ -85,3 +85,11 @@ test "validation_curve matches scikit-learn" {
         assert close(got.train_scores.data, [0.8778312623909664, 0.8727540369652868, 0.9105294741642708, 0.8937158396825489, 0.8240006288081617, 0.824947305080513, 0.8672844668370153, 0.8437836593661876]) && close(got.test_scores.data, [0.835765832835038, 0.9220416951120856, 0.8148628218206639, 0.8653215099083785, 0.7165768518425986, 0.8962801786378286, 0.7496217629401067, 0.8269510774046649])
     }
 }
+
+test "permutation_test_score matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = table()
+        let got = permutation_test_score<sanguine.linear_model.Ridge, sanguine.Error>(x, y, 5, 3, { t => KFold { splits: 4 }.split(t.len())? }, { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })?
+        assert close([got.score, got.p_value], [0.8598641348001275, 0.16666666666666666]) && close(got.mixed_scores, [-0.7208773888726132, -0.28251715135254446, -0.2571065618555287, -0.13996412402035446, -0.06572651597481252])
+    }
+}

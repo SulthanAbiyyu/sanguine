@@ -128,3 +128,41 @@ pub fn validation_curve<M, E>(x: sanguine.Matrix, y: [f64], plan: Plan, values: 
     }
     Curve { train_scores: sides[0].clone(), test_scores: sides[1].clone() }
 }
+
+/// Whether a score could be luck.
+pub struct PermutationTest {
+    pub score: f64
+    /// Scores after mixing the targets, which leaves nothing to learn.
+    pub mixed_scores: Vec<f64>
+    /// The share of mixed scores that are as good.
+    pub p_value: f64
+}
+
+/// Compares the mean score with the scores of `rounds` fits to mixed targets. `split` makes the plan for
+/// some targets, so that a stratified plan can follow them.
+/// sklearn: model_selection.permutation_test_score
+pub fn permutation_test_score<M, E>(x: sanguine.Matrix, y: [f64], rounds: u64, seed: u64, split: ([f64]) -> Plan fails E, fit: (sanguine.Matrix, Vec<f64>) -> M fails E, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> PermutationTest fails { sanguine.Error, E } {
+    if rounds == 0 { fail .InvalidParameter { name: "rounds" } }
+    let r = sanguine.random.State.seeded(seed)
+    let means = Vec.with_capacity<f64>(rounds + 1)
+    let targets = y.to_vec()
+    for round in 0..rounds + 1 {
+        if round > 0 { targets = [y[i] for i in r.permutation(y.len())] }
+        sanguine.check_paired(x.rows, y.len())?
+        let plan = split(targets)?
+        let sum: f64 = 0.0
+        for k in 0..plan.len() {
+            let rows = plan.at(k)
+            let model = fit(rows.train.take(x), rows.train.pick(targets))?
+            sum += score(model, rows.held.take(x), rows.held.pick(targets))?
+        }
+        means.push(sum / plan.len().to_f64())
+    }
+    let first = means[0]
+    let mixed_scores = means[1..].to_vec()
+    let as_good: u64 = 1
+    for v in mixed_scores {
+        if v >= first - 10.0 * std.f64.EPSILON * first.abs() { as_good += 1 }
+    }
+    PermutationTest { score: first, mixed_scores, p_value: as_good.to_f64() / (rounds + 1).to_f64() }
+}
