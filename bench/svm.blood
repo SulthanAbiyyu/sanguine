@@ -1,0 +1,12 @@
+namespace bench
+
+
+fn SVC(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 4000, cols: 10, data: r.normals(40_000) }
+    let e = r.normals(4000)
+    let y: Vec<f64> = [if x.at(i, 0) * x.at(i, 1) + x.at(i, 2) + 0.5 * e[i] > 0.7 { 2.0 } else if x.at(i, 3) + 0.5 * e[i] > 0.0 { 1.0 } else { 0.0 } for i in 0u64..4000]
+    c.run() { let m = sanguine.svm.SVC {}
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}

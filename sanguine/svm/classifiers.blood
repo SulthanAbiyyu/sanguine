@@ -1,0 +1,471 @@
+namespace sanguine.svm
+
+/// What the scores of more than two classes look like.
+@derive(Copy, Eq)
+pub enum Shape {
+    /// A column for each class: its wins against the others, plus less than half for how clear they were.
+    PerClass
+    /// A column for each pair of classes, positive for the first.
+    PerPair
+}
+
+/// A machine for every two classes, and how to turn their scores into chances.
+pub struct Duels {
+    pub classes: Vec<f64> = []
+    pub support: Support = Support {}
+    /// How many support vectors each class has. Those of the first class come first.
+    pub counts: Vec<u64> = []
+    /// For each support vector its numbers in the machines of its class. With two classes positive numbers
+    /// speak for the second.
+    pub dual_coef: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub intercept: Vec<f64> = []
+    /// Steps of each machine.
+    pub steps: Vec<u64> = []
+    /// Whether no machine ran out of steps.
+    pub is_settled: bool = true
+    /// Slope and height of the curve from score to chance, for each pair. Empty without chances.
+    pub curves: Vec<(f64, f64)> = []
+}
+
+/// How to weigh mistakes against width.
+@derive(Copy)
+priv enum Aim {
+    /// The price of a mistake.
+    Price(f64)
+    /// About this share of the rows may be on the wrong side of the margin.
+    Share(f64)
+}
+
+/// Rows for one machine. The first `first` belong to its first class.
+priv struct Duel {
+    rows: Vec<u64>
+    first: u64
+    prices: (f64, f64)
+    /// Rows to score afterwards.
+    held: Vec<u64>
+}
+
+/// Parts `first` rows from the rest.
+priv fn part(mut shelf: Shelf, weights: [f64], first: u64, aim: Aim, prices: (f64, f64), effort: Effort) -> Machine fails { sanguine.Error } {
+    let size = weights.len()
+    let t = Task { pull: [], at: Vec.filled(size, 0.0), low: Vec.filled(size, 0.0), high: Vec.filled(size, 0.0), ends: [size] }
+    if aim is .Share(nu) {
+        let most = nu * sanguine.kernel.sum(weights) / 2.0
+        if sanguine.kernel.sum(weights[..first]) < most || sanguine.kernel.sum(weights[first..]) < most { fail .InvalidParameter { name: "nu" } }
+        t.ends = [first, size]
+        t.pull = Vec.filled(size, 0.0)
+        let (left, right) = (most, most)
+        for i in 0..size {
+            if i < first {
+                t.high[i] = weights[i]
+                t.at[i] = std.num.min(weights[i], left)
+                left -= t.at[i]
+            } else {
+                t.low[i] = -weights[i]
+                t.at[i] = -std.num.min(weights[i], right)
+                right += t.at[i]
+            }
+        }
+        let found = solve(t, mut shelf, effort)
+        let scale = (found.levels[0] - found.levels[1]) / 2.0
+        return Machine { coef: [v / scale for v in found.at], offset: (found.levels[0] + found.levels[1]) / 2.0 / scale, steps: found.steps, is_settled: found.is_settled }
+    }
+    t.pull = [if i < first { 1.0 } else { -1.0 } for i in 0..size]
+    for i in 0..size { if i < first { t.high[i] = weights[i] * prices.0 } else { t.low[i] = -weights[i] * prices.1 } }
+    let found = solve(t, mut shelf, effort)
+    Machine { coef: found.at, offset: found.levels[0], steps: found.steps, is_settled: found.is_settled }
+}
+
+/// Scores of the held rows of a machine that saw only the others.
+priv fn Duel.unseen(d: Duel, x: sanguine.Matrix, kernel: Option<sanguine.similarity.Kernel>, m: Machine) -> Vec<f64> fails { sanguine.Error } {
+    if kernel is .Some(k) {
+        let reference = sanguine.similarity.Reference.new(x.select_rows(d.rows), k)?
+        let near: Vec<f64> = Vec.filled(d.rows.len(), 0.0)
+        let out = Vec.with_capacity<f64>(d.held.len())
+        for h in d.held {
+            reference.evaluate(x, h, 1, mut near)
+            out.push(sanguine.kernel.dot(near, m.coef) - m.offset)
+        }
+        return out
+    }
+    let out = Vec.with_capacity<f64>(d.held.len())
+    for h in d.held {
+        let sum: f64 = 0.0
+        for k in 0..d.rows.len() { sum += m.coef[k] * x.at(h, d.rows[k]) }
+        out.push(sum - m.offset)
+    }
+    out
+}
+
+/// The numbers a duel ends with: its machine and the scores of the held rows.
+priv fn Duel.run(d: Duel, x: sanguine.Matrix, kernel: Option<sanguine.similarity.Kernel>, weights: [f64], aim: Aim, effort: Effort) -> (Machine, Vec<f64>) fails { sanguine.Error } {
+    let none = Machine { coef: Vec.filled(d.rows.len(), 0.0), offset: 0.0, steps: 0, is_settled: true }
+    // Without a second class every held row goes to the only one.
+    if d.first == 0 || d.first == d.rows.len() {
+        let side = if d.rows.is_empty() { 0.0 } else if d.first == 0 { -1.0 } else { 1.0 }
+        return (none, Vec.filled(d.held.len(), side))
+    }
+    let shelf = shelf_of(x, d.rows, kernel, effort.room)?
+    let m = part(mut shelf, [if weights.is_empty() { 1.0 } else { weights[r] } for r in d.rows], d.first, aim, d.prices, effort)?
+    let scores = d.unseen(x, kernel, m)?
+    (m, scores)
+}
+
+/// How badly a curve explains the classes. `goals` are the chances wanted for the first and the second.
+priv fn curve_cost(scores: [f64], first: u64, goals: (f64, f64), a: f64, b: f64) -> f64 {
+    let sum: f64 = 0.0
+    for i in 0..scores.len() {
+        let v = scores[i] * a + b
+        let goal = if i < first { goals.0 } else { goals.1 }
+        sum += if v >= 0.0 { goal * v + (1.0 + (-v).exp()).ln() } else { (goal - 1.0) * v + (1.0 + v.exp()).ln() }
+    }
+    sum
+}
+
+/// The curve `1 / (1 + exp(a score + b))` that fits best, by Newton's method (Platt; Lin, Lin and Weng).
+/// The first `first` rows are of the first class.
+priv fn fit_curve(scores: [f64], first: u64) -> (f64, f64) {
+    let (many, few) = (first.to_f64(), (scores.len() - first).to_f64())
+    let (high, low) = ((many + 1.0) / (many + 2.0), 1.0 / (few + 2.0))
+    let a: f64 = 0.0
+    let b = ((few + 1.0) / (many + 1.0)).ln()
+    let now: f64 = curve_cost(scores, first, (high, low), a, b)
+    for _ in 0..100 {
+        let (h11, h22, h21): (f64, f64, f64) = (1e-12, 1e-12, 0.0)
+        let (g1, g2): (f64, f64) = (0.0, 0.0)
+        for i in 0..scores.len() {
+            let v = scores[i] * a + b
+            let p = if v >= 0.0 { (-v).exp() / (1.0 + (-v).exp()) } else { 1.0 / (1.0 + v.exp()) }
+            let bend = p * (1.0 - p)
+            h11 += scores[i] * scores[i] * bend
+            h22 += bend
+            h21 += scores[i] * bend
+            let off = (if i < first { high } else { low }) - p
+            g1 += scores[i] * off
+            g2 += off
+        }
+        if g1.abs() < 1e-5 && g2.abs() < 1e-5 { break }
+        let size = h11 * h22 - h21 * h21
+        let (da, db) = (-(h22 * g1 - h21 * g2) / size, -(h11 * g2 - h21 * g1) / size)
+        let slope = g1 * da + g2 * db
+        let step: f64 = 1.0
+        while step >= 1e-10 {
+            let next: f64 = curve_cost(scores, first, (high, low), a + step * da, b + step * db)
+            if next < now + 1e-4 * step * slope {
+                a += step * da
+                b += step * db
+                now = next
+                break
+            }
+            step /= 2.0
+        }
+        if step < 1e-10 { break }
+    }
+    (a, b)
+}
+
+/// `chances` holds the seed for five parts that take turns in checking the scores, if chances are wanted.
+priv fn Duels.fit(x: sanguine.Matrix, y: [f64], weights: [f64], balance: sanguine.utils.ClassWeight, aim: Aim, kernel: Kernel, chances: Option<u64>, effort: Effort) -> Duels needs { std.tasks.Tasks } fails { sanguine.Error } {
+    sanguine.check_paired(x.rows, y.len())?
+    check_effort(effort.tolerance)?
+    let live = counted(x, weights, kernel)?
+    let classes = sanguine.labels.distinct(y)?
+    let count = classes.len()
+    if count < 2 { fail .InvalidTarget }
+    let codes = sanguine.labels.Encoder.new(classes.clone()).encode(y)?
+    let worth = sanguine.utils.compute_class_weight(balance, classes, y, [])?
+    let settled = settled_kernel(kernel, x)?
+    let groups: Vec<Vec<u64>> = [[] for _ in 0..count]
+    for r in live { groups[codes[r].to_u64()].push(r) }
+    for g in groups { if g.is_empty() { fail .InvalidTarget } }
+    let duels: Vec<Duel> = []
+    // Each pair of classes comes with its five parts, if any.
+    let turns: u64 = if chances is .Some(_) { 6 } else { 1 }
+    for i in 0..count {
+        for j in i + 1..count {
+            let rows = groups[i].clone()
+            rows.append_copy(groups[j].clone())
+            let first = groups[i].len()
+            let prices: (f64, f64) = if aim is .Price(own) { (own * worth[i], own * worth[j]) } else { (1.0, 1.0) }
+            let size = rows.len()
+            duels.push(Duel { rows: rows.clone(), first, prices, held: [] })
+            if chances is .Some(seed) {
+                let source = sanguine.random.State.seeded(seed)
+                let r = sanguine.random.State.seeded(source.below(0x7fff_ffff))
+                let order = [0u64 + k for k in 0..size]
+                for k in 0..size {
+                    let other = k + r.scaled((size - k).to_u32()).to_u64()
+                    let kept = order[k]
+                    order[k] = order[other]
+                    order[other] = kept
+                }
+                for turn in 0u64..5 {
+                    let (start, end) = (turn * size / 5, (turn + 1) * size / 5)
+                    let (own, rest): (Vec<u64>, Vec<u64>) = ([], [])
+                    for k in order[..start] { if k < first { own.push(rows[k]) } else { rest.push(rows[k]) } }
+                    for k in order[end..] { if k < first { own.push(rows[k]) } else { rest.push(rows[k]) } }
+                    let near = own.len()
+                    own.append_copy(rest)
+                    duels.push(Duel { rows: own, first: near, prices, held: [rows[k] for k in order[start..end]] })
+                }
+            }
+        }
+    }
+    let share = Effort { room: effort.room / std.num.min(duels.len(), 8), ..effort }
+    let results = std.tasks.par_map(duels) { d => try d.run(x, settled, weights, aim, share) }
+    let found: Vec<(Machine, Vec<f64>)> = []
+    for r in results { found.push(r.clone()?) }
+    // The place of each row among the support vectors.
+    let matters: Vec<bool> = Vec.filled(x.rows, false)
+    let out = Duels { classes, counts: Vec.filled(count, 0) }
+    for p in 0..duels.len() / turns {
+        let (rows, own) = (duels[p * turns].rows.clone(), found[p * turns].0.coef.clone())
+        for k in 0..rows.len() { if own[k] != 0.0 { matters[rows[k]] = true } }
+    }
+    let place: Vec<u64> = Vec.filled(x.rows, NOWHERE)
+    let chosen: Vec<u64> = []
+    for c in 0..count {
+        for r in groups[c] {
+            if !matters[r] { continue }
+            place[r] = chosen.len()
+            chosen.push(r)
+            out.counts[c] += 1
+        }
+    }
+    out.dual_coef = sanguine.Matrix.zeros(count - 1, chosen.len())
+    // With two classes the second one is the positive one.
+    let sign = if count == 2 { -1.0 } else { 1.0 }
+    let at: u64 = 0
+    for i in 0..count {
+        for j in i + 1..count {
+            let (machine, first) = (found[at].0.clone(), duels[at].first)
+            for k in 0..machine.coef.len() {
+                let spot = place[duels[at].rows[k]]
+                if spot != NOWHERE { out.dual_coef.set(if k < first { j - 1 } else { i }, spot, sign * machine.coef[k]) }
+            }
+            out.intercept.push(-sign * machine.offset)
+            out.steps.push(machine.steps)
+            out.is_settled = out.is_settled && machine.is_settled
+            if turns > 1 {
+                // The rows of the first class come first here as well.
+                let (own, rest): (Vec<f64>, Vec<f64>) = ([], [])
+                for turn in 1..turns {
+                    let d = duels[at + turn].clone()
+                    for k in 0..d.held.len() {
+                        let score = found[at + turn].1[k]
+                        if codes[d.held[k]].to_u64() == i { own.push(score) } else { rest.push(score) }
+                    }
+                }
+                let near = own.len()
+                own.append_copy(rest)
+                out.curves.push(fit_curve(own, near))
+            }
+            at += turns
+        }
+    }
+    out.support = support_of(x, chosen, settled)
+    if !sanguine.kernel.all_finite(out.dual_coef.data) || !sanguine.kernel.all_finite(out.intercept) { fail .NonFinite }
+    out
+}
+
+/// The numbers of the support vectors in each machine, a row for each pair of classes.
+priv fn Duels.shares(m: Duels) -> sanguine.Matrix {
+    let count = m.classes.len()
+    let total = m.support.rows.len()
+    let out = sanguine.Matrix.zeros(count * (count - 1) / 2, total)
+    let starts: Vec<u64> = [0]
+    for c in m.counts { starts.push(starts[starts.len() - 1] + c) }
+    let at: u64 = 0
+    for i in 0..count {
+        for j in i + 1..count {
+            for k in starts[i]..starts[i + 1] { out.set(at, k, m.dual_coef.at(j - 1, k)) }
+            for k in starts[j]..starts[j + 1] { out.set(at, k, m.dual_coef.at(i, k)) }
+            at += 1
+        }
+    }
+    out
+}
+
+/// A column for each pair of classes, positive for the first. With two classes positive for the second.
+priv fn Duels.pair_scores(m: Duels, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if m.classes.is_empty() { fail .NotFitted }
+    let out = scores_of(m.support, x, m.shares())?
+    let wide = out.cols
+    for i in 0..out.data.len() { out.data[i] += m.intercept[i % wide] }
+    out
+}
+
+priv fn Duels.decision_function(m: Duels, x: sanguine.Matrix, shape: Shape) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let pairs = m.pair_scores(x)?
+    let count = m.classes.len()
+    if count == 2 || shape == .PerPair { return pairs }
+    let out = sanguine.Matrix.zeros(x.rows, count)
+    let sums: Vec<f64> = Vec.filled(count, 0.0)
+    for r in 0..x.rows {
+        for v in mut sums { v = 0.0 }
+        let at = r * pairs.cols
+        for i in 0..count {
+            for j in i + 1..count {
+                let v = pairs.data[at]
+                sums[i] += v
+                sums[j] -= v
+                out.data[r * count + (if v < 0.0 { j } else { i })] += 1.0
+                at += 1
+            }
+        }
+        for c in 0..count { out.data[r * count + c] += sums[c] / (3.0 * (sums[c].abs() + 1.0)) }
+    }
+    out
+}
+
+priv fn largest_place(xs: [f64]) -> u64 {
+    let best: u64 = 0
+    for i in 1..xs.len() { if xs[i] > xs[best] { best = i } }
+    best
+}
+
+/// The class with the most wins. When `breaks_ties`, how clear the wins were settles draws; otherwise the
+/// first class gets them.
+priv fn Duels.predict(m: Duels, x: sanguine.Matrix, breaks_ties: bool) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let count = m.classes.len()
+    if count > 2 && breaks_ties {
+        let scores = m.decision_function(x, .PerClass)?
+        return [m.classes[largest_place(scores.row(r))] for r in 0..x.rows]
+    }
+    let pairs = m.pair_scores(x)?
+    if count == 2 { return [m.classes[if v < 0.0 { 0u64 } else { 1 }] for v in pairs.data] }
+    let out = Vec.with_capacity<f64>(x.rows)
+    let wins: Vec<f64> = Vec.filled(count, 0.0)
+    for r in 0..x.rows {
+        for v in mut wins { v = 0.0 }
+        let at = r * pairs.cols
+        for i in 0..count {
+            for j in i + 1..count {
+                wins[if pairs.data[at] > 0.0 { i } else { j }] += 1.0
+                at += 1
+            }
+        }
+        out.push(m.classes[largest_place(wins)])
+    }
+    out
+}
+
+/// Chances of all classes that agree best with those of each pair (Wu, Lin and Weng, second method).
+priv fn joined(pairs: [f64], count: u64, mut out: [f64]) {
+    let q: Vec<f64> = Vec.filled(count * count, 0.0)
+    for t in 0..count {
+        for j in 0..count {
+            if j == t { continue }
+            q[t * count + t] += pairs[j * count + t] * pairs[j * count + t]
+            q[t * count + j] = -pairs[j * count + t] * pairs[t * count + j]
+        }
+    }
+    for v in mut out { v = 1.0 / count.to_f64() }
+    let turn: Vec<f64> = Vec.filled(count, 0.0)
+    for _ in 0..std.num.max(count, 100) {
+        let total: f64 = 0.0
+        for t in 0..count {
+            turn[t] = sanguine.kernel.dot(q[t * count..][..count], out)
+            total += out[t] * turn[t]
+        }
+        let worst: f64 = 0.0
+        for v in turn { worst = std.num.max(worst, (v - total).abs()) }
+        if worst < 0.005 / count.to_f64() { break }
+        for t in 0..count {
+            let own = q[t * count + t]
+            let gap = (total - turn[t]) / own
+            out[t] += gap
+            total = (total + gap * (gap * own + 2.0 * turn[t])) / (1.0 + gap) / (1.0 + gap)
+            for j in 0..count {
+                turn[j] = (turn[j] + gap * q[t * count + j]) / (1.0 + gap)
+                out[j] /= 1.0 + gap
+            }
+        }
+    }
+}
+
+/// The chance of each class.
+priv fn Duels.predict_proba(m: Duels, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if m.curves.is_empty() { fail .NotFitted }
+    let scores = m.pair_scores(x)?
+    let count = m.classes.len()
+    let sign = if count == 2 { -1.0 } else { 1.0 }
+    let out = sanguine.Matrix.zeros(x.rows, count)
+    let pairs: Vec<f64> = Vec.filled(count * count, 0.0)
+    for r in 0..x.rows {
+        let at: u64 = 0
+        for i in 0..count {
+            for j in i + 1..count {
+                let (a, b) = m.curves[at]
+                let v = sign * scores.at(r, at) * a + b
+                let p = if v >= 0.0 { (-v).exp() / (1.0 + (-v).exp()) } else { 1.0 / (1.0 + v.exp()) }
+                p = std.num.min(std.num.max(p, 1e-7), 1.0 - 1e-7)
+                pairs[i * count + j] = p
+                pairs[j * count + i] = 1.0 - p
+                at += 1
+            }
+        }
+        joined(pairs, count, mut out.data[r * count..][..count])
+    }
+    out
+}
+
+/// The line between each two classes, for a linear kernel.
+priv fn Duels.coef(m: Duels) -> sanguine.Matrix fails { sanguine.Error } {
+    if m.classes.is_empty() { fail .NotFitted }
+    if !(m.support.kernel is .Some(.Linear)) { fail .InvalidParameter { name: "kernel" } }
+    lines_of(m.support, m.shares())
+}
+
+priv fn effort_of(tolerance: f64, max_steps: Option<u64>, is_shrinking: bool, cache_mb: u64) -> Effort {
+    Effort { tolerance, max_steps: max_steps.unwrap_or(NOWHERE), is_shrinking, room: std.num.min(cache_mb, 1 << 40) << 20 }
+}
+
+/// Parts classes with the widest margin between them.
+/// sklearn: svm.SVC
+pub struct SVC {
+    /// The price of a mistake. A low one gives a wider, smoother margin.
+    pub c: f64 = 1.0
+    /// How alike two rows are.
+    pub kernel: Kernel = .Rbf(.Scale)
+    pub tolerance: f64 = 1e-3
+    /// Whether to set rows aside that no longer seem to matter. It only changes the speed.
+    pub is_shrinking: bool = true
+    /// Memory for similarities, in megabytes.
+    pub cache_mb: u64 = 200
+    /// At most this many steps for each machine.
+    pub max_steps: Option<u64> = .None
+    pub class_weight: sanguine.utils.ClassWeight = .Equal
+    /// Whether to learn chances as well, which takes six times as long.
+    pub has_chances: bool = false
+    /// Picks the rows that check the chances.
+    pub seed: u64 = 0
+    /// Whether draws between classes go to the clearer winner instead of the first.
+    pub breaks_ties: bool = false
+    pub shape: Shape = .PerClass
+    pub fitted: Duels = Duels {}
+}
+
+pub fn SVC.fit(mut m: SVC, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if !(m.c > 0.0) { fail .InvalidParameter { name: "c" } }
+    let seed: Option<u64> = if m.has_chances { .Some(m.seed) } else { .None }
+    m.fitted = Duels.fit(x, y, weights, m.class_weight, .Price(m.c), m.kernel, seed, effort_of(m.tolerance, m.max_steps, m.is_shrinking, m.cache_mb))?
+}
+
+/// How far each row is on the side of each class. Two classes give one column, positive for the second.
+pub fn SVC.decision_function(m: SVC, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.fitted.decision_function(x, m.shape)? }
+
+pub fn SVC.predict(m: SVC, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { m.fitted.predict(x, m.breaks_ties)? }
+
+/// A column for every class. Needs `has_chances`.
+pub fn SVC.predict_proba(m: SVC, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.fitted.predict_proba(x)? }
+
+/// Logarithm of `predict_proba`.
+pub fn SVC.predict_log_proba(m: SVC, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let found = m.predict_proba(x)?
+    for v in mut found.data { v = v.ln() }
+    found
+}
+
+/// The line between each two classes. Needs a linear kernel.
+pub fn SVC.coef(m: SVC) -> sanguine.Matrix fails { sanguine.Error } { m.fitted.coef()? }
