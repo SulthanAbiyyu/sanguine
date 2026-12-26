@@ -35,3 +35,8 @@ def mean_absolute_percentage_error():
 def max_error():
     y_true, y_pred = regression_pair(100_000)
     return lambda: metrics.max_error(y_true, y_pred)
+
+@case("100000 targets and predictions", features=["metrics.r2_score"], tolerance=1e-12)
+def r2_score():
+    y_true, y_pred = regression_pair(100_000)
+    return lambda: metrics.r2_score(y_true, y_pred)
