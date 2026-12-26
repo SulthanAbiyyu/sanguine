@@ -45,3 +45,11 @@ pub fn mean_absolute_percentage_error(y_true: [f64], y_pred: [f64], weights: [f6
     }
     check_score(sum / sanguine.kernel.total_weight(y_true.len(), weights), y_true, y_pred)?
 }
+
+/// Largest `|y_true - y_pred|`.
+/// sklearn: metrics.max_error
+pub fn max_error(y_true: [f64], y_pred: [f64]) -> f64 fails { sanguine.Error } {
+    check_targets(y_true, y_pred, [])?
+    let largest = sanguine.kernel.max_pairs(y_true, y_pred) { t, p => sanguine.kernel.magnitude(t - p) }
+    check_score(largest, y_true, y_pred)?
+}

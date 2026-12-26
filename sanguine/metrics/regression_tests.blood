@@ -36,3 +36,8 @@ test "mean_absolute_percentage_error matches scikit-learn" {
     assert close(mean_absolute_percentage_error(TRUE, PRED, [])?, 0.2841269841269841)
     assert close(mean_absolute_percentage_error(TRUE, PRED, WEIGHTS)?, 0.47619047619047616)
 }
+
+test "max_error matches scikit-learn" {
+    assert max_error(TRUE, PRED)? == 1.0
+    assert try { max_error([1.0, 2.0], [0.0 / 0.0, 2.0])? } is .Err(.NonFinite)
+}
