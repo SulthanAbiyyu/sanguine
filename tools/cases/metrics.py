@@ -593,3 +593,7 @@ def make_scorer():
 def get_scorer():
     y, model = two_class_answers(100_000)
     return lambda: metrics.get_scorer("roc_auc")(model, None, y)
+
+@case("all names but the four for several labels per row", features=["metrics.get_scorer_names"], tolerance=0)
+def get_scorer_names():
+    return lambda: np.array([len(n) for n in metrics.get_scorer_names() if not n.endswith("_samples")])

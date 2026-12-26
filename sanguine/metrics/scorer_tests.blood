@@ -58,3 +58,12 @@ test "get_scorer refuses unknown names and useless weights" {
     let bad = try get_scorer("rand_score")?.score<sanguine.Error>(TWO_TRUE, TWO_SURE, two_answers)
     assert bad == .Err(.InvalidParameter { name: "weights" })
 }
+
+test "get_scorer knows all of get_scorer_names" {
+    let names = get_scorer_names()
+    assert names.len() == 54
+    for i in 0..names.len() {
+        assert (try get_scorer(names[i])).is_ok()
+        assert i == 0 || std.Ord.cmp(names[i - 1], names[i]) == .Less
+    }
+}

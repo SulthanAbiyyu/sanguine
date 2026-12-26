@@ -649,3 +649,7 @@ fn get_scorer(mut c: Case) fails { sanguine.Error } {
     let (y, sure) = two_class_answers(100_000)
     c.run() { [sanguine.metrics.get_scorer("roc_auc")?.score<sanguine.Error>(y, [], { _ => sure.clone() })?] }?
 }
+
+fn get_scorer_names(mut c: Case) {
+    c.run() { [name.len().to_f64() for name in sanguine.metrics.get_scorer_names()] }
+}
