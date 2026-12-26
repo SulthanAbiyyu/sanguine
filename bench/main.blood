@@ -469,6 +469,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "OneVsOneClassifier" => OneVsOneClassifier(mut c)?
             "OutputCodeClassifier" => OutputCodeClassifier(mut c)?
             "MultiOutputRegressor" => MultiOutputRegressor(mut c)?
+            "MultiOutputClassifier" => MultiOutputClassifier(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

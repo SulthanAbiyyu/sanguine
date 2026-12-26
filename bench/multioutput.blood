@@ -21,3 +21,10 @@ fn MultiOutputRegressor(mut c: Case) needs { sanguine.linalg.Products } fails { 
     c.run() { let m = sanguine.multioutput.Regressor.fit<sanguine.linear_model.Ridge, sanguine.Error>(x, y, { a, b => fitted(1.0, a, b)? })?
  m.predict<sanguine.linear_model.Ridge, sanguine.Error>(x, { m, a => m.predict(a)? })?.data }?
 }
+
+fn MultiOutputClassifier(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, _) = camps(20_000, 20, 6)
+    let y = spread_marks(x)
+    c.run() { let m = sanguine.multioutput.Classifier.fit<sanguine.linear_model.LogisticRegression, sanguine.Error>(x, y, { a, b => logit(a, b)? })?
+ m.predict<sanguine.linear_model.LogisticRegression, sanguine.Error>(x, { m, a => m.predict(a)? })?.data }?
+}

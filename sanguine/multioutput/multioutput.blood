@@ -33,3 +33,38 @@ pub fn Regressor.fit<M, E>(x: sanguine.Matrix, y: sanguine.Matrix, fit: (sanguin
 
 /// A column per target.
 pub fn Regressor.predict<M, E>(m: Regressor<M>, x: sanguine.Matrix, guess: (M, sanguine.Matrix) -> Vec<f64> fails E) -> sanguine.Matrix fails { sanguine.Error, E } { each_answer<M, E>(m.models, x, guess)? }
+
+/// One classifier per target.
+/// sklearn: multioutput.MultiOutputClassifier
+pub struct Classifier<M> {
+    pub models: Vec<M>
+    /// The classes of each target.
+    pub classes: Vec<Vec<f64>>
+}
+
+pub fn Classifier.fit<M, E>(x: sanguine.Matrix, y: sanguine.Matrix, fit: (sanguine.Matrix, Vec<f64>) -> M fails E) -> Classifier<M> fails { sanguine.Error, E } {
+    let models = each_target<M, E>(x, y, fit)?
+    let classes: Vec<Vec<f64>> = []
+    for t in 0..y.cols { classes.push(sanguine.labels.distinct(y.column(t))?) }
+    Classifier<M> { models, classes }
+}
+
+/// A column per target.
+pub fn Classifier.predict<M, E>(m: Classifier<M>, x: sanguine.Matrix, guess: (M, sanguine.Matrix) -> Vec<f64> fails E) -> sanguine.Matrix fails { sanguine.Error, E } { each_answer<M, E>(m.models, x, guess)? }
+
+/// The chances of all classes, a table per target.
+pub fn Classifier.predict_proba<M, E>(m: Classifier<M>, x: sanguine.Matrix, chances: (M, sanguine.Matrix) -> sanguine.Matrix fails E) -> Vec<sanguine.Matrix> fails { sanguine.Error, E } {
+    let out: Vec<sanguine.Matrix> = []
+    for model in m.models { out.push(chances(model, x)?) }
+    out
+}
+
+/// The share of rows where every target is right.
+pub fn Classifier.score<M, E>(m: Classifier<M>, x: sanguine.Matrix, y: sanguine.Matrix, guess: (M, sanguine.Matrix) -> Vec<f64> fails E) -> f64 fails { sanguine.Error, E } {
+    if y.cols != m.models.len() { fail sanguine.Error.Shape { expected: m.models.len(), actual: y.cols } }
+    sanguine.check_paired(x.rows, y.rows)?
+    let got = m.predict<M, E>(x, guess)?
+    let right: u64 = 0
+    for i in 0..x.rows { if got.row(i) == y.row(i) { right += 1 } }
+    right.to_f64() / x.rows.to_f64()
+}

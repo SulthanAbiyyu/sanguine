@@ -52,3 +52,17 @@ test "MultiOutputRegressor matches scikit-learn" {
         assert (try Regressor.fit<sanguine.linear_model.Ridge, sanguine.Error>(t.q, t.many, { a, b => ridge(a, b)? })).is_err()
     }
 }
+
+test "MultiOutputClassifier matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let t = told4()
+        let marks = flags(t.many)
+        let m = Classifier.fit<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.x, marks, { a, b => logit(a, b)? })?
+        assert m.predict<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.q, { m, a => m.predict(a)? })?.data == [0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        let chances = m.predict_proba<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.q, { m, a => m.predict_proba(a)? })?
+        assert near(chances[0].data, [0.7234514808646493, 0.2765485191353507, 0.13867032528206613, 0.8613296747179339, 0.05758037161335128, 0.9424196283866487, 0.047940110557759485, 0.9520598894422405, 0.9144552536463773, 0.08554474635362272, 0.15918398508414622, 0.8408160149158538, 0.4956595714887999, 0.5043404285112001, 0.5988739198336321, 0.40112608016636786, 0.9493196150719123, 0.0506803849280877], 1e-6)
+        assert near(chances[2].data, [0.672408331956496, 0.327591668043504, 0.520112007995688, 0.4798879920043119, 0.05571789584240272, 0.9442821041575973, 0.2851364246029644, 0.7148635753970356, 0.9398769619982097, 0.06012303800179026, 0.2375030083705033, 0.7624969916294967, 0.5901917248987554, 0.40980827510124457, 0.8143170619591497, 0.18568293804085031, 0.9672658213598401, 0.032734178640159914], 1e-6)
+        assert (m.score<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.x, marks, { m, a => m.predict(a)? })? - 0.6833333333333333).abs() < 1e-12 && m.classes.len() == 3
+        assert (try m.score<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.x, t.x.select_columns([0]), { m, a => m.predict(a)? })).is_err()
+    }
+}

@@ -18,3 +18,9 @@ def MultiOutputRegressor():
     x, _ = camps(20_000, 20, 6)
     y = spread_targets(x)
     return lambda: multioutput.MultiOutputRegressor(Ridge()).fit(x, y).predict(x)
+
+@case("20000 rows, 20 columns, 8 targets, LogisticRegression", features=['multioutput.MultiOutputClassifier'], tolerance=0)
+def MultiOutputClassifier():
+    x, _ = camps(20_000, 20, 6)
+    y = spread_marks(x)
+    return lambda: multioutput.MultiOutputClassifier(LogisticRegression(tol=1e-8, max_iter=1000)).fit(x, y).predict(x)
