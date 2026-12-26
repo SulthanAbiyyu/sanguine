@@ -172,6 +172,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "polynomial_features" => polynomial_features(mut c)?
             "function_transformer" => function_transformer(mut c)?
             "k_bins_discretizer" => k_bins_discretizer(mut c)?
+            "quantile_transformer" => quantile_transformer(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

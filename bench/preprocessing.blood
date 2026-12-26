@@ -151,3 +151,9 @@ fn k_bins_discretizer(mut c: Case) fails { sanguine.Error } {
     c.run() { { let encoder = sanguine.preprocessing.KBinsDiscretizer {}
  sanguine.fit_transform(mut encoder, x)?.data } }?
 }
+
+fn quantile_transformer(mut c: Case) fails { sanguine.Error } {
+    let x = samples(20_000, 10)
+    c.run() { { let scaler = sanguine.preprocessing.QuantileTransformer { target: .Normal }
+ sanguine.fit_transform(mut scaler, x)?.data } }?
+}

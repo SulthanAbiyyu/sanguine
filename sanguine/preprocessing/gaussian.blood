@@ -1,0 +1,141 @@
+/// Reshapes columns so that their values follow a known distribution.
+namespace sanguine.preprocessing
+
+/// The distribution that `QuantileTransformer` aims for.
+@derive(Copy, Eq)
+pub enum Target { Uniform, Normal }
+
+/// Replaces each value with its rank among the training values, as a fraction or as the normal value
+/// at that rank. NaN stays NaN.
+/// sklearn: preprocessing.QuantileTransformer
+pub struct QuantileTransformer {
+    /// How many quantiles of each column to keep.
+    pub count: u64 = 1000
+    pub target: Target = .Uniform
+    /// Learns from this many rows drawn with replacement when there are more. 0 means all rows.
+    pub subsample: u64 = 10_000
+    pub seed: u64 = 0
+    /// `count` ascending values per column.
+    pub quantiles: Vec<Vec<f64>> = []
+}
+
+/// Rank of quantile `k`, from 0 to 1.
+@inline
+priv fn QuantileTransformer.rank(m: QuantileTransformer, k: u64) -> f64 {
+    let last = m.quantiles[0].len() - 1
+    if k == last { 1.0 } else { k.to_f64() * (1.0 / last.to_f64()) }
+}
+
+/// Closest to 0 and 1 that ranks may come before turning into normal values.
+const RANK_MARGIN: f64 = 1e-7
+
+/// The place of `v` among ascending `points`: how many are at most `v`.
+@inline
+priv fn upper_place(points: [f64], v: f64) -> u64 {
+    let start: u64 = 0
+    let len = points.len()
+    while len > 1 {
+        let half = len / 2
+        start += if points[start + half - 1] <= v { half } else { 0 }
+        len -= half
+    }
+    start + (if points[start] <= v { 1 } else { 0 })
+}
+
+impl sanguine.Transformer for QuantileTransformer {
+    fn fit(mut m: Self, x: sanguine.Matrix) fails { sanguine.Error } {
+        check_table(x, x.cols)?
+        if m.count < 2 { fail .InvalidParameter { name: "count" } }
+        if m.subsample > 0 && m.count > m.subsample { fail .InvalidParameter { name: "subsample" } }
+        let r = sanguine.random.State.seeded(m.seed)
+        let picked = if m.subsample > 0 && m.subsample < x.rows { r.integers(x.rows, m.subsample) } else { [i for i in 0..x.rows] }
+        let step = 1.0 / (m.count - 1).to_f64()
+        m.quantiles = []
+        let values = Vec.with_capacity<f64>(picked.len())
+        for j in 0..x.cols {
+            values.clear()
+            for i in picked {
+                let v = x.at(i, j)
+                if !v.is_nan() { values.push(v) }
+            }
+            if values.is_empty() {
+                m.quantiles.push(Vec.filled(m.count, std.f64.NAN))
+                continue
+            }
+            std.slice.sort_f64(mut values)
+            let points = Vec.with_capacity<f64>(m.count)
+            for k in 0..m.count - 1 { points.push(step_quantile(values, k.to_f64() * step * 100.0 / 100.0)) }
+            points.push(values[values.len() - 1])
+            m.quantiles.push(points)
+        }
+    }
+
+    fn transform(m: Self, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+        if m.quantiles.is_empty() { fail .NotFitted }
+        check_table(x, m.quantiles.len())?
+        let last = m.quantiles[0].len() - 1
+        let ranks = [m.rank(k) for k in 0..last + 1]
+        let (low_end, high_end) = (sanguine.normal.quantile(RANK_MARGIN), sanguine.normal.quantile(1.0 - RANK_MARGIN))
+        let out = sanguine.Matrix.zeros(x.rows, x.cols)
+        for j in 0..x.cols {
+            let points = m.quantiles[j].view_of()
+            let margin = if m.target == .Normal { RANK_MARGIN } else { 0.0 }
+            for i in 0..x.rows {
+                let v = x.at(i, j)
+                if v.is_nan() || points[0].is_nan() {
+                    out.set(i, j, v)
+                    continue
+                }
+                let rank = if v - margin <= points[0] {
+                    0.0
+                } else if v + margin >= points[last] {
+                    1.0
+                } else {
+                    let below = upper_place(points, v) - 1
+                    if points[below] == v {
+                        // Equal quantiles share the middle of their ranks.
+                        let first = below
+                        while first > 0 && points[first - 1] == v { first -= 1 }
+                        0.5 * (ranks[below] + ranks[first])
+                    } else {
+                        ranks[below] + (ranks[below + 1] - ranks[below]) / (points[below + 1] - points[below]) * (v - points[below])
+                    }
+                }
+                let value = match m.target {
+                    .Uniform => rank
+                    .Normal => std.f64.min(std.f64.max(sanguine.normal.quantile(rank), low_end), high_end)
+                }
+                out.set(i, j, value)
+            }
+        }
+        out
+    }
+}
+
+/// Undoes `transform`, up to the spacing of the quantiles.
+pub fn QuantileTransformer.inverse_transform(m: QuantileTransformer, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    if m.quantiles.is_empty() { fail .NotFitted }
+    check_table(x, m.quantiles.len())?
+    let last = m.quantiles[0].len() - 1
+    let out = sanguine.Matrix.zeros(x.rows, x.cols)
+    let margin = if m.target == .Normal { RANK_MARGIN } else { 0.0 }
+    for i in 0..x.rows {
+        for j in 0..x.cols {
+            let points = m.quantiles[j].view_of()
+            let rank = if m.target == .Normal { sanguine.normal.cdf(x.at(i, j)) } else { x.at(i, j) }
+            let value = if rank.is_nan() {
+                rank
+            } else if rank - margin <= 0.0 {
+                points[0]
+            } else if rank + margin >= 1.0 {
+                points[last]
+            } else {
+                let place = rank * last.to_f64()
+                let below = std.num.min(place.to_u64(), last - 1)
+                points[below] + (points[below + 1] - points[below]) * (place - below.to_f64())
+            }
+            out.set(i, j, value)
+        }
+    }
+    out
+}

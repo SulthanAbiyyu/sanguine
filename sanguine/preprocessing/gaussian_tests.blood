@@ -1,0 +1,22 @@
+namespace sanguine.preprocessing
+
+test "QuantileTransformer ranks values, shares ranks between equals and keeps NaN" {
+    let x = sanguine.Matrix { rows: 6, cols: 1, data: [1.0, 2.0, 2.0, 2.0, 5.0, HOLE] }
+    let scaler = QuantileTransformer { count: 5 }
+    let out = sanguine.fit_transform(mut scaler, x)?
+    assert near(out.data, [0.0, 0.5, 0.5, 0.5, 1.0, HOLE])
+    let later = scaler.transform(sanguine.Matrix { rows: 3, cols: 1, data: [-9.0, 3.5, 9.0] })?
+    assert near(later.data, [0.0, 0.875, 1.0])
+    let bad = QuantileTransformer { count: 50, subsample: 20 }
+    assert try { bad.fit(x)? } is .Err(.InvalidParameter { .. })
+}
+
+test "QuantileTransformer undoes itself for both targets" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    let x = sanguine.Matrix { rows: 50, cols: 2, data: r.normals(100) }
+    for target in [Target.Uniform, Target.Normal] {
+        let scaler = QuantileTransformer { count: 50, target }
+        let back = scaler.inverse_transform(sanguine.fit_transform(mut scaler, x)?)?
+        for i in 0..100 { assert (back.data[i] - x.data[i]).abs() < 1e-9 }
+    }
+}
