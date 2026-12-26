@@ -1,0 +1,43 @@
+namespace sanguine.stats
+
+test "select agrees with sorting, with and without repeats" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    for n in [1u64, 2, 25, 100, 1000] {
+        for distinct in [3u64, 1_000_000] {
+            let xs = [r.below(distinct).to_f64() for _ in 0..n]
+            let sorted = xs.clone()
+            std.slice.sort_f64(mut sorted)
+            let k = r.below(n)
+            assert select(mut xs, k) == sorted[k]
+            for i in 0..n { assert if i < k { xs[i] <= xs[k] } else { xs[i] >= xs[k] } }
+        }
+    }
+}
+
+test "median of odd, even and invalid input" {
+    assert median([3.0, 1.0, 2.0])? == 2.0
+    assert median([4.0, 1.0, 2.0, 3.0])? == 2.5
+    assert try { median([])? } is .Err(.Empty)
+    assert try { median([0.0 / 0.0])? } is .Err(.NonFinite)
+}
+
+test "quantile averages only when the weight lands between two values" {
+    let xs: [f64; 4] = [4.0, 1.0, 3.0, 2.0]
+    assert quantile(xs, [], 0.5)? == 2.5
+    assert quantile(xs, [], 0.6)? == 3.0
+    assert quantile(xs, [], 0.0)? == 1.0
+    assert quantile(xs, [], 1.0)? == 4.0
+    assert quantile(xs, [1.0, 1.0, 1.0, 1.0], 0.5)? == 2.5
+    assert quantile(xs, [0.0, 1.0, 5.0, 1.0], 0.5)? == 3.0
+    assert quantile(xs, [0.0, 0.0, 0.0, 0.0], 0.5)?.is_nan()
+}
+
+test "equal weights and no weights agree" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    let xs = r.normals(101 + r.below(2))
+    let ones: Vec<f64> = Vec.filled(xs.len(), 1.0)
+    for step in 0..21 {
+        let fraction = step.to_f64() / 20.0
+        assert quantile(xs, ones, fraction)? == quantile(xs, [], fraction)?
+    }
+}

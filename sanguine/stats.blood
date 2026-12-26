@@ -1,0 +1,120 @@
+/// Order statistics.
+namespace sanguine.stats
+
+const SMALL: u64 = 24
+const SAMPLE: u64 = 33
+
+priv fn insertion_sort(mut xs: [f64]) {
+    for i in 1..xs.len() {
+        let value = xs[i]
+        let j = i
+        while j > 0 && xs[j - 1] > value {
+            xs[j] = xs[j - 1]
+            j -= 1
+        }
+        xs[j] = value
+    }
+}
+
+/// Moves values below `pivot` (or equal to it, when `keep_equal`) to the front and counts them.
+/// The swap always happens, so random data costs no branch mispredictions.
+priv fn partition(mut xs: [f64], pivot: f64, keep_equal: bool) -> u64 {
+    let front: u64 = 0
+    for i in 0..xs.len() {
+        let value = xs[i]
+        xs[i] = xs[front]
+        xs[front] = value
+        front += if value < pivot || (keep_equal && value == pivot) { 1 } else { 0 }
+    }
+    front
+}
+
+/// A pivot just past rank `k`, judged from an even sample, so that the next range is short.
+priv fn pick_pivot(xs: [f64], k: u64) -> f64 {
+    let sample: [f64; 33] = [0.0; 33]
+    for i in 0..SAMPLE { sample[i] = xs[i * (xs.len() - 1) / (SAMPLE - 1)] }
+    insertion_sort(mut sample)
+    let rank = k * SAMPLE / xs.len()
+    let shifted = if rank < SAMPLE / 2 { rank + 2 } else { rank - std.num.min(rank, 2) }
+    sample[shifted]
+}
+
+/// Rearranges `xs` so that `xs[k]` holds what sorting would put there, with nothing larger before
+/// it and nothing smaller after it. The values must not include NaN.
+pub fn select(mut xs: [f64], k: u64) -> f64 requires k < xs.len() {
+    let low: u64 = 0
+    let high = xs.len()
+    while high - low > SMALL {
+        let pivot = pick_pivot(xs[low..high], k - low)
+        let below = partition(mut xs[low..high], pivot, false)
+        if k < low + below {
+            high = low + below
+            continue
+        }
+        low += below
+        let equal = partition(mut xs[low..high], pivot, true)
+        if k < low + equal { return pivot }
+        low += equal
+    }
+    insertion_sort(mut xs[low..high])
+    xs[k]
+}
+
+/// Middle value, or the mean of the middle two.
+pub fn median(move xs: Vec<f64>) -> f64 fails { sanguine.Error } {
+    let n = xs.len()
+    if n == 0 { fail .Empty }
+    if !sanguine.kernel.all_finite(xs) { fail .NonFinite }
+    let upper = select(mut xs, n / 2)
+    if n % 2 == 1 { return upper }
+    let lower = -std.f64.INFINITY
+    for i in 0..n / 2 { lower = std.f64.max(lower, xs[i]) }
+    (lower + upper) / 2.0
+}
+
+@derive(Copy)
+priv struct Weighted {
+    value: f64
+    weight: f64
+}
+
+/// The value at which the running weight, in sorted order, reaches `fraction` of the total. When it
+/// lands exactly between two values, returns their mean ("averaged inverted CDF").
+///
+/// An empty `weights` means one per value. NaN when every weight is zero.
+pub fn quantile(xs: [f64], weights: [f64], fraction: f64) -> f64 fails { sanguine.Error } {
+    let n = xs.len()
+    if n == 0 { fail .Empty }
+    if !sanguine.kernel.all_finite(xs) { fail .NonFinite }
+    if !(fraction >= 0.0 && fraction <= 1.0) { fail .InvalidParameter { name: "fraction" } }
+    if weights.is_empty() { return equal_weight_quantile(xs, fraction) }
+    if weights.len() != n { fail .Shape { expected: n, actual: weights.len() } }
+
+    let sorted = [Weighted { value: xs[i], weight: weights[i] } for i in 0..n if weights[i] > 0.0]
+    if sorted.is_empty() { return std.f64.NAN }
+    sorted.sort_unstable_by { a, b => if a.value < b.value { .Less } else if a.value > b.value { .Greater } else { .Equal } }
+    let total = 0.0
+    for item in sorted { total += item.weight }
+    let target = fraction * total
+    let running = 0.0
+    for i in 0..sorted.len() {
+        running += sorted[i].weight
+        if running >= target || i + 1 == sorted.len() {
+            let between = running - target <= std.f64.EPSILON && i + 1 < sorted.len()
+            return if between { (sorted[i].value + sorted[i + 1].value) / 2.0 } else { sorted[i].value }
+        }
+    }
+    std.f64.NAN
+}
+
+priv fn equal_weight_quantile(xs: [f64], fraction: f64) -> f64 {
+    let n = xs.len()
+    let target = fraction * n.to_f64()
+    let at = std.num.min(std.num.max(target.ceil(), 1.0).to_u64() - 1, n - 1)
+    let ordered = xs.to_vec()
+    let value = select(mut ordered, at)
+    if at + 1 == n || (at + 1).to_f64() - target > std.f64.EPSILON { return value }
+    let next = std.f64.INFINITY
+    for i in at + 1..n { next = std.f64.min(next, ordered[i]) }
+    (value + next) / 2.0
+}
