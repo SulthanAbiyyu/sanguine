@@ -1,0 +1,121 @@
+/// Many classes from models that only know two.
+namespace sanguine.multiclass
+
+/// What the scores of a model for two classes are. Models are trained with 1 for the second class and 0 for
+/// the first, and higher scores speak for the second.
+@derive(Copy, Eq)
+pub enum Told {
+    /// Any numbers, with 0 between the classes.
+    Decisions
+    /// From 0 to 1.
+    Chances
+}
+
+priv fn Told.cut(t: Told) -> f64 { match t { .Decisions => 0.0, .Chances => 0.5 } }
+
+/// A model for two classes, or the only answer that came up in training.
+pub enum Side<M> {
+    Always(f64)
+    Model(M)
+}
+
+/// `low` stands for the first class in the answer of a model that never saw the other one.
+priv fn trained<M, E>(x: sanguine.Matrix, marks: Vec<f64>, low: f64, fit: (sanguine.Matrix, Vec<f64>) -> M fails E) -> Side<M> fails E {
+    let first = marks[0]
+    for v in marks { if v != first { return .Model(fit(x, marks)?) } }
+    .Always(if first == 0.0 { low } else { first })
+}
+
+priv fn asked<M, E>(side: Side<M>, x: sanguine.Matrix, score: (M, sanguine.Matrix) -> Vec<f64> fails E) -> Vec<f64> fails { sanguine.Error, E } {
+    let out: Vec<f64> = match side {
+        .Always(v) => Vec.filled(x.rows, v)
+        .Model(m) => score(m, x)?
+    }
+    if out.len() != x.rows { fail sanguine.Error.Shape { expected: x.rows, actual: out.len() } }
+    out
+}
+
+/// The scores of all models, a column for each.
+priv fn table<M, E>(sides: [Side<M>], x: sanguine.Matrix, score: (M, sanguine.Matrix) -> Vec<f64> fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
+    let out = sanguine.Matrix.zeros(x.rows, sides.len())
+    for t in 0..sides.len() {
+        let own = asked<M, E>(sides[t], x, score)?
+        for i in 0..x.rows { out.set(i, t, own[i]) }
+    }
+    out
+}
+
+/// The first of the largest values.
+priv fn top(xs: [f64]) -> u64 {
+    let best: u64 = 0
+    for j in 1..xs.len() { if xs[j] > xs[best] { best = j } }
+    best
+}
+
+/// One model per class, which tells it from all others.
+/// sklearn: multiclass.OneVsRestClassifier
+pub struct OneVsRestClassifier<M> {
+    pub classes: Vec<f64>
+    /// One for each class. A single one if there are two classes.
+    pub models: Vec<Side<M>>
+    /// Whether rows can have any number of classes.
+    pub is_multilabel: bool
+}
+
+/// `fit` trains a model for the targets 0 and 1.
+pub fn OneVsRestClassifier.fit<M, E>(x: sanguine.Matrix, y: [f64], fit: (sanguine.Matrix, Vec<f64>) -> M fails E) -> OneVsRestClassifier<M> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.rows, y.len())?
+    let classes = sanguine.labels.distinct(y)?
+    let marks = sanguine.preprocessing.label_binarize(y, classes, 0.0, 1.0)?
+    let models: Vec<Side<M>> = []
+    for t in 0..marks.cols { models.push(trained<M, E>(x, marks.column(t), 0.0, fit)?) }
+    OneVsRestClassifier<M> { classes, models, is_multilabel: false }
+}
+
+/// Takes a row of zeros and ones per row, with a column per class.
+pub fn OneVsRestClassifier.fit_multilabel<M, E>(x: sanguine.Matrix, y: sanguine.Matrix, fit: (sanguine.Matrix, Vec<f64>) -> M fails E) -> OneVsRestClassifier<M> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.rows, y.rows)?
+    if y.cols == 0 { fail sanguine.Error.Empty }
+    for v in y.data { if v != 0.0 && v != 1.0 { fail sanguine.Error.InvalidTarget } }
+    let models: Vec<Side<M>> = []
+    for t in 0..y.cols { models.push(trained<M, E>(x, y.column(t), 0.0, fit)?) }
+    OneVsRestClassifier<M> { classes: [t.to_f64() for t in 0..y.cols], models, is_multilabel: true }
+}
+
+/// The scores of the models, a column for each.
+pub fn OneVsRestClassifier.decision_function<M, E>(m: OneVsRestClassifier<M>, x: sanguine.Matrix, score: (M, sanguine.Matrix) -> Vec<f64> fails E) -> sanguine.Matrix fails { sanguine.Error, E } { table<M, E>(m.models, x, score)? }
+
+/// The class with the highest score.
+pub fn OneVsRestClassifier.predict<M, E>(m: OneVsRestClassifier<M>, x: sanguine.Matrix, told: Told, score: (M, sanguine.Matrix) -> Vec<f64> fails E) -> Vec<f64> fails { sanguine.Error, E } {
+    if m.is_multilabel { fail sanguine.Error.InvalidTarget }
+    let scores = table<M, E>(m.models, x, score)?
+    if m.models.len() == 1 { return [if v > told.cut() { m.classes[m.classes.len() - 1] } else { m.classes[0] } for v in scores.data] }
+    [m.classes[top(scores.row(i))] for i in 0..x.rows]
+}
+
+/// Zeros and ones, a column per class, after `fit_multilabel`.
+pub fn OneVsRestClassifier.predict_multilabel<M, E>(m: OneVsRestClassifier<M>, x: sanguine.Matrix, told: Told, score: (M, sanguine.Matrix) -> Vec<f64> fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
+    if !m.is_multilabel { fail sanguine.Error.InvalidTarget }
+    let out = table<M, E>(m.models, x, score)?
+    for v in mut out.data { v = if v > told.cut() { 1.0 } else { 0.0 } }
+    out
+}
+
+/// Chances that add up to 1, unless rows can have many classes. `chance` gives that of the second class.
+pub fn OneVsRestClassifier.predict_proba<M, E>(m: OneVsRestClassifier<M>, x: sanguine.Matrix, chance: (M, sanguine.Matrix) -> Vec<f64> fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
+    let own = table<M, E>(m.models, x, chance)?
+    if m.is_multilabel { return own }
+    let out = if m.models.len() > 1 { own } else {
+        let two = sanguine.Matrix.zeros(x.rows, 2)
+        for i in 0..x.rows {
+            two.set(i, 0, 1.0 - own.data[i])
+            two.set(i, 1, own.data[i])
+        }
+        two
+    }
+    for i in 0..x.rows {
+        let sum = sanguine.kernel.sum(out.row(i))
+        if sum != 0.0 { for j in 0..out.cols { out.set(i, j, out.at(i, j) / sum) } }
+    }
+    out
+}

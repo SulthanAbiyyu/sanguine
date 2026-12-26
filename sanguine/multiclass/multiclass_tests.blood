@@ -1,0 +1,67 @@
+namespace sanguine.multiclass
+
+fn near(a: [f64], b: [f64], slack: f64) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if !((a[i] - b[i]).abs() <= slack) { return false } }
+    true
+}
+
+/// Rows of four classes, rows to ask about, a target of two classes and three numbers for each row.
+struct Told4 {
+    x: sanguine.Matrix
+    q: sanguine.Matrix
+    y: Vec<f64>
+    b: Vec<f64>
+    many: sanguine.Matrix
+}
+
+fn told4() -> Told4 {
+    let r = sanguine.random.State.seeded(8)
+    let x = sanguine.Matrix { rows: 60, cols: 3, data: r.normals(180) }
+    let e = sanguine.Matrix { rows: 60, cols: 2, data: r.normals(120) }
+    for i in 0u64..60 { if i % 4 > 0 { x.set(i, i % 4 - 1, x.at(i, i % 4 - 1) + 2.0) } }
+    let many = sanguine.Matrix.zeros(60, 3)
+    for i in 0u64..60 {
+        many.set(i, 0, x.at(i, 0) * 2.0 + e.at(i, 0))
+        many.set(i, 1, x.at(i, 1) - x.at(i, 2) + e.at(i, 1))
+        many.set(i, 2, x.at(i, 0) + e.at(i, 1))
+    }
+    let q = sanguine.Matrix { rows: 9, cols: 3, data: [v * 0.8 + 0.1 for v in x.data[..27]] }
+    Told4 { x: x.clone(), q, y: [(i % 4).to_f64() for i in 0u64..60], b: [if x.at(i, 0) + e.at(i, 0) > 0.5 { 1.0 } else { 0.0 } for i in 0u64..60], many }
+}
+
+fn flags(t: sanguine.Matrix) -> sanguine.Matrix { sanguine.Matrix { rows: t.rows, cols: t.cols, data: [if v > 0.3 { 1.0 } else { 0.0 } for v in t.data] } }
+
+fn logit(x: sanguine.Matrix, y: [f64]) -> sanguine.linear_model.LogisticRegression needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let m = sanguine.linear_model.LogisticRegression { tolerance: 1e-10, max_rounds: 1000 }
+    m.fit(x, y, [])?
+    m
+}
+
+fn bayes(x: sanguine.Matrix, y: [f64]) -> sanguine.naive_bayes.GaussianNB fails { sanguine.Error } {
+    let m = sanguine.naive_bayes.GaussianNB {}
+    m.fit(x, y, [])?
+    m
+}
+
+test "OneVsRestClassifier matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let t = told4()
+        let m = OneVsRestClassifier.fit<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.x, t.y, { a, b => logit(a, b)? })?
+        assert near(m.decision_function<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.q, { m, a => m.decision_function(a)?.data.clone() })?.data, [0.03406596660236483, -1.7746181536855137, -0.8815343455422795, -4.9027376320042695, -2.1439792551396306, -0.9913923529355788, -5.050531156108691, 1.2636552667174765, -3.7368664183067732, -2.360950979866819, 1.4442899336589523, -2.579761713786063, -3.622675440204467, -1.7303194961463026, -4.302167444835316, 2.7557188963704675, 0.5425053156288491, -3.1499877886144447, -2.7756625017185743, -2.3984279542736187, -1.8538221451776913, -0.8065862015807654, -1.539483243906233, -2.8639626646775773, -1.978268766856336, -3.7546845616456297, -0.8352629057166123, -1.0746965702372382, -1.6793307354440703, -3.8710210681180444, -2.8959832863465023, 0.8232396897981182, 0.3831636480940791, -4.359075129060909, -2.733704907549, -1.2854115435633142], 1e-6)
+        assert m.predict<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.q, .Decisions, { m, a => m.decision_function(a)?.data.clone() })? == [0.0, 3.0, 2.0, 3.0, 0.0, 1.0, 2.0, 3.0, 0.0]
+        assert m.predict<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.q, .Chances, { m, a => m.predict_proba(a)?.column(1) })? == [0.0, 3.0, 2.0, 3.0, 0.0, 1.0, 2.0, 3.0, 0.0]
+        assert near(m.predict_proba<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.q, { m, a => m.predict_proba(a)?.column(1) })?.data, [0.5331940019475738, 0.1520043189986253, 0.30707245735075417, 0.007729221703046675, 0.0903060422511806, 0.23299611762701805, 0.0054798702415374215, 0.6712179698802639, 0.023531886833749578, 0.08715413981992902, 0.8180811948884553, 0.07123277845786607, 0.02301998824464204, 0.13320870468635448, 0.01181988337253168, 0.8319514236964718, 0.7755327643963731, 0.050392562338031265, 0.07192937226977374, 0.10214530099582195, 0.2007429835472074, 0.4574716316878658, 0.26179334517903363, 0.07999203958589306, 0.17322496627645012, 0.03260874919906363, 0.43131543801164063, 0.3628508465128457, 0.16995229429176706, 0.02206982360715441, 0.05660511250110362, 0.7513727695999749, 0.6719743632494946, 0.01427117732071277, 0.06894899441107605, 0.24480546501871667], 1e-6)
+        let two = OneVsRestClassifier.fit<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.x, t.b, { a, b => logit(a, b)? })?
+        assert two.predict<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.q, .Decisions, { m, a => m.decision_function(a)?.data.clone() })? == [0.0, 1.0, 1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+        assert near(two.predict_proba<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.q, { m, a => m.predict_proba(a)?.column(1) })?.data, [0.7867017702772495, 0.21329822972275048, 0.35250511764827164, 0.6474948823517284, 0.21856678406867502, 0.781433215931325, 0.1876226637368128, 0.8123773362631872, 0.8886151167546366, 0.11138488324536348, 0.40143202365280883, 0.5985679763471912, 0.6042927575539301, 0.39570724244606986, 0.6572118645499462, 0.3427881354500538, 0.9113645679076015, 0.08863543209239856], 1e-6)
+        // Every row has the last class, so that there is nothing to train for it.
+        let marks = flags(t.many)
+        for i in 0u64..60 { marks.set(i, 2, 1.0) }
+        let many = OneVsRestClassifier.fit_multilabel<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.x, marks, { a, b => logit(a, b)? })?
+        assert many.predict_multilabel<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.q, .Decisions, { m, a => m.decision_function(a)?.data.clone() })?.data == [0.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]
+        assert near(many.predict_proba<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.q, { m, a => m.predict_proba(a)?.column(1) })?.data, [0.2765485191353507, 0.9184107460736625, 1.0, 0.8613296747179339, 0.001916149027278619, 1.0, 0.9424196283866487, 0.8302688768966863, 1.0, 0.9520598894422405, 0.0007481510875239267, 1.0, 0.08554474635362272, 0.2624729780924815, 1.0, 0.8408160149158538, 0.47617481660790095, 1.0, 0.5043404285112001, 0.24807241731110377, 1.0, 0.40112608016636786, 0.014694048460899395, 1.0, 0.0506803849280877, 0.12225192836246657, 1.0], 1e-6)
+        assert (try OneVsRestClassifier.fit_multilabel<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.x, t.many, { a, b => logit(a, b)? })).is_err()
+        assert (try many.predict<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.q, .Decisions, { m, a => m.decision_function(a)?.data.clone() })).is_err()
+    }
+}

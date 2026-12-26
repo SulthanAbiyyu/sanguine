@@ -1,0 +1,22 @@
+namespace bench
+
+fn logit(x: sanguine.Matrix, y: [f64]) -> sanguine.linear_model.LogisticRegression needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let m = sanguine.linear_model.LogisticRegression { tolerance: 1e-8, max_rounds: 1000 }
+    m.fit(x, y, [])?
+    m
+}
+
+/// Rows around as many places as there are classes.
+fn camps(rows: u64, cols: u64, classes: u64) -> (sanguine.Matrix, Vec<f64>) {
+    let r = sanguine.random.State.seeded(0)
+    let places = sanguine.Matrix { rows: classes, cols, data: r.normals(classes * cols) }
+    let x = sanguine.Matrix { rows, cols, data: r.normals(rows * cols) }
+    for i in 0..rows { for j in 0..cols { x.set(i, j, 2.0 * x.at(i, j) + places.at(i % classes, j)) } }
+    (x, [(i % classes).to_f64() for i in 0..rows])
+}
+
+fn OneVsRestClassifier(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = camps(5000, 20, 6)
+    c.run() { let m = sanguine.multiclass.OneVsRestClassifier.fit<sanguine.linear_model.LogisticRegression, sanguine.Error>(x, y, { a, b => logit(a, b)? })?
+ m.predict<sanguine.linear_model.LogisticRegression, sanguine.Error>(x, .Decisions, { m, a => m.decision_function(a)?.data.clone() })? }?
+}
