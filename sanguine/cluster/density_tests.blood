@@ -16,3 +16,12 @@ test "DBSCAN matches scikit-learn" {
         assert try { none.fit(x, [])? } is .Err(.InvalidParameter { .. })
     }
 }
+
+test "dbscan is DBSCAN in one call" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, _) = lumps(120, 2, 3, 4)
+        let m = DBSCAN { radius: 0.6 }
+        m.fit(x, [])?
+        assert dbscan(x, [], 0.6, 5.0, .Euclidean)?.labels == m.labels
+    }
+}

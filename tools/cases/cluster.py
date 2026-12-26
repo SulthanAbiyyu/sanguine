@@ -38,3 +38,8 @@ def BisectingKMeans():
 def DBSCAN():
     x = clumps(20_000, 3, 8)
     return lambda: cluster.DBSCAN(eps=0.4).fit(x).labels_
+
+@case("20000 rows, 3 columns, radius 0.4", features=['cluster.dbscan'], tolerance=1e-12)
+def dbscan_function():
+    x = clumps(20_000, 3, 8)
+    return lambda: cluster.dbscan(x, eps=0.4)[1]
