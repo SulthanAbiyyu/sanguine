@@ -250,6 +250,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "ElasticNetCV" => ElasticNetCV(mut c)?
             "LassoCV" => LassoCV(mut c)?
             "MultiTaskElasticNetCV" => MultiTaskElasticNetCV(mut c)?
+            "MultiTaskLassoCV" => MultiTaskLassoCV(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

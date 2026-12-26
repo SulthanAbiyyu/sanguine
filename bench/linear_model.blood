@@ -110,3 +110,11 @@ fn MultiTaskElasticNetCV(mut c: Case) needs { sanguine.linalg.Products } fails {
  model.fit(x, y, plan)?
  model.coef.data.clone() } }?
 }
+
+fn MultiTaskLassoCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = targets(5_000, 20, 3)
+    let plan = sanguine.model_selection.KFold {}.split(5_000)?
+    c.run() { { let model = sanguine.linear_model.MultiTaskLassoCV { path: sanguine.linear_model.PathOptions { tolerance: 1e-8 } }
+ model.fit(x, y, plan)?
+ model.coef.data.clone() } }?
+}

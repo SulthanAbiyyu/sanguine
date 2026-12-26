@@ -499,3 +499,26 @@ pub fn MultiTaskElasticNetCV.fit(mut m: MultiTaskElasticNetCV, x: sanguine.Matri
 pub fn MultiTaskElasticNetCV.predict(m: MultiTaskElasticNetCV, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     scores(x, m.coef, m.intercept)?
 }
+
+/// `MultiTaskLasso` that picks its own penalty.
+/// sklearn: linear_model.MultiTaskLassoCV
+pub struct MultiTaskLassoCV {
+    pub path: PathOptions = PathOptions {}
+    pub fit_intercept: bool = true
+    pub alpha: f64 = 0.0
+    pub coef: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub intercept: Vec<f64> = []
+}
+
+/// Each column of `y` is a target.
+pub fn MultiTaskLassoCV.fit(mut m: MultiTaskLassoCV, x: sanguine.Matrix, y: sanguine.Matrix, plan: sanguine.model_selection.Plan) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let net = MultiTaskElasticNetCV { l1_ratios: [1.0], path: m.path.clone(), fit_intercept: m.fit_intercept }
+    net.fit(x, y, plan)?
+    m.alpha = net.alpha
+    m.coef = net.coef.clone()
+    m.intercept = net.intercept.clone()
+}
+
+pub fn MultiTaskLassoCV.predict(m: MultiTaskLassoCV, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    scores(x, m.coef, m.intercept)?
+}
