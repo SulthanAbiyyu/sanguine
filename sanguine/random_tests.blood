@@ -38,3 +38,12 @@ test "a permutation holds every index once" (seed: u64) {
     order.sort()
     for i in 0..700 { assert order[i] == i }
 }
+
+test "drawing many normals gives the same values as drawing them one by one" (seed: u64) {
+    let one = State.seeded(seed)
+    let many = State.seeded(seed)
+    for n in [1u64, 0, 9, 8, 700] {
+        assert many.normals(n) == [one.normal() for _ in 0..n]
+    }
+    assert many.next_u32() == one.next_u32()
+}

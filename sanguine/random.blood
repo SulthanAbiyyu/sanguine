@@ -8,6 +8,8 @@ const SHIFT_LEN: u64 = 397
 /// A Mersenne Twister (MT19937) generator.
 pub struct State {
     priv words: Vec<u32>
+    /// This generation of `words`, scrambled. `next_word` counts how many were handed out.
+    priv ready: Vec<u32>
     priv next_word: u64
     priv spare_normal: Option<f64>
 }
@@ -21,7 +23,7 @@ pub fn State.seeded(seed: u64) -> State {
         words.push(word)
         word = 1812433253 * (word ^ (word >> 30)) + i.to_u32() + 1
     }
-    State { words, next_word: STATE_LEN, spare_normal: .None }
+    State { words, ready: Vec.filled(STATE_LEN, 0), next_word: STATE_LEN, spare_normal: .None }
 }
 
 @overflow(wrap)
@@ -30,31 +32,78 @@ priv fn twist(high: u32, low: u32) -> u32 {
     (mixed >> 1) ^ ((0 - (low & 1)) & 0x9908b0df)
 }
 
-priv fn refill(mut words: [u32]) {
-    for i in 0..STATE_LEN {
-        let low = words[(i + 1) % STATE_LEN]
-        words[i] = words[(i + SHIFT_LEN) % STATE_LEN] ^ twist(words[i], low)
+/// `twist` on four words at once.
+@inline(always)
+priv fn twist4(high: simd<u32, 4>, low: simd<u32, 4>) -> simd<u32, 4> {
+    let top = std.simd.u32x4.splat(0x80000000)
+    let one = std.simd.u32x4.splat(1)
+    let mixed = (high & top) | (low & std.simd.u32x4.splat(0x7fffffff))
+    let odd = (low & one) == one
+    (mixed >> 1) ^ std.simd.u32x4.select(odd, std.simd.u32x4.splat(0x9908b0df), std.simd.u32x4.splat(0))
+}
+
+/// Moves `words` one generation on. Word `i` needs word `i + SHIFT_LEN`, which wraps around to one
+/// updated earlier, never to one of the same four.
+priv fn refill(mut words: [u32]) requires words.len() == STATE_LEN {
+    let i: u64 = 0
+    while i + 4 <= STATE_LEN - SHIFT_LEN {
+        let far = std.simd.u32x4.load_slice(words, i + SHIFT_LEN)
+        let next = far ^ twist4(std.simd.u32x4.load_slice(words, i), std.simd.u32x4.load_slice(words, i + 1))
+        std.simd.u32x4.store_slice(next, mut words, i)
+        i += 4
+    }
+    while i < STATE_LEN - SHIFT_LEN {
+        words[i] = words[i + SHIFT_LEN] ^ twist(words[i], words[i + 1])
+        i += 1
+    }
+    while i + 4 < STATE_LEN {
+        let far = std.simd.u32x4.load_slice(words, i + SHIFT_LEN - STATE_LEN)
+        let next = far ^ twist4(std.simd.u32x4.load_slice(words, i), std.simd.u32x4.load_slice(words, i + 1))
+        std.simd.u32x4.store_slice(next, mut words, i)
+        i += 4
+    }
+    while i < STATE_LEN {
+        words[i] = words[i + SHIFT_LEN - STATE_LEN] ^ twist(words[i], words[(i + 1) % STATE_LEN])
+        i += 1
     }
 }
 
-pub fn State.next_u32(mut r: State) -> u32 {
-    if r.next_word == STATE_LEN {
-        refill(mut r.words)
-        r.next_word = 0
+/// Scrambles the state into the words handed out.
+priv fn temper(words: [u32], mut out: [u32]) requires words.len() == STATE_LEN && out.len() == STATE_LEN {
+    for group in 0..STATE_LEN / 4 {
+        let y = std.simd.u32x4.load_slice(words, group * 4)
+        y = y ^ (y >> 11)
+        y = y ^ ((y << 7) & std.simd.u32x4.splat(0x9d2c5680))
+        y = y ^ ((y << 15) & std.simd.u32x4.splat(0xefc60000))
+        std.simd.u32x4.store_slice(y ^ (y >> 18), mut out, group * 4)
     }
-    let y = r.words[r.next_word]
+}
+
+@inline(never)
+priv fn State.advance(mut r: State) {
+    refill(mut r.words)
+    temper(r.words, mut r.ready)
+    r.next_word = 0
+}
+
+@inline
+pub fn State.next_u32(mut r: State) -> u32 {
+    if r.next_word == STATE_LEN { r.advance() }
+    let word = r.ready[r.next_word]
     r.next_word += 1
-    y ^= y >> 11
-    y ^= (y << 7) & 0x9d2c5680
-    y ^= (y << 15) & 0xefc60000
-    y ^ (y >> 18)
+    word
+}
+
+@inline
+priv fn to_unit(high: u32, low: u32) -> f64 {
+    ((high >> 5).to_f64() * 67108864.0 + (low >> 6).to_f64()) * (1.0 / 9007199254740992.0)
 }
 
 /// Uniform in `[0, 1)` with 53 random bits.
+@inline
 pub fn State.unit(mut r: State) -> f64 {
-    let high = r.next_u32() >> 5
-    let low = r.next_u32() >> 6
-    (high.to_f64() * 67108864.0 + low.to_f64()) / 9007199254740992.0
+    let high = r.next_u32()
+    to_unit(high, r.next_u32())
 }
 
 /// Uniform in `0..n`, the same draw as `randint(0, n)`.
@@ -76,6 +125,23 @@ pub fn State.below(mut r: State, n: u64) -> u64 requires n > 0 {
     }
 }
 
+/// `sqrt(-2 ln(square) / square)`
+@inline(always)
+priv fn polar_scale(square: simd<f64, 4>) -> simd<f64, 4> {
+    sanguine.simd_math.sqrt(std.simd.f64x4.splat(-2.0) * sanguine.simd_math.ln(square) / square)
+}
+
+/// A point inside the unit circle but not at its center, and its squared distance from there.
+@inline
+priv fn State.disc(mut r: State) -> (f64, f64, f64) {
+    loop {
+        let a = 2.0 * r.unit() - 1.0
+        let b = 2.0 * r.unit() - 1.0
+        let square = a * a + b * b
+        if square < 1.0 && square != 0.0 { return (a, b, square) }
+    }
+}
+
 /// Standard normal by the polar method, the same draw as `randn()`.
 pub fn State.normal(mut r: State) -> f64 {
     if r.spare_normal is .Some(spare) {
@@ -83,16 +149,10 @@ pub fn State.normal(mut r: State) -> f64 {
         r.spare_normal = .None
         return value
     }
-    loop {
-        let a = 2.0 * r.unit() - 1.0
-        let b = 2.0 * r.unit() - 1.0
-        let square = a * a + b * b
-        if square < 1.0 && square != 0.0 {
-            let scale = (-2.0 * square.ln() / square).sqrt()
-            r.spare_normal = .Some(scale * a)
-            return scale * b
-        }
-    }
+    let (a, b, square) = r.disc()
+    let scale = polar_scale(std.simd.f64x4.splat(square)).lane(0)
+    r.spare_normal = .Some(scale * a)
+    scale * b
 }
 
 pub fn State.units(mut r: State, n: u64) -> Vec<f64> {
@@ -101,9 +161,27 @@ pub fn State.units(mut r: State, n: u64) -> Vec<f64> {
     out
 }
 
+/// The same values as calling `normal` `n` times.
 pub fn State.normals(mut r: State, n: u64) -> Vec<f64> {
     let out = Vec.with_capacity<f64>(n)
-    for _ in 0..n { out.push(r.normal()) }
+    if n > 0 && r.spare_normal is .Some(_) { out.push(r.normal()) }
+    let a: [f64; 4] = [0.0; 4]
+    let b: [f64; 4] = [0.0; 4]
+    let square: [f64; 4] = [0.0; 4]
+    while out.len() + 8 <= n {
+        for k in 0..4 {
+            let (x, y, s) = r.disc()
+            a[k] = x
+            b[k] = y
+            square[k] = s
+        }
+        let scale = std.simd.f64x4.to_array(polar_scale(std.simd.f64x4.from_array(square)))
+        for k in 0..4 {
+            out.push(scale[k] * b[k])
+            out.push(scale[k] * a[k])
+        }
+    }
+    while out.len() < n { out.push(r.normal()) }
     out
 }
 
