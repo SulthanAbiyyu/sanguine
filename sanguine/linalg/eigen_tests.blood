@@ -87,3 +87,22 @@ test "svd_blocked agrees with svd" {
         }
     }
 }
+
+test "largest_eigen finds shared eigenvalues" {
+    provide { std.tasks.PoolTasks, Pure } {
+        // Three blocks of ones have the eigenvalue 40 each, and the other rows have smaller ones, all different.
+        let n: u64 = 200
+        let a: Vec<f64> = Vec.filled(n * n, 0.0)
+        for i in 0..n {
+            if i < 120 { for j in i / 40 * 40..i / 40 * 40 + 40 { a[i * n + j] = 1.0 } } else { a[i * n + i] = 30.0 - (i - 120).to_f64() * 0.37 }
+        }
+        let top = largest_eigen(a, n, 5, 1e-12)?
+        let want: [f64] = [40.0, 40.0, 40.0, 30.0, 29.63]
+        for t in 0..5 {
+            assert (top.values[t] - want[t]).abs() < 1e-9
+            let turned = times_symmetric(a, n, 0, top.vectors.row(t))
+            for i in 0..n { assert (turned[i] - want[t] * top.vectors.at(t, i)).abs() < 1e-9 }
+            for s in 0..t { assert sanguine.kernel.dot(top.vectors.row(s), top.vectors.row(t)).abs() < 1e-12 }
+        }
+    }
+}
