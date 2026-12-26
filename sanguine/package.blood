@@ -1,0 +1,6 @@
+/// Machine learning in pure Blood: a rewrite of scikit-learn. No FFI, no host access.
+Package {
+    name: "sanguine"
+    version: "0.1.0"
+    caps: []
+}
