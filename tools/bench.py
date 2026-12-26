@@ -54,7 +54,7 @@ def execute(command, extra_env):
     cpu = usage.ru_utime + usage.ru_stime
     counter = lambda label: int(found[1]) if (found := re.search(rf"(\d+)\s+{label}", err)) else None
     rss = counter("maximum resident set size") if darwin else usage.ru_maxrss * 1024
-    return json.loads(out), cpu, rss, counter("instructions retired"), counter("cycles elapsed")
+    return json.loads(out.splitlines()[-1]), cpu, rss, counter("instructions retired"), counter("cycles elapsed")
 
 
 def measure(impl, command, extra_env, setup):

@@ -1,0 +1,57 @@
+namespace data
+
+/// Pictures of people. A row holds one picture, line by line, with values from 0 to 1.
+pub struct Faces {
+    pub x: sanguine.Matrix
+    /// Who is in the picture, as a place in `target_names` if that is not empty.
+    pub y: Vec<f64>
+    pub height: u64
+    pub width: u64
+    /// 3 for red, green and blue next to each other, or 1.
+    pub channels: u64
+    pub target_names: Vec<str>
+}
+
+priv fn word(raw: [u8], at: u64) -> u64 { std.bytes.load_u32_be(raw, at).to_u64() }
+
+/// The bytes of the first matrix in a MATLAB 5 file from a big-endian machine, if it is one of `rows` by `cols` bytes.
+fn first_matrix(raw: [u8], rows: u64, cols: u64) -> Option<[u8]> from { raw } {
+    // The header, then the matrix, which holds its flags, its shape, its name and its values.
+    if raw.len() < 200 || raw[126] != 'M' || raw[127] != 'I' || word(raw, 128) != 14 { return .None }
+    if word(raw, 152) != 5 || word(raw, 156) != 8 || word(raw, 160) != rows || word(raw, 164) != cols { return .None }
+    let name = 168u64
+    let values = if raw[name] != 0 || raw[name + 1] != 0 { name + 8 } else { name + 8 + (word(raw, name + 4) + 7) / 8 * 8 }
+    if raw.len() < values + 8 + rows * cols || word(raw, values) != 2 || word(raw, values + 4) != rows * cols { return .None }
+    .Some(raw[values + 8..][..rows * cols])
+}
+
+fn olivetti(raw: [u8], path: str) -> Faces needs { std.tasks.Tasks } fails { Error } {
+    let faces = first_matrix(raw, 4096, 400) ?? fail Error.Damaged { path: path.clone() }
+    let (low, high) = (255u8, 0u8)
+    for b in faces {
+        low = std.num.min(low, b)
+        high = std.num.max(high, b)
+    }
+    let span = high.to_f32() - low.to_f32()
+    let shades: Vec<f64> = [((b.to_f32() - low.to_f32()) / span).to_f64() for b in 0u64..256]
+    let x = sanguine.Matrix { rows: 400, cols: 4096, data: Vec.filled(400 * 4096, 0.0) }
+    // MATLAB stores pictures by column.
+    std.tasks.par_for_chunks_mut(mut x.data, 4096 * 16) { c, mut out =>
+        for i in 0u64..16 {
+            let face = faces[(c * 16 + i) * 4096..][..4096]
+            for r in 0u64..64 { for k in 0u64..64 { out[i * 4096 + r * 64 + k] = shades[face[k * 64 + r].to_u64()] } }
+        }
+    }
+    Faces { x, y: [(i / 10).to_f64() for i in 0u64..400], height: 64, width: 64, channels: 1, target_names: [] }
+}
+
+/// Ten pictures of 64 by 64 for each of 40 people. scikit-learn mixes them when asked to, by default with seed 0.
+/// sklearn: datasets.fetch_olivetti_faces
+pub fn fetch_olivetti_faces(order: Order, source: Source) -> Faces needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, Error } {
+    let file = Remote { name: "olivettifaces.mat", url: "https://ndownloader.figshare.com/files/5976027", sha256: "b612fb967f2dc77c9c62d3e1266e0c73d5fca46a4b8906c18e454d41af987794" }
+    let path = save(file, sanguine.datasets.get_data_home(source.home)?, source)?
+    let faces = olivetti(std.sys.Fs.read(path)?, path)?
+    if !order.mix { return faces }
+    let (x, y) = mixed(faces.x, faces.y, order)
+    Faces { x, y, ..faces }
+}

@@ -33,3 +33,9 @@ fn fetch_covtype(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, 
  [d.x.data[i * 7919] + d.y[i] for i in 0..3961] }?
     }
 }
+
+fn fetch_olivetti_faces(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { data.fetch_olivetti_faces(data.Order { mix: true }, data.Source { home: DOWNLOADS.clone() })?.x.data }?
+    }
+}

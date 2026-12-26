@@ -31,3 +31,9 @@ def fetch_covtype():
         x, y = datasets.fetch_covtype(data_home=home, return_X_y=True)
         return x.ravel()[::7919][:3961] + y[:3961]
     return work
+
+@case("400 pictures of 64 by 64, mixed, downloaded before; scikit-learn reads its own cache", features=['datasets.fetch_olivetti_faces'], tolerance=0, downloads=["olivettifaces.mat"])
+def fetch_olivetti_faces():
+    home = data_home()
+    datasets.fetch_olivetti_faces(data_home=home)
+    return lambda: datasets.fetch_olivetti_faces(data_home=home, shuffle=True, random_state=0).data
