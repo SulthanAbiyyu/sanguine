@@ -81,3 +81,9 @@ def numbers():
 def VotingClassifier():
     x, y = valleys(20_000, 20)
     return lambda: ensemble.VotingClassifier(kinds(), voting='soft').fit(x, y).predict_proba(x)
+
+@case("20000 rows, 20 columns, ridge regression and a tree", features=['ensemble.VotingRegressor'], tolerance=1e-9)
+def VotingRegressor():
+    x, y = hills(20_000, 20)
+    y = stepped(y)
+    return lambda: ensemble.VotingRegressor(numbers()).fit(x, y).predict(x)

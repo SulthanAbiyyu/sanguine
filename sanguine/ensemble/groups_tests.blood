@@ -212,3 +212,36 @@ test "VotingClassifier matches scikit-learn" {
         assert near(soft.transform<Sorter, sanguine.Error>(two, t.q, { m, a => m.chances(a)? })?.data, [0.5803248873093144, 0.12009856272734819, 0.29957654996333744, 0.7335033563941259, 0.1244329663867377, 0.14206367721913615, 0.3773351808962559, 0.6200468213253946, 0.0026179977783494465, 0.3339665481669415, 0.6659830670433922, 5.038478966644757e-05, 0.042693565290507864, 0.13423735501816542, 0.8230690796913266, 0.024401149689657755, 0.08983950623537035, 0.8857593440749718, 0.33003068230380894, 0.6615862734820569, 0.008383044214134125, 0.34987254527681133, 0.6491715117731848, 0.0009559429500041458, 0.5489231083907237, 0.4257251607550757, 0.025351730854200685, 0.631476652134347, 0.354562108043217, 0.013961239822436045, 0.12333488136047727, 0.02132665014900619, 0.8553384684905164, 0.06592935678965921, 0.013157179594368228, 0.9209134636159728, 0.5843546551889883, 0.34695534191982413, 0.06869000289118746, 0.6547566953863483, 0.3197449831980273, 0.02549832141562443, 0.35179228388151895, 0.6211839912770367, 0.02702372484144435, 0.4069114531336148, 0.5705851004514367, 0.022503446414948232, 0.3641216399010972, 0.03504656016348585, 0.600831799935417, 0.191525214943373, 0.046244490942524974, 0.7622302941141019], 1e-6)
     }
 }
+
+/// Kinds of models for numbers.
+enum Counter {
+    Line(sanguine.linear_model.Ridge)
+    Tree(sanguine.tree.DecisionTreeRegressor)
+}
+
+fn counter(kind: u64, x: sanguine.Matrix, y: [f64], weights: [f64]) -> Counter needs { std.tasks.Tasks, sanguine.linalg.Products } fails { sanguine.Error } {
+    if kind == 0 {
+        let m = sanguine.linear_model.Ridge {}
+        m.fit(x, y, weights)?
+        return .Line(m)
+    }
+    .Tree(count_tree(x, y, weights, .Some(2), 0)?)
+}
+
+fn Counter.numbers(s: Counter, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    match s {
+        .Line(m) => m.predict(x)?
+        .Tree(m) => m.predict(x)?
+    }
+}
+
+test "VotingRegressor matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let t = groups()
+        let m = VotingRegressor { weights: [1.0, 3.0] }
+        let got = m.train<Counter, sanguine.Error>(t.x, t.z, t.w, 2, { k, a, b, w => counter(k, a, b, w)? })?
+        assert near(got.mean<Counter, sanguine.Error>(t.q, { m, a => m.numbers(a)? })?, [0.5507492419769117, 1.0485920944178775, 4.415498273463465, 1.2651685414977671, 0.9862315634374128, 0.45647799999622457, 0.7540626540080966, 1.3818991193945704, -5.315482146374728], 1e-10)
+        assert near(got.answers<Counter, sanguine.Error>(t.q, { m, a => m.numbers(a)? })?.data, [-1.1030072455754993, 1.102001404494382, 0.8883641641883642, 1.102001404494382, 4.52574309385386, 4.37875, 1.7546699525079226, 1.102001404494382, 0.6389220402665052, 1.102001404494382, -1.4800922134982477, 1.102001404494382, -0.28975359745075946, 1.102001404494382, 2.2215922640951358, 1.102001404494382, -3.28341296049891, -5.992838541666667], 1e-10)
+        assert (try m.train<Counter, sanguine.Error>(t.x, t.z, [], 0, { k, a, b, w => counter(k, a, b, w)? })).is_err()
+    }
+}

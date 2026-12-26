@@ -137,3 +137,33 @@ fn VotingClassifier(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tas
  let got = m.train<Sorter, sanguine.Error>(x, y, [], 3, { k, a, b, w => sorter(k, a, b, w)? })?
  m.predict_proba<Sorter, sanguine.Error>(got, x, { m, a => m.chances(a)? })?.data.clone() }?
 }
+
+/// Kinds of models for numbers.
+enum Counter {
+    Line(sanguine.linear_model.Ridge)
+    Tree(sanguine.tree.DecisionTreeRegressor)
+}
+
+fn counter(kind: u64, x: sanguine.Matrix, y: [f64], weights: [f64]) -> Counter needs { std.tasks.Tasks, sanguine.linalg.Products } fails { sanguine.Error } {
+    if kind == 0 {
+        let m = sanguine.linear_model.Ridge {}
+        m.fit(x, y, weights)?
+        return .Line(m)
+    }
+    .Tree(count_tree(x, y, weights, .Some(2), 0)?)
+}
+
+fn Counter.numbers(s: Counter, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    match s {
+        .Line(m) => m.predict(x)?
+        .Tree(m) => m.predict(x)?
+    }
+}
+
+fn VotingRegressor(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, raw) = hills(20_000, 20)
+    let y = stepped(raw)
+    c.run() { let m = sanguine.ensemble.VotingRegressor {}
+ let got = m.train<Counter, sanguine.Error>(x, y, [], 2, { k, a, b, w => counter(k, a, b, w)? })?
+ got.mean<Counter, sanguine.Error>(x, { m, a => m.numbers(a)? })? }?
+}

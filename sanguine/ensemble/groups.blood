@@ -497,3 +497,38 @@ pub fn VotingClassifier.predict_proba<M, E>(m: VotingClassifier, p: Panel<M>, x:
 }
 
 pub fn VotingClassifier.predict<M, E>(m: VotingClassifier, p: Panel<M>, x: sanguine.Matrix, tell: (M, sanguine.Matrix) -> sanguine.Matrix fails E) -> Vec<f64> fails { sanguine.Error, E } { sanguine.scores.leaders(m.predict_proba<M, E>(p, x, tell)?, p.classes) }
+
+/// Averages the numbers that models of different kinds predict.
+/// sklearn: ensemble.VotingRegressor
+pub struct VotingRegressor {
+    /// How much each model counts, or empty if all count the same.
+    pub weights: Vec<f64> = []
+}
+
+/// `fit` trains the model of the given number, from 0 to `count - 1`, on rows, targets and weights. Use an
+/// enum for `M` to mix kinds.
+pub fn VotingRegressor.train<M, E>(m: VotingRegressor, x: sanguine.Matrix, y: [f64], weights: [f64], count: u64, fit: (u64, sanguine.Matrix, Vec<f64>, Vec<f64>) -> M fails E) -> Panel<M> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.rows, y.len())?
+    check_panel(count, m.weights)?
+    let out = Panel<M> { weights: m.weights.clone() }
+    for t in 0..count { out.models.push(fit(t, x, y.to_vec(), weights.to_vec())?) }
+    out
+}
+
+/// What each model predicts, with a column per model.
+pub fn Panel.answers<M, E>(p: Panel<M>, x: sanguine.Matrix, predict: (M, sanguine.Matrix) -> Vec<f64> fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
+    if p.models.is_empty() { fail sanguine.Error.NotFitted }
+    let out = sanguine.Matrix.zeros(x.rows, p.models.len())
+    for t in 0..p.models.len() {
+        let told = predict(p.models[t], x)?
+        sanguine.check_paired(x.rows, told.len())?
+        for i in 0..x.rows { out.set(i, t, told[i]) }
+    }
+    out
+}
+
+/// The mean of all predictions.
+pub fn Panel.mean<M, E>(p: Panel<M>, x: sanguine.Matrix, predict: (M, sanguine.Matrix) -> Vec<f64> fails E) -> Vec<f64> fails { sanguine.Error, E } {
+    let told = p.answers<M, E>(x, predict)?
+    [sanguine.kernel.mean(told.row(i), p.weights) for i in 0..x.rows]
+}
