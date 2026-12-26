@@ -96,3 +96,12 @@ test "MultiTaskElasticNet matches scikit-learn" {
         assert close(model.predict(x)?.row(0), [5.523902416403603, -4.800517174540948], 1e-7)
     }
 }
+
+test "MultiTaskLasso matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = noisy(5)
+        let model = MultiTaskLasso { alpha: 0.3, tolerance: 1e-14 }
+        model.fit(x, two_targets(y, x))?
+        assert close(model.coef.data, [1.8510782294838757, -0.8092592050382472, -0.05724972042007618, 0.0, -0.0, -1.8581753501915617, 0.8410853179095732, 0.6852520937928548, -0.0, 0.0], 1e-7)
+    }
+}

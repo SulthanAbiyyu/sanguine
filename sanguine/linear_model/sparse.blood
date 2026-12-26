@@ -344,3 +344,28 @@ pub fn MultiTaskElasticNet.fit(mut m: MultiTaskElasticNet, x: sanguine.Matrix, y
 pub fn MultiTaskElasticNet.predict(m: MultiTaskElasticNet, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     scores(x, m.coef, m.intercept)?
 }
+
+/// `MultiTaskElasticNet` with an `l1_ratio` of 1.
+/// sklearn: linear_model.MultiTaskLasso
+pub struct MultiTaskLasso {
+    pub alpha: f64 = 1.0
+    pub fit_intercept: bool = true
+    pub tolerance: f64 = 1e-4
+    pub max_rounds: u64 = 1000
+    pub coef: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub intercept: Vec<f64> = []
+    pub rounds: u64 = 0
+}
+
+/// Each column of `y` is a target.
+pub fn MultiTaskLasso.fit(mut m: MultiTaskLasso, x: sanguine.Matrix, y: sanguine.Matrix) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let net = MultiTaskElasticNet { alpha: m.alpha, l1_ratio: 1.0, fit_intercept: m.fit_intercept, tolerance: m.tolerance, max_rounds: m.max_rounds }
+    net.fit(x, y)?
+    m.coef = net.coef.clone()
+    m.intercept = net.intercept.clone()
+    m.rounds = net.rounds
+}
+
+pub fn MultiTaskLasso.predict(m: MultiTaskLasso, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    scores(x, m.coef, m.intercept)?
+}
