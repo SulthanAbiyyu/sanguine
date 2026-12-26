@@ -1,0 +1,168 @@
+/// Linear models that choose their own penalties by how likely they make the targets.
+namespace sanguine.linear_model
+
+/// Squared error of a line as a function of its coefficients, exact near `base`.
+priv struct Errors {
+    moments: Moments
+    base: Vec<f64>
+    /// Squared error at `base`, and `x^T` times the errors there.
+    least: f64
+    slope: Vec<f64>
+}
+
+priv fn Errors.new(x: sanguine.Matrix, y: [f64], weights: [f64], intercept: bool) -> Errors needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let moments = measure(x, [y.to_vec()], weights, intercept)?
+    let p = x.cols
+    let gram = moments.gram.clone()
+    let trace: f64 = 0.0
+    for j in 0..p { trace += gram[j * p + j] }
+    for j in 0..p { gram[j * p + j] += 1e-10 * trace + std.f64.MIN_POSITIVE }
+    let base = moments.products[0].clone()
+    sanguine.linalg.Cholesky.new(gram, p)?.solve(mut base)
+    let shift = moments.y_mean[0] - sanguine.kernel.dot(moments.x_mean, base)
+    let rest = [v - shift for v in y]
+    sanguine.kernel.add_lines(mut rest, x.data, [-v for v in base])
+    let slope: Vec<f64> = Vec.filled(p, 0.0)
+    let (least, sum) = (0.0f64, 0.0f64)
+    for i in 0..x.rows {
+        let weighted = rest[i] * (if weights.is_empty() { 1.0 } else { weights[i] })
+        least += rest[i] * weighted
+        rest[i] = weighted
+        sum += weighted
+    }
+    sanguine.kernel.add_rows(mut slope, x.data, rest)
+    sanguine.kernel.add_scaled(mut slope, -sum, moments.x_mean)
+    Errors { moments, base, least, slope }
+}
+
+/// Squared error of the line `coef`.
+priv fn Errors.at(e: Errors, coef: [f64]) -> f64 {
+    let p = coef.len()
+    let step = [coef[j] - e.base[j] for j in 0..p]
+    let out = e.least - 2.0 * sanguine.kernel.dot(e.slope, step)
+    for j in 0..p { out += step[j] * sanguine.kernel.dot(e.moments.gram[j * p..][..p], step) }
+    std.f64.max(out, 0.0)
+}
+
+priv fn variance(y: [f64], weights: [f64]) -> f64 {
+    let middle = sanguine.kernel.mean(y, weights)
+    sanguine.kernel.mean([(v - middle) * (v - middle) for v in y], weights)
+}
+
+/// How surely the penalties are known beforehand: shapes and rates of two gamma distributions.
+pub struct Priors {
+    pub noise_shape: f64 = 1e-6
+    pub noise_rate: f64 = 1e-6
+    pub coef_shape: f64 = 1e-6
+    pub coef_rate: f64 = 1e-6
+}
+
+priv fn Priors.check(p: Priors) fails { sanguine.Error } {
+    if !(p.noise_shape >= 0.0 && p.noise_rate >= 0.0 && p.coef_shape >= 0.0 && p.coef_rate >= 0.0) { fail .InvalidParameter { name: "priors" } }
+}
+
+/// Ridge regression that finds the best penalty itself.
+/// sklearn: linear_model.BayesianRidge
+pub struct BayesianRidge {
+    pub fit_intercept: bool = true
+    /// Total change of the coefficients at which `fit` stops.
+    pub tolerance: f64 = 1e-3
+    pub max_rounds: u64 = 300
+    pub priors: Priors = Priors {}
+    /// Where to start. NaN stands for a guess.
+    pub noise_start: f64 = std.f64.NAN
+    pub coef_start: f64 = 1.0
+    pub coef: Vec<f64> = []
+    pub intercept: f64 = 0.0
+    /// One over the variance of the noise.
+    pub noise_precision: f64 = 0.0
+    /// One over the variance of the coefficients.
+    pub coef_precision: f64 = 0.0
+    /// Covariance of the coefficients.
+    pub covariance: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub x_mean: Vec<f64> = []
+    /// Logarithm of the likelihood before each round, and at the end.
+    pub likelihoods: Vec<f64> = []
+    pub rounds: u64 = 0
+}
+
+pub fn BayesianRidge.fit(mut m: BayesianRidge, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    m.priors.check()?
+    if x.cols == 0 { fail .Empty }
+    let errors = Errors.new(x, y, weights, m.fit_intercept)?
+    let p = x.cols
+    let total = sanguine.kernel.total_weight(x.rows, weights)
+    let noise = if m.noise_start.is_nan() { 1.0 / (variance(y, weights) + std.f64.EPSILON) } else { m.noise_start }
+    let strength = m.coef_start
+    // Along the directions of `vt`, every coefficient can be found on its own.
+    let parts = sanguine.linalg.svd(sanguine.Matrix { rows: p, cols: p, data: errors.moments.gram.clone() })?
+    let along = [sanguine.kernel.dot(parts.vt.row(k), errors.moments.products[0]) for k in 0..p]
+    let (coef, error) = turn_back(parts, along, strength / noise, errors)
+    m.likelihoods = []
+    m.rounds = 0
+    let before: Vec<f64> = []
+    while m.rounds < m.max_rounds {
+        m.likelihoods.push(likelihood(m.priors, parts.s, total, noise, strength, sanguine.kernel.dot(coef, coef), error))
+        // Number of coefficients that the targets decide, not the penalty.
+        let decided: f64 = 0.0
+        for v in parts.s { decided += noise * v / (strength + noise * v) }
+        strength = (decided + 2.0 * m.priors.coef_shape) / (sanguine.kernel.dot(coef, coef) + 2.0 * m.priors.coef_rate)
+        noise = (total - decided + 2.0 * m.priors.noise_shape) / (error + 2.0 * m.priors.noise_rate)
+        m.rounds += 1
+        let change: f64 = std.f64.INFINITY
+        if m.rounds > 1 {
+            change = 0.0
+            for j in 0..p { change += (before[j] - coef[j]).abs() }
+        }
+        before = coef.clone()
+        let (next, next_error) = turn_back(parts, along, strength / noise, errors)
+        coef = next
+        error = next_error
+        if change < m.tolerance { break }
+    }
+    if !sanguine.kernel.all_finite(coef) { fail .NonFinite }
+    m.likelihoods.push(likelihood(m.priors, parts.s, total, noise, strength, sanguine.kernel.dot(coef, coef), error))
+    let spread = parts.vt.clone()
+    for k in 0..p {
+        let root = (1.0 / (noise * parts.s[k] + strength)).sqrt()
+        for j in 0..p { spread.data[k * p + j] *= root }
+    }
+    m.covariance = sanguine.Matrix.zeros(p, p)
+    sanguine.linalg.Products.multiply(p, p, p, spread.data, .Flipped, spread.data, .AsStored, mut m.covariance.data)
+    m.noise_precision = noise
+    m.coef_precision = strength
+    m.intercept = errors.moments.y_mean[0] - sanguine.kernel.dot(errors.moments.x_mean, coef)
+    m.x_mean = errors.moments.x_mean.clone()
+    m.coef = coef
+}
+
+/// The ridge line for a penalty, and its squared error.
+priv fn turn_back(parts: sanguine.linalg.Svd, along: [f64], penalty: f64, errors: Errors) -> (Vec<f64>, f64) {
+    let coef: Vec<f64> = Vec.filled(along.len(), 0.0)
+    for k in 0..along.len() { sanguine.kernel.add_scaled(mut coef, along[k] / (parts.s[k] + penalty), parts.vt.row(k)) }
+    let error = errors.at(coef)
+    (coef, error)
+}
+
+priv fn likelihood(priors: Priors, sizes: [f64], total: f64, noise: f64, strength: f64, square: f64, error: f64) -> f64 {
+    let out = priors.coef_shape * strength.ln() - priors.coef_rate * strength + priors.noise_shape * noise.ln() - priors.noise_rate * noise
+    let half = sizes.len().to_f64() * strength.ln() + total * noise.ln() - noise * error - strength * square - total * (2.0 * std.f64.PI).ln()
+    for v in sizes { half -= (strength + noise * v).ln() }
+    out + 0.5 * half
+}
+
+pub fn BayesianRidge.predict(m: BayesianRidge, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
+
+/// Standard deviation of the target of each row, from the noise and from what is unknown about the line.
+pub fn BayesianRidge.deviations(m: BayesianRidge, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if x.cols != m.coef.len() { fail .Shape { expected: m.coef.len(), actual: x.cols } }
+    deviations_of(x, m.x_mean, m.covariance, m.noise_precision)
+}
+
+priv fn deviations_of(x: sanguine.Matrix, center: [f64], covariance: sanguine.Matrix, noise: f64) -> Vec<f64> needs { sanguine.linalg.Products } {
+    let near = x.clone()
+    for i in 0..x.rows { sanguine.kernel.shifted(mut near.data[i * x.cols..][..x.cols], x.row(i), center, 1.0) }
+    let spread = sanguine.Matrix.zeros(x.rows, x.cols)
+    sanguine.linalg.Products.multiply(x.rows, x.cols, x.cols, near.data, .AsStored, covariance.data, .AsStored, mut spread.data)
+    [(sanguine.kernel.dot(spread.row(i), near.row(i)) + 1.0 / noise).sqrt() for i in 0..x.rows]
+}

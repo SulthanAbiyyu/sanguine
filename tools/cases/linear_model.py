@@ -197,3 +197,8 @@ def RANSACRegressor():
 def TheilSenRegressor():
     x, y = regression(1_000, 5)
     return lambda: linear_model.TheilSenRegressor(random_state=0).fit(x, y).coef_
+
+@case("20000 rows, 50 columns", features=['linear_model.BayesianRidge'], tolerance=1e-9)
+def BayesianRidge():
+    x, y = regression(20_000, 50)
+    return lambda: linear_model.BayesianRidge().fit(x, y).coef_
