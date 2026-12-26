@@ -399,6 +399,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "incr_mean_variance_axis" => incr_mean_variance_axis(mut c)?
             "inplace_column_scale" => inplace_column_scale(mut c)?
             "inplace_row_scale" => inplace_row_scale(mut c)?
+            "inplace_csr_row_normalize_l1" => inplace_csr_row_normalize_l1(mut c)
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

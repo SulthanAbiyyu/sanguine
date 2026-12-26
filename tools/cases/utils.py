@@ -163,3 +163,8 @@ def inplace_row_scale():
     x = scattered(100_000)
     scale = np.where(np.arange(100_000) % 3 == 0, -1.0, 1.0)
     return lambda: (sparsefuncs.inplace_row_scale(x, scale), x.data[:1_980_000:99])[1]
+
+@case("100000 rows with 20 values each, 1000 columns", features=['utils.sparsefuncs_fast.inplace_csr_row_normalize_l1'], tolerance=1e-12)
+def inplace_csr_row_normalize_l1():
+    x = scattered(100_000)
+    return lambda: (sparsefuncs_fast.inplace_csr_row_normalize_l1(x), x.data[:1_980_000:99])[1]

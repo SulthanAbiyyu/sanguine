@@ -58,3 +58,11 @@ test "inplace_row_scale multiplies rows, also when threads share one" {
         for k in 0..5 + wide { assert long.values[k] == (if k < 3 { 2.0 } else if k < 3 + wide { 3.0 } else { 4.0 }) }
     }
 }
+
+test "inplace_csr_row_normalize_l1 makes absolute values add up to 1" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = sanguine.Sparse { rows: 3, cols: 3, starts: [0, 2, 3, 3], places: [0, 1, 2], values: [1.0, -3.0, 0.0] }
+        inplace_csr_row_normalize_l1(mut x)
+        assert x.values == [0.25, -0.75, 0.0]
+    }
+}

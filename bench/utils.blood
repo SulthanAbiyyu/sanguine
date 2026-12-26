@@ -186,3 +186,9 @@ fn inplace_row_scale(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Err
     c.run() { sanguine.utils.inplace_row_scale(mut x, scale)?
  [x.values[k * 99] for k in 0u64..20_000] }?
 }
+
+fn inplace_csr_row_normalize_l1(mut c: Case) needs { std.tasks.Tasks } {
+    let x = scattered(100_000)
+    c.run() { sanguine.utils.inplace_csr_row_normalize_l1(mut x)
+ [x.values[k * 99] for k in 0u64..20_000] }
+}

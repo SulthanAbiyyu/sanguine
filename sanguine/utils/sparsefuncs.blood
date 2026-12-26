@@ -142,3 +142,21 @@ pub fn inplace_row_scale(mut x: sanguine.Sparse, scale: [f64]) needs { std.tasks
     if scale.len() != x.rows { fail .Shape { expected: x.rows, actual: scale.len() } }
     each_row(mut x, scale, .Multiply)
 }
+
+/// Divides every row by its length or by the sum of its absolute values, unless that is zero.
+priv fn normalize(mut x: sanguine.Sparse, by_length: bool) needs { std.tasks.Tasks } {
+    let block: u64 = 1024
+    let sizes: Vec<f64> = Vec.filled(x.rows, 1.0)
+    std.tasks.par_for_chunks_mut(mut sizes, block) { b, mut part =>
+        for r in 0..part.len() {
+            let row = x.row_values(b * block + r)
+            let size = if by_length { sanguine.kernel.dot(row, row).sqrt() } else { sanguine.kernel.sum_pairs(row, row, []) { v, _ => sanguine.kernel.magnitude(v) } }
+            if size != 0.0 { part[r] = size }
+        }
+    }
+    each_row(mut x, sizes, .Divide)
+}
+
+/// Divides every row by the sum of its absolute values. Rows of zeros stay.
+/// sklearn: utils.sparsefuncs_fast.inplace_csr_row_normalize_l1
+pub fn inplace_csr_row_normalize_l1(mut x: sanguine.Sparse) needs { std.tasks.Tasks } { normalize(mut x, false) }
