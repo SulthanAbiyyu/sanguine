@@ -34,3 +34,9 @@ def ExtraTreeRegressor():
 def ExtraTreeClassifier():
     x, y = valleys(50_000, 20)
     return lambda: tree.ExtraTreeClassifier(random_state=0).fit(x, y).predict_proba(x)
+
+@case("the tree of 20000 rows and 20 columns with at least 20 rows per leaf", features=['tree.export_text'], tolerance=1e-12)
+def export_text():
+    x, y = hills(20_000, 20)
+    m = tree.DecisionTreeRegressor(min_samples_leaf=20, random_state=0).fit(x, y)
+    return lambda: np.frombuffer(tree.export_text(m, max_depth=100).encode(), np.uint8)
