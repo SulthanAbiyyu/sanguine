@@ -588,3 +588,8 @@ def make_scorer():
     y, model = two_class_answers(100_000)
     scorer = metrics.make_scorer(metrics.fbeta_score, beta=2)
     return lambda: scorer(model, None, y)
+
+@case("roc_auc of 100000 rows, by name", features=["metrics.get_scorer"], tolerance=1e-12)
+def get_scorer():
+    y, model = two_class_answers(100_000)
+    return lambda: metrics.get_scorer("roc_auc")(model, None, y)

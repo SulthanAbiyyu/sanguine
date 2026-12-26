@@ -424,6 +424,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "DistanceMetric_jaccard" => DistanceMetric_jaccard(mut c)?
             "DistanceMetric_mahalanobis" => DistanceMetric_mahalanobis(mut c)?
             "make_scorer" => made_scorer(mut c)?
+            "get_scorer" => get_scorer(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

@@ -644,3 +644,8 @@ fn made_scorer(mut c: Case) fails { sanguine.Error } {
     let scorer = sanguine.metrics.Scorer.new(.Predictions, .High, { t, p, w => try sanguine.metrics.fbeta_score(t, p.data, w, .Binary { positive: 1.0 }, 2.0) })
     c.run() { [scorer.score<sanguine.Error>(y, [], { _ => labels.clone() })?] }?
 }
+
+fn get_scorer(mut c: Case) fails { sanguine.Error } {
+    let (y, sure) = two_class_answers(100_000)
+    c.run() { [sanguine.metrics.get_scorer("roc_auc")?.score<sanguine.Error>(y, [], { _ => sure.clone() })?] }?
+}
