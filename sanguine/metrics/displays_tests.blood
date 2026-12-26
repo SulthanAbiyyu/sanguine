@@ -32,3 +32,14 @@ test "ConfusionMatrixDisplay divides like scikit-learn and shows every cell" {
     let some = ConfusionMatrixDisplay.from_predictions(t.a, t.b, [2.0, 0.0], [], .Counts)?
     assert some.matrix.rows == 2 && some.names[0] == "2" && (try ConfusionMatrixDisplay.from_predictions(t.a, [1.0], [], [], .Counts)).is_err()
 }
+
+test "RocCurveDisplay knows its area and draws every curve" {
+    let t = judged()
+    let d = RocCurveDisplay.from_predictions(t.y, t.s, 1.0, t.w, "")?
+    assert (d.areas[0] - 0.7549742078113486).abs() < 1e-14
+    d.add(t.y, t.w, 1.0, [], "other")?
+    d.chance = true
+    let s = d.chart().to_svg(400.0, 400.0)
+    assert s.count("<polyline") == 3 && s.contains("AUC = 0.75") && s.contains("other (AUC") && s.contains("Chance level")
+    assert (try d.add(t.y, [1.0], 1.0, [], "")).is_err() && d.curves.len() == 2
+}

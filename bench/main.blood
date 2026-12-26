@@ -544,6 +544,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "permutation_importance" => permutation_importance(mut c)?
             "partial_dependence" => partial_dependence(mut c)?
             "ConfusionMatrixDisplay" => ConfusionMatrixDisplay(mut c)?
+            "RocCurveDisplay" => RocCurveDisplay(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

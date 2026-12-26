@@ -664,3 +664,11 @@ fn ConfusionMatrixDisplay(mut c: Case) fails { sanguine.Error } {
     let (y_true, y_pred) = label_pair(100_000, 10)
     c.run() { sanguine.metrics.ConfusionMatrixDisplay.from_predictions(y_true, y_pred, [], [], .OfTrue)?.matrix.data }?
 }
+
+fn RocCurveDisplay(mut c: Case) fails { sanguine.Error } {
+    let (y_true, score) = binary_scores(50_000)
+    c.run() { let d = sanguine.metrics.RocCurveDisplay.from_predictions(y_true, score, 1.0, [], "")?
+ let out = d.areas.clone()
+ out.append_copy(d.curves[0].true_positive_rate)
+ out }?
+}

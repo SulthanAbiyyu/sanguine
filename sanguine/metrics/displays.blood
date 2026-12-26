@@ -73,3 +73,47 @@ pub fn ConfusionMatrixDisplay.chart(d: ConfusionMatrixDisplay) -> sanguine.plot.
         marks
     }
 }
+
+/// ROC curves as a chart, with the area under each.
+/// sklearn: metrics.RocCurveDisplay
+pub struct RocCurveDisplay {
+    pub curves: Vec<RocCurve> = []
+    pub areas: Vec<f64> = []
+    pub names: Vec<str> = []
+    /// Whether to show what guessing would give.
+    pub chance: bool = false
+}
+
+pub fn RocCurveDisplay.from_predictions(y_true: [f64], y_score: [f64], positive: f64, weights: [f64], name: str) -> RocCurveDisplay fails { sanguine.Error } {
+    let d = RocCurveDisplay {}
+    d.add(y_true, y_score, positive, weights, name)?
+    d
+}
+
+/// Puts another curve in the same chart, such as that of another model or another part of the data.
+pub fn RocCurveDisplay.add(mut d: RocCurveDisplay, y_true: [f64], y_score: [f64], positive: f64, weights: [f64], name: str) fails { sanguine.Error } {
+    let c = roc_curve(y_true, y_score, positive, weights, true)?
+    d.areas.push(auc(c.false_positive_rate, c.true_positive_rate)?)
+    d.curves.push(c)
+    d.names.push(name.clone())
+}
+
+/// A name with a number behind it for the legend.
+priv fn named(name: str, short: str, value: f64) -> str {
+    let v = std.text.fmt_f64_fixed(value, 2)
+    if name.is_empty() { "${short} = ${v}" } else { "${name} (${short} = ${v})" }
+}
+
+pub fn RocCurveDisplay.chart(d: RocCurveDisplay) -> sanguine.plot.Chart {
+    let marks: Vec<sanguine.plot.Mark> = []
+    if d.chance { marks.push(.Line { x: [0.0, 1.0], y: [0.0, 1.0], color: "black", dashed: true, name: "Chance level (AUC = 0.5)" }) }
+    for k in 0..d.curves.len() {
+        let c = d.curves[k]
+        marks.push(.Line { x: c.false_positive_rate.clone(), y: c.true_positive_rate.clone(), color: sanguine.plot.color(k), dashed: false, name: named(d.names[k], "AUC", d.areas[k]) })
+    }
+    sanguine.plot.Chart {
+        x: sanguine.plot.Axis { title: "False Positive Rate", low: -0.01, high: 1.01 }
+        y: sanguine.plot.Axis { title: "True Positive Rate", low: -0.01, high: 1.01 }
+        marks
+    }
+}

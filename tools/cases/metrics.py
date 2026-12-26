@@ -608,3 +608,13 @@ def check_scoring():
 def ConfusionMatrixDisplay():
     y_true, y_pred = label_pair(100_000, 10)
     return lambda: metrics.ConfusionMatrixDisplay(metrics.confusion_matrix(y_true, y_pred, normalize='true')).confusion_matrix
+
+def roc_display(y_true, score):
+    fpr, tpr, _ = metrics.roc_curve(y_true, score)
+    d = metrics.RocCurveDisplay(fpr=fpr, tpr=tpr, roc_auc=metrics.auc(fpr, tpr))
+    return np.concatenate([np.ravel(d.roc_auc), np.ravel(d.tpr)])
+
+@case("50000 binary labels and distinct scores; no drawing on either side", features=['metrics.RocCurveDisplay'], tolerance=1e-12)
+def RocCurveDisplay():
+    y_true, score = binary_scores(50_000)
+    return lambda: roc_display(y_true, score)
