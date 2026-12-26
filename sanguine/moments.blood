@@ -34,10 +34,11 @@ pub fn shifted(x: sanguine.Matrix, shift: [f64]) -> sanguine.Matrix needs { std.
 
 /// Measures all columns, around their means if `centered` and around 0 otherwise.
 pub fn measure(x: sanguine.Matrix, centered: bool) -> Table needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
-    x.check_finite()?
     let p = x.cols
     let out = Table { mean: if centered { means(x) } else { Vec.filled(p, 0.0) }, products: sanguine.Matrix.zeros(p, p) }
     sanguine.linalg.Products.multiply(p, x.rows, p, x.data, .Flipped, x.data, .AsStored, mut out.products.data)
+    // A NaN or an infinity in the table is still one in the sums, which are fewer to look at.
+    if !sanguine.kernel.all_finite(out.products.data) { x.check_finite()? }
     if !centered { return out }
     let before = [out.products.at(j, j) for j in 0..p]
     for j in 0..p { sanguine.kernel.add_scaled(mut out.products.data[j * p..][..p], -out.mean[j] * x.rows.to_f64(), out.mean) }
