@@ -40,3 +40,9 @@ def export_text():
     x, y = hills(20_000, 20)
     m = tree.DecisionTreeRegressor(min_samples_leaf=20, random_state=0).fit(x, y)
     return lambda: np.frombuffer(tree.export_text(m, max_depth=100).encode(), np.uint8)
+
+@case("the tree of 20000 rows and 20 columns with at least 20 rows per leaf, in color", features=['tree.export_graphviz'], tolerance=1e-12)
+def export_graphviz():
+    x, y = hills(20_000, 20)
+    m = tree.DecisionTreeRegressor(min_samples_leaf=20, random_state=0).fit(x, y)
+    return lambda: np.frombuffer(tree.export_graphviz(m, filled=True).encode(), np.uint8)

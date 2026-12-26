@@ -52,3 +52,12 @@ fn export_text(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
  let bytes: [u8] = text
  [b.to_f64() for b in bytes] }?
 }
+
+fn export_graphviz(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = hills(20_000, 20)
+    let m = sanguine.tree.DecisionTreeRegressor { limits: sanguine.tree.Limits { min_leaf: 20 } }
+    m.fit(x, y, [])?
+    c.run() { let text = sanguine.tree.export_graphviz(m.nodes, m.criterion, sanguine.tree.GraphStyle { node: sanguine.tree.NodeStyle { filled: true } })?
+ let bytes: [u8] = text
+ [b.to_f64() for b in bytes] }?
+}
