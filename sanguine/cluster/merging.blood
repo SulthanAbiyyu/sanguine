@@ -504,3 +504,55 @@ priv fn sink(mut heap: [u64]) {
     }
     lift(mut heap, at)
 }
+
+/// How `FeatureAgglomeration` turns several columns into one.
+@derive(Copy, Eq)
+pub enum Pooling { Mean, Median, Smallest, Largest }
+
+/// Merges columns that are alike.
+/// sklearn: cluster.FeatureAgglomeration
+pub struct FeatureAgglomeration {
+    /// Clusters the columns as if they were rows.
+    pub merger: AgglomerativeClustering = AgglomerativeClustering {}
+    pub pooling: Pooling = .Mean
+}
+
+pub fn FeatureAgglomeration.fit(mut m: FeatureAgglomeration, x: sanguine.Matrix) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    x.check_finite()?
+    m.merger.fit(x.transpose())?
+}
+
+/// One column for each cluster of columns.
+pub fn FeatureAgglomeration.transform(m: FeatureAgglomeration, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    let places = [v.to_u64() for v in m.merger.labels]
+    if places.is_empty() { fail .NotFitted }
+    if x.cols != places.len() { fail .Shape { expected: places.len(), actual: x.cols } }
+    let k = m.merger.found
+    let groups: Vec<Vec<u64>> = [[j for j in 0..places.len() if places[j] == c] for c in 0..k]
+    let out = sanguine.Matrix.zeros(x.rows, k)
+    for i in 0..x.rows {
+        let row = x.row(i)
+        for c in 0..k {
+            let v = row[groups[c][0]]
+            if m.pooling is .Median { v = sanguine.stats.median([row[j] for j in groups[c]])? } else {
+                for j in groups[c][1..] {
+                    v = match m.pooling {
+                        .Largest => std.f64.max(v, row[j])
+                        .Smallest => std.f64.min(v, row[j])
+                        _ => v + row[j]
+                    }
+                }
+                if m.pooling is .Mean { v = v / groups[c].len().to_f64() }
+            }
+            out.set(i, c, v)
+        }
+    }
+    out
+}
+
+/// Gives every column the value of its cluster.
+pub fn FeatureAgglomeration.inverse_transform(m: FeatureAgglomeration, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    if m.merger.labels.is_empty() { fail .NotFitted }
+    if x.cols != m.merger.found { fail .Shape { expected: m.merger.found, actual: x.cols } }
+    x.select_columns([v.to_u64() for v in m.merger.labels])
+}

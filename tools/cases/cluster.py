@@ -79,3 +79,8 @@ def ward_tree():
 def AgglomerativeClustering():
     x = clumps(3000, 10, 8)
     return lambda: cluster.AgglomerativeClustering(8, linkage='average').fit(x).labels_
+
+@case("200 rows, 1500 columns to 20", features=['cluster.FeatureAgglomeration'], tolerance=1e-9)
+def FeatureAgglomeration():
+    x = clumps(200, 1500, 8)
+    return lambda: cluster.FeatureAgglomeration(20).fit_transform(x)
