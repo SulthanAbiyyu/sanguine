@@ -107,3 +107,8 @@ def Lars():
 def LassoLars():
     x, y = regression(20_000, 100)
     return lambda: linear_model.LassoLars(alpha=0.1).fit(x, y).coef_
+
+@case("5000 rows, 50 columns, 5 splits", features=['linear_model.LarsCV'], tolerance=1e-6)
+def LarsCV():
+    x, y = regression(5_000, 50)
+    return lambda: linear_model.LarsCV().fit(x, y).coef_

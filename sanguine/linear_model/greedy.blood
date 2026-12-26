@@ -289,3 +289,90 @@ pub fn LassoLars.fit(mut m: LassoLars, x: sanguine.Matrix, y: [f64]) needs { san
 }
 
 pub fn LassoLars.predict(m: LassoLars, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
+
+/// Coefficients at penalty `alpha`, which may lie between two corners.
+priv fn AnglePath.between(path: AnglePath, alpha: f64) -> Vec<f64> {
+    let last = path.alphas.len() - 1
+    if alpha >= path.alphas[0] { return path.coefs.row(0).to_vec() }
+    if alpha <= path.alphas[last] { return path.coefs.row(last).to_vec() }
+    let (low, high) = (0u64, last)
+    while high - low > 1 {
+        let middle = (low + high) / 2
+        if path.alphas[middle] >= alpha { low = middle } else { high = middle }
+    }
+    let share = (path.alphas[low] - alpha) / (path.alphas[low] - path.alphas[high])
+    let (a, b) = (path.coefs.row(low), path.coefs.row(high))
+    [a[j] + share * (b[j] - a[j]) for j in 0..a.len()]
+}
+
+/// With the penalties from large to small. A coefficient that changes sign can make one rise.
+priv fn AnglePath.sorted(path: AnglePath) -> AnglePath {
+    let order = sanguine.stats.argsort([-v for v in path.alphas])
+    let data = Vec.with_capacity<f64>(path.coefs.data.len())
+    for i in order {
+        for v in path.coefs.row(i) { data.push(v) }
+    }
+    AnglePath { alphas: [path.alphas[i] for i in order], active: path.active.clone(), coefs: sanguine.Matrix { rows: path.coefs.rows, cols: path.coefs.cols, data } }
+}
+
+/// The penalties at the corners of all paths, from small to large, and the mean squared error for each on
+/// the rows not seen, with a column per division.
+priv fn corner_errors(x: sanguine.Matrix, y: [f64], plan: sanguine.model_selection.Plan, options: AngleOptions, intercept: bool, max_alphas: u64) -> (Vec<f64>, sanguine.Matrix) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if max_alphas == 0 { fail .InvalidParameter { name: "max_alphas" } }
+    if plan.len() == 0 { fail .Empty }
+    let (seen, held, paths) = (Vec.new<Quadratic>(), Vec.new<Quadratic>(), Vec.new<AnglePath>())
+    let every: Vec<f64> = []
+    for k in 0..plan.len() {
+        let rows = plan.at(k)
+        let q = describe(rows.train.take(x), [rows.train.pick(y)], [], intercept)?
+        let path = angles(q, options)?
+        for v in path.alphas { every.push(v) }
+        paths.push(path.sorted())
+        seen.push(q)
+        held.push(describe(rows.held.take(x), [rows.held.pick(y)], [], intercept)?)
+    }
+    std.slice.sort_f64(mut every)
+    every.dedup()
+    let stride = std.num.max(every.len() / max_alphas, 1)
+    let alphas = [every[i] for i in 0..every.len() if i % stride == 0]
+    let errors = sanguine.Matrix.zeros(alphas.len(), plan.len())
+    for a in 0..alphas.len() {
+        for k in 0..plan.len() { errors.set(a, k, mean_error(held[k], paths[k].between(alphas[a]), seen[k])) }
+    }
+    (alphas, errors)
+}
+
+/// The row with the smallest mean.
+priv fn best_row(errors: sanguine.Matrix) -> u64 {
+    let means = [sanguine.kernel.sum(errors.row(a)) for a in 0..errors.rows]
+    if means.is_empty() { 0 } else { sanguine.kernel.min_index(means) }
+}
+
+/// `Lars` that stops at the penalty that did best on rows not seen.
+/// sklearn: linear_model.LarsCV
+pub struct LarsCV {
+    pub fit_intercept: bool = true
+    pub max_steps: u64 = 500
+    /// Penalties to try at most.
+    pub max_alphas: u64 = 1000
+    pub alpha: f64 = 0.0
+    pub coef: Vec<f64> = []
+    pub intercept: f64 = 0.0
+    /// The penalties tried, and the mean squared error with a row for each and a column per division.
+    pub alphas: Vec<f64> = []
+    pub errors: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+}
+
+pub fn LarsCV.fit(mut m: LarsCV, x: sanguine.Matrix, y: [f64], plan: sanguine.model_selection.Plan) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let options = AngleOptions { max_steps: m.max_steps }
+    let (alphas, errors) = corner_errors(x, y, plan, options, m.fit_intercept, m.max_alphas)?
+    m.alpha = alphas[best_row(errors)]
+    m.alphas = alphas
+    m.errors = errors
+    let q = describe(x, [y.to_vec()], [], m.fit_intercept)?
+    options.least = m.alpha
+    m.coef = angles(q, options)?.last().to_vec()
+    m.intercept = q.y_mean[0] - sanguine.kernel.dot(q.x_mean, m.coef)
+}
+
+pub fn LarsCV.predict(m: LarsCV, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
