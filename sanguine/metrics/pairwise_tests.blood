@@ -50,3 +50,15 @@ test "haversine_distances matches scikit-learn" {
         1.2745557823062943, 1.1461678890689115, 0.8715212348676054, 1.7122369591882582, 2.328731544121796, 1.7280287613276233,
     ])
 }
+
+test "pairwise_distances_chunked visits every row once" {
+    let whole = distances(.Manhattan)?
+    for chunk_rows in [1u64, 2, 3, 10] {
+        let seen: Vec<f64> = []
+        pairwise_distances_chunked(left_rows(), right_rows(), .Manhattan, chunk_rows) { start, chunk =>
+            assert start * 2 == seen.len()
+            for v in chunk.data { seen.push(v) }
+        }?
+        assert seen == whole
+    }
+}

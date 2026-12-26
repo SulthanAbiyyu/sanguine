@@ -411,3 +411,8 @@ def nan_euclidean_distances():
 def haversine_distances():
     x, y = two_samples(1_000, 2)
     return lambda: metrics.pairwise.haversine_distances(x, y)
+
+@case("Row sums of 1000 by 1000 distances, 100 rows at a time", features=['metrics.pairwise_distances_chunked'], tolerance=1e-10)
+def pairwise_distances_chunked():
+    x, y = two_samples(1_000, 20)
+    return lambda: np.concatenate([d.sum(axis=1) for d in metrics.pairwise_distances_chunked(x, y, working_memory=0.8)])

@@ -41,3 +41,21 @@ pub fn nan_euclidean_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> sangui
 pub fn haversine_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
     pairwise_distances(x, y, .Haversine)?
 }
+
+/// Hands `visit` the distances for `chunk_rows` rows of `x` at a time, with the index of the first, so
+/// that the whole matrix never has to fit in memory.
+/// sklearn: metrics.pairwise_distances_chunked
+pub fn pairwise_distances_chunked(x: sanguine.Matrix, y: sanguine.Matrix, metric: sanguine.distance.Metric, chunk_rows: u64, visit: (u64, sanguine.Matrix) -> ()) fails { sanguine.Error } {
+    if chunk_rows == 0 { fail .InvalidParameter { name: "chunk_rows" } }
+    let reference = sanguine.distance.Reference.new(y, metric)?
+    reference.check(x)?
+    let chunk = sanguine.Matrix.zeros(std.num.min(chunk_rows, x.rows), y.rows)
+    let start: u64 = 0
+    while start < x.rows {
+        let count = std.num.min(chunk_rows, x.rows - start)
+        if count < chunk.rows { chunk = sanguine.Matrix.zeros(count, y.rows) }
+        reference.measure(x, start, count, mut chunk.data)
+        visit(start, chunk)
+        start += count
+    }
+}
