@@ -178,3 +178,18 @@ pub fn HalvingGridSearchCV.search<M, E>(m: HalvingGridSearchCV, x: sanguine.Matr
     }
     halve<M, E>(m.halving, first_rows, candidates, x, y, plan, { s, a, b => fit(s, a, b)? }, { model, a, b => score(model, a, b)? })?
 }
+
+/// Like `HalvingGridSearchCV`, but starts with random combinations: as many as leave about `factor`
+/// of them for all rows.
+/// sklearn: model_selection.HalvingRandomSearchCV
+pub struct HalvingRandomSearchCV {
+    pub grid: ParameterGrid
+    pub halving: Halving = Halving {}
+}
+
+pub fn HalvingRandomSearchCV.search<M, E>(m: HalvingRandomSearchCV, x: sanguine.Matrix, y: [f64], plan: Plan, fit: (Settings, sanguine.Matrix, Vec<f64>) -> M fails E, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> Search<M> fails { sanguine.Error, E } {
+    let first_rows = m.halving.least(plan)
+    if first_rows == 0 || first_rows > x.rows { fail .InvalidParameter { name: "first_rows" } }
+    let picks = sanguine.utils.sample_without_replacement(m.grid.len(), std.num.min(x.rows / first_rows, m.grid.len()), m.halving.seed)?
+    halve<M, E>(m.halving, first_rows, [m.grid.at(i) for i in picks], x, y, plan, { s, a, b => fit(s, a, b)? }, { model, a, b => score(model, a, b)? })?
+}

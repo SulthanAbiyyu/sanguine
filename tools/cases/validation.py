@@ -49,3 +49,8 @@ def RandomizedSearchCV():
 def HalvingGridSearchCV():
     x, y = regression(20_000, 20)
     return lambda: model_selection.HalvingGridSearchCV(linear_model.Ridge(), {"alpha": [0.01, 0.1, 0.5, 1.0, 5.0, 10.0, 50.0, 100.0, 1_000.0]}, random_state=0).fit(x, y).cv_results_["mean_test_score"][-1:]
+
+@case("20000 rows, 20 columns, 5 splits, ridge with 9 settings", features=['model_selection.HalvingRandomSearchCV'], tolerance=1e-9)
+def HalvingRandomSearchCV():
+    x, y = regression(20_000, 20)
+    return lambda: model_selection.HalvingRandomSearchCV(linear_model.Ridge(), {"alpha": [0.01, 0.1, 0.5, 1.0, 5.0, 10.0, 50.0, 100.0, 1_000.0]}, min_resources=2_000, random_state=0).fit(x, y).cv_results_["mean_test_score"][-1:]

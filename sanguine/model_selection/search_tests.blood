@@ -36,3 +36,12 @@ test "HalvingGridSearchCV matches scikit-learn" {
         assert try { hopeless.search<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { s, a, b => fitted(s.get("alpha")?, a, b)? }, { m, a, b => r2(m, a, b)? })? } is .Err(.InvalidParameter { .. })
     }
 }
+
+test "HalvingRandomSearchCV matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = table()
+        let plan = KFold { splits: 2 }.split(40)?
+        let got = HalvingRandomSearchCV { grid: alphas(), halving: Halving { first_rows: .Some(10), seed: 2 } }.search<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { s, a, b => fitted(s.get("alpha")?, a, b)? }, { m, a, b => r2(m, a, b)? })?
+        assert close(got.mean_scores, [0.43862641643970574, -0.13000285030170022, 0.7000215556653189, 0.2287346671534083, 0.8231229606273289, 0.7957436788167905]) && got.rounds == [0, 0, 0, 0, 1, 1] && got.best == 4
+    }
+}
