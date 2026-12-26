@@ -1,0 +1,22 @@
+namespace sanguine.inspection
+
+fn ask(x: sanguine.Matrix) -> sanguine.Matrix { sanguine.Matrix { rows: x.rows, cols: 1, data: line(x) } }
+
+test "partial_dependence matches scikit-learn" {
+    provide { std.tasks.PoolTasks } {
+        let t = sixty()
+        let p = partial_dependence<sanguine.Error>(t.x, [], Grid { features: [1], steps: 5 }, ask)?
+        assert near(p.values[0], [-1.037358804396785, -0.3467648275178259, 0.3438291493611332, 1.0344231262400925, 1.7250171031190513]) && near(p.average.data, [1.0378184890777107, 0.44095648563601336, -0.15590551780568382, -0.7527675212473814, -1.3496295246890786])
+        let one = p.individual[0]
+        assert near([one.at(k, i) for (i, k) in [(0u64, 0u64), (0, 1), (0, 2), (0, 3), (0, 4), (1, 0), (1, 1), (1, 2), (1, 3), (1, 4)]], [4.6913313201182625, 4.094469316676565, 3.497607313234868, 2.900745309793171, 2.3038833063514734, 0.662589305247365, 0.06572730180566766, -0.5311347016360297, -1.127996705077727, -1.724858708519424])
+        let two = partial_dependence<sanguine.Error>(t.x, t.w, Grid { features: [2, 0], steps: 3, from: 0.1, to: 1.0 }, ask)?
+        assert near(two.values[0], [-0.888529995866468, 0.9616741895697029, 2.8118783750058736]) && near(two.values[1], [-1.236485294591104, 0.7198135865312925, 2.676112467653689]) && near(two.average.data, [-2.315162107760605, 1.5612388046369798, 5.437639717034564, -2.1649705504574577, 1.7114303619401259, 5.58783127433771, -2.0147789931543114, 1.861621919243272, 5.738022831640856])
+        let tree = sanguine.tree.DecisionTreeRegressor { limits: sanguine.tree.Limits { max_depth: .Some(4) } }
+        tree.fit(t.x, t.y, [])?
+        let quick = partial_dependence_by_trees(t.x, Grid { features: [0, 2], steps: 4 }, [[tree.nodes]], 1.0)?
+        assert near(quick.average.data, [-2.580078125, -3.4459635416666665, -3.4459635416666665, -3.4459635416666665, -1.3106315104166666, -1.3106315104166666, -1.3106315104166666, -1.3106315104166666, 2.0528885690789473, 2.0528885690789473, 2.0528885690789473, 2.0528885690789473, 2.0528885690789473, 2.0528885690789473, 2.0528885690789473, 2.0528885690789473])
+        let own = Grid { features: [3], given: [[0.0, 5.0]], steps: 2 }
+        assert own.axes(t.x)?[0] == [0.0, 5.0] && (try Grid { features: [4] }.axes(t.x)).is_err() && (try Grid { features: [0], from: 0.9, to: 0.1 }.axes(t.x)).is_err()
+        assert Grid { features: [0], categorical: [0], steps: 3 }.axes(t.x)?[0].len() == 60
+    }
+}
