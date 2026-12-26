@@ -65,3 +65,8 @@ def chained(rows, cols):
 def GraphicalLasso():
     x = chained(1000, 100)
     return lambda: covariance.GraphicalLasso(0.05,tol=1e-8,enet_tol=1e-10,max_iter=1000).fit(x).precision_
+
+@case("covariance of 100 columns in a chain, alpha 0.05, gap below 1e-8", features=['covariance.graphical_lasso'], tolerance=1e-5)
+def graphical_lasso():
+    a = covariance.empirical_covariance(chained(1000, 100))
+    return lambda: covariance.graphical_lasso(a, 0.05,tol=1e-8,enet_tol=1e-10,max_iter=1000)[1]

@@ -180,3 +180,10 @@ pub fn GraphicalLasso.fit(mut m: GraphicalLasso, x: sanguine.Matrix) needs { san
     m.gap = g.gap
     m.rounds = g.rounds
 }
+
+/// The covariance and precision for a covariance seen in data, as in `GraphicalLasso`.
+/// sklearn: covariance.graphical_lasso
+pub fn graphical_lasso(covariance: sanguine.Matrix, alpha: f64, options: GraphOptions) -> (sanguine.Matrix, sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (g, p) = (graph_of(covariance, alpha, options)?, covariance.rows)
+    (sanguine.Matrix { rows: p, cols: p, data: g.covariance.clone() }, sanguine.Matrix { rows: p, cols: p, data: g.precision.clone() })
+}

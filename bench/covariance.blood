@@ -79,3 +79,9 @@ fn GraphicalLasso(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks
  m.fit(x)?
  m.precision.data.clone() }?
 }
+
+fn graphical_lasso(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let a = sanguine.covariance.empirical_covariance(chained(1000, 100), true)?
+    c.run() { let (_, precision) = sanguine.covariance.graphical_lasso(a, 0.05, sanguine.covariance.GraphOptions { tolerance: 1e-8, inner_tolerance: 1e-10, max_rounds: 1000 })?
+ precision.data.clone() }?
+}
