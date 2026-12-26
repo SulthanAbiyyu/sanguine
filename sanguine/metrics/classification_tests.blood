@@ -22,3 +22,8 @@ test "accuracy_score matches scikit-learn" {
 test "accuracy_score rejects NaN labels" {
     assert try { accuracy_score([0.0 / 0.0], [1.0], [])? } is .Err(.NonFinite)
 }
+
+test "zero_one_loss matches scikit-learn" {
+    assert close(zero_one_loss(LABELS, GUESSES, [])?, 0.375)
+    assert close(zero_one_loss(LABELS, GUESSES, LABEL_WEIGHTS)?, 0.36585365853658536)
+}

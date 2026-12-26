@@ -117,3 +117,8 @@ def confusion_matrix():
 def accuracy_score():
     y_true, y_pred = label_pair(100_000, 10)
     return lambda: metrics.accuracy_score(y_true, y_pred)
+
+@case("100000 labels in 10 classes", features=['metrics.zero_one_loss'], tolerance=1e-12)
+def zero_one_loss():
+    y_true, y_pred = label_pair(100_000, 10)
+    return lambda: metrics.zero_one_loss(y_true, y_pred)
