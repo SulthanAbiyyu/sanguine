@@ -25,7 +25,7 @@ pub enum ClassLoss {
 }
 
 @derive(Copy, Eq)
-priv enum Shape { Squared, Absolute, Huber, Quantile, Binomial, Multinomial, Exponential }
+priv enum Shape { Squared, Absolute, Huber, Quantile, Binomial, Multinomial, Exponential, Poisson, Gamma }
 
 /// A loss over a table of raw predictions with one column per tree of a stage.
 priv struct Slope {
@@ -57,7 +57,7 @@ priv fn soft_plus(x: f64) -> f64 {
 }
 
 /// The loss of one row.
-priv fn Slope.of(s: Slope, y: f64, raw: [f64]) -> f64 requires raw.len() > 0 {
+priv fn loss_at(s: Slope, y: f64, raw: [f64]) -> f64 requires raw.len() > 0 {
     let p = raw[0]
     match s.shape {
         .Squared => (p - y) * (p - y)
@@ -68,6 +68,8 @@ priv fn Slope.of(s: Slope, y: f64, raw: [f64]) -> f64 requires raw.len() > 0 {
         }
         .Quantile => if y >= p { s.level * (y - p) } else { (1.0 - s.level) * (p - y) }
         .Binomial => 2.0 * (soft_plus(p) - y * p)
+        .Poisson => p.exp() - y * p
+        .Gamma => p + y * (-p).exp()
         .Exponential => {
             let e = p.exp()
             y / e + (1.0 - y) * e
@@ -87,14 +89,14 @@ priv fn Slope.mean(s: Slope, y: [f64], raw: sanguine.Matrix, weights: [f64], row
     let (sum, all): (f64, f64) = (0.0, 0.0)
     for i in rows {
         let w = if weights.is_empty() { 1.0 } else { weights[i] }
-        sum += w * s.of(y[i], raw.row(i))
+        sum += w * loss_at(s, y[i], raw.row(i))
         all += w
     }
     sum / all
 }
 
 /// The raw predictions that suit all rows best when they all get the same.
-priv fn Slope.first(s: Slope, y: [f64], weights: [f64], outputs: u64) -> Vec<f64> fails { sanguine.Error } {
+priv fn first_raw(s: Slope, y: [f64], weights: [f64], outputs: u64) -> Vec<f64> fails { sanguine.Error } {
     if s.shape == .Absolute || s.shape == .Huber || s.shape == .Quantile {
         let level = if s.shape == .Quantile { s.level } else { 0.5 }
         return [if weights.is_empty() { sanguine.stats.interpolated(y, level)? } else { sanguine.stats.quantile(y, weights, level)? }]
@@ -107,6 +109,7 @@ priv fn Slope.first(s: Slope, y: [f64], weights: [f64], outputs: u64) -> Vec<f64
         all += w
     }
     if s.shape == .Squared { return [sums[0] / all] }
+    if s.shape == .Poisson || s.shape == .Gamma { return [(sums[0] / all).max(10.0 * std.f64.EPSILON).ln()] }
     let shares = [(v / all).max(std.f64.EPSILON).min(1.0 - std.f64.EPSILON) for v in sums]
     if outputs == 1 {
         let odds = (shares[0] / (1.0 - shares[0])).ln()
@@ -312,7 +315,7 @@ priv fn Boost.climb(b: Boost, x: sanguine.Matrix, y: [f64], weights: [f64], how:
     let n = x.rows
     let slope = Slope { shape: how.shape, level: how.level }
     let limits = limits_for(b.limits, b.breadth, x.cols)?
-    let out = Stages { outputs, start: if b.start == .Zero { Vec.filled(outputs, 0.0) } else { slope.first(y, weights, outputs)? }, learning_rate: b.learning_rate }
+    let out = Stages { outputs, start: if b.start == .Zero { Vec.filled(outputs, 0.0) } else { first_raw(slope, y, weights, outputs)? }, learning_rate: b.learning_rate }
     let columns = sanguine.tree.Columns.new(x)?
     columns.sort()
     let raw = out.begin(n)
@@ -490,18 +493,23 @@ pub fn GradientBoostingClassifier.decision_function(m: GradientBoostingClassifie
 /// The chances of each class, after some stages or all.
 pub fn GradientBoostingClassifier.staged_proba(m: GradientBoostingClassifier, x: sanguine.Matrix, stages: Option<u64>) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     let raw = m.stages.raw(x, stages)?
-    let slope: f64 = if m.loss == .Exponential { 2.0 } else { 1.0 }
-    if raw.cols == 1 {
-        let out = sanguine.Matrix.zeros(x.rows, 2)
-        for i in 0..x.rows {
-            let v = 1.0 / (1.0 + (-(slope * raw.data[i])).exp())
-            out.set(i, 0, 1.0 - v)
-            out.set(i, 1, v)
-        }
+    chances_of(raw, if m.loss == .Exponential { 2.0 } else { 1.0 })
+}
+
+/// Turns raw predictions into chances. `scale` stretches the raw ones when there is one column for two classes.
+priv fn chances_of(raw: sanguine.Matrix, scale: f64) -> sanguine.Matrix {
+    if raw.cols > 1 {
+        let out = raw.clone()
+        sanguine.scores.to_shares(mut out)
         return out
     }
-    sanguine.scores.to_shares(mut raw)
-    raw
+    let out = sanguine.Matrix.zeros(raw.rows, 2)
+    for i in 0..raw.rows {
+        let v = 1.0 / (1.0 + (-(scale * raw.data[i])).exp())
+        out.set(i, 0, 1.0 - v)
+        out.set(i, 1, v)
+    }
+    out
 }
 
 /// The chances of each class.

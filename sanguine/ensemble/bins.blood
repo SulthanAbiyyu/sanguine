@@ -1,0 +1,1280 @@
+namespace sanguine.ensemble
+
+/// Tables whose numbers are sorted into at most 255 bins, which is all that histogram trees look at.
+priv struct Bins {
+    rows: u64
+    cols: u64
+    /// The bin of each value, one column after the other. Missing values have the bin `GONE`.
+    data: Vec<u8>
+    /// Bins in use per column, without the one for missing values.
+    counts: Vec<u64>
+    has_missing: Vec<bool>
+    /// The upper ends of all bins but the last. For columns with categories, one per category.
+    edges: Vec<Vec<f64>>
+    is_category: Vec<bool>
+}
+
+const GONE: u8 = 255
+/// Rows that decide where bins end.
+const ASKED: u64 = 200_000
+
+/// Where the bins of a column end. `xs` is sorted, has no missing values, and `weights` go along or are empty.
+priv fn edges_of(xs: [f64], weights: [f64], most: u64) -> Vec<f64> {
+    let n = xs.len()
+    let distinct: Vec<f64> = []
+    for i in 0..n {
+        if i == 0 || xs[i] != xs[i - 1] { distinct.push(xs[i]) }
+        if distinct.len() > most { break }
+    }
+    if distinct.len() <= 1 { return [] }
+    if distinct.len() <= most { return [((distinct[i] + distinct[i + 1]) / 2.0).min(1e300) for i in 0..distinct.len() - 1] }
+    let step = 100.0 / most.to_f64()
+    let out: Vec<f64> = []
+    let sums: Vec<f64> = []
+    let total: f64 = 0.0
+    for w in weights {
+        total += w
+        sums.push(total)
+    }
+    let at: u64 = 0
+    for k in 1..most {
+        let share = k.to_f64() * step / 100.0
+        let v = if weights.is_empty() {
+            let place = n.to_f64() * share - 1.0
+            let low = place.floor()
+            let i = low.to_u64()
+            let next = xs[std.num.min(i + 1, n - 1)]
+            if place == low { next - (next - xs[i]) * 0.5 } else { next }
+        } else {
+            let goal = share * total
+            while at + 1 < n && sums[at] < goal { at += 1 }
+            if sums[at] - goal > std.f64.EPSILON { xs[at] } else { (xs[at] + xs[std.num.min(at + 1, n - 1)]) / 2.0 }
+        }
+        v = v.min(1e300)
+        if out.is_empty() || out[out.len() - 1] != v { out.push(v) }
+    }
+    out
+}
+
+/// The bin of a value: how many ends lie below it.
+@inline(always)
+priv fn bin_of(edges: [f64], v: f64) -> u8 {
+    let from: u64 = 0
+    let left = edges.len()
+    while left > 0 {
+        let half = (left + 1) / 2
+        let ahead = if edges[from + half - 1] < v { half } else { 0 }
+        from += ahead
+        left -= half
+    }
+    from.to_u8()
+}
+
+/// Rows that change places with columns in one go.
+const TILE: u64 = 256
+
+/// Some rows of a table, or all, one column after the other within each tile of rows.
+priv fn tiled(x: sanguine.Matrix, rows: [u64], columns: [u64]) -> Vec<f64> needs { std.tasks.Tasks } {
+    let (n, p) = (if rows.is_empty() { x.rows } else { rows.len() }, x.cols)
+    let out: Vec<f64> = Vec.filled(n * p, 0.0)
+    std.tasks.par_for_chunks_mut(mut out, TILE * p) { index, mut part =>
+        let high = part.len() / p
+        for i in 0..high {
+            let at = index * TILE + i
+            let row = x.row(if rows.is_empty() { at } else { rows[at] })
+            for j in 0..p { part[j * high + i] = row[columns[j]] }
+        }
+    }
+    out
+}
+
+/// One column of such a table.
+priv fn taken(tiles: [f64], n: u64, p: u64, j: u64) -> Vec<f64> {
+    let out = Vec.with_capacity<f64>(n)
+    let from: u64 = 0
+    while from < n {
+        let high = std.num.min(TILE, n - from)
+        for v in tiles[from * p + j * high..][..high] { out.push(v) }
+        from += high
+    }
+    out
+}
+
+/// Sorts some rows of a table into bins, or all when `rows` is empty, and puts the columns in a new order.
+/// `categories` holds the number of categories of each new column that has them. `weights` go with the rows.
+priv fn Bins.sorted(x: sanguine.Matrix, rows: [u64], columns: [u64], weights: [f64], most: u64, categories: [Option<u64>], seed: u64) -> Bins needs { std.tasks.Tasks } {
+    let (n, p) = (if rows.is_empty() { x.rows } else { rows.len() }, x.cols)
+    // Of very many rows, a part drawn at random is enough.
+    let asked: Vec<u64> = []
+    let own = weights.to_vec()
+    if n > ASKED {
+        let r = sanguine.random.State.seeded(seed)
+        if weights.is_empty() { asked = r.integers(n, ASKED) } else {
+            let steps = sanguine.random.ladder(weights)
+            asked = [sanguine.random.place_on(steps, u) for u in r.units(ASKED)]
+        }
+        own = []
+    }
+    let tiles = tiled(x, rows, columns)
+    let edges = std.tasks.par_map([j for j in 0..p]) { j =>
+        if categories[j] is .Some(count) { return [c.to_f64() for c in 0..count] }
+        let column = taken(tiles, n, p, j)
+        if !asked.is_empty() { column = [column[i] for i in asked] }
+        if own.is_empty() {
+            let known = [v for v in column if v == v]
+            known.sort_unstable_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+            edges_of(known, [], most)
+        } else {
+            let pairs = [(column[i], own[i]) for i in 0..column.len() if column[i] == column[i] && own[i] != 0.0]
+            pairs.sort_unstable_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
+            edges_of([v.0 for v in pairs], [v.1 for v in pairs], most)
+        }
+    }
+    let data: Vec<u8> = Vec.filled(n * p, 0)
+    std.tasks.par_for_chunks_mut(mut data, std.num.max(n, 1)) { j, mut part =>
+        let ends = edges[j].view_of()
+        let is_category = categories[j] is .Some(_)
+        let column = taken(tiles, n, p, j)
+        for i in 0..part.len() {
+            let v = column[i]
+            part[i] = if v != v { GONE } else if is_category { v.to_u8() } else { bin_of(ends, v) }
+        }
+    }
+    let missing = std.tasks.par_map([j for j in 0..p]) { j =>
+        let found = false
+        for b in data[j * n..][..n] { if b == GONE { found = true } }
+        found
+    }
+    let is_category = [c is .Some(_) for c in categories]
+    Bins { rows: n, cols: p, counts: [if is_category[j] { edges[j].len() } else { edges[j].len() + 1 } for j in 0..p], data, has_missing: missing, edges, is_category }
+}
+
+/// How far a histogram tree may grow.
+pub struct BinLimits {
+    /// The nodes that gain most are split first, until there are this many leaves.
+    pub max_leaves: Option<u64> = .Some(31)
+    pub max_depth: Option<u64> = .None
+    pub min_leaf: u64 = 20
+    /// Pulls the answers of small leaves towards zero.
+    pub shrink: f64 = 0.0
+    /// The part of the columns that each node draws to look at.
+    pub share: f64 = 1.0
+}
+
+/// One question of a histogram tree, or one answer.
+@derive(Copy)
+pub struct BinNode {
+    /// What the node adds to the raw prediction. Only used at a leaf.
+    pub value: f64 = 0.0
+    /// Rows with at most this value go left.
+    pub threshold: f64 = 0.0
+    pub gain: f64 = -1.0
+    /// How many training rows came by.
+    pub samples: u64 = 0
+    pub feature: u32 = 0
+    pub left: u32 = 0
+    pub right: u32 = 0
+    /// Where rows without a value go.
+    pub missing: u32 = 0
+    /// Which list of categories goes left, or `NO_SET`.
+    pub set: u32 = 0xffff_ffff
+    pub depth: u32 = 0
+    pub is_leaf: bool = true
+}
+
+const NO_SET: u32 = 0xffff_ffff
+
+/// A tree over binned columns. Node 0 is the root.
+pub struct BinTree {
+    pub nodes: Vec<BinNode> = []
+    /// Lists of categories, one bit each.
+    pub sets: Vec<[u64; 4]> = []
+    pub depth: u64 = 0
+}
+
+@inline(always)
+priv fn has_bit(set: [u64; 4], bit: u8) -> bool { (set[bit.to_u64() / 64] >> (bit.to_u64() % 64)) & 1 == 1 }
+
+/// A way to split a node.
+@derive(Copy)
+priv struct Cut {
+    gain: f64 = -1.0
+    g_left: f64 = 0.0
+    h_left: f64 = 0.0
+    feature: u32 = 0
+    bin: u8 = 0
+    missing_left: bool = false
+    /// Whether a list of categories goes left instead of all bins up to `bin`.
+    is_category: bool = false
+}
+
+/// A node while the tree grows. Its rows are `order[start..end]`.
+@derive(Copy)
+priv struct Twig {
+    start: u32
+    end: u32
+    depth: u32
+    /// The left child. The right one comes after it.
+    left: u32 = 0
+    g: f64
+    h: f64
+    value: f64
+    /// What the answers below may not go beyond.
+    floor: f64
+    roof: f64
+    is_leaf: bool = false
+}
+
+/// What stays the same for all trees of a model.
+priv struct Rules {
+    limits: BinLimits
+    /// 1 where answers may only rise with the column, -1 where they may only fall, and 0 elsewhere.
+    trends: Vec<i8>
+    /// Columns that may meet on a path. Empty when all may.
+    groups: Vec<Vec<u64>>
+    /// Whether all rows weigh the same in the second derivative.
+    is_flat: bool
+}
+
+/// Bins of a histogram.
+const SLOTS: u64 = 256
+/// Table entries from which on threads pay off.
+const BUSY: u64 = 60_000
+
+/// Adds up slopes, curvatures and counts by bin. Flat histograms have the slope and the count only.
+@inline(always)
+priv fn pile(mut hist: [f64], column: [u8], rows: [u32], pairs: [f64], is_flat: bool)
+    requires hist.len() == (if is_flat { 2 * SLOTS } else { 4 * SLOTS }) && pairs.len() == 2 * rows.len()
+{
+    if is_flat {
+        for i in 0..rows.len() {
+            let at = column[rows[i].to_u64()].to_u64() * 2
+            std.simd.f64x2.store_slice(std.simd.f64x2.load_slice(hist, at) + std.simd.f64x2.load_slice(pairs, 2 * i), mut hist, at)
+        }
+        return
+    }
+    for i in 0..rows.len() {
+        let at = column[rows[i].to_u64()].to_u64() * 4
+        std.simd.f64x2.store_slice(std.simd.f64x2.load_slice(hist, at) + std.simd.f64x2.load_slice(pairs, 2 * i), mut hist, at)
+        hist[at + 2] += 1.0
+    }
+}
+
+/// Grows trees over the same bins, one after the other.
+priv struct Sprout {
+    order: Vec<u32>
+    spare: Vec<u32>
+    /// Slope and curvature of the rows of a node, in their order.
+    pairs: Vec<f64>
+    /// Histograms that are free to use.
+    pool: Vec<Vec<f64>>
+    twigs: Vec<Twig>
+    /// The split of each node, the categories that go left in it, and its histograms until it is split.
+    cuts: Vec<Cut>
+    sets: Vec<[u64; 4]>
+    hists: Vec<Vec<f64>>
+    board: Board
+}
+
+priv fn Sprout.new(rows: u64) -> Sprout {
+    let board = Board { g: [0.0; 256], h: [0.0; 256], n: [0.0; 256], gain: [0.0; 256] }
+    Sprout { order: Vec.filled(rows, 0), spare: Vec.filled(rows + rows / HAND + 1, 0), pairs: Vec.filled(2 * rows, 0.0), pool: [], twigs: [], cuts: [], sets: [], hists: [], board }
+}
+
+/// The histograms of the rows of a node.
+priv fn Sprout.count_up(mut s: Sprout, b: Bins, r: Rules, slopes: [f64], start: u64, end: u64, columns: [u32]) -> Vec<f64> needs { std.tasks.Tasks } {
+    let wide = if r.is_flat { 2 * SLOTS } else { 4 * SLOTS }
+    let hist: Vec<f64> = []
+    if s.pool.is_empty() { hist = Vec.filled(wide * b.cols, 0.0) } else {
+        let last = s.pool.len() - 1
+        hist = std.mem.take(mut s.pool[last])
+        s.pool.truncate(last)
+        for v in mut hist { v = 0.0 }
+    }
+    let n = end - start
+    let rows = s.order[start..end]
+    let is_all = n == b.rows
+    if !is_all {
+        if n < 4 * HAND { gather(mut s.pairs[..2 * n], rows, slopes) } else {
+            std.tasks.par_for_chunks_mut(mut s.pairs[..2 * n], 2 * HAND) { k, mut part => gather(mut part, rows[k * HAND..][..part.len() / 2], slopes) }
+        }
+    }
+    let pairs = if is_all { slopes } else { s.pairs[..2 * n] }
+    if n * columns.len() < BUSY {
+        for j in columns {
+            let at = j.to_u64()
+            pile(mut hist[at * wide..][..wide], b.data[at * b.rows..][..b.rows], rows, pairs, r.is_flat)
+        }
+        return hist
+    }
+    let asked: Vec<bool> = Vec.filled(b.cols, false)
+    for j in columns { asked[j.to_u64()] = true }
+    std.tasks.par_for_chunks_mut(mut hist, wide) { j, mut part => if asked[j] { pile(mut part, b.data[j * b.rows..][..b.rows], rows, pairs, r.is_flat) } }
+    hist
+}
+
+priv fn gather(mut to: [f64], rows: [u32], from: [f64]) requires to.len() == 2 * rows.len() {
+    for i in 0..rows.len() { std.simd.f64x2.store_slice(std.simd.f64x2.load_slice(from, 2 * rows[i].to_u64()), mut to, 2 * i) }
+}
+
+/// The answer that suits a node best.
+@inline(always)
+priv fn answer(g: f64, h: f64, shrink: f64, floor: f64, roof: f64) -> f64 {
+    let v = -g / (h + shrink + 1e-15)
+    if v < floor { floor } else if v > roof { roof } else { v }
+}
+
+/// How much a split helps, or -1 if it goes against the trend.
+@inline(always)
+priv fn gain_of(t: Twig, trend: i8, shrink: f64, g: f64, h: f64) -> f64 {
+    let (g_right, h_right) = (t.g - g, t.h - h)
+    let left = answer(g, h, shrink, t.floor, t.roof)
+    let right = answer(g_right, h_right, shrink, t.floor, t.roof)
+    if (trend > 0 && left > right) || (trend < 0 && left < right) { return -1.0 }
+    t.g * t.value - g * left - g_right * right
+}
+
+/// Slope, curvature and count of a bin.
+@inline(always)
+priv fn slot(hist: [f64], bin: u64, is_flat: bool) -> (f64, f64, f64) {
+    if is_flat { (hist[2 * bin], hist[2 * bin + 1], hist[2 * bin + 1]) } else { (hist[4 * bin], hist[4 * bin + 1], hist[4 * bin + 2]) }
+}
+
+/// Smallest curvature that a child may have.
+const FLOOR: f64 = 1e-3
+
+/// Looks for the best end of the left side among the bins of a column with numbers.
+priv fn Twig.scan(t: Twig, hist: [f64], bins: u64, has_missing: bool, missing_left: bool, trend: i8, r: Rules, mut b: Board, mut best: Cut) requires bins <= 255 && bins > 0 {
+    let rows = (t.end - t.start).to_f64()
+    let least = r.limits.min_leaf.to_f64()
+    let end = if has_missing && !missing_left { bins } else { bins - 1 }
+    b.add_up(hist, end, missing_left, r.is_flat)
+    // Only bins from `from` to `to` leave enough rows on both sides.
+    let (from, to) = (0u64, end)
+    while from < to && (b.n[from] < least || b.h[from] < FLOOR) { from += 1 }
+    while to > from && (rows - b.n[to - 1] < least || t.h - b.h[to - 1] < FLOOR) { to -= 1 }
+    let shrink = r.limits.shrink
+    let k = from
+    let top = best.gain.max(0.0)
+    if trend == 0 && t.floor == -std.f64.INFINITY && t.roof == std.f64.INFINITY {
+        let (all_g, all_h) = (std.simd.f64x4.splat(t.g), std.simd.f64x4.splat(t.h))
+        let (more, tiny) = (std.simd.f64x4.splat(shrink), std.simd.f64x4.splat(1e-15))
+        let now = std.simd.f64x4.splat(t.g * t.value)
+        let tops = std.simd.f64x4.splat(top)
+        while k + 4 <= to {
+            let gl = std.simd.f64x4.load_slice(b.g, k)
+            let hl = std.simd.f64x4.load_slice(b.h, k)
+            let gr = all_g - gl
+            let hr = all_h - hl
+            let gain = now - gl * (-gl / (hl + more + tiny)) - gr * (-gr / (hr + more + tiny))
+            std.simd.f64x4.store_slice(gain, mut b.gain, k)
+            tops = std.simd.f64x4.max(tops, gain)
+            k += 4
+        }
+        top = std.simd.f64x4.reduce_max(tops)
+    }
+    while k < to {
+        b.gain[k] = gain_of(t, trend, shrink, b.g[k], b.h[k])
+        top = top.max(b.gain[k])
+        k += 1
+    }
+    if !(top > best.gain && top > 0.0) { return }
+    for i in from..to { if b.gain[i] == top { return best.take(top, i, missing_left, b.g[i], b.h[i]) } }
+}
+
+/// Room for one column while its bins are tried.
+priv struct Board { g: [f64; 256], h: [f64; 256], n: [f64; 256], gain: [f64; 256] }
+
+/// Running sums over the bins, up to `end`.
+priv fn Board.add_up(mut b: Board, hist: [f64], end: u64, missing_left: bool, is_flat: bool) requires end <= 255 {
+    let first: (f64, f64, f64) = if missing_left { slot(hist, GONE.to_u64(), is_flat) } else { (0.0, 0.0, 0.0) }
+    let sums = std.simd.f64x2.from_array([first.0, first.1])
+    if is_flat {
+        for k in 0..end {
+            sums = sums + std.simd.f64x2.load_slice(hist, 2 * k)
+            b.g[k] = sums.lane(0)
+            b.h[k] = sums.lane(1)
+            b.n[k] = sums.lane(1)
+        }
+        return
+    }
+    let n = first.2
+    for k in 0..end {
+        sums = sums + std.simd.f64x2.load_slice(hist, 4 * k)
+        n += hist[4 * k + 2]
+        b.g[k] = sums.lane(0)
+        b.h[k] = sums.lane(1)
+        b.n[k] = n
+    }
+}
+
+priv fn Cut.take(mut c: Cut, gain: f64, bin: u64, missing_left: bool, g: f64, h: f64) {
+    c.gain = gain
+    c.bin = bin.to_u8()
+    c.missing_left = missing_left
+    c.g_left = g
+    c.h_left = h
+}
+
+/// Looks for the best group of categories to send left. The categories are ranked by their slope first.
+priv fn Twig.sort_out(t: Twig, hist: [f64], bins: u64, has_missing: bool, trend: i8, r: Rules, mut set: [u64; 4], mut best: Cut) {
+    let rows = (t.end - t.start).to_f64()
+    let least = r.limits.min_leaf.to_f64()
+    let support = 10.0
+    let ranked: Vec<(f64, u64)> = []
+    for k in 0..bins + (if has_missing { 1 } else { 0 }) {
+        let bin = if k == bins { GONE.to_u64() } else { k }
+        let one = slot(hist, bin, r.is_flat)
+        if one.1 * (rows / t.h) >= support { ranked.push((one.0 / (one.1 + support), bin)) }
+    }
+    if ranked.len() <= 1 { return }
+    ranked.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
+    let found: Option<(bool, u64)> = .None
+    for backwards in [false, true] {
+        let middle = (ranked.len() + 1) / 2 - (if backwards { 1 } else { 0 })
+        let (g, h, n): (f64, f64, f64) = (0.0, 0.0, 0.0)
+        for i in 0..middle {
+            let one = slot(hist, ranked[if backwards { ranked.len() - 1 - i } else { i }].1, r.is_flat)
+            g += one.0
+            h += one.1
+            n += one.2
+            if n < least || h < FLOOR { continue }
+            if rows - n < least || t.h - h < FLOOR { break }
+            let v = gain_of(t, trend, r.limits.shrink, g, h)
+            if v > best.gain && v > 0.0 {
+                best.take(v, 0, false, g, h)
+                found = .Some((backwards, i))
+            }
+        }
+    }
+    if found is .Some(one) {
+        best.is_category = true
+        for v in mut set { v = 0 }
+        for i in 0..one.1 + 1 {
+            let bin = ranked[if one.0 { ranked.len() - 1 - i } else { i }].1
+            set[bin / 64] |= 1u64 << (bin % 64)
+        }
+        best.missing_left = has_missing && has_bit(set, GONE)
+    }
+}
+
+/// The best split of a node over some columns. `set` gets the categories that go left.
+priv fn Twig.search(t: Twig, b: Bins, r: Rules, hist: [f64], columns: [u32], mut board: Board, mut set: [u64; 4]) -> Cut {
+    let wide = if r.is_flat { 2 * SLOTS } else { 4 * SLOTS }
+    let best = Cut {}
+    let own_set: [u64; 4] = [0, 0, 0, 0]
+    for column in columns {
+        let j = column.to_u64()
+        let own = hist[j * wide..][..wide]
+        let one = Cut { feature: column }
+        if b.is_category[j] { t.sort_out(own, b.counts[j], b.has_missing[j], r.trends[j], r, mut own_set, mut one) } else {
+            t.scan(own, b.counts[j], b.has_missing[j], false, r.trends[j], r, mut board, mut one)
+            if b.has_missing[j] { t.scan(own, b.counts[j], true, true, r.trends[j], r, mut board, mut one) }
+        }
+        if one.gain > best.gain {
+            best = one
+            if one.is_category { set = own_set }
+        }
+    }
+    best
+}
+
+/// Columns that a node may ask about: those in a group with everything asked above.
+priv fn allowed(groups: [Vec<u64>], cols: u64, open: [bool]) -> Vec<u32> {
+    if groups.is_empty() { return [j.to_u32() for j in 0..cols] }
+    let ok: Vec<bool> = Vec.filled(cols, false)
+    for g in 0..groups.len() { if open[g] { for j in groups[g] { ok[j] = true } } }
+    [j.to_u32() for j in 0..cols if ok[j]]
+}
+
+priv fn holds(xs: [u64], v: u64) -> bool {
+    for x in xs { if x == v { return true } }
+    false
+}
+
+/// Writes the rows that go left to the front of `out`, and the others to its end, last one first.
+@inline(always)
+priv fn deal(rows: [u32], column: [u8], cut: Cut, set: [u64; 4], mut out: [u32]) -> u64 requires out.len() == rows.len() {
+    let left: u64 = 0
+    let last = rows.len() - 1
+    if !cut.is_category && !cut.missing_left {
+        for i in 0..rows.len() {
+            let row = rows[i]
+            let goes = column[row.to_u64()] <= cut.bin
+            // Where the row goes on either side. `i - left` rows went right so far.
+            out[if goes { left } else { last - (i - left) }] = row
+            left += if goes { 1 } else { 0 }
+        }
+        return left
+    }
+    for i in 0..rows.len() {
+        let row = rows[i]
+        let bin = column[row.to_u64()]
+        let goes = if cut.is_category { has_bit(set, bin) } else { bin <= cut.bin || (cut.missing_left && bin == GONE) }
+        out[if goes { left } else { last - (i - left) }] = row
+        left += if goes { 1 } else { 0 }
+    }
+    left
+}
+
+/// Rows that a thread deals out in one go.
+const HAND: u64 = 8192
+
+/// Moves the rows that go left to the front, and gives their number. Both sides keep their order.
+priv fn part_rows(mut rows: [u32], mut spare: [u32], column: [u8], cut: Cut, set: [u64; 4]) -> u64 needs { std.tasks.Tasks } requires rows.len() > 0 && spare.len() >= rows.len() + rows.len() / HAND + 1 {
+    let n = rows.len()
+    let hands = (n + HAND - 1) / HAND
+    // Each hand starts with the number of rows that go left.
+    if hands < 3 {
+        for k in 0..hands { deal_hand(rows, column, cut, set, k, mut spare[k * (HAND + 1)..][..hand_size(n, k)]) }
+    } else { std.tasks.par_for_chunks_mut(mut spare[..n + hands], HAND + 1) { k, mut part => deal_hand(rows, column, cut, set, k, mut part) } }
+    let all: u64 = 0
+    for k in 0..hands { all += spare[k * (HAND + 1)].to_u64() }
+    let (left, right) = (0u64, all)
+    for k in 0..hands {
+        let hand = spare[k * (HAND + 1)..][..hand_size(n, k)]
+        let (count, last) = (hand[0].to_u64(), hand.len() - 1)
+        std.slice.copy_from(mut rows[left..][..count], hand[1..count + 1])
+        let rest = last - count
+        take_back(mut rows[right..][..rest], hand[count + 1..])
+        left += count
+        right += rest
+    }
+    all
+}
+
+/// Copies rows from the last to the first.
+priv fn take_back(mut to: [u32], from: [u32]) requires to.len() == from.len() {
+    let last = to.len()
+    for i in 0..last { to[i] = from[last - 1 - i] }
+}
+
+/// Places for the rows of hand `k`, and one for their number.
+priv fn hand_size(n: u64, k: u64) -> u64 { std.num.min(HAND, n - k * HAND) + 1 }
+
+priv fn deal_hand(rows: [u32], column: [u8], cut: Cut, set: [u64; 4], k: u64, mut out: [u32]) requires out.len() > 1 {
+    let count = deal(rows[k * HAND..][..out.len() - 1], column, cut, set, mut out[1..])
+    out[0] = count.to_u32()
+}
+
+/// Adds a node, and finds its best split unless it is a leaf already.
+priv fn Sprout.place(mut s: Sprout, b: Bins, r: Rules, twig: Twig, move hist: Vec<f64>, columns: [u32], mut draws: sanguine.random.Pcg, mut heap: Vec<(f64, u64)>) {
+    let t = twig
+    let set: [u64; 4] = [0, 0, 0, 0]
+    let cut = Cut {}
+    if !t.is_leaf {
+        cut = t.search(b, r, hist, drawn(columns, r.limits.share, mut draws), mut s.board, mut set)
+        if cut.gain > 0.0 { push_heap(mut heap, (cut.gain, s.twigs.len())) } else { t.is_leaf = true }
+    }
+    let kept: Vec<f64> = []
+    if t.is_leaf { if !hist.is_empty() { s.pool.push(hist) } } else { kept = hist }
+    s.hists.push(kept)
+    s.twigs.push(t)
+    s.cuts.push(cut)
+    s.sets.push(set)
+}
+
+/// Grows one tree. `slopes` holds slope and curvature of each row. `draws` picks columns if each node only
+/// sees a part. The nodes stay in `s.twigs`.
+priv fn Sprout.grow(mut s: Sprout, b: Bins, r: Rules, slopes: [f64], mut draws: sanguine.random.Pcg) needs { std.tasks.Tasks } {
+    for i in 0..s.order.len() { s.order[i] = i.to_u32() }
+    for k in 0..s.hists.len() { if !s.hists[k].is_empty() { s.pool.push(std.mem.take(mut s.hists[k])) } }
+    s.hists.truncate(0)
+    s.twigs.truncate(0)
+    s.cuts.truncate(0)
+    s.sets.truncate(0)
+    let everything: Vec<bool> = Vec.filled(r.groups.len(), true)
+    let columns = allowed(r.groups, b.cols, everything)
+    let first = s.count_up(b, r, slopes, 0, b.rows, columns)
+    let (g, h): (f64, f64) = (0.0, 0.0)
+    let wide = if r.is_flat { 2 * SLOTS } else { 4 * SLOTS }
+    for k in 0..SLOTS {
+        let one = slot(first[columns[0].to_u64() * wide..][..wide], k, r.is_flat)
+        g += one.0
+        h += one.1
+    }
+    let least = 2 * r.limits.min_leaf
+    // Which groups are still open below each node.
+    let open: Vec<Vec<bool>> = [everything]
+    // A heap like Python's, so that equal gains come out in the same order.
+    let heap: Vec<(f64, u64)> = []
+    let root = Twig { start: 0, end: b.rows.to_u32(), depth: 0, g, h, value: 0.0, floor: -std.f64.INFINITY, roof: std.f64.INFINITY, is_leaf: b.rows < least || h < FLOOR }
+    s.place(b, r, root, first, columns, mut draws, mut heap)
+    let leaves: u64 = if heap.is_empty() { 1 } else { 0 }
+    while !heap.is_empty() {
+        let at = pop_heap(mut heap)
+        let (t, cut) = (s.twigs[at], s.cuts[at])
+        let feature = cut.feature.to_u64()
+        let (start, end) = (t.start.to_u64(), t.end.to_u64())
+        let count = part_rows(mut s.order[start..end], mut s.spare, b.data[feature * b.rows..][..b.rows], cut, s.sets[at])
+        let middle = start + count
+        let (g_right, h_right) = (t.g - cut.g_left, t.h - cut.h_left)
+        let shrink = r.limits.shrink
+        let is_last = r.limits.max_leaves is .Some(most) && leaves + heap.len() + 2 == most
+        let is_deep = r.limits.max_depth is .Some(deepest) && t.depth.to_u64() + 1 == deepest
+        let left = Twig { start: t.start, end: middle.to_u32(), depth: t.depth + 1, g: cut.g_left, h: cut.h_left, value: answer(cut.g_left, cut.h_left, shrink, t.floor, t.roof), floor: t.floor, roof: t.roof, is_leaf: is_last || is_deep || count < least }
+        let right = Twig { start: middle.to_u32(), end: t.end, depth: t.depth + 1, g: g_right, h: h_right, value: answer(g_right, h_right, shrink, t.floor, t.roof), floor: t.floor, roof: t.roof, is_leaf: is_last || is_deep || end - middle < least }
+        if !b.has_missing[feature] { s.cuts[at].missing_left = count > end - middle }
+        let trend = r.trends[feature]
+        let half = (left.value + right.value) / 2.0
+        if trend > 0 {
+            left.roof = half
+            right.floor = half
+        }
+        if trend < 0 {
+            left.floor = half
+            right.roof = half
+        }
+        let below = [open[at][k] && holds(r.groups[k], feature) for k in 0..r.groups.len()]
+        s.twigs[at].left = s.twigs.len().to_u32()
+        let own = std.mem.take(mut s.hists[at])
+        let inside: Vec<u32> = []
+        if left.is_leaf && right.is_leaf {
+            s.pool.push(own)
+            s.place(b, r, left, [], inside, mut draws, mut heap)
+            s.place(b, r, right, [], inside, mut draws, mut heap)
+        } else {
+            inside = allowed(r.groups, b.cols, below)
+            // Counting the smaller side gives the larger one by subtraction.
+            let is_left_small = count < end - middle
+            let small = if is_left_small { s.count_up(b, r, slopes, start, middle, inside) } else { s.count_up(b, r, slopes, middle, end, inside) }
+            for j in inside { sanguine.kernel.add_scaled(mut own[j.to_u64() * wide..][..wide], -1.0, small[j.to_u64() * wide..][..wide]) }
+            if is_left_small {
+                s.place(b, r, left, small, inside, mut draws, mut heap)
+                s.place(b, r, right, own, inside, mut draws, mut heap)
+            } else {
+                s.place(b, r, left, own, inside, mut draws, mut heap)
+                s.place(b, r, right, small, inside, mut draws, mut heap)
+            }
+        }
+        open.push(below.clone())
+        open.push(below)
+        for k in s.twigs.len() - 2..s.twigs.len() { if s.twigs[k].is_leaf { leaves += 1 } }
+        if is_last {
+            for (_, node) in heap { s.twigs[node].is_leaf = true }
+            break
+        }
+    }
+}
+
+/// The columns that a node looks at, which are a random part when `share` is below 1.
+priv fn drawn(columns: [u32], share: f64, mut draws: sanguine.random.Pcg) -> Vec<u32> {
+    if share >= 1.0 { return columns.to_vec() }
+    let count = std.num.max((share * columns.len().to_f64()).ceil().to_u32(), 1)
+    let picked = draws.choose(columns.len().to_u32(), count)
+    picked.sort()
+    [columns[k.to_u64()] for k in picked]
+}
+
+/// Python's `heappush`, with the largest gain first.
+priv fn push_heap(mut heap: Vec<(f64, u64)>, item: (f64, u64)) {
+    heap.push(item)
+    let last = heap.len() - 1
+    sift_down(mut heap, 0, last)
+}
+
+priv fn sift_down(mut heap: [(f64, u64)], start: u64, from: u64) {
+    let at = from
+    let item = heap[at]
+    while at > start {
+        let above = (at - 1) / 2
+        if !(item.0 > heap[above].0) { break }
+        heap[at] = heap[above]
+        at = above
+    }
+    heap[at] = item
+}
+
+/// Python's `heappop`.
+priv fn pop_heap(mut heap: Vec<(f64, u64)>) -> u64 requires heap.len() > 0 {
+    let last = heap[heap.len() - 1]
+    heap.truncate(heap.len() - 1)
+    if heap.is_empty() { return last.1 }
+    let top = heap[0]
+    let n = heap.len()
+    let at: u64 = 0
+    let child: u64 = 1
+    while child < n {
+        if child + 1 < n && !(heap[child].0 > heap[child + 1].0) { child += 1 }
+        heap[at] = heap[child]
+        at = child
+        child = 2 * at + 1
+    }
+    heap[at] = last
+    sift_down(mut heap, 0, at)
+    top.1
+}
+
+/// The finished tree, with the nodes in the order of a walk that goes left first.
+priv fn Sprout.tree(s: Sprout, b: Bins, columns: [u64]) -> BinTree {
+    let out = BinTree {}
+    let todo: Vec<(u64, u32, bool)> = [(0, 0, false)]
+    while !todo.is_empty() {
+        let (at, parent, is_right) = todo[todo.len() - 1]
+        todo.truncate(todo.len() - 1)
+        let t = s.twigs[at]
+        let id = out.nodes.len().to_u32()
+        if is_right { out.nodes[parent.to_u64()].right = id }
+        let cut = s.cuts[at]
+        out.depth = std.num.max(out.depth, t.depth.to_u64())
+        let node = BinNode { value: t.value, samples: (t.end - t.start).to_u64(), depth: t.depth, left: id, right: id, missing: id, threshold: 0.0 }
+        node.gain = if cut.gain > 0.0 { cut.gain } else { -1.0 }
+        if !t.is_leaf {
+            let j = cut.feature.to_u64()
+            node.is_leaf = false
+            node.feature = columns[j].to_u32()
+            node.left = id + 1
+            // Until both children have their places, this says which side it is.
+            node.missing = if cut.missing_left { 1 } else { 0 }
+            if cut.is_category {
+                node.set = out.sets.len().to_u32()
+                out.sets.push(s.sets[at])
+            } else { node.threshold = if cut.bin.to_u64() + 1 >= b.counts[j] { std.f64.INFINITY } else { b.edges[j][cut.bin.to_u64()] } }
+            todo.push((t.left.to_u64() + 1, id, true))
+            todo.push((t.left.to_u64(), id, false))
+        }
+        out.nodes.push(node)
+    }
+    for i in 0..out.nodes.len() {
+        let node = out.nodes[i]
+        if !node.is_leaf { out.nodes[i].missing = if node.missing == 1 { node.left } else { node.right } }
+    }
+    out
+}
+
+/// The node after `at` for a row.
+@inline(always)
+priv fn BinTree.next(t: BinTree, at: u32, row: [f64]) -> u32 {
+    let node = t.nodes[at.to_u64()]
+    let v = row[node.feature.to_u64()]
+    if node.set != NO_SET { return if v != v { node.missing } else if has_bit(t.sets[node.set.to_u64()], v.to_u8()) { node.left } else { node.right } }
+    let next = if v <= node.threshold { node.left } else { node.right }
+    if v != v { node.missing } else { next }
+}
+
+/// Adds the answer for each row of `data` to every `wide`-th number of `out`.
+priv fn BinTree.add_to(t: BinTree, data: [f64], cols: u64, mut out: [f64], wide: u64, at: u64) {
+    let n = out.len() / wide
+    let i: u64 = 0
+    while i + 8 <= n {
+        let now: [u32; 8] = [0; 8]
+        let rows = data[i * cols..][..8 * cols]
+        for _ in 0..t.depth {
+            let moved: u32 = 0
+            for k in 0u64..8 {
+                let next = t.next(now[k], rows[k * cols..][..cols])
+                moved |= next ^ now[k]
+                now[k] = next
+            }
+            if moved == 0 { break }
+        }
+        for k in 0u64..8 { out[(i + k) * wide + at] += t.nodes[now[k].to_u64()].value }
+        i += 8
+    }
+    while i < n {
+        let now: u32 = 0
+        for _ in 0..t.depth { now = t.next(now, data[i * cols..][..cols]) }
+        out[i * wide + at] += t.nodes[now.to_u64()].value
+        i += 1
+    }
+}
+
+/// What histogram trees for numbers try to make small.
+@derive(Copy, Eq)
+pub enum BinLoss {
+    /// Half the squared distance.
+    Squared
+    /// The distance.
+    Absolute
+    /// The distance, where being too low costs the given part and being too high costs the rest.
+    Quantile(f64)
+    /// Half the Poisson deviance, for counts. Predictions are always positive.
+    Poisson
+    /// Half the gamma deviance, for amounts above zero. Predictions are always positive.
+    Gamma
+}
+
+/// Which columns may meet on the way to a leaf.
+pub enum Mixing {
+    All
+    /// Every tree path asks about one column only.
+    Never
+    /// Any two, but no more.
+    Pairs
+    /// Those that share one of these groups. Columns in no group form one of their own.
+    Groups(Vec<Vec<u64>>)
+}
+
+/// When to look for the end of progress.
+@derive(Copy, Eq)
+pub enum Stopping {
+    /// With more than 10,000 rows.
+    WhenLarge
+    Never
+    Always
+}
+
+/// How to boost trees over binned columns.
+pub struct BinBoost {
+    /// How many stages to grow at most. Each has one tree, or one per class when there are more than two.
+    pub count: u64 = 100
+    /// Which part of its answer each tree adds.
+    pub learning_rate: f64 = 0.1
+    pub limits: BinLimits = BinLimits {}
+    /// Bins per column, without the one for missing values.
+    pub bins: u64 = 255
+    /// Columns whose numbers are names of categories. Empty when there are none.
+    pub is_category: Vec<bool> = []
+    /// 1 where predictions may only rise with the column, -1 where they may only fall, 0 elsewhere. Empty when
+    /// they may do anything.
+    pub trends: Vec<i8> = []
+    pub mixing: Mixing = .All
+    pub stopping: Stopping = .WhenLarge
+    /// After this many stages without progress no more are grown.
+    pub patience: u64 = 10
+    /// The part of the rows to set aside to see progress on. `.None` looks at the rows that are learned from.
+    pub held: Option<f64> = .Some(0.1)
+    /// How much lower the loss has to get to count as progress.
+    pub tolerance: f64 = 1e-7
+    pub seed: u64 = 0
+}
+
+/// Histogram trees whose answers add up.
+pub struct BinStages {
+    /// The trees, stage by stage.
+    pub trees: Vec<BinTree> = []
+    /// Trees per stage.
+    pub outputs: u64 = 1
+    /// The raw prediction before the first stage, for each output.
+    pub start: Vec<f64> = []
+    /// The mean loss before the first stage and after each, on the rows that were learned from. Empty when
+    /// nobody looked for the end of progress.
+    pub losses: Vec<f64> = []
+    /// The same for the rows that were set aside.
+    pub held_losses: Vec<f64> = []
+    /// The known categories of each column that has them.
+    pub categories: Vec<Vec<f64>> = []
+    pub cols: u64 = 0
+}
+
+priv fn BinBoost.check(b: BinBoost, cols: u64, outputs: u64) fails { sanguine.Error } {
+    if b.count == 0 { fail .InvalidParameter { name: "count" } }
+    if !(b.learning_rate > 0.0) { fail .InvalidParameter { name: "learning_rate" } }
+    if b.bins < 2 || b.bins > 255 { fail .InvalidParameter { name: "bins" } }
+    if b.limits.max_leaves is .Some(v) { if v < 2 { fail .InvalidParameter { name: "max_leaves" } } }
+    if b.limits.max_depth is .Some(v) { if v == 0 { fail .InvalidParameter { name: "max_depth" } } }
+    if b.limits.min_leaf == 0 { fail .InvalidParameter { name: "min_leaf" } }
+    if !(b.limits.shrink >= 0.0) { fail .InvalidParameter { name: "shrink" } }
+    if !(b.limits.share > 0.0 && b.limits.share <= 1.0) { fail .InvalidParameter { name: "share" } }
+    if b.patience == 0 { fail .InvalidParameter { name: "patience" } }
+    if !(b.tolerance >= 0.0) { fail .InvalidParameter { name: "tolerance" } }
+    if b.held is .Some(v) { if !(v > 0.0 && v < 1.0) { fail .InvalidParameter { name: "held" } } }
+    if !b.is_category.is_empty() { sanguine.check_paired(cols, b.is_category.len())? }
+    if !b.trends.is_empty() {
+        sanguine.check_paired(cols, b.trends.len())?
+        for j in 0..cols {
+            if b.trends[j] == 0 { continue }
+            if b.trends[j] != 1 && b.trends[j] != -1 { fail .InvalidParameter { name: "trends" } }
+            // More than two classes have no single direction, and categories have no order.
+            if outputs > 1 || (!b.is_category.is_empty() && b.is_category[j]) { fail .InvalidParameter { name: "trends" } }
+        }
+    }
+}
+
+/// The groups of columns that may meet. Empty when all may.
+priv fn Mixing.groups(m: Mixing, cols: u64) -> Vec<Vec<u64>> fails { sanguine.Error } {
+    match m {
+        .All => []
+        .Never => [[j] for j in 0..cols]
+        .Pairs => {
+            let out: Vec<Vec<u64>> = []
+            for i in 0..cols { for j in i + 1..cols { out.push([i, j]) } }
+            if cols == 1 { out.push([0]) }
+            out
+        }
+        .Groups(groups) => {
+            let seen: Vec<bool> = Vec.filled(cols, false)
+            for group in groups {
+                for j in group {
+                    if j >= cols { fail .InvalidParameter { name: "mixing" } }
+                    seen[j] = true
+                }
+            }
+            let out = groups.clone()
+            let rest = [j for j in 0..cols if !seen[j]]
+            if !rest.is_empty() { out.push(rest) }
+            out
+        }
+    }
+}
+
+/// Replaces categories by their numbers. New ones become missing values.
+priv fn BinStages.encoded(s: BinStages, x: sanguine.Matrix) -> sanguine.Matrix {
+    let out = x.clone()
+    for j in 0..x.cols {
+        let known = s.categories[j].view_of()
+        if known.is_empty() { continue }
+        for i in 0..x.rows {
+            let v = x.at(i, j)
+            let at = bin_of(known, v).to_u64()
+            out.set(i, j, if at < known.len() && known[at] == v { at.to_f64() } else { std.f64.NAN })
+        }
+    }
+    out
+}
+
+/// Slope and curvature of the loss for each row, one output after the other, rounded to single precision like
+/// scikit-learn's. `raw` holds one output after the other, too.
+priv fn lean(s: Slope, y: [f64], raw: [f64], weights: [f64], mut out: [f64]) needs { std.tasks.Tasks } {
+    let n = y.len()
+    if s.shape == .Multinomial {
+        let k = raw.len() / n
+        let shares: Vec<f64> = Vec.filled(raw.len(), 0.0)
+        std.tasks.par_for_chunks_mut(mut shares, 4096 * k) { index, mut part =>
+            let first = index * 4096
+            let rows = part.len() / k
+            for i in 0..rows {
+                let top = -std.f64.INFINITY
+                for c in 0..k { top = top.max(raw[c * n + first + i]) }
+                for c in 0..k { part[i * k + c] = raw[c * n + first + i] - top }
+            }
+            sanguine.kernel.exp_all(mut part)
+            for i in 0..rows {
+                let sum: f64 = 0.0
+                for c in 0..k { sum += part[i * k + c] }
+                for c in 0..k { part[i * k + c] /= sum }
+            }
+        }
+        std.tasks.par_for_chunks_mut(mut out, 2 * n) { c, mut part =>
+            for i in 0..n {
+                let p = shares[i * k + c]
+                let w = if weights.is_empty() { 1.0 } else { weights[i] }
+                part[2 * i] = (w * (p - (if y[i].to_u64() == c { 1.0 } else { 0.0 }))).to_f32().to_f64()
+                part[2 * i + 1] = (w * (p * (1.0 - p))).to_f32().to_f64()
+            }
+        }
+        return
+    }
+    std.tasks.par_for_chunks_mut(mut out, 2 * 4096) { index, mut part =>
+        let rows = part.len() / 2
+        let own = y[index * 4096..][..rows]
+        let from = raw[index * 4096..][..rows]
+        match s.shape {
+            .Squared => { for i in 0..rows { part[2 * i] = from[i] - own[i] } }
+            .Absolute => { for i in 0..rows { part[2 * i] = if from[i] > own[i] { 1.0 } else { -1.0 } } }
+            .Quantile => { for i in 0..rows { part[2 * i] = if own[i] >= from[i] { -s.level } else { 1.0 - s.level } } }
+            .Poisson => {
+                let e = from.to_vec()
+                sanguine.kernel.exp_all(mut e)
+                for i in 0..rows {
+                    part[2 * i] = e[i] - own[i]
+                    part[2 * i + 1] = e[i]
+                }
+            }
+            .Gamma => {
+                let e = [-v for v in from]
+                sanguine.kernel.exp_all(mut e)
+                for i in 0..rows {
+                    part[2 * i] = std.f64.fma(-own[i], e[i], 1.0)
+                    part[2 * i + 1] = e[i] * own[i]
+                }
+            }
+            _ => {
+                let e = [-v for v in from]
+                sanguine.kernel.exp_all(mut e)
+                for i in 0..rows {
+                    if from[i] > -37.0 {
+                        let all = 1.0 + e[i]
+                        part[2 * i] = ((1.0 - own[i]) - own[i] * e[i]) / all
+                        part[2 * i + 1] = e[i] / (all * all)
+                    } else {
+                        part[2 * i + 1] = from[i].exp()
+                        part[2 * i] = part[2 * i + 1] - own[i]
+                    }
+                }
+            }
+        }
+        if s.shape == .Squared || s.shape == .Absolute || s.shape == .Quantile { for i in 0..rows { part[2 * i + 1] = 1.0 } }
+        if !weights.is_empty() {
+            for i in 0..rows {
+                part[2 * i] *= weights[index * 4096 + i]
+                part[2 * i + 1] *= weights[index * 4096 + i]
+            }
+        }
+        for v in mut part { v = v.to_f32().to_f64() }
+    }
+}
+
+/// The loss of rows from `from` on with one output per class.
+priv fn surprise(y: [f64], raw: [f64], from: u64, step: u64, next: u64, k: u64) -> Vec<f64> {
+    let table = Vec.with_capacity<f64>(y.len() * k)
+    let out = Vec.with_capacity<f64>(y.len())
+    for i in 0..y.len() {
+        let first = (from + i) * next
+        let top = -std.f64.INFINITY
+        for c in 0..k { top = top.max(raw[first + c * step]) }
+        for c in 0..k { table.push(raw[first + c * step] - top) }
+        out.push(top - raw[first + y[i].to_u64() * step])
+    }
+    sanguine.kernel.exp_all(mut table)
+    for i in 0..y.len() {
+        let sum: f64 = 0.0
+        for c in 0..k { sum += table[i * k + c] }
+        out[i] += sum.ln()
+    }
+    out
+}
+
+/// The weighted mean loss. The outputs of a row lie `step` places apart, and those of the next row `next`.
+priv fn mean_loss(s: Slope, y: [f64], raw: [f64], weights: [f64], step: u64, next: u64) -> f64 needs { std.tasks.Tasks } {
+    let k = raw.len() / y.len()
+    let half = if s.shape == .Squared || s.shape == .Binomial { 0.5 } else { 1.0 }
+    let parts = std.tasks.par_map([b for b in 0..(y.len() + 4095) / 4096]) { b =>
+        let (from, to) = (b * 4096, std.num.min((b + 1) * 4096, y.len()))
+        let losses: Vec<f64> = []
+        if s.shape == .Multinomial { losses = surprise(y[from..to], raw, from, step, next, k) } else { losses = [loss_at(s, y[i], raw[i * next..][..1]) for i in from..to] }
+        if weights.is_empty() { (sanguine.kernel.sum(losses), losses.len().to_f64()) } else { (sanguine.kernel.dot(losses, weights[from..to]), sanguine.kernel.sum(weights[from..to])) }
+    }
+    let (sum, all): (f64, f64) = (0.0, 0.0)
+    for one in parts {
+        sum += one.0
+        all += one.1
+    }
+    half * sum / all
+}
+
+/// Grows the stages. `y` holds class numbers when the loss is about classes.
+priv fn BinBoost.grow(b: BinBoost, x: sanguine.Matrix, y: [f64], weights: [f64], slope: Slope, outputs: u64) -> BinStages needs { std.tasks.Tasks } fails { sanguine.Error } {
+    sanguine.check_paired(x.rows, y.len())?
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    if !sanguine.kernel.all_finite(y) { fail .NonFinite }
+    let plain = sanguine.tree.Limits {}
+    plain.check(x.rows, weights)?
+    b.check(x.cols, outputs)?
+    let r = sanguine.random.State.seeded(b.seed)
+    let split_seed = r.below(4294967295)
+    let draws = sanguine.random.Pcg.seeded(r.below(4294967295))
+    let out = BinStages { outputs, cols: x.cols }
+    // Columns with categories come first, like in scikit-learn, which decides between equal splits.
+    let columns = [j for j in 0..x.cols]
+    let has_categories = false
+    if !b.is_category.is_empty() {
+        for j in 0..x.cols {
+            let known: Vec<f64> = []
+            if b.is_category[j] {
+                known = sanguine.labels.distinct([v for v in x.column(j) if v == v])?
+                if known.len() > b.bins { fail .InvalidParameter { name: "is_category" } }
+                has_categories = true
+            }
+            out.categories.push(known)
+        }
+        columns = [j for j in 0..x.cols if b.is_category[j]]
+        for j in 0..x.cols { if !b.is_category[j] { columns.push(j) } }
+    }
+    if has_categories { b.climb(out.encoded(x), y, weights, slope, columns, split_seed, mut draws, mut out)? } else { b.climb(x, y, weights, slope, columns, split_seed, mut draws, mut out)? }
+    out
+}
+
+/// Rows to learn from and rows to watch the progress on. Both are empty when all rows are for learning.
+priv fn BinBoost.parted(b: BinBoost, y: [f64], is_classes: bool, seed: u64) -> (Vec<u64>, Vec<u64>) fails { sanguine.Error } {
+    if b.held is .Some(held) {
+        let plan = if is_classes {
+            sanguine.model_selection.StratifiedShuffleSplit { splits: 1, held: .Share(held), seed }.split(y)?
+        } else { sanguine.model_selection.ShuffleSplit { splits: 1, held: .Share(held), seed }.split(y.len())? }
+        let one = plan.at(0)
+        return (one.train.list(), one.held.list())
+    }
+    ([], [])
+}
+
+/// Grows the stages on a table whose categories are numbers already. `columns` is the order to look at them.
+priv fn BinBoost.climb(b: BinBoost, x: sanguine.Matrix, y: [f64], weights: [f64], slope: Slope, columns: [u64], seed: u64, mut draws: sanguine.random.Pcg, mut out: BinStages) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let outputs = out.outputs
+    let groups = b.mixing.groups(x.cols)?
+    let rules = Rules {
+        limits: BinLimits { max_leaves: b.limits.max_leaves, max_depth: b.limits.max_depth, min_leaf: b.limits.min_leaf, shrink: b.limits.shrink, share: b.limits.share }, is_flat: weights.is_empty() && (slope.shape == .Squared || slope.shape == .Absolute || slope.shape == .Quantile)
+        trends: [if b.trends.is_empty() { 0i8 } else { b.trends[j] } for j in columns]
+        groups: [[place_of(columns, j) for j in group] for group in groups]
+    }
+    let watches = b.stopping == .Always || (b.stopping == .WhenLarge && x.rows > 10_000)
+    let is_classes = slope.shape == .Binomial || slope.shape == .Multinomial
+    let (learn, watch): (Vec<u64>, Vec<u64>) = if watches { b.parted(y, is_classes, seed)? } else { ([], []) }
+    let own_y = if learn.is_empty() { y.to_vec() } else { [y[i] for i in learn] }
+    let own_w = picked(weights, if learn.is_empty() { [i for i in 0..x.rows] } else { learn })
+    let (y_watch, w_watch) = ([y[i] for i in watch], picked(weights, watch))
+    let x_watch = x.select_rows(watch)
+    let marks: Vec<Option<u64>> = [if !b.is_category.is_empty() && b.is_category[j] { .Some(out.categories[j].len()) } else { .None } for j in columns]
+    let bins = Bins.sorted(x, learn, columns, own_w, b.bins, marks, seed)
+    let n = own_y.len()
+    let is_ranked = slope.shape == .Absolute || slope.shape == .Quantile
+    out.start = if is_ranked && !own_w.is_empty() { [reaching(own_y, own_w, if slope.shape == .Quantile { slope.level } else { 0.5 })] } else { first_raw(slope, own_y, own_w, outputs)? }
+    let raw: Vec<f64> = [out.start[i / n] for i in 0..n * outputs]
+    let watched: Vec<f64> = [out.start[i % outputs] for i in 0..watch.len() * outputs]
+    let slopes: Vec<f64> = Vec.filled(2 * n * outputs, 0.0)
+    let sprouts: Vec<Sprout> = [Sprout.new(n) for _ in 0..outputs]
+    if watches {
+        out.losses.push(mean_loss(slope, own_y, raw, own_w, n, 1))
+        if !watch.is_empty() { out.held_losses.push(mean_loss(slope, y_watch, watched, w_watch, 1, outputs)) }
+    }
+    for stage in 0..b.count {
+        lean(slope, own_y, raw, own_w, mut slopes)
+        if outputs == 1 || rules.limits.share < 1.0 {
+            for k in 0..outputs { sprouts[k].grow(bins, rules, slopes[2 * n * k..][..2 * n], mut draws) }
+        } else {
+            std.tasks.par_for_chunks_mut(mut sprouts, 1) { k, mut one =>
+                let unused = sanguine.random.Pcg.seeded(0)
+                one[0].grow(bins, rules, slopes[2 * n * k..][..2 * n], mut unused)
+            }
+        }
+        for k in 0..outputs {
+            sprouts[k].settle(slope, own_y, raw[k * n..][..n], own_w, b.learning_rate)?
+            out.trees.push(sprouts[k].tree(bins, columns))
+        }
+        std.tasks.par_for_chunks_mut(mut raw, n) { k, mut part => sprouts[k].add_to(mut part) }
+        if !watches { continue }
+        out.losses.push(mean_loss(slope, own_y, raw, own_w, n, 1))
+        if !watch.is_empty() {
+            std.tasks.par_for_chunks_mut(mut watched, 1024 * outputs) { index, mut part => for k in 0..outputs { out.trees[stage * outputs + k].add_to(x_watch.data[index * 1024 * x.cols..], x.cols, mut part, outputs, k) } }
+            out.held_losses.push(mean_loss(slope, y_watch, watched, w_watch, 1, outputs))
+        }
+        if stalls(if watch.is_empty() { out.losses } else { out.held_losses }, b.patience, b.tolerance) { break }
+    }
+}
+
+priv fn place_of(xs: [u64], v: u64) -> u64 {
+    for i in 0..xs.len() { if xs[i] == v { return i } }
+    0
+}
+
+/// Whether none of the last `patience` losses is better than the one before them.
+priv fn stalls(losses: [f64], patience: u64, tolerance: f64) -> bool {
+    if losses.len() < patience + 1 { return false }
+    let before = losses[losses.len() - patience - 1]
+    for v in losses[losses.len() - patience..] { if -v > -before + tolerance { return false } }
+    true
+}
+
+/// Gives the leaves their final values. Some losses need more than slopes for that.
+priv fn Sprout.settle(mut s: Sprout, slope: Slope, y: [f64], raw: [f64], weights: [f64], rate: f64) fails { sanguine.Error } {
+    let is_ranked = slope.shape == .Absolute || slope.shape == .Quantile
+    for at in 0..s.twigs.len() {
+        let t = s.twigs[at]
+        if !t.is_leaf { continue }
+        let value = t.value
+        if is_ranked {
+            let rows = s.order[t.start.to_u64()..t.end.to_u64()]
+            let gaps = [y[i.to_u64()] - raw[i.to_u64()] for i in rows]
+            let level = if slope.shape == .Quantile { slope.level } else { 0.5 }
+            value = if weights.is_empty() { sanguine.stats.interpolated(gaps, level)? } else { reaching(gaps, [weights[i.to_u64()] for i in rows], level) }
+        }
+        s.twigs[at].value = rate * value
+    }
+}
+
+/// Adds the answers of the leaves to the raw predictions of the rows they were made for.
+priv fn Sprout.add_to(s: Sprout, mut raw: [f64]) {
+    for t in s.twigs { if t.is_leaf { for i in s.order[t.start.to_u64()..t.end.to_u64()] { raw[i.to_u64()] += t.value } } }
+}
+
+/// The sum of the answers of the first `stages` stages, or of all.
+pub fn BinStages.raw(s: BinStages, x: sanguine.Matrix, stages: Option<u64>) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if s.trees.is_empty() { fail .NotFitted }
+    sanguine.check_paired(s.cols, x.cols)?
+    if s.categories.is_empty() { s.total(x, stages) } else { s.total(s.encoded(x), stages) }
+}
+
+priv fn BinStages.total(s: BinStages, x: sanguine.Matrix, stages: Option<u64>) -> sanguine.Matrix needs { std.tasks.Tasks } {
+    let wide = s.outputs
+    let count = std.num.min(stages ?? s.trees.len(), s.trees.len() / wide) * wide
+    let out = sanguine.Matrix { rows: x.rows, cols: wide, data: [s.start[i % wide] for i in 0..x.rows * wide] }
+    let block = std.num.max(sanguine.parallel.block_rows(20 * (count + 1)), 64)
+    std.tasks.par_for_chunks_mut(mut out.data, block * wide) { index, mut part => for t in 0..count { s.trees[t].add_to(x.data[index * block * x.cols..], x.cols, mut part, wide, t % wide) } }
+    out
+}
+
+/// Predicts numbers with trees that each correct the ones before, and that only look at bins of each column.
+/// Made for many rows. Missing values are fine.
+/// sklearn: ensemble.HistGradientBoostingRegressor
+pub struct HistGradientBoostingRegressor {
+    pub loss: BinLoss = .Squared
+    pub boost: BinBoost = BinBoost {}
+    pub stages: BinStages = BinStages {}
+}
+
+/// `weights` may be empty.
+pub fn HistGradientBoostingRegressor.fit(mut m: HistGradientBoostingRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let slope = match m.loss {
+        .Squared => Slope { shape: .Squared }
+        .Absolute => Slope { shape: .Absolute }
+        .Quantile(level) => {
+            if !(level > 0.0 && level < 1.0) { fail .InvalidParameter { name: "loss" } }
+            Slope { shape: .Quantile, level }
+        }
+        .Poisson => Slope { shape: .Poisson }
+        .Gamma => Slope { shape: .Gamma }
+    }
+    let sum: f64 = 0.0
+    for v in y {
+        if (m.loss == .Poisson && v < 0.0) || (m.loss == .Gamma && v <= 0.0) { fail .InvalidTarget }
+        sum += v
+    }
+    if m.loss == .Poisson && !(sum > 0.0) { fail .InvalidTarget }
+    m.stages = m.boost.grow(x, y, weights, slope, 1)?
+}
+
+/// The predictions after some stages, or after all.
+pub fn HistGradientBoostingRegressor.staged(m: HistGradientBoostingRegressor, x: sanguine.Matrix, stages: Option<u64>) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let out = m.stages.raw(x, stages)?.data.clone()
+    if m.loss == .Poisson || m.loss == .Gamma { sanguine.kernel.exp_all(mut out) }
+    out
+}
+
+pub fn HistGradientBoostingRegressor.predict(m: HistGradientBoostingRegressor, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { m.staged(x, .None)? }
+
+/// The part of the variance that the trees explain.
+pub fn HistGradientBoostingRegressor.score(m: HistGradientBoostingRegressor, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.r2_score(y, m.predict(x)?, [])? }
+
+/// Predicts classes with trees that each correct the ones before, and that only look at bins of each column.
+/// Made for many rows. Missing values are fine.
+/// sklearn: ensemble.HistGradientBoostingClassifier
+pub struct HistGradientBoostingClassifier {
+    pub boost: BinBoost = BinBoost {}
+    pub class_weight: sanguine.utils.ClassWeight = .Equal
+    pub classes: Vec<f64> = []
+    pub stages: BinStages = BinStages {}
+}
+
+/// `weights` may be empty.
+pub fn HistGradientBoostingClassifier.fit(mut m: HistGradientBoostingClassifier, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    sanguine.check_paired(x.rows, y.len())?
+    if !weights.is_empty() { sanguine.check_paired(x.rows, weights.len())? }
+    let classes = sanguine.labels.distinct(y)?
+    if classes.len() < 2 { fail .InvalidTarget }
+    let codes = sanguine.labels.Encoder.new(classes.clone()).encode(y)?
+    let own = weights_of_classes(m.class_weight, classes, codes, y, weights)?
+    let count = classes.len()
+    let slope = Slope { shape: if count == 2 { .Binomial } else { .Multinomial } }
+    m.stages = m.boost.grow(x, [c.to_f64() for c in codes], own, slope, if count == 2 { 1 } else { count })?
+    m.classes = classes
+}
+
+/// The raw predictions: one column that is positive for the second of two classes, or one per class.
+pub fn HistGradientBoostingClassifier.decision_function(m: HistGradientBoostingClassifier, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.stages.raw(x, .None)? }
+
+/// The chances of each class, after some stages or all.
+pub fn HistGradientBoostingClassifier.staged_proba(m: HistGradientBoostingClassifier, x: sanguine.Matrix, stages: Option<u64>) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let raw = m.stages.raw(x, stages)?
+    chances_of(raw, 1.0)
+}
+
+/// The chances of each class.
+pub fn HistGradientBoostingClassifier.predict_proba(m: HistGradientBoostingClassifier, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.staged_proba(x, .None)? }
+
+pub fn HistGradientBoostingClassifier.predict(m: HistGradientBoostingClassifier, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let raw = m.stages.raw(x, .None)?
+    if raw.cols > 1 { return sanguine.scores.leaders(raw, m.classes) }
+    [if v > 0.0 { m.classes[1] } else { m.classes[0] } for v in raw.data]
+}
+
+/// The accuracy.
+pub fn HistGradientBoostingClassifier.score(m: HistGradientBoostingClassifier, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.accuracy_score(y, m.predict(x)?, [])? }

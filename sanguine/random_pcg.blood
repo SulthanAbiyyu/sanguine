@@ -1,0 +1,124 @@
+namespace sanguine.random
+
+/// NumPy's newer generator (PCG64), as `numpy.random.default_rng` makes it.
+pub struct Pcg {
+    priv high: u64
+    priv low: u64
+    priv step_high: u64
+    priv step_low: u64
+    /// The upper half of the last number, when only the lower one was used.
+    priv spare: Option<u32>
+}
+
+/// The same numbers as `numpy.random.default_rng(seed)`.
+@overflow(wrap)
+pub fn Pcg.seeded(seed: u64) -> Pcg {
+    let words = spread_seed(seed)
+    // The stream has to be odd.
+    let step_high = (words[2] << 1) | (words[3] >> 63)
+    let step_low = (words[3] << 1) | 1
+    let p = Pcg { high: step_high, low: step_low, step_high, step_low, spare: .None }
+    let low = p.low + words[1]
+    p.high = p.high + words[0] + (if low < p.low { 1 } else { 0 })
+    p.low = low
+    p.advance()
+    p
+}
+
+/// Stretches a seed to 256 bits like NumPy's `SeedSequence`.
+@overflow(wrap)
+priv fn spread_seed(seed: u64) -> [u64; 4] {
+    let pool: [u32; 4] = [seed.to_u32(), (seed >> 32).to_u32(), 0, 0]
+    let factor: u32 = 0x43b0d7e5
+    for i in 0u64..4 {
+        let v = pool[i] ^ factor
+        factor *= 0x931e8875
+        v *= factor
+        pool[i] = v ^ (v >> 16)
+    }
+    for from in 0u64..4 {
+        for to in 0u64..4 {
+            if from == to { continue }
+            let v = pool[from] ^ factor
+            factor *= 0x931e8875
+            v *= factor
+            v = v ^ (v >> 16)
+            let mixed = 0xca01f9ddu32 * pool[to] - 0x4973f715u32 * v
+            pool[to] = mixed ^ (mixed >> 16)
+        }
+    }
+    let out: [u64; 4] = [0; 4]
+    let other: u32 = 0x8b51f9dd
+    for i in 0u64..8 {
+        let v = pool[i % 4] ^ other
+        other *= 0x58f38ded
+        v *= other
+        v = v ^ (v >> 16)
+        out[i / 2] |= v.to_u64() << (32 * (i % 2))
+    }
+    out
+}
+
+/// One step of the congruential generator with 128 bits.
+@overflow(wrap)
+priv fn Pcg.advance(mut p: Pcg) {
+    let (by_high, by_low): (u64, u64) = (2549297995355413924, 4865540595714422341)
+    let high = p.high * by_low + p.low * by_high + p.low.mul_hi(by_low)
+    let low = p.low * by_low
+    p.low = low + p.step_low
+    p.high = high + p.step_high + (if p.low < low { 1 } else { 0 })
+}
+
+/// 64 random bits.
+pub fn Pcg.next_u64(mut p: Pcg) -> u64 {
+    p.advance()
+    let mixed = p.high ^ p.low
+    let turn = p.high >> 58
+    (mixed >> turn) | (mixed << ((64 - turn) & 63))
+}
+
+/// 32 random bits. Two in a row share one number of 64 bits.
+pub fn Pcg.next_u32(mut p: Pcg) -> u32 {
+    if p.spare is .Some(v) {
+        p.spare = .None
+        return v
+    }
+    let v = p.next_u64()
+    p.spare = .Some((v >> 32).to_u32())
+    v.to_u32()
+}
+
+/// A whole number below `n`.
+pub fn Pcg.below(mut p: Pcg, n: u32) -> u32 requires n > 0 {
+    if n == 1 { return 0 }
+    let wide = p.next_u32().to_u64() * n.to_u64()
+    let rest = wide & 0xffff_ffff
+    if rest < n.to_u64() {
+        let edge = (0x1_0000_0000 - n.to_u64()) % n.to_u64()
+        while rest < edge {
+            wide = p.next_u32().to_u64() * n.to_u64()
+            rest = wide & 0xffff_ffff
+        }
+    }
+    (wide >> 32).to_u32()
+}
+
+/// `count` different numbers below `n`, like `Generator.choice(n, count, replace=False)` for up to 10,000.
+pub fn Pcg.choose(mut p: Pcg, n: u32, count: u32) -> Vec<u32> requires count <= n && n <= 10000 {
+    let out = Vec.with_capacity<u32>(count.to_u64())
+    let taken: Vec<bool> = Vec.filled(n.to_u64(), false)
+    for j in n - count..n {
+        let v = p.below(j + 1)
+        let one = if taken[v.to_u64()] { j } else { v }
+        taken[one.to_u64()] = true
+        out.push(one)
+    }
+    for back in 1..out.len() {
+        let i = out.len() - back
+        let j = p.below(i.to_u32() + 1).to_u64()
+        let v = out[i]
+        out[i] = out[j]
+        out[j] = v
+    }
+    out
+}

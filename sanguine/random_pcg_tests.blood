@@ -1,0 +1,9 @@
+namespace sanguine.random
+
+test "Pcg matches NumPy's default generator" {
+    let r = Pcg.seeded(4000000000)
+    assert r.next_u64() == 2713216808748526043 && r.next_u64() == 11938102450091651276 && r.next_u64() == 14633648125125747039
+    let p = Pcg.seeded(5)
+    let expected: Vec<Vec<u32>> = [[4, 3, 0], [3, 2, 6], [3, 1, 2], [6, 5, 0]]
+    for one in expected { assert p.choose(7, 3) == one }
+}
