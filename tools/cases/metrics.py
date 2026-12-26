@@ -487,3 +487,8 @@ def sigmoid_kernel():
 def cosine_similarity():
     x, y = two_samples(1_000, 20)
     return lambda: metrics.pairwise.cosine_similarity(x, y)
+
+@case("1000 by 1000 rows, 20 columns", features=['metrics.pairwise.additive_chi2_kernel'], tolerance=1e-12)
+def additive_chi2_kernel():
+    x, y = map(np.abs, two_samples(1_000, 20))
+    return lambda: metrics.pairwise.additive_chi2_kernel(x, y)

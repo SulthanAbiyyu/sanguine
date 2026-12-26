@@ -191,3 +191,12 @@ test "cosine_similarity matches scikit-learn" {
         assert close_all(cosine_similarity(left_rows(), right_rows())?.data, [0.8944271909999159, -0.31622776601683794, 0.9922778767136676, 0.2631174057921088, 0.0, -0.9899494936611666])
     }
 }
+
+test "additive_chi2_kernel matches scikit-learn" {
+    provide { std.tasks.PoolTasks } {
+        let x = sanguine.Matrix { rows: 3, cols: 2, data: [0.0, 1.0, 2.0, 3.0, 1.0, 0.5] }
+        let y = sanguine.Matrix { rows: 2, cols: 2, data: [1.0, 2.0, 3.0, 1.0] }
+        assert close_all(additive_chi2_kernel(x, y)?.data, [-1.3333333333333333, -3.0, -0.5333333333333333, -1.2, -0.9, -1.1666666666666667])
+        assert try { additive_chi2_kernel(left_rows(), right_rows())? } is .Err(.InvalidParameter { .. })
+    }
+}

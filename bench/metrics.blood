@@ -539,3 +539,10 @@ fn cosine_similarity(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Err
     let (x, y) = two_samples(1_000, 20)
     c.run() { sanguine.metrics.cosine_similarity(x, y)?.data }?
 }
+
+fn additive_chi2_kernel(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = two_samples(1_000, 20)
+    x = sanguine.Matrix { rows: 1_000, cols: 20, data: [v.abs() for v in x.data] }
+    y = sanguine.Matrix { rows: 1_000, cols: 20, data: [v.abs() for v in y.data] }
+    c.run() { sanguine.metrics.additive_chi2_kernel(x, y)?.data }?
+}
