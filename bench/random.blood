@@ -1,0 +1,10 @@
+namespace bench
+
+fn random_state(mut c: Case) {
+    c.run() {
+        let r = sanguine.random.State.seeded(1)
+        let out = r.normals(100_000)
+        out.append_copy(r.units(100_000))
+        out
+    }
+}

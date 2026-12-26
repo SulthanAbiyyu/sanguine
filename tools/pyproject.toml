@@ -1,0 +1,9 @@
+[project]
+name = "sanguine-tools"
+version = "0.1.0"
+description = "Feature tracker and scikit-learn benchmark harness for sanguine"
+requires-python = "==3.12.*"
+dependencies = ["scikit-learn==1.10.0", "numpy==2.5.5", "scipy==1.18.1"]
+
+[tool.uv]
+package = false

@@ -1,0 +1,61 @@
+/// Runs one named case and prints its timings and output as one JSON line. `tools/bench.py` drives it.
+namespace bench
+
+/// Fewest timed runs behind a reported median.
+const MIN_RUNS: u64 = 5
+const MAX_RUNS: u64 = 10_000
+/// Outputs longer than this are sampled evenly, so that comparing them stays cheap.
+const MAX_OUTPUT: u64 = 256
+
+pub struct Case {
+    pub name: str
+    priv budget_ns: u64
+    priv wall_ns: Vec<u64> = []
+    priv heap_allocs: u64 = 0
+    priv heap_bytes: u64 = 0
+    priv output: Vec<f64> = []
+}
+
+/// Times `work` until the budget is spent. A zero budget only measures the setup before this call.
+pub fn Case.run(mut c: Case, work: () -> Vec<f64> fails E) fails E {
+    if c.budget_ns == 0 { return }
+    c.output = work()?
+    let started = std.perf.now_ns()
+    while c.wall_ns.len() < MAX_RUNS && (c.wall_ns.len() < MIN_RUNS || std.perf.now_ns() - started < c.budget_ns) {
+        let allocs = std.perf.heap_allocs()
+        let bytes = std.perf.heap_bytes()
+        let begin = std.perf.now_ns()
+        let result = work()?
+        c.wall_ns.push(std.perf.now_ns() - begin)
+        c.heap_allocs = std.perf.heap_allocs() - allocs
+        c.heap_bytes = std.perf.heap_bytes() - bytes
+        let _ = result.len().black_box()
+    }
+}
+
+priv fn Case.report(c: Case) -> str {
+    let step = c.output.len() / MAX_OUTPUT + 1
+    let picked = [std.text.show(c.output[i]) for i in 0..c.output.len() if i % step == 0]
+    let times = [std.text.show(t) for t in c.wall_ns]
+    "{\"wall_ns\":[${std.text.join(times, ",")}],\"heap_allocs\":${c.heap_allocs},\"heap_bytes\":${c.heap_bytes},\"output\":[${std.text.join(picked, ",")}]}\n"
+}
+
+pub fn main() -> u8 fails { std.Malformed, std.Overflow, std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 2 {
+            std.sys.Stdio.eprintln("usage: bench CASE BUDGET_MS")
+            return 2
+        }
+        let c = Case { name: args[0].clone(), budget_ns: std.num.parse_u64(args[1])? * 1_000_000 }
+        match c.name {
+            "random_state" => random_state(mut c)
+            _ => {
+                std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
+                return 2
+            }
+        }
+        std.sys.Stdio.write_out(c.report())?
+        0
+    }
+}
