@@ -56,6 +56,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "mean_absolute_percentage_error" => mean_absolute_percentage_error(mut c)?
             "max_error" => max_error(mut c)?
             "r2_score" => r2_score(mut c)?
+            "explained_variance_score" => explained_variance_score(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

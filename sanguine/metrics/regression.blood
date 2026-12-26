@@ -69,3 +69,17 @@ pub fn r2_score(y_true: [f64], y_pred: [f64], weights: [f64]) -> f64 fails { san
     let total = sanguine.kernel.sum_pairs(y_true, y_true, weights) { t, _ => (t - mean) * (t - mean) }
     check_score(explained_fraction(residual, total), y_true, y_pred)?
 }
+
+/// Like `r2_score`, but a constant offset in the predictions costs nothing.
+/// sklearn: metrics.explained_variance_score
+pub fn explained_variance_score(y_true: [f64], y_pred: [f64], weights: [f64]) -> f64 fails { sanguine.Error } {
+    check_targets(y_true, y_pred, weights)?
+    let total_weight = sanguine.kernel.total_weight(y_true.len(), weights)
+    let offset = std.simd.f64x4.splat(
+        sanguine.kernel.sum_pairs(y_true, y_pred, weights) { t, p => t - p } / total_weight
+    )
+    let mean = std.simd.f64x4.splat(sanguine.kernel.mean(y_true, weights))
+    let residual = sanguine.kernel.sum_pairs(y_true, y_pred, weights) { t, p => (t - p - offset) * (t - p - offset) }
+    let total = sanguine.kernel.sum_pairs(y_true, y_true, weights) { t, _ => (t - mean) * (t - mean) }
+    check_score(explained_fraction(residual, total), y_true, y_pred)?
+}

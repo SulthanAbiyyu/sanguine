@@ -39,3 +39,8 @@ fn r2_score(mut c: Case) fails { sanguine.Error } {
     let (y_true, y_pred) = regression_pair(100_000, false)
     c.run() { [sanguine.metrics.r2_score(y_true, y_pred, [])?] }?
 }
+
+fn explained_variance_score(mut c: Case) fails { sanguine.Error } {
+    let (y_true, y_pred) = regression_pair(100_000, false)
+    c.run() { [sanguine.metrics.explained_variance_score(y_true, y_pred, [])?] }?
+}

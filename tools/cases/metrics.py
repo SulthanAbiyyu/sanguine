@@ -40,3 +40,8 @@ def max_error():
 def r2_score():
     y_true, y_pred = regression_pair(100_000)
     return lambda: metrics.r2_score(y_true, y_pred)
+
+@case("100000 targets and predictions", features=["metrics.explained_variance_score"], tolerance=1e-12)
+def explained_variance_score():
+    y_true, y_pred = regression_pair(100_000)
+    return lambda: metrics.explained_variance_score(y_true, y_pred)

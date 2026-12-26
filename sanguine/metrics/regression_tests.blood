@@ -52,3 +52,8 @@ test "r2_score handles constant targets and single rows" {
     assert r2_score([2.0, 2.0], [2.0, 3.0], [])? == 0.0
     assert r2_score([2.0], [2.0], [])?.is_nan()
 }
+
+test "explained_variance_score matches scikit-learn" {
+    assert close(explained_variance_score(TRUE, PRED, [])?, 0.9456869009584664)
+    assert close(explained_variance_score(TRUE, PRED, WEIGHTS)?, 0.9701338825952626)
+}
