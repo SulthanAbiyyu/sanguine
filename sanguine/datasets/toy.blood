@@ -57,3 +57,9 @@ pub fn load_iris() -> Toy {
 pub fn load_wine() -> Toy {
     toy(WINE, 13, ["alcohol", "malic_acid", "ash", "alcalinity_of_ash", "magnesium", "total_phenols", "flavanoids", "nonflavanoid_phenols", "proanthocyanins", "color_intensity", "hue", "od280/od315_of_diluted_wines", "proline"], ["class_0", "class_1", "class_2"])
 }
+
+/// 569 tumors, malignant or benign, by the shape of their cells.
+/// sklearn: datasets.load_breast_cancer
+pub fn load_breast_cancer() -> Toy {
+    toy(BREAST_CANCER, 30, ["mean radius", "mean texture", "mean perimeter", "mean area", "mean smoothness", "mean compactness", "mean concavity", "mean concave points", "mean symmetry", "mean fractal dimension", "radius error", "texture error", "perimeter error", "area error", "smoothness error", "compactness error", "concavity error", "concave points error", "symmetry error", "fractal dimension error", "worst radius", "worst texture", "worst perimeter", "worst area", "worst smoothness", "worst compactness", "worst concavity", "worst concave points", "worst symmetry", "worst fractal dimension"], ["malignant", "benign"])
+}

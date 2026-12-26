@@ -98,3 +98,7 @@ fn load_iris(mut c: Case) {
 fn load_wine(mut c: Case) {
     c.run() { sanguine.datasets.load_wine().x.data.clone() }
 }
+
+fn load_breast_cancer(mut c: Case) {
+    c.run() { sanguine.datasets.load_breast_cancer().x.data.clone() }
+}

@@ -112,3 +112,8 @@ def load_iris():
 def load_wine():
     
     return lambda: datasets.load_wine().data
+
+@case("569 rows, 30 columns", features=['datasets.load_breast_cancer'], tolerance=0)
+def load_breast_cancer():
+    
+    return lambda: datasets.load_breast_cancer().data
