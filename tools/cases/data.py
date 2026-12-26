@@ -86,3 +86,13 @@ def fetch_20newsgroups_stripped():
         texts, y = datasets.fetch_20newsgroups(data_home=home, subset="all", categories=["sci.space", "rec.autos", "alt.atheism"], remove=("headers", "footers", "quotes"), return_X_y=True)
         return np.array([len(t) for t in texts]) + y
     return work
+
+@case("18846 messages, 130107 words, downloaded before; scikit-learn reads its own cache", features=['datasets.fetch_20newsgroups_vectorized'], tolerance=1e-12, downloads=["20news-bydate.tar.gz"])
+def fetch_20newsgroups_vectorized():
+    home = data_home()
+    datasets.fetch_20newsgroups_vectorized(data_home=home)
+    weights = np.arange(130107) % 1009
+    def work():
+        x, y = datasets.fetch_20newsgroups_vectorized(data_home=home, subset="all", return_X_y=True)
+        return np.concatenate([[x.nnz], x @ weights + y])
+    return work

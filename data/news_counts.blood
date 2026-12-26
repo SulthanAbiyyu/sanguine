@@ -1,0 +1,62 @@
+namespace data
+
+/// How often every word comes up in every message.
+pub struct NewsCounts {
+    pub x: sanguine.Sparse
+    /// The place of each message's group in `target_names`.
+    pub y: Vec<f64>
+    /// The word of every column.
+    pub feature_names: Vec<str>
+    pub target_names: Vec<str>
+}
+
+/// Divides every row by its length.
+priv fn scale_rows(mut x: sanguine.Sparse) {
+    for i in 0..x.rows {
+        let size = 0.0
+        for v in x.row_values(i) { size += v * v }
+        if size == 0.0 { continue }
+        size = size.sqrt()
+        for k in x.starts[i]..x.starts[i + 1] { x.values[k] /= size }
+    }
+}
+
+/// Puts the rows of one matrix below those of another.
+priv fn stacked(move top: sanguine.Sparse, below: sanguine.Sparse) -> sanguine.Sparse {
+    let shift = top.values.len()
+    for s in below.starts[1..] { top.starts.push(s + shift) }
+    top.places.append_copy(below.places)
+    top.values.append_copy(below.values)
+    top.rows += below.rows
+    top
+}
+
+fn count_news(all: [(str, Vec<u8>)], o: NewsFetch, normalize: bool) -> NewsCounts needs { std.tasks.Tasks } fails { Error, sanguine.Error } {
+    let order = Order { mix: true, seed: 12 }
+    let train = news(all, NewsFetch { part: .Train, categories: [], ..o.clone() }, order)?
+    let counter = sanguine.feature_extraction.CountVectorizer {}
+    let x = counter.fit_transform(train.data)?
+    let y = train.y.clone()
+    if o.part != .Train {
+        let later = news(all, NewsFetch { part: .Test, categories: [], ..o.clone() }, order)?
+        let below = counter.transform(later.data)?
+        if o.part == .All {
+            x = stacked(move x, below)
+            y.append_copy(later.y)
+        } else {
+            x = below
+            y = later.y.clone()
+        }
+    }
+    if normalize { scale_rows(mut x) }
+    NewsCounts { x, y, feature_names: counter.terms().to_vec(), target_names: train.target_names.clone() }
+}
+
+/// How often every word comes up in the messages of 20 newsgroups. The words are those of the train part.
+/// `normalize` scales the counts of every message to length 1.
+/// sklearn: datasets.fetch_20newsgroups_vectorized
+pub fn fetch_20newsgroups_vectorized(o: NewsFetch, normalize: bool, source: Source) -> NewsCounts needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, Error, sanguine.Error } {
+    if !o.categories.is_empty() { fail Error.InvalidParameter { name: "categories" } }
+    let path = save_news(source)?
+    count_news(members(path, { _ => true })?, o, normalize)?
+}

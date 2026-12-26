@@ -83,3 +83,14 @@ fn fetch_20newsgroups_stripped(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs,
  out }?
     }
 }
+
+fn fetch_20newsgroups_vectorized(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error, sanguine.Error } {
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { let d = data.fetch_20newsgroups_vectorized(data.NewsFetch { part: .All }, true, data.Source { home: DOWNLOADS.clone() })?
+ let out: Vec<f64> = [d.x.values.len().to_f64()]
+ for i in 0..d.x.rows { let sum = 0.0
+ for k in d.x.starts[i]..d.x.starts[i + 1] { sum += d.x.values[k] * (d.x.places[k] % 1009).to_f64() }
+ out.push(sum + d.y[i]) }
+ out }?
+    }
+}
