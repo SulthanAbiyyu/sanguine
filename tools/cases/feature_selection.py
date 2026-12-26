@@ -30,3 +30,8 @@ def r_regression():
 def f_regression():
     x, y = kinds(20_000, 100)
     return lambda: np.concatenate(feature_selection.f_regression(x, y))
+
+@case("3000 rows, 8 columns, 4 classes", features=['feature_selection.mutual_info_classif'], tolerance=1e-7)
+def mutual_info_classif():
+    x, y = kinds(3000, 8)
+    return lambda: feature_selection.mutual_info_classif(x, y, random_state=0)

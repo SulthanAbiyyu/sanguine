@@ -37,3 +37,8 @@ fn f_regression(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } 
  out.append_copy(got.chances)
  out }?
 }
+
+fn mutual_info_classif(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = kinds(3000, 8)
+    c.run() { sanguine.feature_selection.mutual_info_classif(x, y, [], 3, 0)? }?
+}
