@@ -1,0 +1,54 @@
+namespace sanguine.multioutput
+
+fn near(a: [f64], b: [f64], slack: f64) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if !((a[i] - b[i]).abs() <= slack) { return false } }
+    true
+}
+
+/// Rows of four classes, rows to ask about, a target of two classes and three numbers for each row.
+struct Told4 {
+    x: sanguine.Matrix
+    q: sanguine.Matrix
+    y: Vec<f64>
+    b: Vec<f64>
+    many: sanguine.Matrix
+}
+
+fn told4() -> Told4 {
+    let r = sanguine.random.State.seeded(8)
+    let x = sanguine.Matrix { rows: 60, cols: 3, data: r.normals(180) }
+    let e = sanguine.Matrix { rows: 60, cols: 2, data: r.normals(120) }
+    for i in 0u64..60 { if i % 4 > 0 { x.set(i, i % 4 - 1, x.at(i, i % 4 - 1) + 2.0) } }
+    let many = sanguine.Matrix.zeros(60, 3)
+    for i in 0u64..60 {
+        many.set(i, 0, x.at(i, 0) * 2.0 + e.at(i, 0))
+        many.set(i, 1, x.at(i, 1) - x.at(i, 2) + e.at(i, 1))
+        many.set(i, 2, x.at(i, 0) + e.at(i, 1))
+    }
+    let q = sanguine.Matrix { rows: 9, cols: 3, data: [v * 0.8 + 0.1 for v in x.data[..27]] }
+    Told4 { x: x.clone(), q, y: [(i % 4).to_f64() for i in 0u64..60], b: [if x.at(i, 0) + e.at(i, 0) > 0.5 { 1.0 } else { 0.0 } for i in 0u64..60], many }
+}
+
+fn flags(t: sanguine.Matrix) -> sanguine.Matrix { sanguine.Matrix { rows: t.rows, cols: t.cols, data: [if v > 0.3 { 1.0 } else { 0.0 } for v in t.data] } }
+
+fn logit(x: sanguine.Matrix, y: [f64]) -> sanguine.linear_model.LogisticRegression needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let m = sanguine.linear_model.LogisticRegression { tolerance: 1e-10, max_rounds: 1000 }
+    m.fit(x, y, [])?
+    m
+}
+
+fn ridge(x: sanguine.Matrix, y: [f64]) -> sanguine.linear_model.Ridge needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let m = sanguine.linear_model.Ridge {}
+    m.fit(x, y, [])?
+    m
+}
+
+test "MultiOutputRegressor matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let t = told4()
+        let m = Regressor.fit<sanguine.linear_model.Ridge, sanguine.Error>(t.x, t.many, { a, b => ridge(a, b)? })?
+        assert near(m.predict<sanguine.linear_model.Ridge, sanguine.Error>(t.q, { m, a => m.predict(a)? })?.data, [-0.15501961401940384, 2.226608197292289, -0.01088522786251489, 1.2376595137984898, -3.725383548052526, 0.5994193414725815, 3.111763139431832, 2.8423896147323227, 1.6014703010106572, 2.116264783956303, -3.883246985186166, 1.0394742917865296, -2.006987983359687, -0.3594696233261665, -0.9185548054588093, 1.9538899119346853, 0.7978940449880767, 0.9902262377342619, 0.11535789827003301, 0.4409493008050327, 0.13649665114088397, -0.701250942689007, -1.9679020907365645, -0.28404590317131095, -2.728910414613166, -0.8654646979773887, -1.2564760946379723], 1e-10)
+        assert (try Regressor.fit<sanguine.linear_model.Ridge, sanguine.Error>(t.q, t.many, { a, b => ridge(a, b)? })).is_err()
+    }
+}
