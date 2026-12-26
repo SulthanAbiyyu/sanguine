@@ -134,3 +134,10 @@ fn lars_path_gram(mut c: Case) fails { sanguine.Error } {
     }
     c.run() { sanguine.linear_model.lars_path_gram(gram, products, 1_000, sanguine.linear_model.AngleOptions {})?.coefs.data }?
 }
+
+fn Lars(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = regression(20_000, 100)
+    c.run() { { let model = sanguine.linear_model.Lars {}
+ model.fit(x, y)?
+ model.coef.clone() } }?
+}

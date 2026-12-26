@@ -245,3 +245,26 @@ priv fn describe_gram(gram: sanguine.Matrix, products: [f64], y_square: f64, row
 pub fn lars_path_gram(gram: sanguine.Matrix, products: [f64], rows: u64, options: AngleOptions) -> AnglePath fails { sanguine.Error } {
     angles(describe_gram(gram, products, 0.0, rows)?, options)?
 }
+
+priv fn AnglePath.last(path: AnglePath) -> [f64] from { path } { path.coefs.row(path.coefs.rows - 1) }
+
+/// Least angle regression.
+/// sklearn: linear_model.Lars
+pub struct Lars {
+    pub fit_intercept: bool = true
+    /// Columns to use at most.
+    pub max_columns: u64 = 500
+    pub coef: Vec<f64> = []
+    pub intercept: f64 = 0.0
+    pub path: AnglePath = AnglePath { alphas: [], active: [], coefs: sanguine.Matrix { rows: 0, cols: 0, data: [] } }
+}
+
+pub fn Lars.fit(mut m: Lars, x: sanguine.Matrix, y: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if m.max_columns == 0 { fail .InvalidParameter { name: "max_columns" } }
+    let q = describe(x, [y.to_vec()], [], m.fit_intercept)?
+    m.path = angles(q, AngleOptions { max_steps: m.max_columns })?
+    m.coef = m.path.last().to_vec()
+    m.intercept = q.y_mean[0] - sanguine.kernel.dot(q.x_mean, m.coef)
+}
+
+pub fn Lars.predict(m: Lars, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }

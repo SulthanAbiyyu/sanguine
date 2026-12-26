@@ -68,3 +68,14 @@ test "lars_path_gram agrees with lars_path" {
         assert try { lars_path_gram(gram, [1.0], 20, AngleOptions {})? } is .Err(.Shape { .. })
     }
 }
+
+test "Lars matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = tangled(20)
+        let model = Lars { max_columns: 4 }
+        model.fit(x, y)?
+        assert close(model.coef, [0.0, -0.45096309014009, 0.0, 0.500994260686029, 0.34759911724274484, 0.5749067542365541, 0.0, 0.0], 1e-9) && close(model.predict(x)?, [-1.5102838582413316, -0.8661560448350918, 0.8236692335000975, -0.4523604324644992, -1.1581989444698229, 1.2704253813248743, -0.4153812661815752, 2.4767674468525813, 4.467653924731643, -0.8821039116678371, 1.397582573013255, 1.6243370635311951, 1.1438068930796654, -0.17593101178515047, -1.5607002917414983, 3.0450780510319007, -0.9280105110855286, 1.0086775071353233, 2.1544630705508165, 1.6006820419430776], 1e-9)
+        model.max_columns = 0
+        assert try { model.fit(x, y)? } is .Err(.InvalidParameter { .. })
+    }
+}
