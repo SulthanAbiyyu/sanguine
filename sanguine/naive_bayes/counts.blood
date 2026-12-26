@@ -1,0 +1,120 @@
+/// Naive Bayes for counts.
+namespace sanguine.naive_bayes
+
+/// What the classifiers for counts remember of the rows so far.
+pub struct Tally {
+    pub classes: Vec<f64> = []
+    /// Weight of the rows of each class.
+    pub mass: Vec<f64> = []
+    /// Weighted sum of each column, with a row per class.
+    pub sums: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+}
+
+/// Prepares for these rows and returns the place of each label. Only the first call looks at `classes`.
+priv fn Tally.open(mut t: Tally, x: sanguine.Matrix, y: [f64], weights: [f64], classes: [f64]) -> Vec<u64> fails { sanguine.Error } {
+    check_rows(x, y, weights)?
+    if t.classes.is_empty() {
+        let found = sanguine.labels.distinct(classes)?
+        if found.is_empty() { fail .InvalidParameter { name: "classes" } }
+        t.mass = Vec.filled(found.len(), 0.0)
+        t.sums = sanguine.Matrix.zeros(found.len(), x.cols)
+        t.classes = found
+    }
+    if t.sums.cols != x.cols { fail .Shape { expected: t.sums.cols, actual: x.cols } }
+    places(y, t.classes)?
+}
+
+/// Adds these rows to the sums.
+priv fn Tally.count(mut t: Tally, x: sanguine.Matrix, places: [u64], weights: [f64]) {
+    let p = x.cols
+    for i in 0..x.rows {
+        let (g, w) = (places[i], if weights.is_empty() { 1.0 } else { weights[i] })
+        t.mass[g] += w
+        sanguine.kernel.add_scaled(mut t.sums.data[g * p..][..p], w, x.row(i))
+    }
+}
+
+/// Fails at a value that is negative, infinite or NaN.
+priv fn check_counts(x: sanguine.Matrix) fails { sanguine.Error } {
+    x.check_finite()?
+    let zeros: Vec<f64> = Vec.filled(x.cols, 0.0)
+    for i in 0..x.rows {
+        let below = sanguine.kernel.max_pairs(x.row(i), zeros) { a, _ => -a }
+        if below > 0.0 { fail .InvalidParameter { name: "x" } }
+    }
+}
+
+priv fn check_alpha(alpha: f64) fails { sanguine.Error } {
+    if !(alpha >= 0.0 && alpha < std.f64.INFINITY) { fail .InvalidParameter { name: "alpha" } }
+}
+
+/// `x weights^T`, plus `base` in every row.
+priv fn weigh(x: sanguine.Matrix, weights: sanguine.Matrix, base: [f64]) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let k = weights.rows
+    if weights.cols != x.cols { fail .Shape { expected: weights.cols, actual: x.cols } }
+    let out = sanguine.Matrix.zeros(x.rows, k)
+    if x.rows == 0 { return out }
+    sanguine.linalg.Products.multiply(x.rows, x.cols, k, x.data, .AsStored, weights.data, .Flipped, mut out.data)
+    for i in 0..x.rows {
+        for g in 0..k { out.data[i * k + g] += base[g] }
+    }
+    out
+}
+
+/// Classes that differ in how often each column comes up, such as words in a text.
+/// sklearn: naive_bayes.MultinomialNB
+pub struct MultinomialNB {
+    /// Added to every count, so that nothing is impossible.
+    pub alpha: f64 = 1.0
+    pub priors: Priors = .Learned
+    pub tally: Tally = Tally {}
+}
+
+/// Learns from more rows. The first call needs all `classes` that will ever come.
+pub fn MultinomialNB.partial_fit(mut m: MultinomialNB, x: sanguine.Matrix, y: [f64], weights: [f64], classes: [f64]) fails { sanguine.Error } {
+    check_alpha(m.alpha)?
+    check_counts(x)?
+    let places = m.tally.open(x, y, weights, classes)?
+    m.tally.count(x, places, weights)
+}
+
+/// Logarithm of the share of each column within each class, with a row per class.
+pub fn MultinomialNB.feature_log_prob(m: MultinomialNB) -> sanguine.Matrix {
+    let sums = m.tally.sums
+    let out = sanguine.Matrix.zeros(sums.rows, sums.cols)
+    for g in 0..sums.rows {
+        let total = (sanguine.kernel.sum(sums.row(g)) + m.alpha * sums.cols.to_f64()).ln()
+        for j in 0..sums.cols { out.set(g, j, (sums.at(g, j) + m.alpha).ln() - total) }
+    }
+    out
+}
+
+/// Logarithm of the chance of each row together with each class, up to a constant per row.
+pub fn MultinomialNB.predict_joint_log_proba(m: MultinomialNB, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if m.tally.classes.is_empty() { fail .NotFitted }
+    x.check_finite()?
+    weigh(x, m.feature_log_prob(), prior_logs(m.priors, m.tally.mass)?)?
+}
+
+/// `weights` may be empty, for equal ones.
+pub fn MultinomialNB.fit(mut m: MultinomialNB, x: sanguine.Matrix, y: [f64], weights: [f64]) fails { sanguine.Error } {
+    m.tally = Tally {}
+    m.partial_fit(x, y, weights, y)?
+}
+
+pub fn MultinomialNB.predict(m: MultinomialNB, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    sanguine.scores.leaders(m.predict_joint_log_proba(x)?, m.tally.classes)
+}
+
+/// The chance of each class, with a row per sample.
+pub fn MultinomialNB.predict_proba(m: MultinomialNB, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let out = m.predict_joint_log_proba(x)?
+    sanguine.scores.to_shares(mut out)
+    out
+}
+
+pub fn MultinomialNB.predict_log_proba(m: MultinomialNB, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let out = m.predict_joint_log_proba(x)?
+    sanguine.scores.to_log_shares(mut out)
+    out
+}

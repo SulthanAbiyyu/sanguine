@@ -16,3 +16,10 @@ fn GaussianNB(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
  m.fit(x, y, [])?
  m.predict_proba(x)?.data.clone() }?
 }
+
+fn MultinomialNB(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = groups(50_000, 20, 5)
+    c.run() { let m = sanguine.naive_bayes.MultinomialNB {}
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}

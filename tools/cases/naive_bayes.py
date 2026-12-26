@@ -14,3 +14,8 @@ def groups(rows, cols, classes):
 def GaussianNB():
     x, y = groups(50_000, 20, 5)
     return lambda: naive_bayes.GaussianNB().fit(x, y).predict_proba(x)
+
+@case("50000 rows, 20 columns, 5 classes", features=['naive_bayes.MultinomialNB'], tolerance=1e-10)
+def MultinomialNB():
+    x, y = groups(50_000, 20, 5)
+    return lambda: naive_bayes.MultinomialNB().fit(x, y).predict_proba(x)

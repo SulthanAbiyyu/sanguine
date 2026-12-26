@@ -1,0 +1,25 @@
+namespace sanguine.naive_bayes
+
+test "MultinomialNB matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y, w) = counted(30, 4, 3)
+        let part = x.select_rows([0, 1, 7])
+        let m = MultinomialNB {}
+        m.fit(x, y, w)?
+        assert near(m.predict_joint_log_proba(part)?.data, [-9.664662585577922, -10.459197958417844, -9.29575059538961, -6.041829015208188, -5.664775797552487, -4.457842740708707, -10.937628261390808, -9.500051797894072, -8.89362438854696], 1e-10)
+        assert near(m.predict_log_proba(part)?.data, [-1.0640040812860843, -1.8585394541260065, -0.6950920910977718, -1.9922932717297366, -1.615240054074035, -0.4083069972302553, -2.559700401024301, -1.1221239375275651, -0.5156965281804542], 1e-10)
+        let other = MultinomialNB { alpha: 0.5, priors: .Equal }
+        other.partial_fit(part, [0.0, 2.0, 2.0], [], [0.0, 2.0, 4.0])?
+        other.partial_fit(x, y, [], [])?
+        assert near(other.predict_proba(part)?.data, [0.593275957387453, 0.14539656903048934, 0.2613274735820567, 0.2765248937442879, 0.27683283746868237, 0.4466422687870298, 0.15478775786013305, 0.40903965324270747, 0.43617258889715876], 1e-10) && other.predict(x)? == [0.0, 4.0, 0.0, 2.0, 2.0, 4.0, 0.0, 4.0, 4.0, 2.0, 0.0, 0.0, 0.0, 4.0, 4.0, 2.0, 2.0, 4.0, 2.0, 2.0, 4.0, 2.0, 0.0, 0.0, 0.0, 2.0, 2.0, 0.0, 4.0, 2.0]
+        assert try { MultinomialNB {}.predict(x)? } is .Err(.NotFitted)
+    }
+}
+
+test "counts can not be negative" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = sanguine.Matrix.from_vec(2, 1, [1.0, -1.0])?
+        let m = MultinomialNB {}
+        assert try { m.fit(x, [0.0, 1.0], [])? } is .Err(.InvalidParameter { .. })
+    }
+}
