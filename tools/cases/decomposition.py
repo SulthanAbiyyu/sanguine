@@ -63,3 +63,8 @@ def topics(rows, cols):
 def NMF():
     x = topics(5_000, 200)
     return lambda: (lambda m: (lambda w: [m.reconstruction_err_, w.sum()])(m.fit_transform(x)))(decomposition.NMF(10, max_iter=50, random_state=0))
+
+@case("2000 rows, 200 columns, 10 parts, Kullback-Leibler, up to 50 rounds", features=['decomposition.non_negative_factorization'], tolerance=1e-6)
+def non_negative_factorization():
+    x = topics(2_000, 200)
+    return lambda: (lambda f: [f[0].sum(), f[1].sum()])(decomposition.non_negative_factorization(x, n_components=10, max_iter=50, solver="mu", beta_loss=1, random_state=0))

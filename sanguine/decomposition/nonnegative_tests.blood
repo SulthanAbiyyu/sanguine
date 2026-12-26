@@ -121,3 +121,15 @@ test "NMF refuses what it cannot split" {
         assert try { m.fit_transform(x)? } is .Err(.InvalidParameter { .. })
     }
 }
+
+test "non_negative_factorization finds shares for known parts" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = mixtures()
+        let m = NMF { count: .Some(3) }
+        let w = m.fit_transform(x)?
+        let known = non_negative_factorization(y, m, .Some(m.components.clone()))?
+        assert near(known.w.data, [0.0, 0.33785030927809856, 0.030911090670570716, 0.08635215042227319, 0.421026580429297, 0.07061465983564509, 0.25962394211800627, 0.17498650211463865, 0.0, 0.0, 0.5019632774763646, 0.0647121985640901], 1e-6) && known.rounds == 35 && known.h.data == m.components.data
+        let whole = non_negative_factorization(x, NMF { count: .Some(3) }, .None)?
+        assert whole.w.data == w.data && whole.h.data == m.components.data
+    }
+}

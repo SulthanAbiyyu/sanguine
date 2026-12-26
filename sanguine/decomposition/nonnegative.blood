@@ -431,3 +431,17 @@ priv fn rebuilt(w: sanguine.Matrix, components: sanguine.Matrix) -> sanguine.Mat
 }
 
 pub fn NMF.inverse_transform(m: NMF, w: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } { rebuilt(w, m.components)? }
+
+/// What `non_negative_factorization` finds: `w` times `h` is near the table.
+pub struct Factorization {
+    pub w: sanguine.Matrix
+    pub h: sanguine.Matrix
+    pub rounds: u64
+}
+
+/// `NMF` as a function. With `known`, which has one part per row, it only looks for `w`.
+/// sklearn: decomposition.non_negative_factorization
+pub fn non_negative_factorization(x: sanguine.Matrix, settings: NMF, known: Option<sanguine.Matrix>) -> Factorization needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (halves, rounds) = factorize(settings, x, known)?
+    Factorization { w: halves.w.clone(), h: halves.h.transpose(), rounds }
+}

@@ -94,3 +94,9 @@ fn NMF(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { 
  let w = m.fit_transform(x)?
  [m.error, sanguine.kernel.sum(w.data)] }?
 }
+
+fn non_negative_factorization(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = topics(2_000, 200)
+    c.run() { let f = sanguine.decomposition.non_negative_factorization(x, sanguine.decomposition.NMF { count: .Some(10), max_rounds: 50, solver: .Multiplicative, beta: 1.0 }, .None)?
+ [sanguine.kernel.sum(f.w.data), sanguine.kernel.sum(f.h.data)] }?
+}
