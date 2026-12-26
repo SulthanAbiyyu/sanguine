@@ -138,3 +138,8 @@ def orthogonal_mp_gram():
 def OrthogonalMatchingPursuit():
     x, y = regression(20_000, 100)
     return lambda: linear_model.OrthogonalMatchingPursuit(n_nonzero_coefs=20).fit(x, y).coef_
+
+@case("5000 rows, 50 columns, 5 splits, at most 20 used", features=['linear_model.OrthogonalMatchingPursuitCV'], tolerance=1e-12)
+def OrthogonalMatchingPursuitCV():
+    x, y = regression(5_000, 50)
+    return lambda: linear_model.OrthogonalMatchingPursuitCV(max_iter=20).fit(x, y).coef_

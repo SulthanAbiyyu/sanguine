@@ -535,3 +535,38 @@ pub fn OrthogonalMatchingPursuit.fit(mut m: OrthogonalMatchingPursuit, x: sangui
 }
 
 pub fn OrthogonalMatchingPursuit.predict(m: OrthogonalMatchingPursuit, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
+
+/// `OrthogonalMatchingPursuit` that picks its number of columns by the error on rows not seen.
+/// sklearn: linear_model.OrthogonalMatchingPursuitCV
+pub struct OrthogonalMatchingPursuitCV {
+    /// Columns to use at most. Without it, a tenth of the columns but no fewer than 5.
+    pub max_columns: Option<u64> = .None
+    pub fit_intercept: bool = true
+    /// Number of columns used.
+    pub columns: u64 = 0
+    pub coef: Vec<f64> = []
+    pub intercept: f64 = 0.0
+}
+
+pub fn OrthogonalMatchingPursuitCV.fit(mut m: OrthogonalMatchingPursuitCV, x: sanguine.Matrix, y: [f64], plan: sanguine.model_selection.Plan) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if plan.len() == 0 { fail .Empty }
+    let most = std.num.min(m.max_columns ?? std.num.max(x.cols / 10, 5), x.cols)
+    let sums: Vec<f64> = Vec.filled(most, 0.0)
+    for k in 0..plan.len() {
+        let rows = plan.at(k)
+        let q = describe(rows.train.take(x), [rows.train.pick(y)], [], m.fit_intercept)?
+        let held = describe(rows.held.take(x), [rows.held.pick(y)], [], m.fit_intercept)?
+        let path = pursue(q, .Columns(most))?
+        // Only sizes that every division reached can be compared.
+        sums.truncate(path.rows)
+        for a in 0..sums.len() { sums[a] += mean_error(held, path.row(a), q) }
+    }
+    if sums.is_empty() { fail .Empty }
+    m.columns = sanguine.kernel.min_index(sums) + 1
+    let model = OrthogonalMatchingPursuit { until: .Some(.Columns(m.columns)), fit_intercept: m.fit_intercept }
+    model.fit(x, y)?
+    m.coef = model.coef.clone()
+    m.intercept = model.intercept
+}
+
+pub fn OrthogonalMatchingPursuitCV.predict(m: OrthogonalMatchingPursuitCV, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }

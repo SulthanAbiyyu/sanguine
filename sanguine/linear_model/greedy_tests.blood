@@ -161,3 +161,13 @@ test "OrthogonalMatchingPursuit matches scikit-learn" {
         assert close(one.coef, [0.0, 0.0, 0.0, 1.2174824491730227, 0.0, 0.0, 0.0, 0.0], 1e-9)
     }
 }
+
+test "OrthogonalMatchingPursuitCV matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = tangled(40)
+        let plan = sanguine.model_selection.KFold { splits: 3 }.split(40)?
+        let model = OrthogonalMatchingPursuitCV { max_columns: .Some(8) }
+        model.fit(x, y, plan)?
+        assert model.columns == 7 && close(model.coef, [1.196764534261868, -2.0482806146404204, 1.3187308540715614, 0.0, 0.13040754084630468, 0.7972321096582121, -0.197879590604636, 0.35327998762459056], 1e-9)
+    }
+}
