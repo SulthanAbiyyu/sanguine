@@ -251,3 +251,26 @@ pub fn smacof(far: sanguine.Matrix, count: u64, start: Option<sanguine.Matrix>, 
     }
     best
 }
+
+/// Points in few columns whose distances are as close as possible to those between the rows.
+/// sklearn: manifold.MDS
+pub struct MDS {
+    pub count: u64 = 2
+    pub apart: Apart = .By(.Euclidean)
+    pub moves: Moves = Moves {}
+    /// Starts at random places instead of those that `ClassicalMDS` finds.
+    pub starts_random: bool = false
+    pub embedding: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub stress: f64 = 0.0
+    pub rounds: u64 = 0
+}
+
+pub fn MDS.fit(mut m: MDS, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let far = gaps(m.apart, x)?
+    let first = ClassicalMDS { count: m.count }
+    if !m.starts_random { first.settle(far)? }
+    let found = smacof(far, m.count, if m.starts_random { .None } else { .Some(first.embedding.clone()) }, m.moves)?
+    m.stress = found.stress
+    m.rounds = found.rounds
+    m.embedding = found.places.clone()
+}

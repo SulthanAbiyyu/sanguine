@@ -36,3 +36,13 @@ fn smacof(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let x = sanguine.Matrix { rows: 1000, cols: 3, data: [if k % 3 == 0 { t[k / 3] * t[k / 3].cos() } else if k % 3 == 1 { z[k / 3] } else { t[k / 3] * t[k / 3].sin() } for k in 0u64..3000] }
     c.run() { [sanguine.manifold.smacof(sanguine.metrics.euclidean_distances(x, x)?, 2, .Some(sanguine.Matrix { rows: 1000, cols: 2, data: [x.data[k / 2 * 3 + k % 2] for k in 0u64..2000] }), sanguine.manifold.Moves { max_rounds: 50, tolerance: 0.0 })?.stress] }?
 }
+
+fn MDS(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let t = [4.7 * (1.0 + 2.0 * u) for u in r.units(1000)]
+    let z = [21.0 * u for u in r.units(1000)]
+    let x = sanguine.Matrix { rows: 1000, cols: 3, data: [if k % 3 == 0 { t[k / 3] * t[k / 3].cos() } else if k % 3 == 1 { z[k / 3] } else { t[k / 3] * t[k / 3].sin() } for k in 0u64..3000] }
+    c.run() { let m = sanguine.manifold.MDS {}
+ m.fit(x)?
+ [m.stress] }?
+}

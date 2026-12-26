@@ -55,3 +55,19 @@ test "smacof matches scikit-learn" {
         assert (try smacof(few, 2, .None, Moves {})).is_err() && (try smacof(far, 2, .None, Moves { starts: 0 })).is_err()
     }
 }
+
+test "MDS matches scikit-learn" {
+    provide { sanguine.linalg.Pure, std.tasks.PoolTasks } {
+        let (x, _) = strip()
+        let m = MDS {}
+        m.fit(x)?
+        assert begins(m.embedding.data, [4.45134050113228, 1.9266716330266143, -0.8183416197434105, -1.9158166248127169, 3.9269470595907214, 2.539637635990409, 1.6597653497395741, -1.656796240631757, 1.4977097773155335, -1.9767216171018933, -2.8026888330817252, 1.283481380707604, 3.9169353290798687, 2.6769602388926717, -1.4197755623469104, 2.3069101791830664, -2.4953575966114525, 0.9791237981190167], 1e-5) && begins([m.stress], [1985.9032373620348], 1e-6) && m.rounds == 33
+        let few = x.select_rows([0u64 + i for i in 0..40])
+        m = MDS { apart: .Given, moves: Moves { ranks_only: true, max_rounds: 40 } }
+        m.fit(sanguine.metrics.euclidean_distances(few, few)?)?
+        assert begins(m.embedding.data, [1.0884164247820796, 0.17403364861583714, -0.25926715950189566, -0.45322744867049203, 0.9864732599196433, 0.392314186263708, 0.30926572588479834, -0.34292776407726566, 0.24804351453358958, -0.49355309475726633, -0.6441874644973539, 0.25116674760227853, 0.9873297470565645, 0.4235765639168202, -0.3941075907578204, 0.4251417260103507, -0.6125443696584213, 0.1442031562102954], 1e-5) && begins([m.stress], [0.07122403295640219], 1e-6) && m.rounds == 31
+        m = MDS { starts_random: true }
+        m.fit(few)?
+        assert m.stress > 0.0 && m.embedding.rows == 40
+    }
+}
