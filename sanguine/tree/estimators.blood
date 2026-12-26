@@ -1,0 +1,105 @@
+namespace sanguine.tree
+
+/// Infinite values cannot be compared to the middle of two others. Missing ones can go left or right.
+priv fn check_like(x: sanguine.Matrix, nodes: Nodes) fails { sanguine.Error } {
+    if nodes.left.is_empty() { fail .NotFitted }
+    if x.cols != nodes.cols { fail .Shape { expected: nodes.cols, actual: x.cols } }
+    let sum: f64 = 0.0
+    for v in x.data { sum += v * 0.0 }
+    if sum != 0.0 { for v in x.data { if v.abs() == std.f64.INFINITY { fail .NonFinite } } }
+}
+
+/// What the leaf of each row predicts.
+priv fn Nodes.predict(t: Nodes, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    check_like(x, t)?
+    let leaves = t.apply(x)
+    let wide = t.values.cols
+    let out = Vec.with_capacity<f64>(x.rows * wide)
+    for leaf in leaves { for v in t.values.row(leaf.to_u64()) { out.push(v) } }
+    sanguine.Matrix { rows: x.rows, cols: wide, data: out }
+}
+
+priv fn check_weights(rows: u64, weights: [f64]) fails { sanguine.Error } {
+    if weights.is_empty() { return }
+    sanguine.check_paired(rows, weights.len())?
+    if !sanguine.kernel.all_finite(weights) { fail .NonFinite }
+    let sum: f64 = 0.0
+    for w in weights {
+        if w < 0.0 { fail .InvalidParameter { name: "weights" } }
+        sum += w
+    }
+    if sum == 0.0 { fail .InvalidParameter { name: "weights" } }
+}
+
+/// Seeds the generator that draws columns like scikit-learn does.
+priv fn inner_seed(seed: u64) -> u32 {
+    let r = sanguine.random.State.seeded(seed)
+    r.below(2147483647).to_u32()
+}
+
+priv fn grow_numbers(x: sanguine.Matrix, y: [f64], weights: [f64], criterion: Criterion, limits: Limits, splitter: Splitter, seed: u64) -> Nodes needs { std.tasks.Tasks } fails { sanguine.Error } {
+    sanguine.check_paired(x.rows, y.len())?
+    check_weights(x.rows, weights)?
+    check_limits(limits)?
+    if criterion == .Gini || criterion == .Entropy { fail .InvalidParameter { name: "criterion" } }
+    if !sanguine.kernel.all_finite(y) { fail .NonFinite }
+    if criterion == .Poisson {
+        let sum: f64 = 0.0
+        for v in y {
+            if v < 0.0 { fail .InvalidTarget }
+            sum += v
+        }
+        if sum <= 0.0 { fail .InvalidTarget }
+    }
+    let columns = Columns.new(x)?
+    if splitter == .Best { columns.sort() }
+    grow(columns, Goal { criterion, classes: 0, codes: [], y: y.to_vec() }, weights, limits, splitter, inner_seed(seed))
+}
+
+priv fn grow_classes(x: sanguine.Matrix, y: [f64], weights: [f64], balance: sanguine.utils.ClassWeight, criterion: Criterion, limits: Limits, splitter: Splitter, seed: u64) -> (Vec<f64>, Nodes) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    sanguine.check_paired(x.rows, y.len())?
+    check_weights(x.rows, weights)?
+    check_limits(limits)?
+    if criterion != .Gini && criterion != .Entropy { fail .InvalidParameter { name: "criterion" } }
+    let classes = sanguine.labels.distinct(y)?
+    let codes = sanguine.labels.Encoder.new(classes.clone()).encode(y)?
+    let own = weights.to_vec()
+    if balance is .Equal {} else {
+        own = sanguine.utils.compute_sample_weight(balance, y)?
+        if !weights.is_empty() { for i in 0..own.len() { own[i] *= weights[i] } }
+    }
+    let columns = Columns.new(x)?
+    if splitter == .Best { columns.sort() }
+    let nodes = grow(columns, Goal { criterion, classes: classes.len(), codes, y: [] }, own, limits, splitter, inner_seed(seed))
+    (classes, nodes)
+}
+
+/// Predicts numbers by asking one question about one column at a time.
+/// sklearn: tree.DecisionTreeRegressor
+pub struct DecisionTreeRegressor {
+    /// `SquaredError`, `AbsoluteError` or `Poisson`.
+    pub criterion: Criterion = .SquaredError
+    pub splitter: Splitter = .Best
+    pub limits: Limits = Limits { }
+    pub seed: u64 = 0
+    pub nodes: Nodes = Nodes {}
+}
+
+/// `weights` may be empty. NaN stands for a missing value.
+pub fn DecisionTreeRegressor.fit(mut m: DecisionTreeRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    m.nodes = grow_numbers(x, y, weights, m.criterion, m.limits, m.splitter, m.seed)?
+}
+
+pub fn DecisionTreeRegressor.predict(m: DecisionTreeRegressor, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { m.nodes.predict(x)?.data.clone() }
+
+/// The leaf that each row ends up in.
+pub fn DecisionTreeRegressor.apply(m: DecisionTreeRegressor, x: sanguine.Matrix) -> Vec<u32> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    check_like(x, m.nodes)?
+    m.nodes.apply(x)
+}
+
+/// How much each column lowered the impurity. Adds up to 1.
+pub fn DecisionTreeRegressor.importances(m: DecisionTreeRegressor) -> Vec<f64> { m.nodes.importances(true) }
+
+/// The coefficient of determination.
+pub fn DecisionTreeRegressor.score(m: DecisionTreeRegressor, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.r2_score(y, m.predict(x)?, [])? }

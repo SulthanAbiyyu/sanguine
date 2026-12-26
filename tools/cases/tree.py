@@ -1,0 +1,21 @@
+import numpy as np
+from sklearn import tree
+
+from cases import case
+
+
+def hills(rows, cols):
+    r = np.random.RandomState(0)
+    x = r.standard_normal((rows, cols))
+    return x, x[:, 0] * x[:, 1] + 2.0 * np.maximum(x[:, 2], 0.0) + 0.3 * r.standard_normal(rows)
+
+
+def valleys(rows, cols):
+    x, y = hills(rows, cols)
+    return x, np.digitize(y, [0.0, 1.0]).astype(float)
+
+
+@case("20000 rows, 20 columns, at least 5 rows per leaf, fit and predict", features=['tree.DecisionTreeRegressor'], tolerance=1e-6)
+def DecisionTreeRegressor():
+    x, y = hills(20_000, 20)
+    return lambda: tree.DecisionTreeRegressor(min_samples_leaf=5, random_state=0).fit(x, y).predict(x)
