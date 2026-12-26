@@ -123,3 +123,8 @@ fn zero_one_loss(mut c: Case) fails { sanguine.Error } {
     let (y_true, y_pred) = label_pair(100_000, 10)
     c.run() { [sanguine.metrics.zero_one_loss(y_true, y_pred, [])?] }?
 }
+
+fn hamming_loss(mut c: Case) fails { sanguine.Error } {
+    let (y_true, y_pred) = label_pair(100_000, 10)
+    c.run() { [sanguine.metrics.hamming_loss(y_true, y_pred, [])?] }?
+}

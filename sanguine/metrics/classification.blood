@@ -48,3 +48,9 @@ pub fn accuracy_score(y_true: [f64], y_pred: [f64], weights: [f64]) -> f64 fails
 pub fn zero_one_loss(y_true: [f64], y_pred: [f64], weights: [f64]) -> f64 fails { sanguine.Error } {
     1.0 - accuracy_score(y_true, y_pred, weights)?
 }
+
+/// Fraction of labels predicted wrongly. For one label per sample this equals `zero_one_loss`.
+/// sklearn: metrics.hamming_loss
+pub fn hamming_loss(y_true: [f64], y_pred: [f64], weights: [f64]) -> f64 fails { sanguine.Error } {
+    zero_one_loss(y_true, y_pred, weights)?
+}

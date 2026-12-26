@@ -27,3 +27,8 @@ test "zero_one_loss matches scikit-learn" {
     assert close(zero_one_loss(LABELS, GUESSES, [])?, 0.375)
     assert close(zero_one_loss(LABELS, GUESSES, LABEL_WEIGHTS)?, 0.36585365853658536)
 }
+
+test "hamming_loss matches scikit-learn" {
+    assert close(hamming_loss(LABELS, GUESSES, [])?, 0.375)
+    assert close(hamming_loss(LABELS, GUESSES, LABEL_WEIGHTS)?, 0.36585365853658536)
+}

@@ -122,3 +122,8 @@ def accuracy_score():
 def zero_one_loss():
     y_true, y_pred = label_pair(100_000, 10)
     return lambda: metrics.zero_one_loss(y_true, y_pred)
+
+@case("100000 labels in 10 classes", features=['metrics.hamming_loss'], tolerance=1e-12)
+def hamming_loss():
+    y_true, y_pred = label_pair(100_000, 10)
+    return lambda: metrics.hamming_loss(y_true, y_pred)
