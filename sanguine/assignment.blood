@@ -1,0 +1,59 @@
+/// The assignment problem: pair rows with columns at the lowest total cost.
+namespace sanguine.assignment
+
+/// The column for each row, or the row count's worth of pairs that exist when there are more rows
+/// than columns. Pairs come sorted by row.
+pub fn minimize(cost: sanguine.Matrix) -> Vec<(u64, u64)> {
+    if cost.rows > cost.cols {
+        let flipped = [(pair.1, pair.0) for pair in minimize(cost.transpose())]
+        flipped.sort_unstable_by { a, b => if a.0 < b.0 { .Less } else { .Greater } }
+        return flipped
+    }
+    // Shortest augmenting paths with potentials. Row and column 0 stand for "unassigned".
+    let (n, m) = (cost.rows, cost.cols)
+    let row_potential: Vec<f64> = Vec.filled(n + 1, 0.0)
+    let col_potential: Vec<f64> = Vec.filled(m + 1, 0.0)
+    let row_of: Vec<u64> = Vec.filled(m + 1, 0)
+    for i in 1..n + 1 {
+        let shortest: Vec<f64> = Vec.filled(m + 1, std.f64.INFINITY)
+        let came_from: Vec<u64> = Vec.filled(m + 1, 0)
+        let done: Vec<bool> = Vec.filled(m + 1, false)
+        row_of[0] = i
+        let j: u64 = 0
+        while row_of[j] != 0 {
+            done[j] = true
+            let row = row_of[j]
+            let step = std.f64.INFINITY
+            let next: u64 = 0
+            for k in 1..m + 1 {
+                if done[k] { continue }
+                let reduced = cost.at(row - 1, k - 1) - row_potential[row] - col_potential[k]
+                if reduced < shortest[k] {
+                    shortest[k] = reduced
+                    came_from[k] = j
+                }
+                if shortest[k] < step || next == 0 {
+                    step = shortest[k]
+                    next = k
+                }
+            }
+            for k in 0..m + 1 {
+                if done[k] {
+                    row_potential[row_of[k]] += step
+                    col_potential[k] -= step
+                } else {
+                    shortest[k] -= step
+                }
+            }
+            j = next
+        }
+        // Shift the pairs along the path that was found.
+        while j != 0 {
+            row_of[j] = row_of[came_from[j]]
+            j = came_from[j]
+        }
+    }
+    let pairs = [(row_of[k] - 1, k - 1) for k in 1..m + 1 if row_of[k] != 0]
+    pairs.sort_unstable_by { a, b => if a.0 < b.0 { .Less } else { .Greater } }
+    pairs
+}
