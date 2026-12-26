@@ -1,7 +1,7 @@
 /// Matrix products from the system's BLAS: Accelerate on macOS, OpenBLAS on Linux.
 Package {
     name: "native"
-    caps: []
-    test_caps: [.Scheduler]
-    deps: [Dep { name: "sanguine" }, Dep { name: "blas", source: .Blood }, Dep { name: "blas.cblas", source: .Blood, allow_ffi: true }]
+    caps: [.Env, .Fs]
+    test_caps: [.Env, .Fs, .Scheduler]
+    deps: [Dep { name: "sanguine", caps: [.Env, .Fs] }, Dep { name: "blas", source: .Blood }, Dep { name: "blas.cblas", source: .Blood, allow_ffi: true }]
 }

@@ -1,0 +1,19 @@
+namespace sanguine.datasets
+
+test "get_data_home makes the folder that is asked for" {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(std.sys.EnvMap.from([("HOME", "/me"), ("SCIKIT_LEARN_DATA", "/data/sk")])?) } {
+        assert get_data_home("")? == "/data/sk" && std.sys.Fs.exists("/data/sk")?
+        assert get_data_home("~/here")? == "/me/here" && get_data_home("/there/x")? == "/there/x" && std.sys.Fs.exists("/there/x")?
+    }
+    provide { std.sys.MemFs, std.sys.Env.Fixed(std.sys.EnvMap.from([("HOME", "/me")])?) } { assert get_data_home("")? == "/me/scikit_learn_data" }
+}
+
+test "clear_data_home deletes the folder and nothing next to it" {
+    provide { std.sys.MemFs, std.sys.Env.Fixed(std.sys.EnvMap.from([("HOME", "/me")])?) } {
+        std.sys.Fs.make_dir_all(get_data_home("/data/sk")?)?
+        std.sys.Fs.make_dir_all("/data/other")?
+        std.sys.Fs.write("/data/sk/file", [1])?
+        clear_data_home("/data/sk")?
+        assert !std.sys.Fs.exists("/data/sk")? && std.sys.Fs.exists("/data/other")?
+    }
+}

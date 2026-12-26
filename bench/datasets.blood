@@ -90,3 +90,95 @@ fn made_spd_matrix(mut c: Case) needs { sanguine.linalg.Products } fails { sangu
 fn made_sparse_spd_matrix(mut c: Case) fails { sanguine.Error } {
     c.run() { sanguine.datasets.sparse_spd_matrix(200, 0.95, 0.1, 0.9, false, 0)?.data.clone() }?
 }
+
+fn load_iris(mut c: Case) {
+    c.run() { sanguine.datasets.load_iris().x.data.clone() }
+}
+
+fn load_wine(mut c: Case) {
+    c.run() { sanguine.datasets.load_wine().x.data.clone() }
+}
+
+fn load_breast_cancer(mut c: Case) {
+    c.run() { sanguine.datasets.load_breast_cancer().x.data.clone() }
+}
+
+fn load_diabetes(mut c: Case) {
+    c.run() { sanguine.datasets.load_diabetes(true).x.data.clone() }
+}
+
+fn load_linnerud(mut c: Case) {
+    c.run() { let t = sanguine.datasets.load_linnerud()
+ [t.x.data[i] * t.y.data[i] for i in 0..60] }
+}
+
+fn load_digits(mut c: Case) {
+    c.run() { sanguine.datasets.load_digits(10).x.data.clone() }
+}
+
+fn dump_svmlight_file(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env } fails { sanguine.Error, std.sys.IoError } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 20_000, cols: 50, data: r.units(1_000_000) }
+    let y: Vec<f64> = [(i % 3).to_f64() for i in 0u64..20_000]
+    let file = std.fs_ops.TempFile.create("sanguine")?
+    let path = file.path()
+    defer file.remove()
+    c.run() { sanguine.datasets.dump_svmlight_file(path, x, y, sanguine.datasets.SvmlightWriter {})?
+ let bytes = std.sys.Fs.read(path)?
+ [bytes[i * 1000].to_f64() for i in 0..bytes.len() / 1000] }?
+}
+
+fn load_svmlight_file(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env } fails { sanguine.Error, std.Malformed, std.sys.IoError } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 20_000, cols: 50, data: r.units(1_000_000) }
+    let y: Vec<f64> = [(i % 3).to_f64() for i in 0u64..20_000]
+    let file = std.fs_ops.TempFile.create("sanguine")?
+    let path = file.path()
+    defer file.remove()
+    sanguine.datasets.dump_svmlight_file(path, x, y, sanguine.datasets.SvmlightWriter {})?
+    c.run() { sanguine.datasets.load_svmlight_file(path, sanguine.datasets.SvmlightReader {})?.x.values.clone() }?
+}
+
+fn load_svmlight_files(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env } fails { sanguine.Error, std.Malformed, std.sys.IoError } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 20_000, cols: 50, data: r.units(1_000_000) }
+    let y: Vec<f64> = [(i % 3).to_f64() for i in 0u64..20_000]
+    let file = std.fs_ops.TempFile.create("sanguine")?
+    let path = file.path()
+    defer file.remove()
+    sanguine.datasets.dump_svmlight_file(path, x, y, sanguine.datasets.SvmlightWriter {})?
+    c.run() { let all = sanguine.datasets.load_svmlight_files([path.clone(), path.clone()], sanguine.datasets.SvmlightReader {})?
+ all[1].x.values.clone() }?
+}
+
+fn load_files(mut c: Case) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let file = std.fs_ops.TempFile.create("sanguine")?
+    let folder = "${file.path()}-files"
+    defer file.remove()
+    defer { let _ = (try std.sys.Fs.remove_tree(folder)).ok() }
+    for k in 0u64..4 {
+        std.sys.Fs.make_dir_all("$folder/kind$k")?
+        for i in 0u64..100 { std.sys.Fs.write("$folder/kind$k/$i.txt", Vec.filled(100 * (i + 1), 65))? }
+    }
+    c.run() { let files = sanguine.datasets.load_files(folder, sanguine.datasets.FileReader {})?
+ [files.data[i].len().to_f64() for i in 0..files.y.len()] }?
+}
+
+fn get_data_home(mut c: Case) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let file = std.fs_ops.TempFile.create("sanguine")?
+    let folder = "${file.path()}-home"
+    defer file.remove()
+    std.sys.Fs.make_dir_all(folder)?
+    defer { let _ = (try std.sys.Fs.remove_tree(folder)).ok() }
+    c.run() { let home = sanguine.datasets.get_data_home(folder)?
+ [if std.sys.Fs.exists(home)? { 1.0 } else { 0.0 }] }?
+}
+
+fn clear_data_home(mut c: Case) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let file = std.fs_ops.TempFile.create("sanguine")?
+    let folder = "${file.path()}-home"
+    defer file.remove()
+    c.run() { std.sys.Fs.make_dir_all("$folder/deep/er")?
+ sanguine.datasets.clear_data_home(folder)?
+ [if std.sys.Fs.exists(folder)? { 1.0 } else { 0.0 }] }?
+}

@@ -102,3 +102,89 @@ def make_spd_matrix():
 def make_sparse_spd_matrix():
     pass
     return lambda: datasets.make_sparse_spd_matrix(200, random_state=0)
+
+@case("150 rows, 4 columns", features=['datasets.load_iris'], tolerance=0)
+def load_iris():
+    
+    return lambda: datasets.load_iris().data
+
+@case("178 rows, 13 columns", features=['datasets.load_wine'], tolerance=0)
+def load_wine():
+    
+    return lambda: datasets.load_wine().data
+
+@case("569 rows, 30 columns", features=['datasets.load_breast_cancer'], tolerance=0)
+def load_breast_cancer():
+    
+    return lambda: datasets.load_breast_cancer().data
+
+@case("442 rows, 10 columns, scaled", features=['datasets.load_diabetes'], tolerance=1e-12)
+def load_diabetes():
+    
+    return lambda: datasets.load_diabetes().data
+
+@case("20 rows, 3 columns, 3 targets", features=['datasets.load_linnerud'], tolerance=0)
+def load_linnerud():
+    
+    return lambda: (lambda b: b.data * b.target)(datasets.load_linnerud())
+
+@case("1797 rows, 64 columns", features=['datasets.load_digits'], tolerance=0)
+def load_digits():
+    
+    return lambda: datasets.load_digits().data
+
+import os
+import tempfile
+
+FOLDERS = []
+
+
+def fresh_folder():
+    # Python deletes the folder when the last reference is gone, at the end of the program.
+    FOLDERS.append(tempfile.TemporaryDirectory())
+    return FOLDERS[-1].name
+
+
+@case("20000 rows, 50 columns, written and read back", features=['datasets.dump_svmlight_file'], tolerance=0)
+def dump_svmlight_file():
+    x = np.random.RandomState(0).random_sample((20_000, 50))
+    y = np.arange(20_000) % 3
+    path = fresh_folder() + "/rows.txt"
+    return lambda: (datasets.dump_svmlight_file(x, y, path), np.fromfile(path, np.uint8))[1][:-1000:1000]
+
+@case("20000 rows, 50 columns", features=['datasets.load_svmlight_file'], tolerance=0)
+def load_svmlight_file():
+    x = np.random.RandomState(0).random_sample((20_000, 50))
+    y = np.arange(20_000) % 3
+    path = fresh_folder() + "/rows.txt"
+    datasets.dump_svmlight_file(x, y, path)
+    return lambda: datasets.load_svmlight_file(path)[0].data
+
+@case("two files of 20000 rows, 50 columns", features=['datasets.load_svmlight_files'], tolerance=0)
+def load_svmlight_files():
+    x = np.random.RandomState(0).random_sample((20_000, 50))
+    y = np.arange(20_000) % 3
+    path = fresh_folder() + "/rows.txt"
+    datasets.dump_svmlight_file(x, y, path)
+    return lambda: datasets.load_svmlight_files([path, path])[2].data
+
+@case("4 folders of 100 files", features=['datasets.load_files'], tolerance=0)
+def load_files():
+    folder = fresh_folder()
+    for k in range(4):
+        os.makedirs(f"{folder}/kind{k}")
+        for i in range(100):
+            with open(f"{folder}/kind{k}/{i}.txt", "wb") as f:
+                f.write(b"A" * (100 * (i + 1)))
+    return lambda: np.array([len(d) for d in datasets.load_files(folder).data])
+
+@case("a folder that is there", features=['datasets.get_data_home'], tolerance=0)
+def get_data_home():
+    folder = fresh_folder()
+    return lambda: np.array([float(os.path.exists(datasets.get_data_home(folder)))])
+
+@case("three folders, made and deleted", features=['datasets.clear_data_home'], tolerance=0)
+def clear_data_home():
+    folder = fresh_folder()
+    home = folder + "/home"
+    return lambda: np.array([float((os.makedirs(home + "/deep/er"), datasets.clear_data_home(home), os.path.exists(home))[2])])

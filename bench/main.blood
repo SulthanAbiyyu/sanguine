@@ -373,6 +373,18 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "export_text" => export_text(mut c)?
             "export_graphviz" => export_graphviz(mut c)?
             "plot_tree" => plot_tree(mut c)?
+            "load_iris" => load_iris(mut c)
+            "load_wine" => load_wine(mut c)
+            "load_breast_cancer" => load_breast_cancer(mut c)
+            "load_diabetes" => load_diabetes(mut c)
+            "load_linnerud" => load_linnerud(mut c)
+            "load_digits" => load_digits(mut c)
+            "dump_svmlight_file" => dump_svmlight_file(mut c)?
+            "load_svmlight_file" => load_svmlight_file(mut c)?
+            "load_svmlight_files" => load_svmlight_files(mut c)?
+            "load_files" => load_files(mut c)?
+            "get_data_home" => get_data_home(mut c)?
+            "clear_data_home" => clear_data_home(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

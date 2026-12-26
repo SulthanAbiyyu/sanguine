@@ -1,0 +1,20 @@
+namespace sanguine.datasets
+
+test "load_files reads folders in the order of scikit-learn" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        for name in ["b/2.txt", "b/1.txt", "a/x.md", "a/y.txt", "a/z", "c/.txt"] {
+            std.sys.Fs.make_dir_all("/top/${name[0..1]}")?
+            wrote("/top/$name", name)?
+        }
+        wrote("/top/loose.txt", "no class")?
+        let all = load_files("/top", FileReader { mix: false })?
+        assert all.target_names == ["a", "b", "c"] && all.y == [0.0, 0.0, 0.0, 1.0, 1.0, 2.0] && all.paths[1] == "/top/a/y.txt"
+        assert all.data[3].to_str()? == "b/1.txt"
+        let mixed = load_files("/top", FileReader {})?
+        let order: Vec<u64> = [5, 2, 1, 3, 0, 4]
+        assert mixed.paths == [all.paths[i].clone() for i in order]
+        let some = load_files("/top", FileReader { categories: ["a", "c"], extensions: [".txt"], mix: false })?
+        assert some.paths == ["/top/a/y.txt"] && some.target_names == ["a", "c"]
+        assert try { load_files("/none", FileReader {})? } is .Err(_)
+    }
+}

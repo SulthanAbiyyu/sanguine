@@ -38,7 +38,7 @@ git commit                                                        # the hook run
 | Loops over pairs of rows say `needs { std.tasks.Tasks }` | They run on all cores, and the program decides how many by choosing the task layer in `main`. This replaces `n_jobs` |
 | Models are plain structs, and model selection takes closures | Blood traits cannot use threads or BLAS, but a closure can use the services of its caller. Only `Transformer` is a trait |
 | Matrix products say `needs { sanguine.linalg.Products }` | `main` picks `sanguine.linalg.Pure`, which is Blood, or `native.Blas`, which calls Accelerate or OpenBLAS |
-| `caps: []` | The library cannot touch files, the network or the clock |
+| `caps: [.Env, .Fs]` | Only the readers and writers in `datasets` use files, and they say so with `needs { std.sys.Fs }`. The library cannot touch the network or the clock |
 
 ## Order of work
 
@@ -56,7 +56,7 @@ Each wave uses only what earlier waves built.
 ## Open questions
 
 - **Python-only names.** `estimator_html_repr`, `deprecated`, `delayed`, `parametrize_with_checks` and similar have no direct meaning outside Python. They stay in the list, unticked, until each has a Blood equivalent or a decision to drop it.
-- **Dataset downloads.** The `fetch_*` functions need network and file access, which the library does not have. They will go in a separate package.
+- **Dataset downloads.** The `fetch_*` functions need network access, which the library does not have. They will go in a separate package.
 - **Plots.** The `*Display` classes wrap matplotlib. The plan is to compute the same data and render SVG.
 
 ## Still slower than scikit-learn
@@ -67,3 +67,4 @@ Speed is a goal for every feature, so these are open work, not accepted results.
 |---|---|---|
 | `fast_logdet`, 200 x 200 | about 0.5x | NumPy calls Apple's LAPACK. Ours is Blood around BLAS products, and the copies and small triangles around them cost more than the products |
 | `safe_sqr`, `murmurhash3_32` | about 1.0x | Even, not faster |
+| `clear_data_home` | about 1.0x | Nearly all of the time is the system deleting files |
