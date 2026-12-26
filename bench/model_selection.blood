@@ -60,3 +60,7 @@ fn PredefinedSplit(mut c: Case) fails { sanguine.Error } {
     let parts: Vec<Option<u64>> = [if v == 4.0 { .None } else { .Some(v.to_u64()) } for v in classes_of(200_000, 5)]
     c.run() { summary(sanguine.model_selection.PredefinedSplit { parts: parts.clone() }.split()?) }?
 }
+
+fn RepeatedKFold(mut c: Case) fails { sanguine.Error } {
+    c.run() { summary(sanguine.model_selection.RepeatedKFold {}.split(20_000)?) }?
+}

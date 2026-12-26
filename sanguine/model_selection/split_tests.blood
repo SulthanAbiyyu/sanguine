@@ -70,3 +70,8 @@ test "PredefinedSplit matches scikit-learn" {
     assert flat(PredefinedSplit { parts: [.Some(4), .None, .Some(2), .Some(4), .None] }.split()?) == [0, 1, 3, 4, 99, 2, 99, 1, 2, 4, 99, 0, 3, 99]
     assert try { PredefinedSplit { parts: [.None] }.split()? } is .Err(.InvalidParameter { .. })
 }
+
+test "RepeatedKFold matches scikit-learn" {
+    assert flat(RepeatedKFold { splits: 2, repeats: 3, seed: 5 }.split(5)?) == [2, 3, 99, 0, 1, 4, 99, 0, 1, 4, 99, 2, 3, 99, 0, 1, 99, 2, 3, 4, 99, 2, 3, 4, 99, 0, 1, 99, 0, 3, 99, 1, 2, 4, 99, 1, 2, 4, 99, 0, 3, 99]
+    assert try { RepeatedKFold { repeats: 0 }.split(9)? } is .Err(.InvalidParameter { .. })
+}

@@ -428,3 +428,18 @@ pub fn PredefinedSplit.split(m: PredefinedSplit) -> Plan fails { sanguine.Error 
     }
     Plan { kind: .Parts { of: [of], count } }
 }
+
+/// `KFold` again and again, mixed differently each time.
+/// sklearn: model_selection.RepeatedKFold
+pub struct RepeatedKFold {
+    pub splits: u64 = 5
+    pub repeats: u64 = 10
+    pub seed: u64 = 0
+}
+
+pub fn RepeatedKFold.split(m: RepeatedKFold, rows: u64) -> Plan fails { sanguine.Error } {
+    check_splits(m.splits, rows)?
+    if m.repeats == 0 { fail .InvalidParameter { name: "repeats" } }
+    let r = sanguine.random.State.seeded(m.seed)
+    Plan { kind: .Parts { of: [even_parts(r.permutation(rows), rows, m.splits) for _ in 0..m.repeats], count: m.splits } }
+}

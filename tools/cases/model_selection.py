@@ -57,3 +57,8 @@ def PredefinedSplit():
     y = classes_of(200_000, 5)
     parts = np.where(y == 4, -1, y)
     return lambda: summary(model_selection.PredefinedSplit(parts).split())
+
+@case("20000 rows, 5 splits, 10 times", features=['model_selection.RepeatedKFold'], tolerance=1e-12)
+def RepeatedKFold():
+    y = np.zeros(20_000)
+    return lambda: summary(model_selection.RepeatedKFold(random_state=0).split(y))
