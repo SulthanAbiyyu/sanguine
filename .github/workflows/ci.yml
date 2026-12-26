@@ -47,6 +47,7 @@ jobs:
       - run: blood test --all-reaching --seeds 0:200
 
   # Shared runners are too noisy for timing, so this only checks that outputs match scikit-learn.
+  # Cases that read downloaded datasets are left out: they would fetch more than a gigabyte.
   parity:
     strategy:
       fail-fast: false
@@ -63,4 +64,4 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libopenblas-dev
       - uses: astral-sh/setup-uv@v5
       - run: blood pkg fetch
-      - run: uv run --project tools python tools/bench.py run --all --parity-only --shard ${{ matrix.shard }}
+      - run: uv run --project tools python tools/bench.py run --all --parity-only --offline --shard ${{ matrix.shard }}
