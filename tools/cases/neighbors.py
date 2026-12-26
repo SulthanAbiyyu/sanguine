@@ -17,3 +17,8 @@ def BallTree():
 def NearestNeighbors():
     x = np.random.RandomState(0).standard_normal((10_000, 50))
     return lambda: neighbors.NearestNeighbors().fit(x).kneighbors()[0]
+
+@case("20000 rows, 3 columns, 5 neighbours", features=['neighbors.kneighbors_graph'], tolerance=1e-12)
+def kneighbors_graph():
+    x = np.random.RandomState(0).standard_normal((20_000, 3))
+    return lambda: neighbors.kneighbors_graph(x, 5, mode='distance').data

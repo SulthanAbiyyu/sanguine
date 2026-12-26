@@ -19,3 +19,9 @@ fn NearestNeighbors(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tas
  m.fit(x)?
  m.kneighbors_within(5)?.distances.data.clone() }?
 }
+
+fn kneighbors_graph(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 20_000, cols: 3, data: r.normals(60_000) }
+    c.run() { sanguine.neighbors.kneighbors_graph(x, 5, .Euclidean, .Distances, false)?.values.clone() }?
+}

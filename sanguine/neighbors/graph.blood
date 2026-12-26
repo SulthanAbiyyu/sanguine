@@ -1,0 +1,29 @@
+/// Graphs that link each row to its neighbours.
+namespace sanguine.neighbors
+
+/// What a graph holds for each neighbour.
+pub enum Links {
+    Ones
+    Distances
+}
+
+/// A row per point, which holds its neighbours from the closest on.
+pub fn Neighbors.to_graph(n: Neighbors, cols: u64, links: Links) -> sanguine.Sparse {
+    let k = n.distances.cols
+    sanguine.Sparse {
+        rows: n.distances.rows
+        cols
+        starts: [i * k for i in 0..n.distances.rows + 1]
+        places: n.places.clone()
+        values: if links is .Ones { Vec.filled(n.places.len(), 1.0) } else { n.distances.data.clone() }
+    }
+}
+
+/// Links each row of `x` to its `k` closest rows, which include itself when `include_self`.
+/// sklearn: neighbors.kneighbors_graph
+pub fn kneighbors_graph(x: sanguine.Matrix, k: u64, metric: sanguine.distance.Metric, links: Links, include_self: bool) -> sanguine.Sparse needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let m = NearestNeighbors { metric }
+    m.fit(x)?
+    let found = if include_self { m.kneighbors(x, k)? } else { m.kneighbors_within(k)? }
+    found.to_graph(x.rows, links)
+}
