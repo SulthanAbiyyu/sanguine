@@ -29,3 +29,7 @@ fn sample_without_replacement(mut c: Case) fails { sanguine.Error } {
 fn gen_batches(mut c: Case) {
     c.run() { [to.to_f64() for (_, to) in sanguine.utils.gen_batches(1_000_000, 10, 0)] }
 }
+
+fn gen_even_slices(mut c: Case) {
+    c.run() { [to.to_f64() for (_, to) in sanguine.utils.gen_even_slices(1_000_000, 100_000)] }
+}

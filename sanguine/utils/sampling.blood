@@ -67,3 +67,16 @@ pub fn gen_batches(n: u64, size: u64, least: u64) -> Vec<(u64, u64)> requires si
     }
     out
 }
+
+/// Cuts `0..n` into `parts` ranges whose lengths differ by at most one, leaving out empty ones.
+/// sklearn: utils.gen_even_slices
+pub fn gen_even_slices(n: u64, parts: u64) -> Vec<(u64, u64)> requires parts > 0 {
+    let out: Vec<(u64, u64)> = Vec.with_capacity(parts)
+    let start: u64 = 0
+    for i in 0..parts {
+        let size = n / parts + (if i < n % parts { 1 } else { 0 })
+        if size > 0 { out.push((start, start + size)) }
+        start += size
+    }
+    out
+}

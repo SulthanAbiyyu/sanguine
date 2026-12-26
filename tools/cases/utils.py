@@ -34,3 +34,8 @@ def sample_without_replacement():
 def gen_batches():
     pass
     return lambda: [s.stop for s in utils.gen_batches(1_000_000, 10)]
+
+@case("100000 slices", features=['utils.gen_even_slices'], tolerance=1e-12)
+def gen_even_slices():
+    pass
+    return lambda: [s.stop for s in utils.gen_even_slices(1_000_000, 100_000)]

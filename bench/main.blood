@@ -186,6 +186,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "shuffle" => shuffle(mut c)?
             "sample_without_replacement" => sample_without_replacement(mut c)?
             "gen_batches" => gen_batches(mut c)
+            "gen_even_slices" => gen_even_slices(mut c)
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

@@ -26,3 +26,8 @@ test "gen_batches joins a short last batch" {
     assert gen_batches(7, 3, 2) == [(0, 3), (3, 7)]
     assert gen_batches(0, 3, 0).is_empty()
 }
+
+test "gen_even_slices spreads the rest over the first ranges" {
+    assert gen_even_slices(10, 4) == [(0, 3), (3, 6), (6, 8), (8, 10)]
+    assert gen_even_slices(2, 5) == [(0, 1), (1, 2)]
+}
