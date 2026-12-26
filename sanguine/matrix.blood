@@ -45,11 +45,9 @@ pub fn Matrix.transpose(m: Matrix) -> Matrix {
 
 /// The given rows, in the given order. Repeats are allowed.
 pub fn Matrix.select_rows(m: Matrix, indices: [u64]) -> Matrix {
-    let data = Vec.with_capacity<f64>(indices.len() * m.cols)
-    for i in indices {
-        for v in m.row(i) { data.push(v) }
-    }
-    Matrix { rows: indices.len(), cols: m.cols, data }
+    let out = Matrix.zeros(indices.len(), m.cols)
+    for at in 0..indices.len() { sanguine.kernel.place(mut out.data[at * m.cols..][..m.cols], m.row(indices[at])) }
+    out
 }
 
 /// Fails when the matrix is empty or holds a NaN or an infinity.
