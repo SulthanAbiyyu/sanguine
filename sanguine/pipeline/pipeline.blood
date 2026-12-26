@@ -19,3 +19,6 @@ impl<A: sanguine.Transformer, B: sanguine.Transformer> sanguine.Transformer for 
         m.second.transform(m.first.transform(x)?)?
     }
 }
+
+/// sklearn: pipeline.make_pipeline
+pub fn Pipeline.new<A: sanguine.Transformer, B: sanguine.Transformer>(move first: A, move second: B) -> Pipeline<A, B> { Pipeline { first, second } }

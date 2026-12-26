@@ -19,3 +19,9 @@ test "Pipeline runs its steps in order" {
     assert got.cols == 6 && close(got.data, [0.0, 0.0, 0.5, 0.0, 0.0, 0.3, 0.0, 0.125, 0.25, 0.037500000000000006, 0.03225806451612903, 0.1, 0.0, 0.375, 1.0, 0.1875, 0.9999999999999999, 1.0, 0.0, 1.0, 0.0, 1.0, 0.1290322580645161, 0.0])
     assert close(both.transform(table())?.data, got.data)
 }
+
+test "make_pipeline nests" {
+    let scale = Pipeline.new(sanguine.preprocessing.StandardScaler {}, sanguine.preprocessing.MinMaxScaler {})
+    let all = Pipeline.new(scale, sanguine.preprocessing.Binarizer { threshold: 0.5 })
+    assert sanguine.fit_transform(mut all, table())?.data == [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0]
+}
