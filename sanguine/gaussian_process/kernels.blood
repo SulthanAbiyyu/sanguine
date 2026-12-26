@@ -26,3 +26,20 @@ priv fn Hyperparameter.check(h: Hyperparameter) fails { sanguine.Error } {
     if !(h.value > 0.0 && h.value < std.f64.INFINITY) { fail .InvalidParameter { name: h.name.clone() } }
     if h.range is .Between(low, high) && !(low > 0.0 && low <= high) { fail .InvalidParameter { name: "range" } }
 }
+
+/// The same similarity for every two rows.
+/// sklearn: gaussian_process.kernels.ConstantKernel
+pub struct ConstantKernel {
+    pub constant_value: f64 = 1.0
+    pub range: Range = .Between(1e-5, 1e5)
+}
+
+pub fn ConstantKernel.hyperparameters(k: ConstantKernel) -> Vec<Hyperparameter> { [Hyperparameter { name: "constant_value", value: k.constant_value, range: k.range }] }
+priv fn ConstantKernel.renewed(k: ConstantKernel, values: [f64]) -> ConstantKernel { ConstantKernel { constant_value: values[0], ..k.clone() } }
+
+/// The similarity of each row of `x` with each of `y`.
+pub fn ConstantKernel.between(k: ConstantKernel, x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } {
+    let out: Vec<f64> = Vec.filled(x.rows * y.rows, 0.0)
+    std.tasks.par_for_chunks_mut(mut out, 1 << 16) { _, mut part => for v in mut part { v = k.constant_value } }
+    sanguine.Matrix { rows: x.rows, cols: y.rows, data: out }
+}

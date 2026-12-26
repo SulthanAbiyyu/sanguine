@@ -17,3 +17,8 @@ def pulled(k, x, w):
 def Hyperparameter():
     pass
     return lambda: [np.log(kernels.Hyperparameter("noise", "numeric", (1e-5, 1e5)).bounds)[0, 0] * 0 + np.log(i) for i in range(1, 1001)]
+
+@case("1000 rows against 1000 rows", features=['gaussian_process.kernels.ConstantKernel'], tolerance=1e-9)
+def ConstantKernel():
+    r = np.random.RandomState(0); x = r.standard_normal((1000, 5)); w = r.random_sample((1000, 1000))
+    return lambda: kernels.ConstantKernel(2.5)(x, x)[7]

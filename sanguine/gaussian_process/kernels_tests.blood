@@ -11,3 +11,19 @@ test "Hyperparameter gives logarithms unless it is fixed" {
     let fixed = Hyperparameter { name: "noise", value: 2.0, range: .Fixed }
     assert h.logarithms() == .Some((1.0, 0.0, 1.0)) && fixed.logarithms() == .None
 }
+
+struct Spots { x: sanguine.Matrix, q: sanguine.Matrix, w: Vec<f64> }
+
+fn spots() -> Spots {
+    let r = sanguine.random.State.seeded(4)
+    Spots { x: sanguine.Matrix { rows: 5, cols: 3, data: r.normals(15) }, q: sanguine.Matrix { rows: 3, cols: 3, data: r.normals(9) }, w: r.units(25) }
+}
+
+test "ConstantKernel gives every pair the same" {
+    provide { std.tasks.PoolTasks } {
+    let t = spots()
+    let k = ConstantKernel { constant_value: 2.5 }
+    let out = k.between(t.x, t.q)
+    assert out.rows == 5 && out.cols == 3 && out.data == Vec.filled(15, 2.5) && k.hyperparameters()[0].value == 2.5
+    }
+}
