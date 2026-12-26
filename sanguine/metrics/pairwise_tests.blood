@@ -157,7 +157,7 @@ test "pairwise_kernels matches scikit-learn" {
 }
 
 test "linear_kernel matches scikit-learn" {
-    provide { std.tasks.PoolTasks } {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
         assert close_all(linear_kernel(left_rows(), right_rows())?.data, [2.0, -1.0, 8.0, 3.0, 0.0, -3.5])
     }
 }
@@ -187,7 +187,7 @@ test "sigmoid_kernel matches scikit-learn" {
 }
 
 test "cosine_similarity matches scikit-learn" {
-    provide { std.tasks.PoolTasks } {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
         assert close_all(cosine_similarity(left_rows(), right_rows())?.data, [0.8944271909999159, -0.31622776601683794, 0.9922778767136676, 0.2631174057921088, 0.0, -0.9899494936611666])
     }
 }

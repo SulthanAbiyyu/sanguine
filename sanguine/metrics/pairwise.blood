@@ -179,8 +179,13 @@ pub fn pairwise_kernels(x: sanguine.Matrix, y: sanguine.Matrix, kernel: sanguine
 
 /// `x . y` for every pair of rows.
 /// sklearn: metrics.pairwise.linear_kernel
-pub fn linear_kernel(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
-    pairwise_kernels(x, y, .Linear)?
+pub fn linear_kernel(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if x.cols != y.cols { fail .Shape { expected: y.cols, actual: x.cols } }
+    x.check_finite()?
+    y.check_finite()?
+    let out = sanguine.Matrix.zeros(x.rows, y.rows)
+    sanguine.linalg.Products.multiply(x.rows, x.cols, y.rows, x.data, false, y.data, true, mut out.data)
+    out
 }
 
 /// `(gamma x . y + coef0)^degree`. `gamma` of `.None` means 1 over the number of columns.
@@ -209,8 +214,15 @@ pub fn sigmoid_kernel(x: sanguine.Matrix, y: sanguine.Matrix, gamma: Option<f64>
 
 /// Cosine of the angle between rows. Zero for a zero row.
 /// sklearn: metrics.pairwise.cosine_similarity
-pub fn cosine_similarity(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
-    pairwise_kernels(x, y, .Cosine)?
+pub fn cosine_similarity(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if x.cols != y.cols { fail .Shape { expected: y.cols, actual: x.cols } }
+    x.check_finite()?
+    y.check_finite()?
+    let left = sanguine.distance.unit_rows(x.data, x.cols, false)
+    let right = sanguine.distance.unit_rows(y.data, y.cols, false)
+    let out = sanguine.Matrix.zeros(x.rows, y.rows)
+    sanguine.linalg.Products.multiply(x.rows, x.cols, y.rows, left, false, right, true, mut out.data)
+    out
 }
 
 /// `-sum (x - y)^2 / (x + y)` over the columns. Values must not be negative.
