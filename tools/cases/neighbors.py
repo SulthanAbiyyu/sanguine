@@ -27,3 +27,10 @@ def kneighbors_graph():
 def radius_neighbors_graph():
     x = np.random.RandomState(0).standard_normal((20_000, 3))
     return lambda: (lambda g: [g.nnz, g.sum()])(neighbors.radius_neighbors_graph(x, 0.2, mode='distance'))
+
+@case("20000 rows, 3 columns, radius 0.2", features=['neighbors.sort_graph_by_row_values'], tolerance=1e-10)
+def sort_graph_by_row_values():
+    x = np.random.RandomState(0).standard_normal((20_000, 3))
+    found = neighbors.radius_neighbors_graph(x, 0.2, mode='distance')
+    found.sort_indices()
+    return lambda: neighbors.sort_graph_by_row_values(found, copy=True, warn_when_not_sorted=False).data

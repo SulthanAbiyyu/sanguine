@@ -15,3 +15,17 @@ test "radius_neighbors_graph matches scikit-learn" {
         assert near(radius_neighbors_graph(x, 1.5, .Euclidean, .Ones, true)?.to_dense().data, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], 1e-12)
     }
 }
+
+test "sort_graph_by_row_values keeps the matrix" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, _) = clouds(60, 2, 3)
+        let sorted = radius_neighbors_graph(x, 1.5, .Euclidean, .Distances, true)?
+        let before = sorted.to_dense()
+        sort_graph_by_row_values(mut sorted)
+        assert sorted.to_dense().data == before.data
+        for i in 0u64..60 {
+            let row = sorted.row_values(i)
+            for k in 1..row.len() { assert row[k - 1] <= row[k] }
+        }
+    }
+}

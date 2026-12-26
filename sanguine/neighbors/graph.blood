@@ -49,3 +49,20 @@ priv fn linked(found: sanguine.Sparse, links: Links, include_self: bool) -> sang
     }
     out
 }
+
+/// Puts the smallest values of each row first.
+/// sklearn: neighbors.sort_graph_by_row_values
+pub fn sort_graph_by_row_values(mut graph: sanguine.Sparse) {
+    for i in 0..graph.rows {
+        let (from, to) = (graph.starts[i], graph.starts[i + 1])
+        let sorted = true
+        for k in from + 1..to { sorted = sorted && graph.values[k - 1] <= graph.values[k] }
+        if sorted { continue }
+        let pairs = [(graph.values[k], graph.places[k]) for k in from..to]
+        pairs.sort_unstable_by { a, b => if a.0 < b.0 || (a.0 == b.0 && a.1 < b.1) { .Less } else { .Greater } }
+        for k in 0..pairs.len() {
+            graph.values[from + k] = pairs[k].0
+            graph.places[from + k] = pairs[k].1
+        }
+    }
+}

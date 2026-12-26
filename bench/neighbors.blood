@@ -32,3 +32,12 @@ fn radius_neighbors_graph(mut c: Case) needs { std.tasks.Tasks } fails { sanguin
     c.run() { let g = sanguine.neighbors.radius_neighbors_graph(x, 0.2, .Euclidean, .Distances, false)?
  [g.values.len().to_f64(), sanguine.kernel.sum(g.values)] }?
 }
+
+fn sort_graph_by_row_values(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 20_000, cols: 3, data: r.normals(60_000) }
+    let found = sanguine.neighbors.radius_neighbors_graph(x, 0.2, .Euclidean, .Distances, false)?
+    c.run() { let g = sanguine.Sparse { rows: found.rows, cols: found.cols, starts: found.starts.clone(), places: found.places.clone(), values: found.values.clone() }
+ sanguine.neighbors.sort_graph_by_row_values(mut g)
+ g.values.clone() }
+}
