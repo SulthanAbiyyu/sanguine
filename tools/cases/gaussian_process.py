@@ -57,3 +57,8 @@ def Exponentiation():
 def Matern():
     r = np.random.RandomState(0); x = r.standard_normal((1000, 5)); w = r.random_sample((1000, 1000))
     return lambda: pulled(kernels.Matern(1.7, nu=2.5), x, w)
+
+@case("1000 rows, 5 columns, the kernel and its gradient summed with weights", features=['gaussian_process.kernels.RationalQuadratic'], tolerance=1e-9)
+def RationalQuadratic():
+    r = np.random.RandomState(0); x = r.standard_normal((1000, 5)); w = r.random_sample((1000, 1000))
+    return lambda: pulled(kernels.RationalQuadratic(1.4, 0.6), x, w)

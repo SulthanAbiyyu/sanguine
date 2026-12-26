@@ -88,6 +88,7 @@ pub enum Kernel {
     Product(Product)
     Power(Exponentiation)
     Matern(Matern)
+    RationalQuadratic(RationalQuadratic)
 }
 
 /// All numbers, those of the parts of a kernel in their order.
@@ -100,6 +101,7 @@ pub fn Kernel.hyperparameters(k: Kernel) -> Vec<Hyperparameter> {
         .Product(own) => all_numbers(own.parts)
         .Power(own) => own.base.view().hyperparameters()
         .Matern(own) => own.hyperparameters()
+        .RationalQuadratic(own) => own.hyperparameters()
     }
 }
 
@@ -110,6 +112,7 @@ priv fn Kernel.renewed(k: Kernel, values: [f64]) -> Kernel {
         .Rbf(own) => .Rbf(own.renewed(values))
         .White(own) => .White(own.renewed(values))
         .Matern(own) => .Matern(own.renewed(values))
+        .RationalQuadratic(own) => .RationalQuadratic(own.renewed(values))
         .Sum(own) => .Sum(Sum { parts: renewed_all(own.parts, values) })
         .Product(own) => .Product(Product { parts: renewed_all(own.parts, values) })
         .Power(own) => own.base.view().renewed(values).power(own.exponent)
@@ -170,6 +173,7 @@ pub fn Kernel.is_stationary(k: Kernel) -> bool {
         .Product(own) => own.parts.all({ part => part.is_stationary() })
         .Power(own) => own.base.view().is_stationary()
         .Matern(_) => true
+        .RationalQuadratic(_) => true
     }
 }
 
@@ -254,6 +258,7 @@ priv fn Kernel.source(k: Kernel) -> Source {
     match k {
         .Rbf(own) => if own.length_scale.len() > 1 { .Own } else { .Squares }
         .Matern(own) => if own.length_scale.len() > 1 { .Own } else { .Squares }
+        .RationalQuadratic(_) => .Squares
         _ => .Nothing
     }
 }
@@ -384,6 +389,7 @@ priv fn Kernel.curve(k: Kernel, mut part: [f64]) {
     match k {
         .Rbf(own) => own.curve(mut part)
         .Matern(own) => own.curve(mut part)
+        .RationalQuadratic(own) => own.curve(mut part)
         _ => {}
     }
 }
@@ -437,6 +443,11 @@ priv fn Kernel.pull(k: Kernel, t: Table, grown: Grown, weights: [f64], scale: f6
         }
         .Rbf(own) => if grown.form is .Full(values) { pull_lengths(k, own.length_scale, t, grown.base, values, weights, scale, mut out) }
         .Matern(own) => if grown.form is .Full(values) { pull_lengths(k, own.length_scale, t, grown.base, values, weights, scale, mut out) }
+        _ => if grown.form is .Full(values) {
+            let sums = k.sums(t.squares, values, weights)
+            out.push(scale * sums.0)
+            out.push(scale * sums.1)
+        }
     }
 }
 
@@ -457,6 +468,7 @@ priv fn Kernel.tilt(k: Kernel, base: [f64], values: [f64], weights: [f64]) -> (f
     match k {
         .Rbf(own) => (k.tilt_length(unit(own.length_scale), base, values, weights), 0.0)
         .Matern(own) => (k.tilt_length(unit(own.length_scale), base, values, weights), 0.0)
+        .RationalQuadratic(own) => own.tilt(base, values, weights)
         _ => (sanguine.kernel.sum(weights), 0.0)
     }
 }
@@ -601,4 +613,35 @@ priv fn Matern.fade(k: Matern, mut squares: [f64], values: [f64]) {
         by_distance(mut squares, 5.0, { d => most * (s + d) * sanguine.simd_math.exp(-d) })
     } else if v == std.f64.INFINITY { sanguine.kernel.place(mut squares, values) }
     else { for a in mut squares { a = 2.0 * v * general(v, v - 1.0, (2.0 * v * a).sqrt(), 0.0) } }
+}
+
+/// Bell curves of many widths added up.
+/// sklearn: gaussian_process.kernels.RationalQuadratic
+pub struct RationalQuadratic {
+    pub length_scale: f64 = 1.0
+    /// Small values mix widths that are further apart.
+    pub alpha: f64 = 1.0
+    pub length_range: Range = .Between(1e-5, 1e5)
+    pub alpha_range: Range = .Between(1e-5, 1e5)
+}
+
+pub fn RationalQuadratic.hyperparameters(k: RationalQuadratic) -> Vec<Hyperparameter> {
+    [Hyperparameter { name: "alpha", value: k.alpha, range: k.alpha_range }, Hyperparameter { name: "length_scale", value: k.length_scale, range: k.length_range }]
+}
+
+priv fn RationalQuadratic.renewed(k: RationalQuadratic, values: [f64]) -> RationalQuadratic { RationalQuadratic { alpha: values[0], length_scale: values[1], ..k.clone() } }
+
+priv fn RationalQuadratic.curve(k: RationalQuadratic, mut part: [f64]) {
+    let share = std.simd.f64x4.splat(1.0 / (2.0 * k.alpha * k.length_scale * k.length_scale))
+    let power = std.simd.f64x4.splat(-k.alpha)
+    let from = part.to_vec()
+    sanguine.kernel.blend(mut part, from, { v, _ => sanguine.simd_math.exp(power * sanguine.simd_math.log1p(v * share)) })
+}
+
+priv fn RationalQuadratic.tilt(k: RationalQuadratic, squares: [f64], values: [f64], weights: [f64]) -> (f64, f64) {
+    let share = std.simd.f64x4.splat(1.0 / (2.0 * k.alpha * k.length_scale * k.length_scale))
+    let (one, a) = (std.simd.f64x4.splat(1.0), std.simd.f64x4.splat(k.alpha))
+    let by_length = sanguine.kernel.sum_pairs(squares, values, weights, { d, v => v * (d * share) / (one + d * share) })
+    let by_log = sanguine.kernel.sum_pairs(squares, values, weights, { d, v => v * sanguine.simd_math.log1p(d * share) * a })
+    (k.alpha * by_length - by_log, 2.0 * k.alpha * by_length)
 }
