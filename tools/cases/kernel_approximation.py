@@ -12,3 +12,9 @@ def Nystroem():
 def RBFSampler():
     x = np.random.RandomState(0).standard_normal((20000, 50))
     return lambda: kernel_approximation.RBFSampler(gamma=0.02, n_components=200, random_state=0).fit(x).transform(x)
+
+@case("20000 rows, 50 columns to 200", features=['kernel_approximation.SkewedChi2Sampler'], tolerance=1e-9)
+def SkewedChi2Sampler():
+    x = np.random.RandomState(0).standard_normal((20000, 50))
+    x = np.abs(x)
+    return lambda: kernel_approximation.SkewedChi2Sampler(n_components=200, random_state=0).fit(x).transform(x)

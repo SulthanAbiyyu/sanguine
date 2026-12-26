@@ -15,3 +15,12 @@ fn RBFSampler(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } f
  m.fit(x)?
  m.transform(x)?.data }?
 }
+
+fn SkewedChi2Sampler(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 20000, cols: 50, data: r.normals(1000000) }
+    for v in mut x.data { v = v.abs() }
+    c.run() { let m = sanguine.kernel_approximation.SkewedChi2Sampler { count: 200 }
+ m.fit(x)?
+ m.transform(x)?.data }?
+}

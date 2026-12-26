@@ -62,3 +62,39 @@ pub fn RBFSampler.transform(m: RBFSampler, x: sanguine.Matrix) -> sanguine.Matri
     if x.cols != m.weights.rows { fail .Shape { expected: m.weights.rows, actual: x.cols } }
     waves(x, m.weights, m.offsets)
 }
+
+/// Comes close to the skewed chi-squared kernel, for histograms. Values must be above minus `skewedness`.
+/// sklearn: kernel_approximation.SkewedChi2Sampler
+pub struct SkewedChi2Sampler {
+    pub skewedness: f64 = 1.0
+    /// How many columns to make.
+    pub count: u64 = 100
+    pub seed: u64 = 0
+    /// A row per original column.
+    pub weights: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub offsets: Vec<f64> = []
+}
+
+pub fn SkewedChi2Sampler.fit(mut m: SkewedChi2Sampler, x: sanguine.Matrix) fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    if m.count == 0 { fail .InvalidParameter { name: "count" } }
+    x.check_finite()?
+    let r = sanguine.random.State.seeded(m.seed)
+    // The inverse of the distribution function of the hyperbolic secant.
+    let data = [1.0 / std.f64.PI * (std.f64.PI / 2.0 * u).tan().ln() for u in r.units(x.cols * m.count)]
+    m.weights = sanguine.Matrix { rows: x.cols, cols: m.count, data }
+    m.offsets = [2.0 * std.f64.PI * u for u in r.units(m.count)]
+}
+
+pub fn SkewedChi2Sampler.transform(m: SkewedChi2Sampler, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if m.offsets.is_empty() { fail .NotFitted }
+    if x.cols != m.weights.rows { fail .Shape { expected: m.weights.rows, actual: x.cols } }
+    x.check_finite()?
+    for v in x.data { if v <= -m.skewedness { fail .InvalidParameter { name: "x" } } }
+    let (logs, by) = (x.clone(), std.simd.f64x4.splat(m.skewedness))
+    std.tasks.par_for_chunks_mut(mut logs.data, 4096) { _, mut part =>
+        let same = part.to_vec()
+        sanguine.kernel.blend(mut part, same) { v, _ => sanguine.simd_math.ln(v + by) }
+    }
+    waves(logs, m.weights, m.offsets)
+}
