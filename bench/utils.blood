@@ -251,3 +251,11 @@ fn check_random_state(mut c: Case) {
  }
  out }
 }
+
+fn NotFittedError(mut c: Case) {
+    let x = sanguine.Matrix { rows: 1, cols: 1, data: [1.0] }
+    let m = sanguine.preprocessing.StandardScaler {}
+    c.run() { let count: f64 = 0.0
+ for _ in 0u64..1000 { if (try m.transform(x)) == .Err(.NotFitted) { count += 1.0 } }
+ [count] }
+}

@@ -212,3 +212,17 @@ def safe_indexing():
 def check_random_state():
     seeds = 1000
     return lambda: [utils.check_random_state(s).random_sample() for s in range(seeds)]
+
+@case("1000 calls of a scaler that never learned", features=['exceptions.NotFittedError'], tolerance=1e-12)
+def NotFittedError():
+    from sklearn import exceptions, preprocessing
+    x = np.ones((1, 1)); m = preprocessing.StandardScaler()
+    def failures():
+        count = 0
+        for _ in range(1000):
+            try:
+                m.transform(x)
+            except exceptions.NotFittedError:
+                count += 1
+        return [count]
+    return failures

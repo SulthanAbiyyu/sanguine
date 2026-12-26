@@ -15,3 +15,9 @@ test "seeded generators repeat" {
     let first = a.units(3)
     assert first == b.units(3) && first != c.units(3) && (first[0] - 0.07630828937395717).abs() < 1e-16
 }
+
+test "models that never learned say so" {
+    let x = sanguine.Matrix { rows: 1, cols: 1, data: [1.0] }
+    let e: Result<sanguine.Matrix, sanguine.Error> = try sanguine.preprocessing.StandardScaler {}.transform(x)
+    assert e == .Err(.NotFitted)
+}
