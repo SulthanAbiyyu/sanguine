@@ -18,3 +18,8 @@ def RandomForestRegressor():
     x, y = hills(10_000, 20)
     y = stepped(y)
     return lambda: ensemble.RandomForestRegressor(random_state=0).fit(x, y).predict(x)
+
+@case("10000 rows, 20 columns, 3 classes, 100 trees, fit and predict", features=['ensemble.ExtraTreesClassifier'], tolerance=1e-9)
+def ExtraTreesClassifier():
+    x, y = valleys(10_000, 20)
+    return lambda: ensemble.ExtraTreesClassifier(random_state=0).fit(x, y).predict_proba(x)

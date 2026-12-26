@@ -191,3 +191,43 @@ pub fn RandomForestRegressor.predict(m: RandomForestRegressor, x: sanguine.Matri
 
 /// The part of the variance that the forest explains.
 pub fn RandomForestRegressor.score(m: RandomForestRegressor, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.r2_score(y, m.predict(x)?, [])? }
+
+/// Averages trees that split at random places.
+/// sklearn: ensemble.ExtraTreesClassifier
+pub struct ExtraTreesClassifier {
+    /// How many trees to grow.
+    pub count: u64 = 100
+    pub criterion: sanguine.tree.Criterion = .Gini
+    pub limits: sanguine.tree.Limits = sanguine.tree.Limits {}
+    pub breadth: Breadth = .Root
+    pub sample: Sample = .Everything
+    pub class_weight: sanguine.utils.ClassWeight = .Equal
+    /// Whether rare classes count more among the rows that a tree drew.
+    pub balances_trees: bool = false
+    /// Whether to rate the forest with the rows that its trees did not draw.
+    pub scores_unseen: bool = false
+    pub seed: u64 = 0
+    pub classes: Vec<f64> = []
+    pub forest: Forest = Forest {}
+}
+
+/// `weights` may be empty.
+pub fn ExtraTreesClassifier.fit(mut m: ExtraTreesClassifier, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    sanguine.check_paired(x.rows, y.len())?
+    if !weights.is_empty() { sanguine.check_paired(x.rows, weights.len())? }
+    let classes = sanguine.labels.distinct(y)?
+    let codes = sanguine.labels.Encoder.new(classes.clone()).encode(y)?
+    let own = weights_of_classes(m.class_weight, classes, codes, y, weights)?
+    let how = sanguine.tree.Grove { trees: m.count, criterion: m.criterion, limits: limits_for(m.limits, m.breadth, x.cols)?, splitter: .Random, seed: m.seed, draw: rows_to_draw(m.sample, x.rows, own)?, is_balanced: m.balances_trees }
+    m.forest.grow(x, sanguine.tree.Goal { criterion: m.criterion, classes: classes.len(), codes, y: [] }, own, how, m.scores_unseen)?
+    if m.scores_unseen { m.forest.unseen_score = .Some(sanguine.metrics.accuracy_score(y, sanguine.scores.leaders(m.forest.unseen, classes), [])?) }
+    m.classes = classes
+}
+
+/// The chances of each class.
+pub fn ExtraTreesClassifier.predict_proba(m: ExtraTreesClassifier, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.tree.mean_leaves(m.forest.trees, x)? }
+
+pub fn ExtraTreesClassifier.predict(m: ExtraTreesClassifier, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.scores.leaders(m.predict_proba(x)?, m.classes) }
+
+/// The accuracy.
+pub fn ExtraTreesClassifier.score(m: ExtraTreesClassifier, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.accuracy_score(y, m.predict(x)?, [])? }
