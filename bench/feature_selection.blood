@@ -132,3 +132,13 @@ fn RFECV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error 
     c.run() { let got = sanguine.feature_selection.RFECV {}.search<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => fitted(1.0, a, b)? }, { m => weights_of(m) }, { m, a, b => r2(m, a, b)? })?
  got.scores.data.clone() }?
 }
+
+fn SequentialFeatureSelector(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = leaning(2000, 12)
+    let plan = sanguine.model_selection.KFold {}.split(2000)?
+    c.run() { let got = sanguine.feature_selection.SequentialFeatureSelector { until: .Keep(.Count(3)) }.search<sanguine.Error>(x, { part =>
+ let scores = sanguine.model_selection.cross_val_score<sanguine.linear_model.Ridge, sanguine.Error>(part, y, plan, { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })?
+ sanguine.kernel.sum(scores)
+ })?
+ [j.to_f64() for j in got.places()] }?
+}

@@ -68,3 +68,21 @@ test "RFECV matches scikit-learn" {
         }
     }
 }
+
+test "SequentialFeatureSelector matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = line_of_three()
+        let plan = sanguine.model_selection.KFold { splits: 4 }.split(80)?
+        assert SequentialFeatureSelector { until: .Keep(.Count(3)) }.search<sanguine.Error>(x, { a => rated_by(a, y, plan)? })?.kept == [true, false, true, false, false, true, false, false]
+        assert SequentialFeatureSelector { until: .Keep(.Count(3)), direction: .Backward }.search<sanguine.Error>(x, { a => rated_by(a, y, plan)? })?.kept == [true, false, true, false, false, true, false, false]
+        assert SequentialFeatureSelector { until: .Gain(0.01) }.search<sanguine.Error>(x, { a => rated_by(a, y, plan)? })?.kept == [true, false, true, false, false, true, false, false]
+        assert SequentialFeatureSelector { until: .Gain(-0.02), direction: .Backward }.search<sanguine.Error>(x, { a => rated_by(a, y, plan)? })?.kept == [true, false, true, false, false, true, false, false]
+        assert (try SequentialFeatureSelector { until: .Keep(.Count(8)) }.search<sanguine.Error>(x, { a => rated_by(a, y, plan)? })).is_err()
+        assert (try SequentialFeatureSelector { until: .Gain(-1.0) }.search<sanguine.Error>(x, { a => rated_by(a, y, plan)? })).is_err()
+    }
+}
+
+fn rated_by(x: sanguine.Matrix, y: [f64], plan: sanguine.model_selection.Plan) -> f64 needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let scores = sanguine.model_selection.cross_val_score<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => ridge(a, b)? }, { m, a, b => explained(m, a, b)? })?
+    sanguine.kernel.sum(scores) / scores.len().to_f64()
+}

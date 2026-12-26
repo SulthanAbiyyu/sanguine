@@ -115,3 +115,8 @@ def RFE():
 def RFECV():
     x, y = leaning(5000, 30)
     return lambda: (m := feature_selection.RFECV(linear_model.Ridge(), cv=model_selection.KFold(5)).fit(x, y)) and np.ravel([m.cv_results_[f'split{i}_test_score'] for i in range(5)])
+
+@case("2000 rows, 3 of 12 columns, Ridge, 5 splits", features=['feature_selection.SequentialFeatureSelector'], tolerance=0)
+def SequentialFeatureSelector():
+    x, y = leaning(2000, 12)
+    return lambda: feature_selection.SequentialFeatureSelector(linear_model.Ridge(), n_features_to_select=3, cv=model_selection.KFold(5)).fit(x, y).get_support(indices=True)

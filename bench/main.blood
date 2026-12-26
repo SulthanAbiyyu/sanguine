@@ -452,6 +452,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "SelectFromModel" => SelectFromModel(mut c)?
             "RFE" => RFE(mut c)?
             "RFECV" => RFECV(mut c)?
+            "SequentialFeatureSelector" => SequentialFeatureSelector(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2
