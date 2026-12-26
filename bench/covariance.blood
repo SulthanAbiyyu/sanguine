@@ -63,3 +63,19 @@ fn oas(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { 
     let x = mixed(20_000, 60)
     c.run() { sanguine.covariance.oas(x, true)?.0.data.clone() }?
 }
+
+/// Columns that depend on the one before.
+fn chained(rows: u64, cols: u64) -> sanguine.Matrix {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows, cols, data: r.normals(rows * cols) }
+    for i in 0..rows {
+        for j in 1..cols { x.set(i, j, 0.8 * x.at(i, j) + 0.6 * x.at(i, j - 1)) }
+    }
+    x
+}
+fn GraphicalLasso(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = chained(1000, 100)
+    c.run() { let m = sanguine.covariance.GraphicalLasso { alpha: 0.05, options: sanguine.covariance.GraphOptions { tolerance: 1e-8, inner_tolerance: 1e-10, max_rounds: 1000 } }
+ m.fit(x)?
+ m.precision.data.clone() }?
+}

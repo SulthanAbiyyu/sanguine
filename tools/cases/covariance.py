@@ -55,3 +55,13 @@ def OAS_estimator():
 def oas():
     x = mixed(20_000, 60)
     return lambda: covariance.oas(x)[0]
+
+def chained(rows, cols):
+    x = np.random.RandomState(0).standard_normal((rows, cols))
+    for j in range(1, cols):
+        x[:, j] = 0.8 * x[:, j] + 0.6 * x[:, j - 1]
+    return x
+@case("1000 rows, 100 columns in a chain, alpha 0.05, gap below 1e-8", features=['covariance.GraphicalLasso'], tolerance=1e-5)
+def GraphicalLasso():
+    x = chained(1000, 100)
+    return lambda: covariance.GraphicalLasso(0.05,tol=1e-8,enet_tol=1e-10,max_iter=1000).fit(x).precision_
