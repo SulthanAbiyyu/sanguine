@@ -1,0 +1,125 @@
+/// Kernel functions between rows: similarities that act as inner products.
+namespace sanguine.similarity
+
+/// `gamma` of `.None` means 1 over the number of columns.
+@derive(Copy, Eq)
+pub enum Kernel {
+    /// `a . b`
+    Linear
+    /// `(gamma a . b + coef0)^degree`
+    Polynomial { degree: u64, gamma: Option<f64>, coef0: f64 }
+    /// `exp(-gamma |a - b|^2)`
+    Rbf(Option<f64>)
+    /// `exp(-gamma sum |a - b|)`
+    Laplacian(Option<f64>)
+    /// `tanh(gamma a . b + coef0)`
+    Sigmoid { gamma: Option<f64>, coef0: f64 }
+    /// Cosine of the angle.
+    Cosine
+    /// `-sum (a - b)^2 / (a + b)`, for values that are not negative.
+    AdditiveChi2
+    /// `exp(gamma * AdditiveChi2)`
+    Chi2(f64)
+}
+
+priv fn Kernel.check(k: Kernel, x: sanguine.Matrix) fails { sanguine.Error } {
+    x.check_finite()?
+    if k is .AdditiveChi2 | .Chi2(_) {
+        for v in x.data {
+            if v < 0.0 { fail .InvalidParameter { name: "x" } }
+        }
+    }
+}
+
+/// Rows prepared for evaluating a kernel against them.
+pub struct Reference {
+    pub kernel: Kernel
+    pub rows: u64
+    pub cols: u64
+    priv panels: sanguine.pairs.Panels
+}
+
+pub fn Reference.new(y: sanguine.Matrix, kernel: Kernel) -> Reference fails { sanguine.Error } {
+    kernel.check(y)?
+    let panels = if kernel == .Cosine {
+        sanguine.pairs.Panels.new(sanguine.distance.unit_rows(y.data, y.cols, false), y.cols)
+    } else {
+        sanguine.pairs.Panels.new(y.data, y.cols)
+    }
+    Reference { kernel, rows: y.rows, cols: y.cols, panels }
+}
+
+/// Fails unless `evaluate` can take rows of `x`.
+pub fn Reference.check(r: Reference, x: sanguine.Matrix) fails { sanguine.Error } {
+    if x.cols != r.cols { fail .Shape { expected: r.cols, actual: x.cols } }
+    r.kernel.check(x)?
+}
+
+@inline(always)
+priv fn chi2_term(sum: simd<f64, 4>, a: simd<f64, 4>, b: simd<f64, 4>) -> simd<f64, 4> {
+    let zero = std.simd.f64x4.splat(0.0)
+    let gap = a - b
+    let total = a + b
+    // Two zeros are equal. Dividing by one there avoids a NaN.
+    sum - gap * gap / std.simd.f64x4.select(total == zero, std.simd.f64x4.splat(1.0), total)
+}
+
+/// Writes the kernel of rows `start..start + count` of `x` with every reference row. `x` must have
+/// passed `check`.
+pub fn Reference.evaluate(r: Reference, x: sanguine.Matrix, start: u64, count: u64, mut out: [f64])
+    requires start + count <= x.rows
+    requires out.len() == count * r.rows
+{
+    let block = x.data[start * x.cols..][..count * x.cols]
+    let default_gamma = 1.0 / r.cols.to_f64()
+    match r.kernel {
+        .Linear => sanguine.pairs.each_pair(block, r.panels, mut out, { s, a, b => std.simd.f64x4.fma(a, b, s) }, { s => s })
+        .Cosine => {
+            let units = sanguine.distance.unit_rows(block, x.cols, false)
+            sanguine.pairs.each_pair(units, r.panels, mut out, { s, a, b => std.simd.f64x4.fma(a, b, s) }, { s => s })
+        }
+        .Polynomial { degree, gamma, coef0 } => {
+            let scale = std.simd.f64x4.splat(gamma.unwrap_or(default_gamma))
+            let shift = std.simd.f64x4.splat(coef0)
+            sanguine.pairs.each_pair(block, r.panels, mut out, { s, a, b => std.simd.f64x4.fma(a, b, s) }, { s =>
+                let base = std.simd.f64x4.fma(s, scale, shift)
+                let power = std.simd.f64x4.splat(1.0)
+                // Repeated squaring.
+                let left = degree
+                while left > 0 {
+                    if left & 1 == 1 { power = power * base }
+                    base = base * base
+                    left = left >> 1
+                }
+                power
+            })
+        }
+        .Rbf(gamma) => {
+            let scale = std.simd.f64x4.splat(-gamma.unwrap_or(default_gamma))
+            sanguine.pairs.each_pair(block, r.panels, mut out, { s, a, b =>
+                let gap = a - b
+                std.simd.f64x4.fma(gap, gap, s)
+            }, { s => sanguine.simd_math.exp(s * scale) })
+        }
+        .Laplacian(gamma) => {
+            let scale = std.simd.f64x4.splat(-gamma.unwrap_or(default_gamma))
+            sanguine.pairs.each_pair(block, r.panels, mut out, { s, a, b => s + sanguine.simd_math.abs(a - b) }, { s =>
+                sanguine.simd_math.exp(s * scale)
+            })
+        }
+        .Sigmoid { gamma, coef0 } => {
+            let scale = std.simd.f64x4.splat(gamma.unwrap_or(default_gamma))
+            let shift = std.simd.f64x4.splat(coef0)
+            sanguine.pairs.each_pair(block, r.panels, mut out, { s, a, b => std.simd.f64x4.fma(a, b, s) }, { s =>
+                sanguine.simd_math.tanh(std.simd.f64x4.fma(s, scale, shift))
+            })
+        }
+        .AdditiveChi2 => sanguine.pairs.each_pair(block, r.panels, mut out, { s, a, b => chi2_term(s, a, b) }, { s => s })
+        .Chi2(gamma) => {
+            let scale = std.simd.f64x4.splat(gamma)
+            sanguine.pairs.each_pair(block, r.panels, mut out, { s, a, b => chi2_term(s, a, b) }, { s =>
+                sanguine.simd_math.exp(s * scale)
+            })
+        }
+    }
+}

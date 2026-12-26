@@ -1,0 +1,35 @@
+namespace sanguine.similarity
+
+fn gram(x: sanguine.Matrix, kernel: Kernel) -> sanguine.Matrix fails { sanguine.Error } {
+    let out = sanguine.Matrix.zeros(x.rows, x.rows)
+    let reference = Reference.new(x, kernel)?
+    reference.check(x)?
+    reference.evaluate(x, 0, x.rows, mut out.data)
+    out
+}
+
+test "kernels are symmetric and bounded where they should be" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    let x = sanguine.Matrix { rows: 19, cols: 3, data: r.units(57) }
+    let kernels: Vec<Kernel> = [
+        .Linear, .Polynomial { degree: 5, gamma: .None, coef0: 1.0 }, .Rbf(.None), .Laplacian(.Some(2.0)),
+        .Sigmoid { gamma: .None, coef0: 0.0 }, .Cosine, .AdditiveChi2, .Chi2(1.0),
+    ]
+    for kernel in kernels {
+        let k = gram(x, kernel)?
+        for i in 0..19 {
+            for j in 0..19 { assert (k.at(i, j) - k.at(j, i)).abs() < 1e-12 }
+            if kernel is .Rbf(_) | .Laplacian(_) | .Chi2(_) { assert k.at(i, i) == 1.0 }
+        }
+    }
+}
+
+test "a polynomial of degree 0 is constant" {
+    let x = sanguine.Matrix { rows: 2, cols: 1, data: [1.0, -3.0] }
+    assert gram(x, .Polynomial { degree: 0, gamma: .None, coef0: 0.0 })?.data == [1.0, 1.0, 1.0, 1.0]
+}
+
+test "chi2 kernels reject negative values" {
+    let x = sanguine.Matrix { rows: 1, cols: 1, data: [-1.0] }
+    assert try { Reference.new(x, .Chi2(1.0))? } is .Err(.InvalidParameter { .. })
+}
