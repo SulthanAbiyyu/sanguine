@@ -1,0 +1,437 @@
+/// Dense groups at every scale at once, and the ones that last.
+namespace sanguine.cluster
+
+/// Which groups become clusters.
+@derive(Copy, Eq)
+pub enum Keep {
+    /// Those that hold most rows for the longest while the scale changes.
+    Lasting
+    /// The smallest ones, without groups inside.
+    Smallest
+}
+
+/// Clusters rows that stay close together over a wide range of scales. Needs no number of clusters and no
+/// distance. Rows with a missing value get cluster -3 and rows with an infinite one -2.
+/// sklearn: cluster.HDBSCAN
+pub struct HDBSCAN {
+    /// Fewer rows than this are not a cluster.
+    pub smallest: u64 = 5
+    /// How many rows around a row, itself included, tell how dense it is there. 0 stands for `smallest`.
+    pub least: u64 = 0
+    /// Clusters that are closer together than this stay one.
+    pub radius: f64 = 0.0
+    /// Larger groups are not a cluster, if they fall apart into some. 0 stands for no limit.
+    pub largest: u64 = 0
+    pub metric: sanguine.distance.Metric = .Euclidean
+    /// Divides the distances, but not how far the neighbours are that tell the density.
+    pub shrink: f64 = 1.0
+    pub keep: Keep = .Lasting
+    /// Whether all rows may be one cluster.
+    pub allow_one: bool = false
+    /// The cluster of each training row, or -1 for none.
+    pub labels: Vec<f64> = []
+    /// How much each row belongs to its cluster, from 0 to 1. Not a number for rows with a missing value.
+    pub strengths: Vec<f64> = []
+    /// How the rows without missing or infinite values merge.
+    pub merges: Merges = Merges { pairs: [], heights: [], parts: 0, leaves: 0 }
+    /// Where the rows in `merges` were in the training rows.
+    pub finite: Vec<u64> = []
+}
+
+/// Rows that are not linked yet.
+priv struct Loose {
+    who: Vec<u64>
+    /// Core distances, or infinity after linking.
+    held: Vec<f64>
+    /// The shortest link to a linked row, and which row that is.
+    near: Vec<f64>
+    from: Vec<f64>
+}
+
+/// Shortens the links with the distances from a row that was just linked. Returns the place of the shortest.
+priv fn Loose.shorten(mut l: Loose, far: [f64], at: f64, core: f64, scale: f64) -> u64
+    requires far.len() > 0
+{
+    let n = far.len()
+    let (own, place, by) = (std.simd.f64x4.splat(core), std.simd.f64x4.splat(at), std.simd.f64x4.splat(scale))
+    let least = std.simd.f64x4.splat(std.f64.INFINITY)
+    let whole = n / 4 * 4
+    for t in 0..n / 4 {
+        let i = t * 4
+        let (before, held) = (std.simd.f64x4.load_slice(l.near, i), std.simd.f64x4.load_slice(l.held, i))
+        let link = std.simd.f64x4.max(std.simd.f64x4.max(std.simd.f64x4.load_slice(far, i) * by, own), held)
+        let is_closer = link < before
+        let next = std.simd.f64x4.select(is_closer, link, before)
+        std.simd.f64x4.store_slice(next, mut l.near, i)
+        std.simd.f64x4.store_slice(std.simd.f64x4.select(is_closer, place, std.simd.f64x4.load_slice(l.from, i)), mut l.from, i)
+        least = std.simd.f64x4.select(next < least, next, least)
+    }
+    let best = std.simd.f64x4.reduce_min(least)
+    for j in whole..n {
+        let link = (far[j] * scale).max(core).max(l.held[j])
+        if link < l.near[j] {
+            l.near[j] = link
+            l.from[j] = at
+        }
+        best = best.min(l.near[j])
+    }
+    for j in 0..n {
+        // Without the second test, a linked row could be the closest when all distances are infinite.
+        if l.near[j] == best && (best < std.f64.INFINITY || l.who[j] != std.u64.MAX) { return j }
+    }
+    0
+}
+
+/// Drops the linked rows.
+priv fn Loose.pack(mut l: Loose) {
+    let kept: u64 = 0
+    for j in 0..l.who.len() {
+        if l.who[j] == std.u64.MAX { continue }
+        l.who[kept] = l.who[j]
+        l.held[kept] = l.held[j]
+        l.near[kept] = l.near[j]
+        l.from[kept] = l.from[j]
+        kept += 1
+    }
+    l.who.truncate(kept)
+    l.held.truncate(kept)
+    l.near.truncate(kept)
+    l.from.truncate(kept)
+}
+
+/// The shortest links that connect all rows, when a link is at least as long as the core distance of both
+/// ends. Without a metric, `x` holds the distances.
+priv fn link_dense(x: sanguine.Matrix, metric: Option<sanguine.distance.Metric>, core: [f64], shrink: f64) -> Merges fails { sanguine.Error }
+    requires core.len() == x.rows
+{
+    let rows = x.rows
+    let l = Loose { who: [i for i in 0..rows], held: core.to_vec(), near: Vec.filled(rows, std.f64.INFINITY), from: Vec.filled(rows, 0.0) }
+    let reference = if metric is .Some(m) { sanguine.distance.Reference.new(x, m)? } else { sanguine.distance.Reference.new(sanguine.Matrix.zeros(1, 1), .Euclidean)? }
+    if metric.is_some() { reference.check(x)? }
+    let far: Vec<f64> = Vec.filled(rows, 0.0)
+    let (at, spot, gone): (u64, u64, u64) = (0, 0, 0)
+    let links: Vec<Link> = []
+    for _ in 1..rows {
+        l.who[spot] = std.u64.MAX
+        l.held[spot] = std.f64.INFINITY
+        l.near[spot] = std.f64.INFINITY
+        gone += 1
+        if gone * 16 > l.who.len() + 1000 {
+            l.pack()
+            gone = 0
+            far.truncate(l.who.len())
+            if metric is .Some(m) { reference = sanguine.distance.Reference.new(x.select_rows(l.who), m)? }
+        }
+        if metric.is_some() { reference.measure(x, at, 1, mut far) } else {
+            let row = x.row(at)
+            for j in 0..far.len() { if l.who[j] < rows { far[j] = row[l.who[j]] } }
+        }
+        spot = l.shorten(far, at.to_f64(), core[at], 1.0 / shrink)
+        at = l.who[spot]
+        links.push(Link { a: l.from[spot].to_u64(), b: at, height: l.near[spot] })
+    }
+    name_links(links, rows, false)
+}
+
+/// What leaves a group as the scale shrinks: rows, or two smaller groups. Groups count on after the rows,
+/// and the first one holds them all.
+priv struct Falls {
+    from: Vec<u64>
+    what: Vec<u64>
+    /// 1 divided by the distance at which it happens.
+    when: Vec<f64>
+    size: Vec<u64>
+    groups: u64
+}
+
+priv fn Falls.push(mut f: Falls, from: u64, what: u64, when: f64, size: u64) {
+    f.from.push(from)
+    f.what.push(what)
+    f.when.push(when)
+    f.size.push(size)
+}
+
+/// Everything below a merge, level by level.
+priv fn below(m: Merges, top: u64) -> Vec<u64> {
+    let (out, at): (Vec<u64>, u64) = ([top], 0)
+    while at < out.len() {
+        if out[at] >= m.leaves {
+            let (a, b) = m.pairs[out[at] - m.leaves]
+            out.push(a)
+            out.push(b)
+        }
+        at += 1
+    }
+    out
+}
+
+/// Forgets groups with fewer than `smallest` rows.
+priv fn condense(m: Merges, smallest: u64) -> Falls {
+    let n = m.leaves
+    let sizes: Vec<u64> = Vec.filled(n, 1)
+    for pair in m.pairs { sizes.push(sizes[pair.0] + sizes[pair.1]) }
+    let top = sizes.len() - 1
+    let out = Falls { from: [], what: [], when: [], size: [], groups: 1 }
+    let (group, skip): (Vec<u64>, Vec<bool>) = (Vec.filled(top + 1, n), Vec.filled(top + 1, false))
+    for node in below(m, top) {
+        if skip[node] || node < n { continue }
+        let (a, b) = m.pairs[node - n]
+        let height = m.heights[node - n]
+        let when = if height > 0.0 { 1.0 / height } else { std.f64.INFINITY }
+        let own = group[node]
+        let both = sizes[a] >= smallest && sizes[b] >= smallest
+        for side in [a, b] {
+            if both {
+                group[side] = n + out.groups
+                out.groups += 1
+                out.push(own, group[side], when, sizes[side])
+            } else if sizes[side] >= smallest {
+                group[side] = own
+            } else {
+                for part in below(m, side) {
+                    skip[part] = true
+                    if part < n { out.push(own, part, when, 1) }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The groups that become clusters.
+priv fn chosen(f: Falls, rows: u64, m: HDBSCAN) -> Vec<bool> {
+    // When each group begins, how long its rows stay, and what it falls apart into.
+    let born: Vec<f64> = Vec.filled(f.groups, 0.0)
+    let above: Vec<u64> = Vec.filled(f.groups, 0)
+    let inside: Vec<Vec<u64>> = [[] for _ in 0..f.groups]
+    let sizes: Vec<u64> = Vec.filled(f.groups, 0)
+    for t in 0..f.what.len() {
+        if f.what[t] < rows { continue }
+        let (g, up) = (f.what[t] - rows, f.from[t] - rows)
+        born[g] = f.when[t]
+        above[g] = up
+        inside[up].push(g)
+        sizes[g] = f.size[t]
+        if up == 0 { sizes[0] += f.size[t] }
+    }
+    let lasts: Vec<f64> = Vec.filled(f.groups, 0.0)
+    for t in 0..f.what.len() {
+        let g = f.from[t] - rows
+        lasts[g] += (f.when[t] - born[g]) * f.size[t].to_f64()
+    }
+    let first: u64 = if m.allow_one { 0 } else { 1 }
+    let picked: Vec<bool> = Vec.filled(f.groups, false)
+    if m.keep == .Smallest {
+        for g in 1..f.groups { picked[g] = inside[g].is_empty() }
+    } else {
+        for back in 0..f.groups - first {
+            let g = f.groups - 1 - back
+            let parts: f64 = 0.0
+            for p in inside[g] { parts += lasts[p] }
+            if parts > lasts[g] || (m.largest > 0 && sizes[g] > m.largest) { lasts[g] = parts } else { picked[g] = true }
+        }
+        // A group inside a cluster is not another one.
+        let covered: Vec<bool> = Vec.filled(f.groups, false)
+        for g in 1..f.groups {
+            covered[g] = covered[above[g]] || picked[above[g]]
+            if covered[g] { picked[g] = false }
+        }
+    }
+    if m.radius > 0.0 && f.groups > 1 && !picked[0] {
+        // Goes up until the group began at a larger distance.
+        let wide: Vec<bool> = Vec.filled(f.groups, false)
+        for g in 1..f.groups {
+            if !picked[g] { continue }
+            let at = g
+            if 1.0 / born[g] < m.radius {
+                while true {
+                    let up = above[at]
+                    if up == 0 {
+                        if m.allow_one { at = 0 }
+                        break
+                    }
+                    at = up
+                    if 1.0 / born[at] > m.radius { break }
+                }
+            }
+            wide[at] = true
+        }
+        return wide
+    }
+    picked
+}
+
+priv fn HDBSCAN.read(mut m: HDBSCAN, rows: u64, missing: [f64]) {
+    let n = m.merges.leaves
+    let f = condense(m.merges, m.smallest)
+    let picked = chosen(f, n, m)
+    let names: Vec<f64> = Vec.filled(f.groups, -1.0)
+    let count: f64 = 0.0
+    for g in 0..f.groups {
+        if picked[g] {
+            names[g] = count
+            count += 1.0
+        }
+    }
+    // The cluster that every group is part of. The first group stands for none.
+    let owner: Vec<u64> = Vec.filled(f.groups, 0)
+    let last: Vec<f64> = Vec.filled(f.groups, 0.0)
+    for t in 0..f.what.len() {
+        let g = f.from[t] - n
+        last[g] = last[g].max(f.when[t])
+        if f.what[t] >= n { owner[f.what[t] - n] = if picked[f.what[t] - n] { f.what[t] - n } else { owner[g] } }
+    }
+    // With all rows in one cluster, those that leave early are still outside.
+    let stay = if m.radius > 0.0 { 1.0 / m.radius } else { last[0] }
+    m.labels = missing.to_vec()
+    m.strengths = [if v == -3.0 { std.f64.NAN } else { 0.0 } for v in missing]
+    for t in 0..f.what.len() {
+        if f.what[t] >= n { continue }
+        let (own, i) = (owner[f.from[t] - n], m.finite[f.what[t]])
+        if own == 0 && !(picked[0] && f.when[t] >= stay) { continue }
+        m.labels[i] = names[own]
+        m.strengths[i] = if last[own] == 0.0 || f.when[t] == std.f64.INFINITY { 1.0 } else { f.when[t].min(last[own]) / last[own] }
+    }
+}
+
+priv fn HDBSCAN.check(m: HDBSCAN, rows: u64) -> u64 fails { sanguine.Error } {
+    if m.smallest < 2 { fail .InvalidParameter { name: "smallest" } }
+    if !(m.radius >= 0.0) { fail .InvalidParameter { name: "radius" } }
+    if !(m.shrink > 0.0) { fail .InvalidParameter { name: "shrink" } }
+    let least = if m.least > 0 { m.least } else { m.smallest }
+    if rows < 2 { fail .Empty }
+    if least > rows { fail .InvalidParameter { name: "least" } }
+    least
+}
+
+pub fn HDBSCAN.fit(mut m: HDBSCAN, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let missing: Vec<f64> = [{
+        let total = sanguine.kernel.sum(x.row(i))
+        if total.is_nan() { -3.0 } else if total.is_infinite() { -2.0 } else { -1.0 }
+    } for i in 0..x.rows]
+    let finite = [i for i in 0..x.rows if missing[i] == -1.0]
+    let least = m.check(finite.len())?
+    let is_whole = finite.len() == x.rows
+    let rest = if is_whole { sanguine.Matrix.zeros(0, 0) } else { x.select_rows(finite) }
+    m.link(if is_whole { x } else { rest }, least)?
+    m.finite = finite
+    m.read(x.rows, missing)
+}
+
+priv fn HDBSCAN.link(mut m: HDBSCAN, x: sanguine.Matrix, least: u64) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let finder = sanguine.neighbors.NearestNeighbors { metric: m.metric }
+    finder.fit(x)?
+    let core = finder.kneighbors(x, least)?.distances.column(least - 1)
+    m.merges = link_dense(x, .Some(m.metric), core, m.shrink)?
+}
+
+/// Clusters from the distances between all rows, which have to be the same both ways.
+pub fn HDBSCAN.fit_distances(mut m: HDBSCAN, distances: sanguine.Matrix) fails { sanguine.Error } {
+    let n = distances.rows
+    if distances.cols != n { fail .Shape { expected: n, actual: distances.cols } }
+    let least = m.check(n)?
+    for i in 0..n {
+        for j in 0..i {
+            let (a, b) = (distances.at(i, j), distances.at(j, i))
+            if a.is_nan() || b.is_nan() { fail .NonFinite }
+            if a != b && !((a - b).abs() <= 1e-8 + 1e-5 * b.abs()) { fail .InvalidParameter { name: "distances" } }
+        }
+    }
+    let core = [{
+        let row = distances.row(i).to_vec()
+        row.sort_by { a, b => std.Ord.cmp(a, b) }
+        row[least - 1] / m.shrink
+    } for i in 0..n]
+    m.merges = link_dense(distances, .None, core, m.shrink)?
+    m.finite = [i for i in 0..n]
+    let none: Vec<f64> = Vec.filled(n, -1.0)
+    m.read(n, none)
+}
+
+/// The clusters at one scale: rows are linked if they are closer than `distance`. Groups with fewer than
+/// `smallest` rows are none.
+pub fn HDBSCAN.cut(m: HDBSCAN, distance: f64, smallest: u64) -> Vec<f64> fails { sanguine.Error } {
+    if m.labels.is_empty() { fail .NotFitted }
+    let n = m.merges.leaves
+    // Which row names a group decides the order of the clusters, so this follows scikit-learn in detail.
+    let (above, depth): (Vec<u64>, Vec<u64>) = ([i for i in 0..2 * n], Vec.filled(2 * n, 0))
+    for t in 0..m.merges.pairs.len() {
+        if !(m.merges.heights[t] < distance) { continue }
+        let (a, b) = m.merges.pairs[t]
+        for side in [a, b] {
+            let (p, q) = (top_of(mut above, side), top_of(mut above, n + t))
+            if depth[p] < depth[q] { above[p] = q } else {
+                above[q] = p
+                if depth[p] == depth[q] { depth[p] += 1 }
+            }
+        }
+    }
+    let tops = [top_of(mut above, i) for i in 0..n]
+    let sizes: Vec<u64> = Vec.filled(2 * n, 0)
+    for t in tops { sizes[t] += 1 }
+    let (names, count): (Vec<f64>, f64) = (Vec.filled(2 * n, -1.0), 0.0)
+    for t in 0..2 * n {
+        if sizes[t] > 0 && sizes[t] >= smallest {
+            names[t] = count
+            count += 1.0
+        }
+    }
+    let out = [if v < -1.0 { v } else { -1.0 } for v in m.labels]
+    for i in 0..n { out[m.finite[i]] = names[tops[i]] }
+    out
+}
+
+priv fn top_of(mut above: [u64], i: u64) -> u64 {
+    let top = i
+    while above[top] != top { top = above[top] }
+    let at = i
+    while above[at] != top {
+        let next = above[at]
+        above[at] = top
+        at = next
+    }
+    top
+}
+
+priv fn HDBSCAN.members(m: HDBSCAN, x: sanguine.Matrix) -> Vec<Vec<u64>> fails { sanguine.Error } {
+    if m.labels.is_empty() { fail .NotFitted }
+    if x.rows != m.labels.len() { fail .Shape { expected: m.labels.len(), actual: x.rows } }
+    let out: Vec<Vec<u64>> = []
+    for i in 0..x.rows {
+        if m.labels[i] < 0.0 { continue }
+        while out.len() <= m.labels[i].to_u64() { out.push([]) }
+        out[m.labels[i].to_u64()].push(i)
+    }
+    out
+}
+
+/// The mean of every cluster in the training rows, where rows count by their strength.
+pub fn HDBSCAN.centroids(m: HDBSCAN, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    let groups = m.members(x)?
+    let out = sanguine.Matrix.zeros(groups.len(), x.cols)
+    for c in 0..groups.len() {
+        let mass: f64 = 0.0
+        for i in groups[c] { mass += m.strengths[i] }
+        for i in groups[c] { sanguine.kernel.add_scaled(mut out.data[c * x.cols..][..x.cols], m.strengths[i] / mass, x.row(i)) }
+    }
+    out
+}
+
+/// The training row in the middle of every cluster: the closest to all others, which count by their strength.
+pub fn HDBSCAN.medoids(m: HDBSCAN, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    let middle: Vec<u64> = []
+    for group in m.members(x)? {
+        let own = x.select_rows(group)
+        let reference = sanguine.distance.Reference.new(own, m.metric)?
+        reference.check(own)?
+        let weights = [m.strengths[i] for i in group]
+        let far: Vec<f64> = Vec.filled(own.rows, 0.0)
+        let totals: Vec<f64> = []
+        for i in 0..own.rows {
+            reference.measure(own, i, 1, mut far)
+            totals.push(sanguine.kernel.dot(far, weights))
+        }
+        middle.push(group[sanguine.kernel.min_index(totals)])
+    }
+    x.select_rows(middle)
+}

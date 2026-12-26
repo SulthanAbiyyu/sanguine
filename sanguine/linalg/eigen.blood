@@ -450,61 +450,7 @@ pub fn largest_eigen(a: [f64], n: u64, count: u64, tolerance: f64) -> Symmetric 
         let from = [n - 1 - i for i in 0..count]
         return Symmetric { values: [all.values[i] for i in from], vectors: all.vectors.select_rows(from) }
     }
-    let r = sanguine.random.State.seeded(0)
-    let (basis, diagonal, beside): (Vec<f64>, Vec<f64>, Vec<f64>) = ([], [], [0.0])
-    let v = r.normals(n)
-    let size = sanguine.kernel.dot(v, v).sqrt()
-    for x in v { basis.push(x / size) }
-    let look = 2 * count + 20
-    while true {
-        let k = diagonal.len()
-        let own = basis[k * n..][..n].to_vec()
-        let next = times_symmetric(a, n, 0, own)
-        diagonal.push(sanguine.kernel.dot(next, own))
-        // Taking out all earlier directions, twice, keeps rounding from bringing them back.
-        for _ in 0..2 {
-            let along: Vec<f64> = Vec.filled(k + 1, 0.0)
-            Products.multiply(k + 1, n, 1, basis, .AsStored, next, .AsStored, mut along)
-            Products.subtract(1, k + 1, n, along, basis, .AsStored, mut next, n)
-        }
-        let left = sanguine.kernel.dot(next, next).sqrt()
-        let steps = k + 1
-        let is_done = steps == n || left <= 1e-300
-        if is_done || steps >= look {
-            let small: Vec<f64> = Vec.filled(steps * steps, 0.0)
-            for i in 0..steps {
-                small[i * steps + i] = diagonal[i]
-                if i > 0 {
-                    small[i * steps + i - 1] = beside[i]
-                    small[(i - 1) * steps + i] = beside[i]
-                }
-            }
-            let parts = symmetric(small, steps)?
-            let settled = is_done
-            if !settled {
-                // How far each vector is from a true one shows in its last entry.
-                settled = true
-                let top = parts.values[steps - 1].abs()
-                for t in 0..count { settled = settled && left * parts.vectors.at(steps - 1 - t, steps - 1).abs() <= tolerance * std.f64.max(top, 1e-300) }
-            }
-            if settled {
-                let wanted = parts.vectors.select_rows([steps - 1 - t for t in 0..std.num.min(count, steps)])
-                let out = sanguine.Matrix.zeros(wanted.rows, n)
-                Products.multiply(wanted.rows, steps, n, wanted.data, .AsStored, basis, .AsStored, mut out.data)
-                // A start without a part along some vector cannot find it.
-                if wanted.rows < count {
-                    let all = symmetric(a, n)?
-                    let from = [n - 1 - i for i in 0..count]
-                    return Symmetric { values: [all.values[i] for i in from], vectors: all.vectors.select_rows(from) }
-                }
-                return Symmetric { values: [parts.values[steps - 1 - t] for t in 0..count], vectors: out }
-            }
-            look = steps + std.num.max(count, steps / 4)
-        }
-        beside.push(left)
-        for x in next { basis.push(x / left) }
-    }
-    fail .Singular
+    largest_by(n, count, tolerance) { v => times_symmetric(a, n, 0, v) }?
 }
 
 /// Like `svd`, but faster for more than a few columns: starts from the eigenvectors of `x^T x`, after which
@@ -560,4 +506,100 @@ pub fn svd_blocked(x: sanguine.Matrix) -> Svd needs { Products, std.tasks.Tasks 
         }
     }
     Svd { u: sanguine.Matrix { rows: m, cols: n, data: flip(columns, n, m) }, s: [sizes[i] for i in order], vt: vt.select_rows(order) }
+}
+
+/// The `count` largest eigenvalues of a symmetric matrix with `n` rows, which is only known by what
+/// `times` makes of a vector. One vector per row, in the order of the values.
+pub fn largest_by(n: u64, count: u64, tolerance: f64, times: [f64] -> Vec<f64>) -> Symmetric needs { Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if count == 0 || count > n { fail .InvalidParameter { name: "count" } }
+    let found = Symmetric { values: [], vectors: sanguine.Matrix { rows: 0, cols: n, data: [] } }
+    let seed: u64 = 0
+    // A search meets only one vector of an eigenvalue that several share. So another one looks at right
+    // angles to all that was found, until nothing larger is left there.
+    while found.values.len() < n {
+        let missing = count.saturating_sub(found.values.len())
+        if missing == 0 {
+            let next = climb(n, 1, 1e-4, seed, found.vectors, times)?
+            if next.values[0] <= found.values[count - 1] + tolerance * found.values[0].abs() { break }
+        }
+        let more = climb(n, std.num.max(missing, 1), tolerance, seed, found.vectors, times)?
+        found = merged(found, more)
+        seed += 1
+    }
+    let kept = [t for t in 0..count]
+    Symmetric { values: [found.values[t] for t in kept], vectors: found.vectors.select_rows(kept) }
+}
+
+/// Both sets in one, from the largest value down.
+priv fn merged(a: Symmetric, b: Symmetric) -> Symmetric {
+    let values = [v for v in a.values]
+    values.append_copy(b.values)
+    let rows = a.vectors.data.clone()
+    rows.append_copy(b.vectors.data)
+    let order = sanguine.stats.argsort([-v for v in values])
+    let all = sanguine.Matrix { rows: values.len(), cols: a.vectors.cols, data: rows }
+    Symmetric { values: [values[t] for t in order], vectors: all.select_rows(order) }
+}
+
+/// Follows the products from a random start, at right angles to `known`, which has a vector per row.
+priv fn climb(n: u64, count: u64, tolerance: f64, seed: u64, known: sanguine.Matrix, times: [f64] -> Vec<f64>) -> Symmetric needs { Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(seed)
+    let (basis, diagonal, beside): (Vec<f64>, Vec<f64>, Vec<f64>) = ([], [], [0.0])
+    let v = r.normals(n)
+    clear(mut v, known.data)
+    let size = sanguine.kernel.dot(v, v).sqrt()
+    for x in v { basis.push(x / size) }
+    let (look, room) = (2 * count + 20, n - known.rows)
+    while true {
+        let k = diagonal.len()
+        let own = basis[k * n..][..n].to_vec()
+        let next = times(own)
+        diagonal.push(sanguine.kernel.dot(next, own))
+        clear(mut next, known.data)
+        clear(mut next, basis)
+        let left = sanguine.kernel.dot(next, next).sqrt()
+        let steps = k + 1
+        let is_done = steps == room || left <= 1e-300
+        if is_done || steps >= look {
+            let small: Vec<f64> = Vec.filled(steps * steps, 0.0)
+            for i in 0..steps {
+                small[i * steps + i] = diagonal[i]
+                if i > 0 {
+                    small[i * steps + i - 1] = beside[i]
+                    small[(i - 1) * steps + i] = beside[i]
+                }
+            }
+            let parts = symmetric(small, steps)?
+            let got = std.num.min(count, steps)
+            let settled = is_done
+            if !settled {
+                // How far each vector is from a true one shows in its last entry.
+                settled = true
+                let top = parts.values[steps - 1].abs()
+                for t in 0..got { settled = settled && left * parts.vectors.at(steps - 1 - t, steps - 1).abs() <= tolerance * std.f64.max(top, 1e-300) }
+            }
+            if settled {
+                let wanted = parts.vectors.select_rows([steps - 1 - t for t in 0..got])
+                let out = sanguine.Matrix.zeros(got, n)
+                Products.multiply(got, steps, n, wanted.data, .AsStored, basis, .AsStored, mut out.data)
+                return Symmetric { values: [parts.values[steps - 1 - t] for t in 0..got], vectors: out }
+            }
+            look = steps + std.num.max(count, steps / 4)
+        }
+        beside.push(left)
+        for x in next { basis.push(x / left) }
+    }
+    fail .Singular
+}
+
+/// Takes the parts along the rows of `basis` out of `v`. Twice, or rounding brings them back.
+priv fn clear(mut v: [f64], basis: [f64]) needs { Products } {
+    let n = v.len()
+    let k = basis.len() / n
+    if k == 0 { return }
+    for _ in 0..2 {
+        let along: Vec<f64> = Vec.filled(k, 0.0)
+        Products.multiply(k, n, 1, basis, .AsStored, v, .AsStored, mut along)
+        Products.subtract(1, k, n, along, basis, .AsStored, mut v, n)
+    }
 }

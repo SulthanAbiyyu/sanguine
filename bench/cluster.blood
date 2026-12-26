@@ -148,3 +148,44 @@ fn OPTICS(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails
  m.fit(x)?
  m.labels.clone() }?
 }
+
+fn HDBSCAN(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = clumps(10_000, 5, 8)
+    c.run() { let m = sanguine.cluster.HDBSCAN {}
+ m.fit(x)?
+ m.labels.clone() }?
+}
+
+fn SpectralClustering(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = clumps(2000, 3, 5)
+    c.run() { let m = sanguine.cluster.SpectralClustering { count: 5, affinity: .Kernel(.Rbf(.Some(0.2))) }
+ m.fit(x)?
+ m.labels.clone() }?
+}
+
+fn spectral_clustering(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = clumps(2000, 3, 5)
+    let graph = sanguine.manifold.Graph.Full(sanguine.metrics.rbf_kernel(x, x, .Some(0.2))?)
+    c.run() { sanguine.cluster.spectral_clustering(graph, 5, .Corners, 0)? }?
+}
+
+/// A checkerboard of 5 by 4 fields under noise.
+fn board(rows: u64, cols: u64) -> sanguine.Matrix {
+    let r = sanguine.random.State.seeded(0)
+    let noise = r.units(rows * cols)
+    sanguine.Matrix { rows, cols, data: [noise[t] + ((t / cols % 5 + 1) * (t % cols % 4 + 1)).to_f64() for t in 0..rows * cols] }
+}
+
+fn SpectralCoclustering(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = board(2000, 400)
+    c.run() { let m = sanguine.cluster.SpectralCoclustering { count: 4 }
+ m.fit(x)?
+ m.row_labels.clone() }?
+}
+
+fn SpectralBiclustering(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = board(1000, 200)
+    c.run() { let m = sanguine.cluster.SpectralBiclustering { row_count: 5, column_count: 4 }
+ m.fit(x)?
+ m.row_labels.clone() }?
+}

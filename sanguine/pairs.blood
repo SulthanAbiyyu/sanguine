@@ -38,6 +38,10 @@ pub fn each_pair(x: [f64], y: Panels, mut out: [f64], fold: (simd<f64, 4>, simd<
 {
     let cols = y.cols
     let rows = x.len() / cols
+    if rows == 1 {
+        each_of_one(x, y, mut out, fold, finish)
+        return
+    }
     let spill: [f64; 16] = [0.0; 16]
     let i: u64 = 0
     while i < rows {
@@ -107,4 +111,43 @@ pub fn Panels.lanes(p: Panels, first: u64, j: u64) -> simd<f64, 4>
     requires j < p.cols
 {
     std.simd.f64x4.load_slice(p.data, first / LANES * LANES * p.cols + j * LANES + first % LANES)
+}
+
+/// `each_pair` for a single row.
+@inline(always)
+priv fn each_of_one(row: [f64], y: Panels, mut out: [f64], fold: (simd<f64, 4>, simd<f64, 4>, simd<f64, 4>) -> simd<f64, 4>, finish: simd<f64, 4> -> simd<f64, 4>)
+    requires row.len() == y.cols
+    requires out.len() == y.rows
+{
+    let spill: [f64; 16] = [0.0; 16]
+    let first: u64 = 0
+    while first < y.rows {
+        let panel = y.data[first * y.cols..][..y.cols * LANES]
+        let s0 = std.simd.f64x4.splat(0.0)
+        let s1 = s0
+        let s2 = s0
+        let s3 = s0
+        for j in 0..y.cols {
+            let a = std.simd.f64x4.splat(row[j])
+            for group in 0..4 {
+                let next = fold(s0, a, std.simd.f64x4.load_slice(panel, j * LANES + group * 4))
+                s0 = s1
+                s1 = s2
+                s2 = s3
+                s3 = next
+            }
+        }
+        let whole = first + LANES <= y.rows
+        for group in 0..4 {
+            let value = finish(s0)
+            s0 = s1
+            s1 = s2
+            s2 = s3
+            if whole { std.simd.f64x4.store_slice(value, mut out, first + group * 4) } else {
+                std.simd.f64x4.store_slice(value, mut spill, group * 4)
+                for k in group * 4..std.num.min(group * 4 + 4, y.rows - first) { out[first + k] = spill[k] }
+            }
+        }
+        first += LANES
+    }
 }
