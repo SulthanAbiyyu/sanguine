@@ -76,3 +76,11 @@ test "precision_recall_fscore_support matches scikit-learn" {
         assert close(scores.fscore[i], want[i][2]) && scores.support[i] == want[i][3]
     }
 }
+
+test "precision_score matches scikit-learn" {
+    assert close(precision_score(BINARY, BINARY_GUESSES, [], .Binary(1.0))?, 0.6666666666666666)
+    assert close(precision_score(LABELS, GUESSES, [], .Micro)?, 0.625)
+    assert close(precision_score(LABELS, GUESSES, [], .Macro)?, 0.6111111111111112)
+    assert close(precision_score(LABELS, GUESSES, [], .Weighted)?, 0.6041666666666666)
+    assert close(precision_score(LABELS, GUESSES, LABEL_WEIGHTS, .Weighted)?, 0.6106922887410692)
+}

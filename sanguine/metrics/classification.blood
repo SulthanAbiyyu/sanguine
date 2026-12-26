@@ -203,3 +203,33 @@ pub fn precision_recall_fscore_support(y_true: [f64], y_pred: [f64], weights: [f
         support: [c.true_positive + c.false_negative for c in counts]
     }
 }
+
+/// Combines `score` over classes. `score` sees one class, or the total for `Average.Micro`.
+priv fn average_classes(y_true: [f64], y_pred: [f64], weights: [f64], average: Average, score: BinaryCounts -> f64) -> f64 fails { sanguine.Error } {
+    let labels: Vec<f64> = if average is .Binary(positive) { [positive] } else { [] }
+    let counts = multilabel_confusion_matrix(y_true, y_pred, labels, weights)?
+    if average is .Micro {
+        let total = BinaryCounts { true_negative: 0.0, false_positive: 0.0, false_negative: 0.0, true_positive: 0.0 }
+        for c in counts {
+            total.true_negative += c.true_negative
+            total.false_positive += c.false_positive
+            total.false_negative += c.false_negative
+            total.true_positive += c.true_positive
+        }
+        counts = [total]
+    }
+    let sum = 0.0
+    let total_support = 0.0
+    for c in counts {
+        let support = if average is .Weighted { c.true_positive + c.false_negative } else { 1.0 }
+        sum += score(c) * support
+        total_support += support
+    }
+    sum / total_support
+}
+
+/// Fraction of the samples predicted as a class that belong to it.
+/// sklearn: metrics.precision_score
+pub fn precision_score(y_true: [f64], y_pred: [f64], weights: [f64], average: Average) -> f64 fails { sanguine.Error } {
+    average_classes(y_true, y_pred, weights, average) { c => ratio(c.true_positive, c.true_positive + c.false_positive) }?
+}

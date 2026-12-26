@@ -77,6 +77,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "matthews_corrcoef" => matthews_corrcoef(mut c)?
             "multilabel_confusion_matrix" => multilabel_confusion_matrix(mut c)?
             "precision_recall_fscore_support" => precision_recall_fscore_support(mut c)?
+            "precision_score" => precision_score(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

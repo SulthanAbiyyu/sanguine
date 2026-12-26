@@ -152,3 +152,8 @@ def multilabel_confusion_matrix():
 def precision_recall_fscore_support():
     y_true, y_pred = label_pair(100_000, 10)
     return lambda: metrics.precision_recall_fscore_support(y_true, y_pred, average=None)
+
+@case("100000 labels in 10 classes", features=['metrics.precision_score'], tolerance=1e-12)
+def precision_score():
+    y_true, y_pred = label_pair(100_000, 10)
+    return lambda: metrics.precision_score(y_true, y_pred, average="macro")
