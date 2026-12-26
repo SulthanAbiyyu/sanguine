@@ -36,3 +36,12 @@ test "incr_mean_variance_axis in two steps gives what one step gives" {
         assert (try incr_mean_variance_axis(x, .Columns, empty, [])).is_err()
     }
 }
+
+test "inplace_column_scale multiplies columns" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = holes()
+        inplace_column_scale(mut x, [2.0, 3.0, 5.0, 7.0])?
+        assert alike(x.values, [2.0, -10.0, 6.0, 1.5, std.f64.NAN, 12.0])
+        assert (try inplace_column_scale(mut x, [1.0])) == .Err(.Shape { expected: 4, actual: 1 })
+    }
+}

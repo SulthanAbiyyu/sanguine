@@ -101,3 +101,14 @@ pub fn incr_mean_variance_axis(x: sanguine.Sparse, axis: Axis, earlier: Spread, 
     }
     s
 }
+
+/// Multiplies every column by its number.
+/// sklearn: utils.sparsefuncs.inplace_column_scale, utils.sparsefuncs.inplace_csr_column_scale
+pub fn inplace_column_scale(mut x: sanguine.Sparse, scale: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if scale.len() != x.cols { fail .Shape { expected: x.cols, actual: scale.len() } }
+    let places = x.places.view_of()
+    std.tasks.par_for_chunks_mut(mut x.values, VALUES) { b, mut part =>
+        let here = places[b * VALUES..][..part.len()]
+        for k in 0..part.len() { part[k] *= scale[here[k]] }
+    }
+}

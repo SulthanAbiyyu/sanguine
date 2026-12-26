@@ -151,3 +151,9 @@ def incr_mean_variance_axis():
     x = scattered(100_000)
     before = sparsefuncs.mean_variance_axis(x, axis=0)
     return lambda: np.add(*sparsefuncs.incr_mean_variance_axis(x, axis=0, last_mean=before[0].copy(), last_var=before[1].copy(), last_n=100_000.0)[:2])
+
+@case("100000 rows with 20 values each, 1000 columns", features=['utils.sparsefuncs.inplace_column_scale', 'utils.sparsefuncs.inplace_csr_column_scale'], tolerance=0)
+def inplace_column_scale():
+    x = scattered(100_000)
+    scale = np.where(np.arange(1000) % 3 == 0, -1.0, 1.0)
+    return lambda: (sparsefuncs.inplace_column_scale(x, scale), x.data[:1_980_000:99])[1]

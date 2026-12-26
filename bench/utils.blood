@@ -172,3 +172,10 @@ fn incr_mean_variance_axis(mut c: Case) needs { std.tasks.Tasks } fails { sangui
     c.run() { let s = sanguine.utils.incr_mean_variance_axis(x, .Columns, before, [])?
  [s.means[j] + s.variances[j] for j in 0u64..1000] }?
 }
+
+fn inplace_column_scale(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let x = scattered(100_000)
+    let scale: Vec<f64> = [if j % 3 == 0 { -1.0 } else { 1.0 } for j in 0u64..1000]
+    c.run() { sanguine.utils.inplace_column_scale(mut x, scale)?
+ [x.values[k * 99] for k in 0u64..20_000] }?
+}
