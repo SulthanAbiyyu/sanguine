@@ -116,3 +116,24 @@ def load_sample_image():
 def load_sample_images():
     weights = np.arange(640 * 3) % 1009 + 1
     return lambda: np.cumsum(np.concatenate([p.reshape(427, -1) @ weights for p in datasets.load_sample_images().images]))
+
+@case("13233 faces of 62 by 47, gray, downloaded before; scikit-learn reads its own cache", features=['datasets.fetch_lfw_people'], tolerance=1e-12, downloads=["lfw_home/lfw-funneled.tgz"])
+def fetch_lfw_people():
+    home = data_home()
+    datasets.fetch_lfw_people(data_home=home)
+    def work():
+        d = datasets.fetch_lfw_people(data_home=home)
+        sums = d.data.astype(float) @ (np.arange(d.data.shape[1]) % 1009.0) + d.target
+        return np.concatenate([[*d.data.shape, len(d.target_names)], sums])
+    return work
+
+@case("people with 20 pictures or more, not funneled, 100 by 75, in color", features=['datasets.fetch_lfw_people'], tolerance=1e-12, downloads=["lfw_home/lfw.tgz"])
+def fetch_lfw_people_color():
+    home = data_home()
+    o = dict(data_home=home, funneled=False, min_faces_per_person=20, color=True, resize=0.8)
+    datasets.fetch_lfw_people(**o)
+    def work():
+        d = datasets.fetch_lfw_people(**o)
+        sums = d.data.astype(float) @ (np.arange(d.data.shape[1]) % 1009.0) + d.target
+        return np.concatenate([[*d.data.shape, len(d.target_names)], sums])
+    return work

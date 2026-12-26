@@ -1,0 +1,211 @@
+namespace data
+
+/// Which part of the pictures of faces to load, and in what size.
+pub struct LfwFetch {
+    /// The pictures in which the faces have been turned upright.
+    pub funneled: bool = true
+    /// Only people with at least this many pictures.
+    pub least_pictures: u64 = 0
+    /// Keeps red, green and blue instead of their mean.
+    pub color: bool = false
+    /// The lines of the 250 to keep, from `top` to before `bottom`.
+    pub top: u64 = 70
+    pub bottom: u64 = 195
+    /// The columns of the 250 to keep, from `left` to before `right`.
+    pub left: u64 = 78
+    pub right: u64 = 172
+    /// The new size as a share of the old one. `None` to keep it.
+    pub resize: Option<f64> = .Some(0.5)
+}
+
+/// All pictures in one size, sorted by person.
+struct Album {
+    /// The folder and the name of every picture.
+    names: Vec<(str, str)>
+    /// Red, green and blue, picture after picture, from byte `start` on.
+    pixels: Vec<u8>
+    start: u64
+    height: u64
+    width: u64
+}
+
+const SIDE: u64 = 250
+const ALBUM_MARK: u64 = 0x31_53_45_43_41_46_47_53
+/// How many pictures are unpacked before they are decoded, all at the same time.
+const BATCH: u64 = 1024
+
+/// The height and width of the pictures after cutting and resizing.
+fn LfwFetch.size(o: LfwFetch) -> (u64, u64) fails { Error } {
+    if o.top >= o.bottom || o.bottom > SIDE { fail Error.InvalidParameter { name: "bottom" } }
+    if o.left >= o.right || o.right > SIDE { fail Error.InvalidParameter { name: "right" } }
+    let (height, width) = (o.bottom - o.top, o.right - o.left)
+    if o.resize is .Some(share) {
+        if !(share > 0.0 && share <= 100.0) { fail Error.InvalidParameter { name: "resize" } }
+        height = (share * height.to_f64()).to_u64()
+        width = (share * width.to_f64()).to_u64()
+        if height == 0 || width == 0 { fail Error.InvalidParameter { name: "resize" } }
+    }
+    (height, width)
+}
+
+/// Decodes a picture, cuts it and gives it its new size, like Pillow does.
+fn cut_face(raw: [u8], o: LfwFetch, height: u64, width: u64) -> Option<Vec<u8>> {
+    let full = image.decode(raw, image.Caps.default()) ?? return .None
+    if full.h.to_u64() != SIDE || full.w.to_u64() != SIDE { return .None }
+    let (rows, cols) = (o.bottom - o.top, o.right - o.left)
+    let cut = Vec.with_capacity<u8>(rows * cols * 4)
+    for i in o.top..o.bottom { cut.append_move(full.pixels[(i * SIDE + o.left) * 4..][..cols * 4].to_vec()) }
+    let part = image.Image { w: cols.to_u32(), h: rows.to_u32(), pixels: cut }
+    if o.resize is .Some(_) { part = image.resample(part, width.to_u32(), height.to_u32(), .Bicubic) ?? return .None }
+    let out = Vec.with_capacity<u8>(height * width * 3)
+    for i in 0..height * width { for c in 0u64..3 { out.push(part.pixels[4 * i + c]) } }
+    .Some(out)
+}
+
+/// Adds many pictures to `faces`. Returns whether all could be decoded.
+priv fn cut_all(files: [Vec<u8>], o: LfwFetch, height: u64, width: u64, mut faces: Vec<Vec<u8>>) -> bool needs { std.tasks.Tasks } {
+    let cut = std.tasks.par_map(files) { raw => cut_face(raw, o, height, width) }
+    for f in move cut { if f is .Some(face) { faces.push(face.clone()) } else { return false } }
+    true
+}
+
+/// Reads all pictures from the archive.
+fn album(path: str, o: LfwFetch) -> Album needs { std.tasks.Tasks, std.sys.Fs } fails { std.sys.IoError, Error } {
+    let (height, width) = o.size()?
+    let r = tar.Reader.new()
+    let names: Vec<(str, str)> = []
+    let faces: Vec<Vec<u8>> = []
+    let (waiting, held, is_wanted): (Vec<Vec<u8>>, Vec<u8>, bool) = ([], [], false)
+    let damage = Error.Damaged { path: path.clone() }
+    let _ = each_unpacked(path, { mut plain =>
+        r.push(plain)
+        plain.clear()
+        loop {
+            let step = r.next() ?? return .Err(damage.clone())
+            match step {
+                .Entry { header } => {
+                    let parts = std.text.split(header.path, "/")
+                    is_wanted = header.kind is .Regular && parts.len() == 3 && std.text.ends_with(header.path, ".jpg")
+                    if is_wanted { names.push((parts[1].clone(), parts[2].clone())) }
+                }
+                .Data { at, len } => { if is_wanted { held.append_move(r.buffer()[at..at + len].to_vec()) } }
+                .EntryEnd => {
+                    if is_wanted { waiting.push(std.mem.replace(mut held, [])) }
+                    is_wanted = false
+                }
+                .NeedMore | .End => break
+            }
+        }
+        if waiting.len() >= BATCH {
+            if !cut_all(waiting, o, height, width, mut faces) { return .Err(damage.clone()) }
+            waiting.clear()
+        }
+        .Ok(())
+    })?
+    if !cut_all(waiting, o, height, width, mut faces) || faces.is_empty() { fail damage }
+    let order: Vec<u64> = [i for i in 0..names.len()]
+    order.sort_by({ a, b =>
+        let by_person = std.Ord.cmp(names[a].0, names[b].0)
+        if by_person == .Equal { std.Ord.cmp(names[a].1, names[b].1) } else { by_person }
+    })
+    let pixels = Vec.with_capacity<u8>(faces.len() * height * width * 3)
+    for i in order { pixels.append_copy(faces[i]) }
+    Album { names: [names[i].clone() for i in order], pixels, start: 0, height, width }
+}
+
+priv fn push_u64(mut out: Vec<u8>, v: u64) { for k in 0u64..8 { out.push((v >> (8 * k) & 255).to_u8()) } }
+
+/// The album as bytes: a mark, a hash of the rest, the sizes, the names and the points.
+fn Album.to_bytes(a: Album) -> Vec<u8> {
+    let list = ""
+    for n in a.names { list.push("${n.0}/${n.1}\n") }
+    let raw: [u8] = list
+    let rest: Vec<u8> = Vec.with_capacity<u8>(32 + raw.len() + a.pixels.len())
+    for v in [a.names.len(), raw.len(), a.height, a.width] { push_u64(mut rest, v) }
+    rest.append_move(raw.to_vec())
+    rest.append_move(a.pixels[a.start..].to_vec())
+    let out: Vec<u8> = Vec.with_capacity<u8>(16 + rest.len())
+    push_u64(mut out, ALBUM_MARK)
+    push_u64(mut out, std.hash.wyhash(rest, 0))
+    out.append_copy(rest)
+    out
+}
+
+/// Reads what `to_bytes` wrote. `None` if it is anything else.
+fn Album.from_bytes(move raw: Vec<u8>) -> Option<Album> {
+    if raw.len() < 48 || std.bytes.load_u64_le(raw, 0) != ALBUM_MARK || std.bytes.load_u64_le(raw, 8) != std.hash.wyhash(raw[16..], 0) { return .None }
+    let (count, list, height, width) = (std.bytes.load_u64_le(raw, 16), std.bytes.load_u64_le(raw, 24), std.bytes.load_u64_le(raw, 32), std.bytes.load_u64_le(raw, 40))
+    if raw.len() != 48 + list + count * height * width * 3 { return .None }
+    let names: Vec<(str, str)> = []
+    for line in std.text.lines(std.text.from_utf8_slice(raw[48..48 + list]) ?? return .None) {
+        let slash = std.text.find(line, "/") ?? return .None
+        names.push((line[..slash].clone(), line[slash + 1..].clone()))
+    }
+    if names.len() != count { return .None }
+    .Some(Album { names, pixels: raw, start: 48 + list, height, width })
+}
+
+/// The pictures in the size that is asked for. Decoding all of them takes a while, so the result is kept.
+fn saved_album(folder: str, o: LfwFetch, source: Source) -> Album needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Error } {
+    let (height, width) = o.size()?
+    let kind = if o.funneled { "funneled" } else { "original" }
+    let kept = std.path.join(folder, "faces-$kind-${o.top}-${o.bottom}-${o.left}-${o.right}-${height}x$width.bin")
+    if std.sys.Fs.exists(kept)? { if Album.from_bytes(std.sys.Fs.read(kept)?) is .Some(a) { return a } }
+    let file = if o.funneled {
+        Remote { name: "lfw-funneled.tgz", url: "https://ndownloader.figshare.com/files/5976015", sha256: "b47c8422c8cded889dc5a13418c4bc2abbda121092b3533a83306f90d900100a" }
+    } else {
+        Remote { name: "lfw.tgz", url: "https://ndownloader.figshare.com/files/5976018", sha256: "055f7d9c632d7370e6fb4afc7468d40f970c34a80d4c6f50ffec63f5a8d536c0" }
+    }
+    let a = album(save(file, folder, source)?, o)?
+    std.sys.Fs.write_atomic(kept, a.to_bytes())?
+    a
+}
+
+/// One row per item with the pictures at the places that `of` gives for it, one after the other.
+fn Album.rows(a: Album, of: [u64], per_row: u64, color: bool) -> sanguine.Matrix needs { std.tasks.Tasks } {
+    let points = a.height * a.width
+    let wide = if color { points * 3 } else { points }
+    let shades: Vec<f32> = [v.to_f32() / 255.0 for v in 0u64..256]
+    let data: Vec<f64> = Vec.filled(of.len() * wide, 0.0)
+    std.tasks.par_for_chunks_mut(mut data, 64 * wide) { c, mut out =>
+        for i in 0..out.len() / wide {
+            let face = a.pixels[a.start + of[c * 64 + i] * points * 3..][..points * 3]
+            let row = i * wide
+            if color { for k in 0..wide { out[row + k] = shades[face[k].to_u64()].to_f64() } }
+            else { for k in 0..points { out[row + k] = ((shades[face[3 * k].to_u64()] + shades[face[3 * k + 1].to_u64()] + shades[face[3 * k + 2].to_u64()]) / 3.0).to_f64() } }
+        }
+    }
+    sanguine.Matrix { rows: of.len() / per_row, cols: wide * per_row, data }
+}
+
+fn people(a: Album, o: LfwFetch) -> Faces needs { std.tasks.Tasks } fails { Error } {
+    let (some, whose): (Vec<u64>, Vec<str>) = ([], [])
+    let from: u64 = 0
+    while from < a.names.len() {
+        let to = from
+        while to < a.names.len() && a.names[to].0 == a.names[from].0 { to += 1 }
+        if to - from >= o.least_pictures { for i in from..to {
+            some.push(i)
+            whose.push(std.text.replace(a.names[i].0, "_", " "))
+        } }
+        from = to
+    }
+    if some.is_empty() { fail Error.InvalidParameter { name: "least_pictures" } }
+    let (names, to) = merged([whose])
+    // Always with the same seed, like scikit-learn.
+    let r = sanguine.random.State.seeded(42)
+    let order = r.permutation(some.len())
+    Faces {
+        x: a.rows([some[i] for i in order], 1, o.color)
+        y: [to[0][i].to_f64() for i in order]
+        height: a.height, width: a.width, channels: if o.color { 3 } else { 1 }, target_names: names
+    }
+}
+
+/// 13233 pictures of 5749 famous people. scikit-learn unpacks the archive into as many files. This keeps the
+/// archive, and one file with the faces of every size that was asked for.
+/// sklearn: datasets.fetch_lfw_people
+pub fn fetch_lfw_people(o: LfwFetch, source: Source) -> Faces needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, Error } {
+    let folder = std.path.join(sanguine.datasets.get_data_home(source.home)?, "lfw_home")
+    people(saved_album(folder, o, source)?, o)?
+}

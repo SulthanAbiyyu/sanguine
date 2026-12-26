@@ -398,6 +398,8 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "fetch_rcv1" => fetch_rcv1(mut c)?
             "load_sample_image" => load_sample_image(mut c)?
             "load_sample_images" => load_sample_images(mut c)?
+            "fetch_lfw_people" => fetch_lfw_people(mut c)?
+            "fetch_lfw_people_color" => fetch_lfw_people_color(mut c)?
             "assert_all_finite" => assert_all_finite(mut c)?
             "check_consistent_length" => check_consistent_length(mut c)?
             "check_array" => check_array(mut c)?
