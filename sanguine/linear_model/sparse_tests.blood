@@ -43,3 +43,18 @@ test "ElasticNet gives the same answer from both forms" (seed: u64) {
         assert close(compact.coef.data, direct.coef.data[..12], 1e-5) && direct.coef.data[12] == 0.0
     }
 }
+
+test "Lasso matches scikit-learn and drops useless columns" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = noisy(5)
+        let model = Lasso { alpha: 0.3, tolerance: 1e-14 }
+        model.fit(x, y, [])?
+        assert close(model.coef, [1.7827427526757198, -0.7038303365755088, -0.0, 0.0, -0.0], 1e-7) && model.coef[3] == 0.0
+        let positive = Lasso { alpha: 0.05, positive: true, fit_intercept: false, tolerance: 1e-14 }
+        positive.fit(x, y, [])?
+        assert close(positive.coef, [2.22618367211169, 0.0, 0.0, 0.0, 0.5734552763285015], 1e-7) && positive.intercept == 0.0
+        let huge = Lasso { alpha: 1e6 }
+        huge.fit(x, y, [])?
+        assert huge.coef == [0.0f64; 5]
+    }
+}

@@ -37,3 +37,8 @@ def RidgeClassifier():
 def ElasticNet():
     x, y = regression(20_000, 100)
     return lambda: linear_model.ElasticNet(alpha=0.1, tol=1e-10).fit(x, y).coef_
+
+@case("20000 rows, 100 columns, tolerance 1e-10", features=['linear_model.Lasso'], tolerance=1e-6)
+def Lasso():
+    x, y = regression(20_000, 100)
+    return lambda: linear_model.Lasso(alpha=0.1, tol=1e-10).fit(x, y).coef_

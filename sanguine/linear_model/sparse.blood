@@ -220,3 +220,26 @@ pub fn ElasticNet.fit(mut m: ElasticNet, x: sanguine.Matrix, y: [f64], weights: 
 }
 
 pub fn ElasticNet.predict(m: ElasticNet, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
+
+/// `ElasticNet` with an `l1_ratio` of 1.
+/// sklearn: linear_model.Lasso
+pub struct Lasso {
+    pub alpha: f64 = 1.0
+    pub fit_intercept: bool = true
+    pub positive: bool = false
+    pub tolerance: f64 = 1e-4
+    pub max_rounds: u64 = 1000
+    pub coef: Vec<f64> = []
+    pub intercept: f64 = 0.0
+    pub rounds: u64 = 0
+}
+
+pub fn Lasso.fit(mut m: Lasso, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let limits = Limits { tolerance: m.tolerance, rounds: m.max_rounds, positive: m.positive }
+    let found = fit_sparse(x, [y.to_vec()], weights, m.alpha, 1.0, m.fit_intercept, limits)?
+    m.coef = found.coef.data.clone()
+    m.intercept = found.intercept[0]
+    m.rounds = found.rounds
+}
+
+pub fn Lasso.predict(m: Lasso, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
