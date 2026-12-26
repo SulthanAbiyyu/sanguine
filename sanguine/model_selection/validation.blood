@@ -16,3 +16,29 @@ pub fn cross_val_score<M, E>(x: sanguine.Matrix, y: [f64], plan: Plan, fit: (san
     }
     out
 }
+
+/// What each division gave.
+pub struct Validation<M> {
+    pub models: Vec<M>
+    pub train_scores: Vec<f64>
+    pub test_scores: Vec<f64>
+}
+
+/// Like `cross_val_score`, but keeps the models and also measures them on the rows they learned from.
+/// sklearn: model_selection.cross_validate
+pub fn cross_validate<M, E>(x: sanguine.Matrix, y: [f64], plan: Plan, fit: (sanguine.Matrix, Vec<f64>) -> M fails E, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> Validation<M> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.rows, y.len())?
+    let models: Vec<M> = []
+    let sides: Vec<Vec<f64>> = [[], []]
+    for k in 0..plan.len() {
+        let rows = plan.at(k)
+        let (x_train, y_train) = (rows.train.take(x), rows.train.pick(y))
+        let (x_held, y_held) = (rows.held.take(x), rows.held.pick(y))
+        let model = fit(x_train, y_train)?
+        for side in 0u64..2 {
+            sides[side].push(if side == 0 { score(model, x_train, y_train)? } else { score(model, x_held, y_held)? })
+        }
+        models.push(model)
+    }
+    Validation { models, train_scores: sides[0].clone(), test_scores: sides[1].clone() }
+}

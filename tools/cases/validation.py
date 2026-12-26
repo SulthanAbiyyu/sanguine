@@ -9,3 +9,8 @@ from cases.linear_model import classification, regression
 def cross_val_score():
     x, y = regression(20_000, 20)
     return lambda: model_selection.cross_val_score(linear_model.Ridge(), x, y)
+
+@case("20000 rows, 20 columns, 5 splits, ridge", features=['model_selection.cross_validate'], tolerance=1e-9)
+def cross_validate():
+    x, y = regression(20_000, 20)
+    return lambda: model_selection.cross_validate(linear_model.Ridge(), x, y, return_train_score=True, return_estimator=True)["train_score"]

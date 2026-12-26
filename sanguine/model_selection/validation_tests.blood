@@ -42,3 +42,13 @@ test "cross_val_score passes on what the model fails with" {
         assert try { cross_val_score<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => fitted(-1.0, a, b)? }, { m, a, b => r2(m, a, b)? })? } is .Err(.InvalidParameter { .. })
     }
 }
+
+test "cross_validate matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = table()
+        let plan = KFold { splits: 4 }.split(40)?
+        let got = cross_validate<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })?
+        assert close(got.test_scores, [0.8349728453420632, 0.9276139573159357, 0.8104103691552484, 0.8664593673872625]) && close(got.train_scores, [0.876901358985103, 0.8719812416602065, 0.9098631680664374, 0.89290302736618])
+        assert got.models.len() == 4
+    }
+}
