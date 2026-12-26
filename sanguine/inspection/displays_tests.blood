@@ -1,0 +1,17 @@
+namespace sanguine.inspection
+
+test "DecisionBoundaryDisplay asks about a grid" {
+    let x = sanguine.Matrix { rows: 3, cols: 2, data: [0.0, 0.0, 1.0, 2.0, 0.5, 3.0] }
+    let sum = DecisionBoundaryDisplay.from_model<sanguine.Error>(x, 5, 1.0) { p => sanguine.Matrix { rows: p.rows, cols: 1, data: [p.at(i, 0) + 10.0 * p.at(i, 1) for i in 0..p.rows] } }?
+    // From -1 to 2 and from -1 to 4, with the first column changing first.
+    assert sum.x == [-1.0, -0.25, 0.5, 1.25, 2.0] && sum.y == [-1.0, 0.25, 1.5, 2.75, 4.0] && sum.response.data[1] == -10.25 && sum.response.data[24] == 42.0
+    let s = sum.chart().to_svg(300.0, 300.0)
+    assert s.contains("#440154") && s.contains("#fde725")
+    let two = DecisionBoundaryDisplay.from_model<sanguine.Error>(x, 8, 0.0) { p => sanguine.Matrix { rows: p.rows, cols: 2, data: [if (p.at(i / 2, 0) > 0.5) == (i % 2 == 1) { 1.0 } else { 0.0 } for i in 0..2 * p.rows] } }?
+    assert two.chart().to_svg(300.0, 300.0).count("<rect x") == 18
+    two.response = sanguine.Matrix { rows: 64, cols: 1, data: [2.0 for _ in 0u64..64] }
+    two.is_class = true
+    assert two.chart().to_svg(300.0, 300.0).contains(sanguine.plot.color(2))
+    assert (try { DecisionBoundaryDisplay.from_model<sanguine.Error>(x, 1, 1.0) { p => p.clone() }? }).is_err() && (try { DecisionBoundaryDisplay.from_model<sanguine.Error>(x.transpose(), 5, 1.0) { p => p.clone() }? }).is_err()
+    assert (try { DecisionBoundaryDisplay.from_model<sanguine.Error>(x, 5, -1.0) { p => p.clone() }? }).is_err() && (try { DecisionBoundaryDisplay.from_model<sanguine.Error>(x, 5, 1.0) { _ => sanguine.Matrix {} }? }).is_err()
+}

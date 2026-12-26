@@ -1,0 +1,87 @@
+/// The insides of models as charts.
+namespace sanguine.inspection
+
+/// What a model answers all over a plane, as a chart.
+/// sklearn: inspection.DecisionBoundaryDisplay
+pub struct DecisionBoundaryDisplay {
+    /// The values of the first and of the second column that were tried.
+    pub x: Vec<f64>
+    pub y: Vec<f64>
+    /// A row per point, with `x` changing first, and a column per answer.
+    pub response: sanguine.Matrix
+    /// Whether the only answer is the place of a class and not a number.
+    pub is_class: bool = false
+    pub x_name: str = ""
+    pub y_name: str = ""
+}
+
+/// Evenly spaced numbers from `low` to `high`, both included.
+priv fn spaced(low: f64, high: f64, steps: u64) -> Vec<f64> requires steps > 1 {
+    let step = (high - low) / (steps - 1).to_f64()
+    let out = [low + k.to_f64() * step for k in 0..steps]
+    out[steps - 1] = high
+    out
+}
+
+/// Asks a model with two columns about `steps` by `steps` points around the rows of `x`, and `room` further on all sides.
+/// `answer` gives a column per class, or a single one.
+pub fn DecisionBoundaryDisplay.from_model<E>(x: sanguine.Matrix, steps: u64, room: f64, answer: sanguine.Matrix -> sanguine.Matrix fails E) -> DecisionBoundaryDisplay fails { sanguine.Error, E } {
+    if x.cols != 2 { fail .Shape { expected: 2, actual: x.cols } }
+    if x.rows == 0 { fail .Empty }
+    if steps < 2 { fail .InvalidParameter { name: "steps" } }
+    if !(room >= 0.0) { fail .InvalidParameter { name: "room" } }
+    if !sanguine.kernel.all_finite(x.data) { fail .NonFinite }
+    let axes: Vec<Vec<f64>> = []
+    for j in 0u64..2 {
+        let (low, high) = (std.f64.INFINITY, -std.f64.INFINITY)
+        for i in 0..x.rows {
+            low = low.min(x.at(i, j))
+            high = high.max(x.at(i, j))
+        }
+        axes.push(spaced(low - room, high + room, steps))
+    }
+    let points = sanguine.Matrix { rows: steps * steps, cols: 2, data: Vec.with_capacity(2 * steps * steps) }
+    let line: Vec<f64> = Vec.filled(2 * steps, 0.0)
+    for k in 0..steps { line[2 * k] = axes[0][k] }
+    for b in axes[1] {
+        for k in 0..steps { line[2 * k + 1] = b }
+        points.data.append_copy(line)
+    }
+    let response = answer(points)?
+    if response.rows != points.rows { fail .Shape { expected: points.rows, actual: response.rows } }
+    DecisionBoundaryDisplay { x: axes[0].clone(), y: axes[1].clone(), response }
+}
+
+/// The borders halfway between numbers.
+priv fn borders(xs: [f64]) -> Vec<f64> {
+    let n = xs.len()
+    let out: Vec<f64> = Vec.with_capacity(n + 1)
+    out.push(xs[0])
+    for i in 1..n { out.push(0.5 * (xs[i - 1] + xs[i])) }
+    out.push(xs[n - 1])
+    out
+}
+
+/// With a column per class, every point has the color of its best class, stronger where that class is surer.
+pub fn DecisionBoundaryDisplay.chart(d: DecisionBoundaryDisplay) -> sanguine.plot.Chart {
+    let r = d.response
+    let (low, high) = (std.f64.INFINITY, -std.f64.INFINITY)
+    for v in r.data {
+        low = low.min(v)
+        high = high.max(v)
+    }
+    let colors: Vec<str> = Vec.with_capacity(r.rows)
+    for i in 0..r.rows {
+        let row = r.row(i)
+        let best: u64 = 0
+        for k in 1..row.len() { if row[k] > row[best] { best = k } }
+        // Few shades keep the file small.
+        let share = if high > low { ((row[best] - low) / (high - low) * 16.0).round() / 16.0 } else { 0.5 }
+        colors.push(if d.is_class { sanguine.plot.color(row[0].max(0.0).to_u64()) } else if row.len() == 1 { sanguine.plot.heat(share) } else { sanguine.plot.tint(sanguine.plot.color(best), share) })
+    }
+    sanguine.plot.Chart {
+        x: sanguine.plot.Axis { title: d.x_name.clone(), low: d.x[0], high: d.x[d.x.len() - 1] }
+        y: sanguine.plot.Axis { title: d.y_name.clone(), low: d.y[0], high: d.y[d.y.len() - 1] }
+        marks: [.Tiles { x: borders(d.x), y: borders(d.y), colors }]
+    }
+}

@@ -18,3 +18,12 @@ fn partial_dependence(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Er
     m.fit(x, y, [])?
     c.run() { sanguine.inspection.partial_dependence<sanguine.Error>(x, [], sanguine.inspection.Grid { features: [2, 3], steps: 20 }) { x => sanguine.Matrix { rows: x.rows, cols: 1, data: m.predict(x)? } }?.average.data }?
 }
+
+fn DecisionBoundaryDisplay(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 5000, cols: 2, data: r.normals(10_000) }
+    let y = [if x.at(i, 0) * x.at(i, 1) > 0.0 { 1.0f64 } else { 0.0 } for i in 0u64..5000]
+    let m = sanguine.tree.DecisionTreeClassifier { limits: sanguine.tree.Limits { max_depth: .Some(8) } }
+    m.fit(x, y, [])?
+    c.run() { sanguine.inspection.DecisionBoundaryDisplay.from_model<sanguine.Error>(x, 300, 1.0) { p => m.predict_proba(p)? }?.response.data }?
+}
