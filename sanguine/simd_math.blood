@@ -106,3 +106,19 @@ pub fn xlogy(x: simd<f64, 4>, y: simd<f64, 4>) -> simd<f64, 4> {
     let absent = x == splat(0.0)
     std.simd.f64x4.select(absent, splat(0.0), x * ln(std.simd.f64x4.select(absent, splat(1.0), y)))
 }
+
+/// Square root. `std.simd.f64x4.sqrt` in Blood 0.0.23 is a call that passes its lanes through memory.
+/// Spelled out here, the four lanes compile to two instructions.
+@inline(always)
+pub fn sqrt(v: simd<f64, 4>) -> simd<f64, 4> {
+    let xs = std.simd.f64x4.to_array(v)
+    std.simd.f64x4.from_array([xs[0].sqrt(), xs[1].sqrt(), xs[2].sqrt(), xs[3].sqrt()])
+}
+
+/// `|v|`. Twice as fast as `kernel.magnitude` in `pairs.each_pair`, and five times slower in
+/// `kernel.sum_pairs`, where the compiler does not merge the lanes again. Measure before switching.
+@inline(always)
+pub fn abs(v: simd<f64, 4>) -> simd<f64, 4> {
+    let xs = std.simd.f64x4.to_array(v)
+    std.simd.f64x4.from_array([xs[0].abs(), xs[1].abs(), xs[2].abs(), xs[3].abs()])
+}

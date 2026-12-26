@@ -47,3 +47,9 @@ test "xlogy is zero where x is zero" {
     let got = std.simd.f64x4.to_array(xlogy(std.simd.f64x4.from_array(x), std.simd.f64x4.from_array(y)))
     for v in got { assert v == 0.0 }
 }
+
+test "sqrt and abs work lane by lane" {
+    let v = std.simd.f64x4.from_array([4.0, -2.0, 0.0, 1e300])
+    assert std.simd.f64x4.to_array(abs(v)) == [4.0, 2.0, 0.0, 1e300]
+    assert std.simd.f64x4.to_array(sqrt(abs(v))) == [2.0, 1.4142135623730951, 0.0, 1e150]
+}
