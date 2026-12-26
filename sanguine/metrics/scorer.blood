@@ -1,0 +1,45 @@
+/// Scores that ask a model for what they need, so that model selection can treat them all alike.
+namespace sanguine.metrics
+
+/// What a score needs to know from a model.
+@derive(Copy, Eq)
+pub enum Answer {
+    /// One column with the predicted label or value of every row.
+    Predictions
+    /// How sure the model is: one column for two classes, else a column per class. Shares do as well.
+    Decisions
+    /// The share of every class, which add up to 1 in each row.
+    Shares
+}
+
+/// Whether a good model has a high or a low value.
+@derive(Copy, Eq)
+pub enum Aim { High, Low }
+
+/// Turns a metric into a score where higher is always better.
+pub struct Scorer {
+    pub answer: Answer
+    pub aim: Aim
+    /// Takes the true targets, the answers of the model and the weights, which may be empty.
+    pub measure: fn([f64], sanguine.Matrix, [f64]) -> Result<f64, sanguine.Error>
+}
+
+/// `aim` is `Low` for a loss, whose score is its negative. Settings of the metric go inside `measure`.
+/// sklearn: metrics.make_scorer
+pub fn Scorer.new(answer: Answer, aim: Aim, measure: fn([f64], sanguine.Matrix, [f64]) -> Result<f64, sanguine.Error>) -> Scorer { Scorer { answer, aim, measure } }
+
+/// Asks the model for what the metric needs and scores it. `ask` gives the answers for the rows that belong to `y_true`.
+pub fn Scorer.score<E>(s: Scorer, y_true: [f64], weights: [f64], ask: Answer -> sanguine.Matrix fails E) -> f64 fails { sanguine.Error, E } {
+    s.score_answers(y_true, ask(s.answer)?, weights)?
+}
+
+priv fn Scorer.score_answers(s: Scorer, y_true: [f64], answers: sanguine.Matrix, weights: [f64]) -> f64 fails { sanguine.Error } {
+    sanguine.check_paired(y_true.len(), answers.rows)?
+    if s.answer == .Predictions && answers.cols != 1 { fail .Shape { expected: 1, actual: answers.cols } }
+    let measure = s.measure
+    let value = match measure(y_true, answers, weights) {
+        .Ok(v) => v
+        .Err(e) => fail e.clone()
+    }
+    if s.aim == .Low { -value } else { value }
+}

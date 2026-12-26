@@ -1,0 +1,35 @@
+namespace sanguine.metrics
+
+const TWO_TRUE: [f64; 8] = [0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0]
+const TWO_SURE: [f64; 8] = [0.1, 0.8, 0.4, 0.35, 0.9, 0.6, 0.55, 0.3]
+
+fn two_answers(kind: Answer) -> sanguine.Matrix {
+    match kind {
+        .Predictions => sanguine.Matrix { rows: 8, cols: 1, data: [if v >= 0.5 { 1.0f64 } else { 0.0 } for v in TWO_SURE] }
+        .Decisions => sanguine.Matrix { rows: 8, cols: 1, data: TWO_SURE.to_vec() }
+        .Shares => {
+            let out = sanguine.Matrix.zeros(8, 2)
+            for i in 0..8 {
+                out.set(i, 0, 1.0 - TWO_SURE[i])
+                out.set(i, 1, TWO_SURE[i])
+            }
+            out
+        }
+    }
+}
+
+test "Scorer.new matches scikit-learn" {
+    let f2 = Scorer.new(.Predictions, .High, { t, p, w => try fbeta_score(t, p.data, w, .Binary { positive: 1.0 }, 2.0) })
+    let weights: [f64; 8] = [1.0, 2.0, 1.0, 1.0, 0.5, 1.0, 1.0, 3.0]
+    assert (f2.score<sanguine.Error>(TWO_TRUE, [], two_answers)? - 0.625).abs() < 1e-14
+    assert (f2.score<sanguine.Error>(TWO_TRUE, weights, two_answers)? - 0.5072463768115942).abs() < 1e-14
+    let loss = Scorer.new(.Shares, .Low, { t, p, w => try log_loss(t, p, [], w) })
+    assert (loss.score<sanguine.Error>(TWO_TRUE, [], two_answers)? + 0.5623798459440228).abs() < 1e-14
+}
+
+test "Scorer.score passes on failures" {
+    let loss = Scorer.new(.Predictions, .Low, { t, p, w => try mean_squared_error(t, p.data, w) })
+    assert (try loss.score<sanguine.Error>(TWO_TRUE, [1.0], two_answers)) == .Err(.Shape { expected: 8, actual: 1 })
+    assert (try loss.score<sanguine.Error>([1.0], [], two_answers)) == .Err(.Shape { expected: 1, actual: 8 })
+    assert (try loss.score<sanguine.Error>(TWO_TRUE, [], { _ => two_answers(.Shares) })) == .Err(.Shape { expected: 1, actual: 2 })
+}

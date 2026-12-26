@@ -629,3 +629,18 @@ fn DistanceMetric_mahalanobis(mut c: Case) needs { sanguine.linalg.Products, std
     let metric = sanguine.metrics.DistanceMetric.Mahalanobis(v)
     c.run() { metric.pairwise(x, x)?.data }?
 }
+
+/// Answers of a model for two classes that is right most of the time.
+fn two_class_answers(n: u64) -> (Vec<f64>, sanguine.Matrix) {
+    let r = sanguine.random.State.seeded(0)
+    let y = [if v < 0.5 { 1.0f64 } else { 0.0 } for v in r.units(n)]
+    let noise = r.normals(n)
+    (y.clone(), sanguine.Matrix { rows: n, cols: 1, data: [y[i] + noise[i] for i in 0..n] })
+}
+
+fn made_scorer(mut c: Case) fails { sanguine.Error } {
+    let (y, sure) = two_class_answers(100_000)
+    let labels = sanguine.Matrix { rows: y.len(), cols: 1, data: [if v >= 0.5 { 1.0f64 } else { 0.0 } for v in sure.data] }
+    let scorer = sanguine.metrics.Scorer.new(.Predictions, .High, { t, p, w => try sanguine.metrics.fbeta_score(t, p.data, w, .Binary { positive: 1.0 }, 2.0) })
+    c.run() { [scorer.score<sanguine.Error>(y, [], { _ => labels.clone() })?] }?
+}

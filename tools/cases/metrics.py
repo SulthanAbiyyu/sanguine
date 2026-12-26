@@ -1,5 +1,6 @@
 import numpy as np
 from sklearn import metrics
+from sklearn.base import BaseEstimator, ClassifierMixin
 
 from cases import case
 
@@ -558,3 +559,32 @@ def DistanceMetric_mahalanobis():
     v = np.eye(20) + 0.3 * (np.eye(20, k=1) + np.eye(20, k=-1))
     metric = metrics.DistanceMetric.get_metric("mahalanobis", VI=v)
     return lambda: metric.pairwise(x, x)
+
+class Fixed(ClassifierMixin, BaseEstimator):
+    """A model for the classes 0 and 1 whose answers are known beforehand."""
+
+    def __init__(self, sure):
+        self.sure = sure
+        self.labels = (sure >= 0.5).astype(float)
+        self.classes_ = np.array([0.0, 1.0])
+
+    def fit(self, x, y):
+        return self
+
+    def predict(self, x):
+        return self.labels
+
+    def decision_function(self, x):
+        return self.sure
+
+
+def two_class_answers(n):
+    r = np.random.RandomState(0)
+    y = (r.random_sample(n) < 0.5).astype(float)
+    return y, Fixed(y + r.randn(n))
+
+@case("F2 of 100000 predictions", features=["metrics.make_scorer"], tolerance=1e-12)
+def make_scorer():
+    y, model = two_class_answers(100_000)
+    scorer = metrics.make_scorer(metrics.fbeta_score, beta=2)
+    return lambda: scorer(model, None, y)
