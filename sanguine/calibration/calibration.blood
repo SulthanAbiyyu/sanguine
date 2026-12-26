@@ -1,0 +1,74 @@
+/// Chances that can be taken at their word: of the rows with 0.8, about 80% are in the class.
+namespace sanguine.calibration
+
+/// How to cut the chances into bins.
+@derive(Copy, Eq)
+pub enum Cuts {
+    /// Bins of the same width.
+    Even
+    /// Bins with about as many rows each.
+    Full
+}
+
+/// For each bin that has rows, the share of rows in the class and the mean chance.
+pub struct Curve {
+    pub shares: Vec<f64> = []
+    pub chances: Vec<f64> = []
+}
+
+/// Compares the chances of the class `positive` with how often it came up.
+/// sklearn: calibration.calibration_curve
+pub fn calibration_curve(y_true: [f64], chances: [f64], positive: f64, bins: u64, cuts: Cuts) -> Curve fails { sanguine.Error } {
+    sanguine.check_paired(y_true.len(), chances.len())?
+    if y_true.is_empty() { fail .Empty }
+    if bins == 0 { fail .InvalidParameter { name: "bins" } }
+    for v in chances { if !(v >= 0.0 && v <= 1.0) { fail .InvalidParameter { name: "chances" } } }
+    // Rows of the class and of any single other one.
+    let other = std.f64.NAN
+    for v in y_true {
+        if v == positive || v == other { continue }
+        if !other.is_nan() || v.is_nan() { fail .InvalidTarget }
+        other = v
+    }
+    let step = 1.0 / bins.to_f64()
+    let edges = Vec.with_capacity<f64>(bins - 1)
+    if cuts == .Even { for b in 1..bins { edges.push(b.to_f64() * step) } } else {
+        let sorted = chances.to_vec()
+        sorted.sort_by { a, b => std.Ord.cmp(a, b) }
+        for b in 1..bins {
+            let at = b.to_f64() * step * 100.0 / 100.0 * (sorted.len() - 1).to_f64()
+            let low = at.floor().to_u64()
+            let (a, z, t) = (sorted[low], sorted[std.num.min(low + 1, sorted.len() - 1)], at - at.floor())
+            // As numpy does it, which matters to the last digit for chances on the edge.
+            edges.push(if t >= 0.5 { z - (z - a) * (1.0 - t) } else { a + (z - a) * t })
+        }
+    }
+    let (counts, sums, right): (Vec<f64>, Vec<f64>, Vec<f64>) = (Vec.filled(bins, 0.0), Vec.filled(bins, 0.0), Vec.filled(bins, 0.0))
+    for i in 0..chances.len() {
+        let v = chances[i]
+        // The number of edges below `v`.
+        let place = if cuts == .Even {
+            let guess = std.num.min((v * bins.to_f64()).to_u64(), bins - 1)
+            while guess > 0 && !(edges[guess - 1] < v) { guess -= 1 }
+            while guess < bins - 1 && edges[guess] < v { guess += 1 }
+            guess
+        } else {
+            let (low, high): (u64, u64) = (0, bins - 1)
+            while low < high {
+                let mid = (low + high) / 2
+                if edges[mid] < v { low = mid + 1 } else { high = mid }
+            }
+            low
+        }
+        counts[place] += 1.0
+        sums[place] += v
+        if y_true[i] == positive { right[place] += 1.0 }
+    }
+    let out = Curve {}
+    for b in 0..bins {
+        if counts[b] == 0.0 { continue }
+        out.shares.push(right[b] / counts[b])
+        out.chances.push(sums[b] / counts[b])
+    }
+    out
+}

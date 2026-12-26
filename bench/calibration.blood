@@ -1,0 +1,12 @@
+namespace bench
+
+
+fn calibration_curve(mut c: Case) fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let (t, u) = (r.units(1_000_000), r.units(1_000_000))
+    let y = [if u[i] < t[i] { 1.0f64 } else { 0.0 } for i in 0u64..1_000_000]
+    c.run() { let got = sanguine.calibration.calibration_curve(y, t, 1.0, 20, .Even)?
+ let out = got.shares.clone()
+ out.append_copy(got.chances)
+ out }?
+}
