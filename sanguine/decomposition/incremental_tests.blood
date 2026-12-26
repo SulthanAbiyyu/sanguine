@@ -1,0 +1,15 @@
+namespace sanguine.decomposition
+
+test "IncrementalPCA matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = sample(40, 5)
+        let m = IncrementalPCA { count: .Some(2), batch: .Some(13) }
+        m.fit(x)?
+        assert near(m.axes.components.data, [0.1975632611869052, 0.24226721094895198, 0.28620304427535315, 0.24469239378982358, 0.8720600932258834, 0.022459040531492305, 0.030937452288027134, -0.009279533578793358, 0.9592533092524219, -0.2797953618078186], 1e-10) && near(m.axes.variance, [37.633539709398214, 19.558452989505188], 1e-10) && near(m.axes.shares, [0.5012861332647478, 0.260522431518738], 1e-10)
+        assert near([m.axes.noise], [2.8160745741391033], 1e-10) && near(m.axes.mean, [1.5443183625851111, 3.81233255990725, 3.102411318767922, 3.0094865677363174, 3.648772569576213], 1e-12) && near(m.axes.transform(x)?.data[..6], [4.7940975767454574, -3.2898580927702303, -3.0685844980706767, 0.8580242748540092, -0.8245188683030262, 5.478093103768023], 1e-10)
+        let all = IncrementalPCA {}
+        all.fit(x)?
+        assert near(all.axes.variance, [37.92381445366674, 19.881382877382006, 11.729956233511901, 4.626350680906924, 0.9124649152203569], 1e-10) && all.seen == 40
+        assert try { all.partial_fit(sample(3, 4))? } is .Err(.Shape { .. })
+    }
+}

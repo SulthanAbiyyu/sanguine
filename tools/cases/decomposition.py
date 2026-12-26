@@ -29,3 +29,8 @@ def PCA_few():
 def TruncatedSVD():
     x = driven(5_000, 200)
     return lambda: decomposition.TruncatedSVD(5, random_state=0).fit_transform(x)
+
+@case("20000 rows, 60 columns, 5 directions, fit and transform", features=['decomposition.IncrementalPCA'], tolerance=1e-8)
+def IncrementalPCA():
+    x = driven(20_000, 60)
+    return lambda: decomposition.IncrementalPCA(5).fit(x).transform(x)
