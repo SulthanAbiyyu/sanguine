@@ -111,6 +111,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "dcg_score" => dcg_score(mut c)?
             "ndcg_score" => ndcg_score(mut c)?
             "coverage_error" => coverage_error(mut c)?
+            "label_ranking_average_precision_score" => label_ranking_average_precision_score(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

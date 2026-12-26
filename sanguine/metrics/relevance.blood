@@ -107,3 +107,28 @@ pub fn coverage_error(relevant: sanguine.Matrix, scores: sanguine.Matrix, weight
     }
     sum / sanguine.kernel.total_weight(scores.rows, weights)
 }
+
+/// For each relevant label, the fraction of labels ranked at or above it that are relevant too, averaged. A row where no label or every label is relevant scores 1.
+/// sklearn: metrics.label_ranking_average_precision_score
+pub fn label_ranking_average_precision_score(relevant: sanguine.Matrix, scores: sanguine.Matrix, weights: [f64]) -> f64 fails { sanguine.Error } {
+    check_indicators(relevant, scores, weights)?
+    average_rankings(relevant, scores, weights) { items =>
+        let total = 0.0
+        for item in items { total += item.relevance }
+        let hits = 0.0
+        let sum = 0.0
+        let i: u64 = 0
+        while i < items.len() {
+            let end = i
+            let tied = 0.0
+            while end < items.len() && items[end].score == items[i].score {
+                tied += items[end].relevance
+                end += 1
+            }
+            hits += tied
+            sum += tied * hits / end.to_f64()
+            i = end
+        }
+        if total == 0.0 { 1.0 } else { sum / total }
+    }
+}

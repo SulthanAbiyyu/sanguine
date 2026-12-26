@@ -40,3 +40,8 @@ test "coverage_error matches scikit-learn" {
     assert coverage_error(relevant_labels(), label_scores(), [])? == 2.0
     assert try { coverage_error(graded_relevance(), graded_scores(), [])? } is .Err(.InvalidTarget)
 }
+
+test "label_ranking_average_precision_score matches scikit-learn" {
+    assert close(label_ranking_average_precision_score(relevant_labels(), label_scores(), [])?, 0.6944444444444443)
+    assert label_ranking_average_precision_score(sanguine.Matrix.zeros(3, 3), label_scores(), [])? == 1.0
+}

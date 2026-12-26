@@ -376,3 +376,8 @@ fn coverage_error(mut c: Case) fails { sanguine.Error } {
     let (relevant, scores) = relevance_pair(5_000, 20, 2)
     c.run() { [sanguine.metrics.coverage_error(relevant, scores, [])?] }?
 }
+
+fn label_ranking_average_precision_score(mut c: Case) fails { sanguine.Error } {
+    let (relevant, scores) = relevance_pair(5_000, 20, 2)
+    c.run() { [sanguine.metrics.label_ranking_average_precision_score(relevant, scores, [])?] }?
+}
