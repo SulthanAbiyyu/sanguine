@@ -104,6 +104,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "mutual_info_score" => mutual_info_score(mut c)?
             "homogeneity_completeness_v_measure" => homogeneity_completeness_v_measure(mut c)?
             "homogeneity_score" => homogeneity_score(mut c)?
+            "completeness_score" => completeness_score(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

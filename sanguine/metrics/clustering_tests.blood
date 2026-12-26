@@ -70,3 +70,9 @@ test "homogeneity_score separates splitting from merging" {
     assert homogeneity_score(HALVES, split)? == 1.0
     assert homogeneity_score(split, HALVES)? == 0.5
 }
+
+test "completeness_score separates splitting from merging" {
+    let split: [f64; 4] = [0.0, 1.0, 2.0, 3.0]
+    assert completeness_score(HALVES, split)? == 0.5
+    assert completeness_score(split, HALVES)? == 1.0
+}

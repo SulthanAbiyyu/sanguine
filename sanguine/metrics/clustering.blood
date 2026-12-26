@@ -173,3 +173,9 @@ pub fn homogeneity_completeness_v_measure(y_true: [f64], y_pred: [f64], beta: f6
 pub fn homogeneity_score(y_true: [f64], y_pred: [f64]) -> f64 fails { sanguine.Error } {
     homogeneity_completeness_v_measure(y_true, y_pred, 1.0)?.homogeneity
 }
+
+/// 1 when every class falls in a single predicted group.
+/// sklearn: metrics.completeness_score
+pub fn completeness_score(y_true: [f64], y_pred: [f64]) -> f64 fails { sanguine.Error } {
+    homogeneity_completeness_v_measure(y_true, y_pred, 1.0)?.completeness
+}
