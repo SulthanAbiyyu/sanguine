@@ -184,3 +184,18 @@ test "orthonormal keeps the space and squares off the columns" (seed: u64) {
         assert is_orthonormal(flip(orthonormal(x, 9, 4).data, 9, 4), 9)
     }
 }
+
+test "Cholesky.inverse_factor undoes the factor" (seed: u64) {
+    let n = 3 * seed + 1
+    let r = sanguine.random.State.seeded(seed)
+    let a = r.normals(n * n)
+    let square: Vec<f64> = Vec.filled(n * n, 0.0)
+    provide { std.tasks.PoolTasks, Pure } {
+        Products.multiply(n, n, n, a, .AsStored, a, .Flipped, mut square)
+        for i in 0..n { square[i * n + i] += 1.0 }
+        let c = Cholesky.new(square, n)?
+        let both: Vec<f64> = Vec.filled(n * n, 0.0)
+        Products.multiply(n, n, n, c.inverse_factor(), .AsStored, c.lower, .AsStored, mut both)
+        for i in 0..n * n { assert (both[i] - (if i % (n + 1) == 0 { 1.0 } else { 0.0 })).abs() < 1e-10 }
+    }
+}
