@@ -94,6 +94,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "roc_curve" => roc_curve(mut c)?
             "roc_auc_score" => roc_auc_score(mut c)?
             "precision_recall_curve" => precision_recall_curve(mut c)?
+            "average_precision_score" => average_precision_score(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

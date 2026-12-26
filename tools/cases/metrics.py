@@ -251,3 +251,8 @@ def roc_auc_score():
 def precision_recall_curve():
     y_true, score = binary_scores(50_000)
     return lambda: metrics.precision_recall_curve(y_true, score)[0]
+
+@case("50000 binary labels and distinct scores", features=['metrics.average_precision_score'], tolerance=1e-12)
+def average_precision_score():
+    y_true, score = binary_scores(50_000)
+    return lambda: metrics.average_precision_score(y_true, score)

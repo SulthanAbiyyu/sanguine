@@ -282,3 +282,8 @@ fn precision_recall_curve(mut c: Case) fails { sanguine.Error } {
     let (y_true, score) = binary_scores(50_000)
     c.run() { sanguine.metrics.precision_recall_curve(y_true, score, 1.0, [])?.precision }?
 }
+
+fn average_precision_score(mut c: Case) fails { sanguine.Error } {
+    let (y_true, score) = binary_scores(50_000)
+    c.run() { [sanguine.metrics.average_precision_score(y_true, score, 1.0, [])?] }?
+}
