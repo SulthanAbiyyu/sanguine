@@ -169,3 +169,37 @@ pub fn OneVsOneClassifier.predict<M, E>(m: OneVsOneClassifier<M>, x: sanguine.Ma
     if m.classes.len() == 2 { return [if scores.at(i, 1) > told.cut() { m.classes[1] } else { m.classes[0] } for i in 0..x.rows] }
     [m.classes[top(scores.row(i))] for i in 0..x.rows]
 }
+
+/// Gives every class a random word of zeros and ones, with a model per letter. The answer is the class whose
+/// word is closest to what the models say.
+/// sklearn: multiclass.OutputCodeClassifier
+pub struct OutputCodeClassifier<M> {
+    pub classes: Vec<f64>
+    pub models: Vec<Side<M>>
+    /// A word per class. Has -1 instead of 0 for `Decisions`.
+    pub code_book: sanguine.Matrix
+}
+
+/// `size` is the number of models per class. `fit` trains a model for the targets 0 and 1.
+pub fn OutputCodeClassifier.fit<M, E>(x: sanguine.Matrix, y: [f64], size: f64, told: Told, seed: u64, fit: (sanguine.Matrix, Vec<f64>) -> M fails E) -> OutputCodeClassifier<M> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.rows, y.len())?
+    let classes = sanguine.labels.distinct(y)?
+    let k = classes.len()
+    if !(size > 0.0) || (k.to_f64() * size).to_u64() == 0 { fail sanguine.Error.InvalidParameter { name: "size" } }
+    let count = (k.to_f64() * size).to_u64()
+    let low: f64 = if told == .Decisions { -1.0 } else { 0.0 }
+    let r = sanguine.random.State.seeded(seed)
+    let code_book = sanguine.Matrix { rows: k, cols: count, data: [if u > 0.5 { 1.0f64 } else { low } for u in r.units(k * count)] }
+    let places = sanguine.labels.Encoder.new(classes.clone()).encode(y)?
+    let models: Vec<Side<M>> = []
+    for t in 0..count { models.push(trained<M, E>(x, [if code_book.at(c.to_u64(), t) == 1.0 { 1.0 } else { 0.0 } for c in places], low, fit)?) }
+    OutputCodeClassifier<M> { classes, models, code_book }
+}
+
+pub fn OutputCodeClassifier.predict<M, E>(m: OutputCodeClassifier<M>, x: sanguine.Matrix, score: (M, sanguine.Matrix) -> Vec<f64> fails E) -> Vec<f64> fails { sanguine.Error, E } {
+    let scores = table<M, E>(m.models, x, score)?
+    [{
+        let far = [-sanguine.kernel.sum_pairs(scores.row(i), m.code_book.row(c), []) { a, b => (a - b) * (a - b) } for c in 0..m.classes.len()]
+        m.classes[top(far)]
+    } for i in 0..x.rows]
+}

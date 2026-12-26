@@ -80,3 +80,16 @@ test "OneVsOneClassifier matches scikit-learn" {
         assert (try OneVsOneClassifier.fit<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.x, [1.0 for _ in 0u64..60], { a, b => logit(a, b)? })).is_err()
     }
 }
+
+test "OutputCodeClassifier matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let t = told4()
+        let m = OutputCodeClassifier.fit<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.x, t.y, 2.0, .Decisions, 0, { a, b => logit(a, b)? })?
+        assert m.code_book.data == [1.0, 1.0, 1.0, 1.0, -1.0, 1.0, -1.0, 1.0, 1.0, -1.0, 1.0, 1.0, 1.0, 1.0, -1.0, -1.0, -1.0, 1.0, 1.0, 1.0, 1.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0, 1.0, 1.0, -1.0, -1.0, 1.0]
+        assert m.predict<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.q, { m, a => m.decision_function(a)?.data.clone() })? == [0.0, 3.0, 2.0, 3.0, 0.0, 2.0, 2.0, 3.0, 0.0]
+        let n = OutputCodeClassifier.fit<sanguine.naive_bayes.GaussianNB, sanguine.Error>(t.x, t.y, 1.5, .Chances, 1, { a, b => bayes(a, b)? })?
+        assert n.code_book.data == [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0]
+        assert n.predict<sanguine.naive_bayes.GaussianNB, sanguine.Error>(t.q, { m, a => m.predict_proba(a)?.column(1) })? == [2.0, 3.0, 2.0, 3.0, 0.0, 2.0, 2.0, 3.0, 0.0]
+        assert (try OutputCodeClassifier.fit<sanguine.naive_bayes.GaussianNB, sanguine.Error>(t.x, t.y, 0.1, .Chances, 1, { a, b => bayes(a, b)? })).is_err()
+    }
+}

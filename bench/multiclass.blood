@@ -26,3 +26,9 @@ fn OneVsOneClassifier(mut c: Case) needs { sanguine.linalg.Products } fails { sa
     c.run() { let m = sanguine.multiclass.OneVsOneClassifier.fit<sanguine.linear_model.LogisticRegression, sanguine.Error>(x, y, { a, b => logit(a, b)? })?
  m.predict<sanguine.linear_model.LogisticRegression, sanguine.Error>(x, .Decisions, { m, a => m.decision_function(a)?.data.clone() })? }?
 }
+
+fn OutputCodeClassifier(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = camps(5000, 20, 6)
+    c.run() { let m = sanguine.multiclass.OutputCodeClassifier.fit<sanguine.linear_model.LogisticRegression, sanguine.Error>(x, y, 1.5, .Decisions, 0, { a, b => logit(a, b)? })?
+ m.predict<sanguine.linear_model.LogisticRegression, sanguine.Error>(x, { m, a => m.decision_function(a)?.data.clone() })? }?
+}
