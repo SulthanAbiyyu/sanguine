@@ -14,3 +14,10 @@ fn empirical_covariance(mut c: Case) needs { sanguine.linalg.Products, std.tasks
     let x = mixed(20_000, 60)
     c.run() { sanguine.covariance.empirical_covariance(x, true)?.data.clone() }?
 }
+
+fn EmpiricalCovariance(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = mixed(20_000, 60)
+    c.run() { let m = sanguine.covariance.EmpiricalCovariance {}
+ m.fit(x)?
+ m.gauss.mahalanobis(x)? }?
+}

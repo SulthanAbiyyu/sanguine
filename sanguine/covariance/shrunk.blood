@@ -58,3 +58,13 @@ pub fn Gauss.error_norm(g: Gauss, other: sanguine.Matrix) -> f64 fails { sanguin
     if other.rows != g.covariance.rows || other.cols != g.covariance.cols { fail .Shape { expected: g.covariance.rows, actual: other.rows } }
     sanguine.kernel.sum_pairs(g.covariance.data, other.data, []) { a, b => (a - b) * (a - b) } / g.covariance.rows.to_f64()
 }
+
+/// The covariance of the training rows as it is.
+/// sklearn: covariance.EmpiricalCovariance
+pub struct EmpiricalCovariance {
+    /// Takes the means as 0 when off.
+    pub centered: bool = true
+    pub gauss: Gauss = Gauss {}
+}
+
+pub fn EmpiricalCovariance.fit(mut m: EmpiricalCovariance, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { m.gauss = estimate(x, m.centered)? }

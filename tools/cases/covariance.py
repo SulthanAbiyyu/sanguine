@@ -15,3 +15,8 @@ def mixed(rows, cols):
 def empirical_covariance():
     x = mixed(20_000, 60)
     return lambda: covariance.empirical_covariance(x)
+
+@case("20000 rows, 60 columns, with distances of all rows", features=['covariance.EmpiricalCovariance'], tolerance=1e-9)
+def EmpiricalCovariance():
+    x = mixed(20_000, 60)
+    return lambda: covariance.EmpiricalCovariance().fit(x).mahalanobis(x)
