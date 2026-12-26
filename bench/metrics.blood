@@ -19,3 +19,8 @@ fn mean_squared_error(mut c: Case) fails { sanguine.Error } {
     let (y_true, y_pred) = regression_pair(100_000, false)
     c.run() { [sanguine.metrics.mean_squared_error(y_true, y_pred, [])?] }?
 }
+
+fn root_mean_squared_error(mut c: Case) fails { sanguine.Error } {
+    let (y_true, y_pred) = regression_pair(100_000, false)
+    c.run() { [sanguine.metrics.root_mean_squared_error(y_true, y_pred, [])?] }?
+}

@@ -52,6 +52,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "random_state" => random_state(mut c)
             "mean_absolute_error" => mean_absolute_error(mut c)?
             "mean_squared_error" => mean_squared_error(mut c)?
+            "root_mean_squared_error" => root_mean_squared_error(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

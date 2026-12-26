@@ -20,3 +20,8 @@ def mean_absolute_error():
 def mean_squared_error():
     y_true, y_pred = regression_pair(100_000)
     return lambda: metrics.mean_squared_error(y_true, y_pred)
+
+@case("100000 targets and predictions", features=["metrics.root_mean_squared_error"], tolerance=1e-12)
+def root_mean_squared_error():
+    y_true, y_pred = regression_pair(100_000)
+    return lambda: metrics.root_mean_squared_error(y_true, y_pred)
