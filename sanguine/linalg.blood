@@ -445,3 +445,65 @@ pub fn Svd.fix_signs(mut m: Svd, by_rows: bool) {
         for j in 0..m.vt.cols { m.vt.data[k * m.vt.cols + j] = -m.vt.at(k, j) }
     }
 }
+
+/// Coefficients that bring `x beta` closest to `y`, the shortest such vector when there are several.
+/// Ignores directions whose singular value is at most `tolerance` times the largest.
+pub fn least_squares(x: sanguine.Matrix, y: [f64], tolerance: f64) -> Vec<f64> needs { Products } fails { sanguine.Error } {
+    sanguine.check_paired(x.rows, y.len())?
+    let n = x.cols
+    if x.rows >= n {
+        let gram: Vec<f64> = Vec.filled(n * n, 0.0)
+        Products.multiply(n, x.rows, n, x.data, .Flipped, x.data, .AsStored, mut gram)
+        let factor = try Cholesky.new(gram, n)
+        if factor is .Ok(c) {
+            // Squaring `x` squares its condition number, so this shortcut is only for tame matrices.
+            if c.smallest() > std.f64.max(1e-5, 10.0 * tolerance) * largest(gram, n) {
+                let beta = times_flipped(x, y)
+                c.solve(mut beta)
+                // One correction from the residual wins back the digits that squaring lost.
+                let rest = y.to_vec()
+                for i in 0..x.rows { rest[i] -= sanguine.kernel.dot(x.row(i), beta) }
+                let step = times_flipped(x, rest)
+                c.solve(mut step)
+                for j in 0..n { beta[j] += step[j] }
+                return beta
+            }
+        }
+    }
+    let parts = svd(x)?
+    let beta: Vec<f64> = Vec.filled(n, 0.0)
+    for k in 0..parts.s.len() {
+        if parts.s[k] <= tolerance * parts.s[0] || parts.s[k] == 0.0 { continue }
+        let along = sanguine.kernel.dot(parts.u.column(k), y) / parts.s[k]
+        sanguine.kernel.add_scaled(mut beta, along, parts.vt.row(k))
+    }
+    beta
+}
+
+/// `x^T y`
+pub fn times_flipped(x: sanguine.Matrix, y: [f64]) -> Vec<f64> requires x.rows == y.len() {
+    let out: Vec<f64> = Vec.filled(x.cols, 0.0)
+    for i in 0..x.rows { sanguine.kernel.add_scaled(mut out, y[i], x.row(i)) }
+    out
+}
+
+/// Upper bound on the largest singular value of `x`, from the trace of `x^T x`.
+priv fn largest(gram: [f64], n: u64) -> f64 {
+    let trace: f64 = 0.0
+    for i in 0..n { trace += gram[i * n + i] }
+    trace.sqrt()
+}
+
+/// Estimates the smallest singular value of the matrix whose square was factored, by solving again
+/// and again, which pulls any vector towards the direction that shrinks most.
+priv fn Cholesky.smallest(c: Cholesky) -> f64 {
+    let v = [1.0 + 0.37 * (i % 7).to_f64() for i in 0..c.n]
+    let growth: f64 = 0.0
+    for _ in 0..8 {
+        let size = sanguine.kernel.dot(v, v).sqrt()
+        for x in mut v { x = x / size }
+        c.solve(mut v)
+        growth = sanguine.kernel.dot(v, v).sqrt()
+    }
+    1.0 / growth.sqrt()
+}
