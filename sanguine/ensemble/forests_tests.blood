@@ -137,3 +137,19 @@ test "ExtraTreesRegressor matches scikit-learn" {
         }
     }
 }
+
+test "RandomTreesEmbedding matches scikit-learn" {
+    provide { std.tasks.PoolTasks } {
+        let t = groups()
+        let m = RandomTreesEmbedding { count: 6, seed: 7 }
+        assert (try m.transform(t.q)).is_err()
+        m.fit(t.x, [])?
+        let got = m.transform(t.q)?
+        assert got.cols == 125 && got.places == [14, 37, 56, 76, 100, 112, 0, 29, 46, 86, 95, 122, 23, 42, 65, 86, 100, 118, 3, 29, 46, 86, 100, 121, 2, 29, 48, 86, 100, 117, 16, 40, 62, 71, 100, 114, 7, 34, 50, 76, 100, 119, 7, 33, 53, 86, 100, 117, 16, 37, 64, 71, 100, 106]
+        assert m.transform(t.x)?.rows == 60 && m.leaves.len() == 6
+        m.limits = sanguine.tree.Limits { max_depth: .Some(2), min_leaf: 4 }
+        m.fit(t.x, [])?
+        let small = m.transform(t.q)?
+        assert small.cols == 16 && small.places == [1, 3, 7, 10, 12, 15, 0, 3, 5, 11, 12, 15, 1, 4, 8, 11, 12, 15, 0, 3, 5, 11, 12, 15, 0, 3, 5, 11, 12, 15, 1, 4, 7, 9, 12, 15, 0, 3, 5, 10, 12, 15, 0, 3, 6, 11, 12, 15, 1, 3, 7, 9, 12, 13]
+    }
+}

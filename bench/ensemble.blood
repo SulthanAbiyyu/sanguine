@@ -32,3 +32,10 @@ fn ExtraTreesRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.E
  m.fit(x, y, [])?
  m.predict(x)? }?
 }
+
+fn RandomTreesEmbedding(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = hills(50_000, 20)
+    c.run() { let m = sanguine.ensemble.RandomTreesEmbedding {}
+ m.fit(x, [])?
+ [v.to_f64() for v in m.transform(x)?.places] }?
+}

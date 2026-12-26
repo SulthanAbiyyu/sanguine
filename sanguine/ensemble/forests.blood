@@ -258,3 +258,62 @@ pub fn ExtraTreesRegressor.predict(m: ExtraTreesRegressor, x: sanguine.Matrix) -
 
 /// The part of the variance that the forest explains.
 pub fn ExtraTreesRegressor.score(m: ExtraTreesRegressor, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.r2_score(y, m.predict(x)?, [])? }
+
+/// Turns every row into zeros and ones that tell its leaf in each of many random trees.
+/// sklearn: ensemble.RandomTreesEmbedding
+pub struct RandomTreesEmbedding {
+    pub count: u64 = 100
+    pub limits: sanguine.tree.Limits = sanguine.tree.Limits { max_depth: .Some(5) }
+    pub seed: u64 = 0
+    pub forest: Forest = Forest {}
+    /// The leaves of each tree.
+    pub leaves: Vec<Vec<u32>> = []
+    /// The column of each node, for every tree.
+    pub columns: Vec<Vec<u64>> = []
+}
+
+pub fn RandomTreesEmbedding.fit(mut m: RandomTreesEmbedding, x: sanguine.Matrix, weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    // The trees learn random numbers, so where they split only depends on the rows.
+    let r = sanguine.random.State.seeded(m.seed)
+    let l = m.limits
+    let limits = sanguine.tree.Limits { max_depth: l.max_depth, min_split: l.min_split, min_leaf: l.min_leaf, min_leaf_share: l.min_leaf_share, max_features: .Some(1), max_leaves: l.max_leaves, min_decrease: l.min_decrease }
+    let how = sanguine.tree.Grove { trees: m.count, criterion: .SquaredError, limits, splitter: .Random, seed: m.seed }
+    m.forest.grow(x, sanguine.tree.Goal { criterion: .SquaredError, classes: 0, codes: [], y: r.units(x.rows) }, weights, how, false)?
+    m.leaves = []
+    m.columns = []
+    let next: u64 = 0
+    // Leaves that no row reaches, which only happens to rows without weight, get no column.
+    for t in m.forest.trees {
+        let used: Vec<bool> = Vec.filled(t.len(), false)
+        for leaf in t.apply(x) { used[leaf.to_u64()] = true }
+        let own: Vec<u64> = Vec.filled(t.len(), 0xffff_ffff)
+        for i in 0..t.len() { if used[i] {
+            own[i] = next
+            next += 1
+        } }
+        m.leaves.push([i.to_u32() for i in 0..t.len() if used[i]])
+        m.columns.push(own)
+    }
+}
+
+pub fn RandomTreesEmbedding.transform(m: RandomTreesEmbedding, x: sanguine.Matrix) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let trees = m.forest.trees.view_of()
+    if trees.is_empty() { fail .NotFitted }
+    trees[0].check(x)?
+    let count = trees.len()
+    let cols: u64 = 0
+    for own in m.leaves { cols += own.len() }
+    let walkers = std.tasks.par_map(trees) { t => t.walker() }
+    let places: Vec<u64> = Vec.filled(x.rows * count, 0)
+    let block = std.num.max(sanguine.parallel.block_rows(4 * count * (trees[0].depth + 1)), 64)
+    std.tasks.par_for_chunks_mut(mut places, block * count) { index, mut part =>
+        let found: Vec<u32> = Vec.filled(part.len() / count, 0)
+        for t in 0..count {
+            walkers[t].walk(x.data[index * block * x.cols..], mut found)
+            for i in 0..found.len() { part[i * count + t] = m.columns[t][found[i].to_u64()] }
+        }
+    }
+    for at in places { if at == 0xffff_ffff { fail .InvalidTarget } }
+    let values: Vec<f64> = Vec.filled(places.len(), 1.0)
+    sanguine.Sparse { rows: x.rows, cols, starts: [i * count for i in 0..x.rows + 1], places, values }
+}

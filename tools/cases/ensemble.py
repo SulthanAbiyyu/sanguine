@@ -29,3 +29,8 @@ def ExtraTreesRegressor():
     x, y = hills(10_000, 20)
     y = stepped(y)
     return lambda: ensemble.ExtraTreesRegressor(random_state=0).fit(x, y).predict(x)
+
+@case("50000 rows, 20 columns, 100 trees of depth 5, fit and transform", features=['ensemble.RandomTreesEmbedding'], tolerance=0)
+def RandomTreesEmbedding():
+    x, _ = hills(50_000, 20)
+    return lambda: (lambda t: (t.sort_indices(), t.indices)[1])(ensemble.RandomTreesEmbedding(random_state=0).fit(x).transform(x).tocsr())
