@@ -1,0 +1,138 @@
+/// Few columns that say nearly as much as many.
+namespace sanguine.decomposition
+
+/// How many directions to keep.
+@derive(Copy, Eq)
+pub enum Keep {
+    All
+    Count(u64)
+    /// As few as together hold more than this share of the variance.
+    Share(f64)
+    /// The most likely number, by Minka's estimate.
+    Likely
+}
+
+/// Perpendicular directions in which rows vary most, the most important first.
+pub struct Axes {
+    pub mean: Vec<f64> = []
+    /// One direction of length 1 per row.
+    pub components: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// Variance along each direction, and its share of the total.
+    pub variance: Vec<f64> = []
+    pub shares: Vec<f64> = []
+    pub singular: Vec<f64> = []
+    /// Mean variance along the directions left out.
+    pub noise: f64 = 0.0
+    /// Whether `transform` divides by the spread along each direction.
+    pub whiten: bool = false
+}
+
+priv fn Axes.check(m: Axes, x: sanguine.Matrix, cols: u64) fails { sanguine.Error } {
+    if m.mean.is_empty() { fail .NotFitted }
+    if x.cols != cols { fail .Shape { expected: cols, actual: x.cols } }
+    x.check_finite()?
+}
+
+/// `x` times the turned `directions`, less the same for `mean`.
+priv fn along(x: sanguine.Matrix, mean: [f64], directions: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } {
+    let out = sanguine.Matrix.zeros(x.rows, directions.rows)
+    if directions.rows == 0 { return out }
+    sanguine.linalg.Products.multiply(x.rows, x.cols, directions.rows, x.data, .AsStored, directions.data, .Flipped, mut out.data)
+    let shift: Vec<f64> = Vec.filled(directions.rows, 0.0)
+    sanguine.kernel.dot_rows(mut shift, directions.data, directions.cols, mean)
+    for i in 0..x.rows { sanguine.kernel.add_scaled(mut out.data[i * directions.rows..][..directions.rows], -1.0, shift) }
+    out
+}
+
+/// How far each row lies along each direction.
+pub fn Axes.transform(m: Axes, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if m.mean.is_empty() { fail .NotFitted }
+    if x.cols != m.mean.len() { fail .Shape { expected: m.mean.len(), actual: x.cols } }
+    let out = along(x, m.mean, m.components)
+    // A NaN or an infinity in a row is still one in its products.
+    if m.components.rows == 0 || !sanguine.kernel.all_finite(out.data) { x.check_finite()? }
+    if m.whiten {
+        let scale = [1.0 / std.f64.max(v.sqrt(), std.f64.EPSILON) for v in m.variance]
+        for i in 0..out.rows { for k in 0..out.cols { out.data[i * out.cols + k] *= scale[k] } }
+    }
+    out
+}
+
+/// Rows with the given places along the directions.
+pub fn Axes.inverse_transform(m: Axes, z: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (k, p) = (m.components.rows, m.mean.len())
+    m.check(z, k)?
+    let ways = m.components.data.clone()
+    if m.whiten { for t in 0..k * p { ways[t] *= m.variance[t / p].sqrt() } }
+    let out = sanguine.Matrix.zeros(z.rows, p)
+    if k > 0 { sanguine.linalg.Products.multiply(z.rows, k, p, z.data, .AsStored, ways, .AsStored, mut out.data) }
+    for i in 0..z.rows { sanguine.kernel.add_scaled(mut out.data[i * p..][..p], 1.0, m.mean) }
+    out
+}
+
+/// `base` on the diagonal plus `weights[k]` times direction `k` with itself.
+priv fn Axes.build(m: Axes, base: f64, weights: [f64]) -> sanguine.Matrix needs { sanguine.linalg.Products } {
+    let (k, p) = (m.components.rows, m.mean.len())
+    let out = sanguine.Matrix.zeros(p, p)
+    if k > 0 {
+        let scaled = [m.components.data[t] * weights[t / p] for t in 0..k * p]
+        sanguine.linalg.Products.multiply(p, k, p, scaled, .Flipped, m.components.data, .AsStored, mut out.data)
+    }
+    for j in 0..p { out.data[j * p + j] += base }
+    out
+}
+
+/// The covariance of a normal distribution with these directions and equal noise in all others.
+pub fn Axes.covariance(m: Axes) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if m.mean.is_empty() { fail .NotFitted }
+    m.build(m.noise, [std.f64.max(v - m.noise, 0.0) for v in m.variance])
+}
+
+/// One over the variance of the noise, and what each direction adds to it.
+priv fn Axes.tightness(m: Axes) -> (f64, Vec<f64>) fails { sanguine.Error } {
+    if m.mean.is_empty() { fail .NotFitted }
+    if m.noise > 0.0 { return (1.0 / m.noise, [1.0 / std.f64.max(v, m.noise) - 1.0 / m.noise for v in m.variance]) }
+    if m.components.rows < m.mean.len() { fail .Singular }
+    for v in m.variance { if v <= 0.0 { fail .Singular } }
+    (0.0, [1.0 / v for v in m.variance])
+}
+
+/// The inverse of `covariance`.
+pub fn Axes.precision(m: Axes) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (base, extra) = m.tightness()?
+    m.build(base, extra)
+}
+
+/// The log likelihood of each row.
+pub fn Axes.score_samples(m: Axes, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    m.check(x, m.mean.len())?
+    let (base, extra) = m.tightness()?
+    let p = m.mean.len()
+    let z = along(x, m.mean, m.components)
+    let log_det = (p - z.cols).to_f64() * (if base > 0.0 { m.noise.ln() } else { 0.0 })
+    for v in m.variance { log_det += std.f64.max(v, m.noise).ln() }
+    let flat = -0.5 * (p.to_f64() * (2.0 * std.f64.PI).ln() + log_det)
+    let out: Vec<f64> = Vec.filled(x.rows, flat)
+    std.tasks.par_for_chunks_mut(mut out, sanguine.parallel.block_rows(p)) { index, mut block =>
+        for t in 0..block.len() {
+            let i = index * sanguine.parallel.block_rows(p) + t
+            let far = if base > 0.0 { base * sanguine.kernel.sum_pairs(x.row(i), m.mean, []) { a, b => (a - b) * (a - b) } } else { 0.0 }
+            for k in 0..z.cols { far += extra[k] * z.at(i, k) * z.at(i, k) }
+            block[t] -= 0.5 * far
+        }
+    }
+    out
+}
+
+/// The mean log likelihood.
+pub fn Axes.score(m: Axes, x: sanguine.Matrix) -> f64 needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { sanguine.kernel.mean(m.score_samples(x)?, []) }
+
+/// Turns directions around so that the largest entry of each is positive.
+priv fn point(mut directions: sanguine.Matrix) {
+    let p = directions.cols
+    for k in 0..directions.rows {
+        let best: f64 = 0.0
+        for v in directions.row(k) { if v.abs() > best.abs() { best = v } }
+        if best < 0.0 { for j in 0..p { directions.data[k * p + j] = -directions.data[k * p + j] } }
+    }
+}
