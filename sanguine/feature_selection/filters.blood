@@ -234,3 +234,19 @@ pub fn SelectFpr.fit(mut m: SelectFpr, x: sanguine.Matrix, y: [f64]) needs { std
 }
 
 pub fn SelectFpr.transform(m: SelectFpr, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } { m.selection.transform(x)? }
+
+/// Keeps as many columns as it can while expecting at most the share `alpha` of them to be useless.
+/// sklearn: feature_selection.SelectFdr
+pub struct SelectFdr {
+    pub rating: Rating = .Classes
+    pub alpha: f64 = 0.05
+    pub rated: Rated = Rated {}
+    pub selection: SelectorMixin = SelectorMixin {}
+}
+
+pub fn SelectFdr.fit(mut m: SelectFdr, x: sanguine.Matrix, y: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    m.rated = m.rating.rate(x, y)?
+    m.selection = Rule.FalseDiscoveries(m.alpha).apply(m.rated)?
+}
+
+pub fn SelectFdr.transform(m: SelectFdr, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } { m.selection.transform(x)? }

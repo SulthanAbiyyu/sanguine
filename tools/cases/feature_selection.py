@@ -85,3 +85,8 @@ def SelectKBest():
 def SelectFpr():
     x, y = kinds(20_000, 100)
     return lambda: feature_selection.SelectFpr().fit(x, y).get_support(indices=True)
+
+@case("20000 rows, 100 columns, 4 classes", features=['feature_selection.SelectFdr'], tolerance=0)
+def SelectFdr():
+    x, y = kinds(20_000, 100)
+    return lambda: feature_selection.SelectFdr().fit(x, y).get_support(indices=True)

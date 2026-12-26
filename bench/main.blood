@@ -447,6 +447,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "SelectPercentile" => SelectPercentile(mut c)?
             "SelectKBest" => SelectKBest(mut c)?
             "SelectFpr" => SelectFpr(mut c)?
+            "SelectFdr" => SelectFdr(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2
