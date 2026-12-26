@@ -57,3 +57,12 @@ test "explained_variance_score matches scikit-learn" {
     assert close(explained_variance_score(TRUE, PRED, [])?, 0.9456869009584664)
     assert close(explained_variance_score(TRUE, PRED, WEIGHTS)?, 0.9701338825952626)
 }
+
+test "mean_squared_log_error matches scikit-learn" {
+    assert close(mean_squared_log_error(TRUE_POSITIVE, PRED_POSITIVE, [])?, 0.014805731350156271)
+    assert close(mean_squared_log_error(TRUE_POSITIVE, PRED_POSITIVE, WEIGHTS)?, 0.02102443963848726)
+}
+
+test "mean_squared_log_error rejects values at or below -1" {
+    assert try { mean_squared_log_error([-1.0], [1.0], [])? } is .Err(.InvalidTarget)
+}

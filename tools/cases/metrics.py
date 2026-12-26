@@ -45,3 +45,8 @@ def r2_score():
 def explained_variance_score():
     y_true, y_pred = regression_pair(100_000)
     return lambda: metrics.explained_variance_score(y_true, y_pred)
+
+@case("100000 targets and predictions", features=["metrics.mean_squared_log_error"], tolerance=1e-12)
+def mean_squared_log_error():
+    y_true, y_pred = regression_pair(100_000, positive=True)
+    return lambda: metrics.mean_squared_log_error(y_true, y_pred)
