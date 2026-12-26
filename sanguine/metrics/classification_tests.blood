@@ -13,3 +13,12 @@ test "confusion_matrix matches scikit-learn" {
     assert confusion_matrix(LABELS, GUESSES, [2.0, 0.0], [])?.data == [2.0, 0.0, 0.0, 2.0]
     assert try { confusion_matrix([0.0 / 0.0], [1.0], [], [])? } is .Err(.NonFinite)
 }
+
+test "accuracy_score matches scikit-learn" {
+    assert close(accuracy_score(LABELS, GUESSES, [])?, 0.625)
+    assert close(accuracy_score(LABELS, GUESSES, LABEL_WEIGHTS)?, 0.6341463414634146)
+}
+
+test "accuracy_score rejects NaN labels" {
+    assert try { accuracy_score([0.0 / 0.0], [1.0], [])? } is .Err(.NonFinite)
+}

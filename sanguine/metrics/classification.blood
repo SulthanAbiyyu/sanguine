@@ -31,3 +31,14 @@ priv fn column_sums(m: sanguine.Matrix) -> Vec<f64> {
     }
     sums
 }
+
+/// Fraction of predictions that equal their label.
+/// sklearn: metrics.accuracy_score
+pub fn accuracy_score(y_true: [f64], y_pred: [f64], weights: [f64]) -> f64 fails { sanguine.Error } {
+    check_targets(y_true, y_pred, weights)?
+    if !(sanguine.kernel.all_finite(y_true) && sanguine.kernel.all_finite(y_pred)) { fail .NonFinite }
+    let zero = std.simd.f64x4.splat(0.0)
+    let one = std.simd.f64x4.splat(1.0)
+    let hits = sanguine.kernel.sum_pairs(y_true, y_pred, weights) { t, p => std.simd.f64x4.select(t == p, one, zero) }
+    hits / sanguine.kernel.total_weight(y_true.len(), weights)
+}
