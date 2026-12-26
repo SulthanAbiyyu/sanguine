@@ -1,0 +1,222 @@
+/// Linear models that set the coefficients of useless columns to exactly zero.
+namespace sanguine.linear_model
+
+/// The squared error as a function of the coefficients, in the form that is cheapest to walk down.
+priv struct Quadratic {
+    /// Row j is column j of `x`, or row j of `x^T x` when `compact`.
+    lines: Vec<f64>
+    len: u64
+    compact: bool
+    /// Squared length of every column of `x`.
+    squares: Vec<f64>
+    /// `x^T y` for every target.
+    products: Vec<Vec<f64>>
+    y: Vec<Vec<f64>>
+    y_square: f64
+    x_mean: Vec<f64>
+    y_mean: Vec<f64>
+    rows: f64
+}
+
+/// Weights are scaled to a mean of 1.
+priv fn Quadratic.new(x: sanguine.Matrix, y: Vec<Vec<f64>>, weights: [f64], intercept: bool) -> Quadratic needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if x.cols == 0 { fail .Empty }
+    let rows = x.rows.to_f64()
+    let even: Vec<f64> = []
+    if !weights.is_empty() {
+        check_weights(x.rows, weights)?
+        let total = sanguine.kernel.sum(weights)
+        even = [w * rows / total for w in weights]
+    }
+    if x.cols <= x.rows {
+        let m = measure(x, y, even, intercept)?
+        let y_square: f64 = 0.0
+        for t in 0..y.len() {
+            for i in 0..x.rows {
+                let v = y[t][i] - m.y_mean[t]
+                y_square += v * v * (if even.is_empty() { 1.0 } else { even[i] })
+            }
+        }
+        let squares = [m.gram[j * x.cols + j] for j in 0..x.cols]
+        return Quadratic { lines: m.gram.clone(), len: x.cols, compact: true, squares, products: m.products.clone(), y: [], y_square, x_mean: m.x_mean.clone(), y_mean: m.y_mean.clone(), rows }
+    }
+    let ready = prepare(x, y, even, intercept)?
+    let lines = sanguine.linalg.flip(ready.x.data, x.rows, x.cols)
+    let y_square: f64 = 0.0
+    for target in ready.y { y_square += sanguine.kernel.dot(target, target) }
+    let squares = [sanguine.kernel.dot(lines[j * x.rows..][..x.rows], lines[j * x.rows..][..x.rows]) for j in 0..x.cols]
+    let products = [[sanguine.kernel.dot(lines[j * x.rows..][..x.rows], target) for j in 0..x.cols] for target in ready.y]
+    Quadratic { lines, len: x.rows, compact: false, squares, products, y: ready.y.clone(), y_square, x_mean: ready.x_mean.clone(), y_mean: ready.y_mean.clone(), rows }
+}
+
+/// Mean squared error of the model with `coef`, a row per column of `x` and a column per target, that was
+/// fitted to data with other means.
+priv fn Quadratic.error(q: Quadratic, coef: [f64], fitted: Quadratic) -> f64 {
+    let targets = q.products.len()
+    let cols = q.squares.len()
+    let sum: f64 = 0.0
+    for t in 0..targets {
+        let offset = q.y_mean[t] - fitted.y_mean[t]
+        let left: Vec<f64> = if q.compact { [-2.0 * v for v in q.products[t]] } else { q.y[t].clone() }
+        for j in 0..cols {
+            let w = coef[j * targets + t]
+            if w == 0.0 { continue }
+            offset -= w * (q.x_mean[j] - fitted.x_mean[j])
+            sanguine.kernel.add_scaled(mut left, if q.compact { w } else { -w }, q.lines[j * q.len..][..q.len])
+        }
+        sum += q.rows * offset * offset
+        if q.compact {
+            for j in 0..cols { sum += coef[j * targets + t] * left[j] }
+        } else {
+            sum += sanguine.kernel.dot(left, left)
+        }
+    }
+    if q.compact { sum += q.y_square }
+    std.f64.max(sum, 0.0) / (q.rows * targets.to_f64())
+}
+
+/// Coefficients on their way down, with the residuals that belong to them.
+priv struct Descent {
+    /// Row j holds the coefficients of column j for all targets.
+    coef: Vec<f64>
+    /// For every target the residuals, or `x^T` times them when compact.
+    left: Vec<Vec<f64>>
+}
+
+priv fn Descent.start(q: Quadratic) -> Descent {
+    let targets = q.products.len()
+    let left = if q.compact { q.products.clone() } else { q.y.clone() }
+    Descent { coef: Vec.filled(q.squares.len() * targets, 0.0), left }
+}
+
+/// Minimizes `|y - x coef|^2 / 2 + l1 |coef| + l2 |coef|^2 / 2`, one column at a time. With several
+/// targets, `|coef|` adds up the lengths of the rows, so a column is used for all targets or none. Gives
+/// the number of rounds.
+priv fn Descent.run(mut d: Descent, q: Quadratic, l1: f64, l2: f64, limits: Limits) -> u64 {
+    let targets = q.products.len()
+    let next: Vec<f64> = Vec.filled(targets, 0.0)
+    let everything = true
+    for round in 0..limits.rounds {
+        let (most, change) = (0.0f64, 0.0f64)
+        for j in 0..q.squares.len() {
+            let square = q.squares[j]
+            if square == 0.0 { continue }
+            let row = j * targets
+            if !everything {
+                let used = false
+                for t in 0..targets { used = used || d.coef[row + t] != 0.0 }
+                if !used { continue }
+            }
+            let line = q.lines[j * q.len..][..q.len]
+            let norm: f64 = 0.0
+            for t in 0..targets {
+                let slope = if q.compact { d.left[t][j] } else { sanguine.kernel.dot(line, d.left[t]) }
+                next[t] = slope + d.coef[row + t] * square
+                norm += next[t] * next[t]
+            }
+            norm = norm.sqrt()
+            let scale = if norm > l1 && !(limits.positive && next[0] < 0.0) { (1.0 - l1 / norm) / (square + l2) } else { 0.0 }
+            for t in 0..targets {
+                let value = next[t] * scale
+                let step = value - d.coef[row + t]
+                if step != 0.0 { sanguine.kernel.add_scaled(mut d.left[t], -step, line) }
+                d.coef[row + t] = value
+                most = std.f64.max(most, value.abs())
+                change = std.f64.max(change, step.abs())
+            }
+        }
+        if change <= limits.tolerance * most {
+            if everything && (change == 0.0 || d.gap(q, l1, l2, limits.positive) <= limits.tolerance * q.y_square) { return round + 1 }
+            everything = true
+        } else {
+            // Columns in use move the most, so settle those before looking at all again.
+            everything = false
+        }
+    }
+    limits.rounds
+}
+
+/// How far the objective can be from its minimum at most (the duality gap).
+priv fn Descent.gap(d: Descent, q: Quadratic, l1: f64, l2: f64, positive: bool) -> f64 {
+    let targets = q.products.len()
+    let (steepest, sizes, square, fitted, rest) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64)
+    for j in 0..q.squares.len() {
+        let (slope_norm, coef_norm) = (0.0f64, 0.0f64)
+        for t in 0..targets {
+            let w = d.coef[j * targets + t]
+            let slope = if q.compact { d.left[t][j] } else { sanguine.kernel.dot(q.lines[j * q.len..][..q.len], d.left[t]) }
+            let v = slope - l2 * w
+            slope_norm += if positive && v < 0.0 { 0.0 } else { v * v }
+            coef_norm += w * w
+            fitted += w * q.products[t][j]
+            rest += w * slope
+        }
+        steepest = std.f64.max(steepest, slope_norm)
+        sizes += coef_norm.sqrt()
+        square += coef_norm
+    }
+    steepest = steepest.sqrt()
+    let error = q.y_square - fitted - rest
+    let shrink = if steepest > l1 { l1 / steepest } else { 1.0 }
+    0.5 * error * (1.0 + shrink * shrink) + l1 * sizes - shrink * (q.y_square - fitted) + 0.5 * l2 * (1.0 + shrink * shrink) * square
+}
+
+/// When to stop.
+priv struct Limits {
+    tolerance: f64
+    rounds: u64
+    positive: bool
+}
+
+/// Coefficients with a row per column of `x` and a column per target.
+priv struct Sparse {
+    coef: sanguine.Matrix
+    intercept: Vec<f64>
+    rounds: u64
+}
+
+priv fn check_penalty(alpha: f64, ratio: f64, tolerance: f64) fails { sanguine.Error } {
+    if !(alpha >= 0.0 && alpha < std.f64.INFINITY) { fail .InvalidParameter { name: "alpha" } }
+    if !(ratio >= 0.0 && ratio <= 1.0) { fail .InvalidParameter { name: "l1_ratio" } }
+    if !(tolerance >= 0.0) { fail .InvalidParameter { name: "tolerance" } }
+}
+
+priv fn fit_sparse(x: sanguine.Matrix, y: Vec<Vec<f64>>, weights: [f64], alpha: f64, ratio: f64, intercept: bool, limits: Limits) -> Sparse needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    check_penalty(alpha, ratio, limits.tolerance)?
+    let q = Quadratic.new(x, y, weights, intercept)?
+    let d = Descent.start(q)
+    let rounds = d.run(q, alpha * ratio * q.rows, alpha * (1.0 - ratio) * q.rows, limits)
+    let coef = sanguine.Matrix { rows: x.cols, cols: y.len(), data: d.coef.clone() }
+    Sparse { intercept: intercepts(q, coef), coef, rounds }
+}
+
+priv fn intercepts(q: Quadratic, coef: sanguine.Matrix) -> Vec<f64> {
+    [q.y_mean[t] - sanguine.kernel.dot(q.x_mean, coef.column(t)) for t in 0..coef.cols]
+}
+
+/// Minimizes `|y - x coef|^2 / (2 rows) + alpha l1_ratio |coef| + alpha (1 - l1_ratio) |coef|^2 / 2`.
+/// sklearn: linear_model.ElasticNet
+pub struct ElasticNet {
+    pub alpha: f64 = 1.0
+    /// 1 only sets coefficients to zero, and 0 only shrinks them.
+    pub l1_ratio: f64 = 0.5
+    pub fit_intercept: bool = true
+    /// Allow no negative coefficients.
+    pub positive: bool = false
+    pub tolerance: f64 = 1e-4
+    pub max_rounds: u64 = 1000
+    pub coef: Vec<f64> = []
+    pub intercept: f64 = 0.0
+    /// Rounds used by `fit`. Equal to `max_rounds` when it stopped too early.
+    pub rounds: u64 = 0
+}
+
+pub fn ElasticNet.fit(mut m: ElasticNet, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let limits = Limits { tolerance: m.tolerance, rounds: m.max_rounds, positive: m.positive }
+    let found = fit_sparse(x, [y.to_vec()], weights, m.alpha, m.l1_ratio, m.fit_intercept, limits)?
+    m.coef = found.coef.data.clone()
+    m.intercept = found.intercept[0]
+    m.rounds = found.rounds
+}
+
+pub fn ElasticNet.predict(m: ElasticNet, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }

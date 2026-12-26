@@ -32,3 +32,8 @@ def Ridge():
 def RidgeClassifier():
     x, y = classification(20_000, 50, 4)
     return lambda: linear_model.RidgeClassifier().fit(x, y).predict(x)
+
+@case("20000 rows, 100 columns, tolerance 1e-10", features=['linear_model.ElasticNet'], tolerance=1e-6)
+def ElasticNet():
+    x, y = regression(20_000, 100)
+    return lambda: linear_model.ElasticNet(alpha=0.1, tol=1e-10).fit(x, y).coef_

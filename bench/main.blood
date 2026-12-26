@@ -241,6 +241,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "ColumnTransformer" => ColumnTransformer(mut c)?
             "new_column_transformer" => new_column_transformer(mut c)?
             "TransformedTargetRegressor" => TransformedTargetRegressor(mut c)?
+            "ElasticNet" => ElasticNet(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

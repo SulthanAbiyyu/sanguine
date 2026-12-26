@@ -1,0 +1,45 @@
+namespace sanguine.linear_model
+
+/// 30 rows whose target depends on the first two of `cols` columns.
+fn noisy(cols: u64) -> (sanguine.Matrix, Vec<f64>) {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 30, cols, data: r.normals(30 * cols) }
+    let noise = r.normals(30)
+    let y = [3.0 + x.at(i, 0) * 2.0 - x.at(i, 1) + 0.5 * noise[i] for i in 0u64..30]
+    (x, y)
+}
+
+test "ElasticNet matches scikit-learn on tall and wide inputs" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = noisy(5)
+        let model = ElasticNet { alpha: 0.3, tolerance: 1e-14 }
+        assert try { model.predict(x)? } is .Err(.NotFitted)
+        model.fit(x, y, [])?
+        assert close(model.coef, [1.6914323851843602, -0.7394491380479377, -0.0, 0.0, -0.04296414318748525], 1e-7) && close([model.intercept], [2.960144481725807], 1e-7)
+        model.fit(x, y, [(i % 3).to_f64() for i in 0u64..30])?
+        assert close(model.coef, [1.6830510380310042, -0.7077703510341073, 0.0, 0.0, -0.2741151531481109], 1e-7)
+        let (wide, z) = noisy(40)
+        let other = ElasticNet { alpha: 0.3, tolerance: 1e-14, max_rounds: 100_000 }
+        other.fit(wide, z, [])?
+        assert close(other.predict(wide)?, [5.480011685125417, 2.331062836313479, 0.5696787189920367, 4.312632846540413, 0.7261337327710846, 2.423283644377826, 2.486142294583965, 2.158119174137933, 2.507396604494613, 4.078485609406522, 2.9887714870113005, 3.325876944900915, 3.680703593329154, 3.5309103566536404, 6.1032468277312635, 0.16714395459415954, 1.8078357007709833, 1.3777592473713758, 2.3498707250611517, 1.8700911406708411, 4.44870451892576, 3.54034439515873, 5.986137182235316, -0.2164176845106467, 1.7133719394444902, 3.1999939108750413, 5.41570722125908, 2.471748476430526, 3.172238784486675, 1.444780479919578], 1e-6)
+        let bad = ElasticNet { l1_ratio: 1.5 }
+        assert try { bad.fit(x, y, [])? } is .Err(.InvalidParameter { .. })
+    }
+}
+
+test "ElasticNet gives the same answer from both forms" (seed: u64) {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let r = sanguine.random.State.seeded(seed)
+        let x = sanguine.Matrix { rows: 12, cols: 12, data: r.normals(144) }
+        let y = r.normals(12)
+        let limits = Limits { tolerance: 1e-13, rounds: 1_000_000, positive: seed % 2 == 0 }
+        let compact = fit_sparse(x, [y.clone()], [], 0.1, 0.7, true, limits)?
+        // A column of zeros makes the input wide without changing the answer.
+        let wide = sanguine.Matrix.zeros(12, 13)
+        for i in 0u64..12 {
+            for j in 0u64..12 { wide.set(i, j, x.at(i, j)) }
+        }
+        let direct = fit_sparse(wide, [y.clone()], [], 0.1, 0.7, true, limits)?
+        assert close(compact.coef.data, direct.coef.data[..12], 1e-5) && direct.coef.data[12] == 0.0
+    }
+}
