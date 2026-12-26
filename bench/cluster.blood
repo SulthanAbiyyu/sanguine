@@ -136,3 +136,8 @@ fn cluster_optics_dbscan(mut c: Case) {
     let w = made_walk(1_000_000)
     c.run() { sanguine.cluster.cluster_optics_dbscan(w, 0.5) }
 }
+
+fn cluster_optics_xi(mut c: Case) fails { sanguine.Error } {
+    let w = made_walk(20_000)
+    c.run() { sanguine.cluster.cluster_optics_xi(w, 5, 5, 0.05, false)?.labels.clone() }?
+}

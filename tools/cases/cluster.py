@@ -105,3 +105,9 @@ def made_walk(rows):
 def cluster_optics_dbscan():
     reach, core, order = made_walk(1_000_000)
     return lambda: cluster.cluster_optics_dbscan(reachability=reach, core_distances=core, ordering=order, eps=0.5)
+
+@case("20000 rows", features=['cluster.cluster_optics_xi'], tolerance=1e-12)
+def cluster_optics_xi():
+    reach, core, order = made_walk(20_000)
+    before = np.full(20_000, -1)
+    return lambda: cluster.cluster_optics_xi(reachability=reach, predecessor=before, ordering=order, min_samples=5, predecessor_correction=False)[0]

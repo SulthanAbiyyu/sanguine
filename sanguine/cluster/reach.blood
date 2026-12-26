@@ -74,3 +74,105 @@ pub fn cluster_optics_dbscan(w: Walk, radius: f64) -> Vec<f64> {
     }
     out
 }
+
+/// Clusters between a steep fall and a steep rise of the steps, as places in the order of the walk. Smaller
+/// ones come before the ones around them.
+/// sklearn: cluster.cluster_optics_xi
+pub struct Valleys {
+    /// The cluster of each row, or -1 for noise.
+    pub labels: Vec<f64>
+    /// First and last place of every cluster.
+    pub spans: Vec<(u64, u64)>
+}
+
+/// A stretch where the steps get much shorter, and the longest step after it.
+priv struct Fall {
+    start: u64
+    end: u64
+    between: f64
+}
+
+/// The end of a steep stretch from `start` on, which may hold up to `least` places in a row that are not
+/// steep, but none that go the other way.
+priv fn stretch(is_steep: [bool], is_wrong: [bool], start: u64, least: u64) -> u64 {
+    let (flat, end) = (0u64, start)
+    for i in start..is_steep.len() {
+        if is_steep[i] {
+            flat = 0
+            end = i
+        } else if is_wrong[i] { return end } else {
+            flat += 1
+            if flat > least { return end }
+        }
+    }
+    end
+}
+
+/// `steepness` is the share by which steps must change, `least` as for the walk, and `smallest` the fewest
+/// rows in a cluster.
+pub fn cluster_optics_xi(w: Walk, least: u64, smallest: u64, steepness: f64, correct: bool) -> Valleys fails { sanguine.Error } {
+    let n = w.order.len()
+    if least < 2 || least > n { fail .InvalidParameter { name: "least" } }
+    if smallest < 2 || smallest > n { fail .InvalidParameter { name: "smallest" } }
+    if !(steepness >= 0.0 && steepness <= 1.0) { fail .InvalidParameter { name: "steepness" } }
+    let left = 1.0 - steepness
+    let steps = [w.reach[i] for i in w.order]
+    steps.push(std.f64.INFINITY)
+    let ratio = [steps[t] / steps[t + 1] for t in 0..n]
+    let (rises, falls) = ([v <= left for v in ratio], [v >= 1.0 / left for v in ratio])
+    let (is_lower, is_higher) = ([v < 1.0 for v in ratio], [v > 1.0 for v in ratio])
+    let (open, spans): (Vec<Fall>, Vec<(u64, u64)>) = ([], [])
+    let (index, between) = (0u64, 0.0f64)
+    for t in 0..n {
+        if t < index || !(rises[t] || falls[t]) { continue }
+        for v in steps[index..t + 1] { between = std.f64.max(between, v) }
+        // Falls that later steps climbed out of cannot start a cluster any more.
+        let kept: Vec<Fall> = []
+        if between < std.f64.INFINITY {
+            for f in open {
+                if between <= steps[f.start] * left { kept.push(Fall { start: f.start, end: f.end, between: std.f64.max(f.between, between) }) }
+            }
+        }
+        open = kept
+        if falls[t] {
+            let end = stretch(falls, is_lower, t, least)
+            open.push(Fall { start: t, end, between: 0.0 })
+            index = end + 1
+            between = steps[index]
+            continue
+        }
+        let end = stretch(rises, is_higher, t, least)
+        index = end + 1
+        between = steps[index]
+        for back in 1..=open.len() {
+            let f = open[open.len() - back]
+            let (from, to, top) = (f.start, end, steps[f.start])
+            if steps[end + 1] * left < f.between { continue }
+            if top * left >= steps[end + 1] {
+                while steps[from + 1] > steps[end + 1] && from < f.end { from += 1 }
+            } else if steps[end + 1] * left >= top {
+                while steps[to - 1] > top && to > t { to -= 1 }
+            }
+            if correct {
+                let found = false
+                while from < to && !found {
+                    found = steps[from] > steps[to]
+                    if !found && w.before[w.order[to]] is .Some(p) { for i in from..to { found = found || w.order[i] == p } }
+                    if !found { to -= 1 }
+                }
+                if !found { continue }
+            }
+            if to - from + 1 < smallest || from > f.end || to < t { continue }
+            spans.push((from, to))
+        }
+    }
+    let (labels, next): (Vec<f64>, f64) = (Vec.filled(n, -1.0), 0.0)
+    for (from, to) in spans {
+        let fresh = true
+        for t in from..to + 1 { fresh = fresh && labels[w.order[t]] == -1.0 }
+        if !fresh { continue }
+        for t in from..to + 1 { labels[w.order[t]] = next }
+        next += 1.0
+    }
+    Valleys { labels, spans }
+}
