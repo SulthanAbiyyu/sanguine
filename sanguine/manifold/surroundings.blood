@@ -1,0 +1,277 @@
+/// Keeps how each row lies among its neighbours.
+namespace sanguine.manifold
+
+/// What to keep of the surroundings of each row.
+@derive(Copy, Eq)
+pub enum Surroundings {
+    /// The weights with which its neighbours make up a row.
+    Weights
+    /// Several such sets of weights, which bends less with noise.
+    ManyWeights
+    /// How the surface curves there (Hessian). Needs more neighbours than `count (count + 3) / 2`.
+    /// `method="hessian"` of scikit-learn 1.10 keeps more columns of a QR than the paper does and so gives
+    /// the same as `Tangents`.
+    Curves
+    /// The flat piece that is closest to the neighbours.
+    Tangents
+}
+
+/// Solves `(g + ridge) w = 1` for a small table, and scales `w` to a sum of 1.
+priv fn even_weights(mut g: [f64], k: u64, ridge: f64) -> Vec<f64> {
+    let trace: f64 = 0.0
+    for i in 0..k { trace += g[i * k + i] }
+    let extra = if trace > 0.0 { ridge * trace } else { ridge }
+    for i in 0..k { g[i * k + i] += extra }
+    let w: Vec<f64> = Vec.filled(k, 1.0)
+    // Cholesky, with the right-hand side carried along.
+    for i in 0..k {
+        for j in 0..i + 1 {
+            let v = g[i * k + j] - sanguine.kernel.dot(g[i * k..][..j], g[j * k..][..j])
+            g[i * k + j] = if i == j { std.f64.max(v, 1e-300).sqrt() } else { v / g[j * k + j] }
+        }
+        w[i] = (w[i] - sanguine.kernel.dot(g[i * k..][..i], w[..i])) / g[i * k + i]
+    }
+    for back in 0..k {
+        let i = k - 1 - back
+        w[i] /= g[i * k + i]
+        let own = w[i]
+        for j in 0..i { w[j] -= g[i * k + j] * own }
+    }
+    let total = sanguine.kernel.sum(w)
+    for v in mut w { v /= total }
+    w
+}
+
+/// The neighbours of a point, as seen from `middle`.
+priv fn seen_from(x: sanguine.Matrix, near: [u64], middle: [f64]) -> sanguine.Matrix {
+    let out = sanguine.Matrix { rows: near.len(), cols: x.cols, data: Vec.with_capacity<f64>(near.len() * x.cols) }
+    for j in near {
+        let row = x.row(j)
+        for c in 0..x.cols { out.data.push(row[c] - middle[c]) }
+    }
+    out
+}
+
+/// The products of all rows with each other.
+priv fn crossed(a: sanguine.Matrix) -> Vec<f64> { [sanguine.kernel.dot(a.row(t / a.rows), a.row(t % a.rows)) for t in 0..a.rows * a.rows] }
+
+/// The weights with which its neighbours make up a point.
+priv fn weights_among(x: sanguine.Matrix, near: [u64], point: [f64], ridge: f64) -> Vec<f64> {
+    let g = crossed(seen_from(x, near, point))
+    even_weights(mut g, near.len(), ridge)
+}
+
+priv fn middle_of(x: sanguine.Matrix, near: [u64]) -> Vec<f64> {
+    let out: Vec<f64> = Vec.filled(x.cols, 0.0)
+    for j in near { sanguine.kernel.add_scaled(mut out, 1.0 / near.len().to_f64(), x.row(j)) }
+    out
+}
+
+/// What the neighbours of each row, and with `own` the row itself as the last, add to the table whose
+/// lowest eigenvectors are the answer.
+priv struct Shares {
+    size: u64
+    data: Vec<f64>
+}
+
+/// Adds `scale a b^T`.
+priv fn add_outer(mut out: [f64], scale: f64, a: [f64], b: [f64]) {
+    for i in 0..a.len() { sanguine.kernel.add_scaled(mut out[i * b.len()..][..b.len()], scale * a[i], b) }
+}
+
+priv fn by_weights(x: sanguine.Matrix, near: [u64], i: u64, ridge: f64) -> Vec<f64> {
+    let w = [-v for v in weights_among(x, near, x.row(i), ridge)]
+    w.push(1.0)
+    let out: Vec<f64> = Vec.filled(w.len() * w.len(), 0.0)
+    add_outer(mut out, 1.0, w, w)
+    out
+}
+
+/// The neighbours turned to their own main directions: one direction per row, and the size of each.
+priv fn local_ways(x: sanguine.Matrix, near: [u64], middle: [f64]) -> (sanguine.Matrix, Vec<f64>) fails { sanguine.Error } {
+    let parts = sanguine.linalg.svd(seen_from(x, near, middle))?
+    (parts.u.transpose(), parts.s.clone())
+}
+
+priv fn by_curves(x: sanguine.Matrix, near: [u64], count: u64) -> Vec<f64> fails { sanguine.Error } {
+    let k = near.len()
+    let (ways, _) = local_ways(x, near, middle_of(x, near))?
+    // A constant, the directions and their products, each made perpendicular to those before.
+    let lines: Vec<Vec<f64>> = [Vec.filled(k, 1.0)]
+    for c in 0..count { lines.push(ways.row(c).to_vec()) }
+    for a in 0..count {
+        for b in a..count { lines.push([ways.at(a, j) * ways.at(b, j) for j in 0..k]) }
+    }
+    let out: Vec<f64> = Vec.filled(k * k, 0.0)
+    for t in 0..lines.len() {
+        let line = lines[t].clone()
+        for _ in 0..2 {
+            for s in 0..t {
+                let along_it = sanguine.kernel.dot(line, lines[s])
+                sanguine.kernel.add_scaled(mut line, -along_it, lines[s])
+            }
+        }
+        let long = sanguine.kernel.dot(line, line).sqrt()
+        if long > 0.0 { for v in mut line { v /= long } }
+        if t > count {
+            let sum = sanguine.kernel.sum(line)
+            let scale = if sum.abs() < 1e-4 { 1.0 } else { 1.0 / sum }
+            add_outer(mut out, scale * scale, line, line)
+        }
+        lines[t] = line
+    }
+    out
+}
+
+priv fn by_tangents(x: sanguine.Matrix, near: [u64], count: u64) -> Vec<f64> fails { sanguine.Error } {
+    let k = near.len()
+    let (ways, _) = local_ways(x, near, middle_of(x, near))?
+    let out: Vec<f64> = Vec.filled(k * k, -1.0 / k.to_f64())
+    for c in 0..count { add_outer(mut out, -1.0, ways.row(c), ways.row(c)) }
+    for j in 0..k { out[j * k + j] += 1.0 }
+    out
+}
+
+/// How many of the smallest directions of each row hold no more than the usual share of the variance.
+priv fn spare_ways(sizes: [Vec<f64>], k: u64, count: u64) -> Vec<u64> fails { sanguine.Error } {
+    let squares = [[v * v for v in s] for s in sizes]
+    let shares = [sanguine.kernel.sum(s[count..]) / sanguine.kernel.sum(s[..count]) for s in squares]
+    let usual = sanguine.stats.median(shares)?
+    let out: Vec<u64> = []
+    for s in squares {
+        let total = sanguine.kernel.sum(s)
+        let (sum, spare) = (0.0f64, k - s.len())
+        for t in 0..s.len() - 1 {
+            sum += s[t]
+            if total / sum - 1.0 < usual { spare += 1 }
+        }
+        out.push(spare)
+    }
+    out
+}
+
+/// `spare` directions hold the least of the neighbours. Each gives a set of weights, and what matters of
+/// them all is only the plane they span.
+priv fn by_many_weights(x: sanguine.Matrix, near: [u64], i: u64, ways: sanguine.Matrix, spare: u64) -> Vec<f64> {
+    let k = near.len()
+    let w = weights_among(x, near, x.row(i), 1e-3)
+    // Turns a vector to the plane: takes out the directions that are not spare.
+    let plane: Vec<f64> = Vec.filled(k * k, 0.0)
+    for j in 0..k { plane[j * k + j] = 1.0 }
+    for c in 0..k - spare { add_outer(mut plane, -1.0, ways.row(c), ways.row(c)) }
+    let sums = [sanguine.kernel.sum(plane[j * k..][..k]) for j in 0..k]
+    let size = spare.to_f64()
+    let alpha = std.f64.max(sanguine.kernel.sum(sums), 0.0).sqrt() / size.sqrt()
+    let out: Vec<f64> = Vec.filled((k + 1) * (k + 1), 0.0)
+    let turned = [if alpha > 0.0 { v / alpha } else { 0.0 } for v in sums]
+    for a in 0..k {
+        for b in 0..k {
+            out[a * (k + 1) + b] = plane[a * k + b] + (1.0 - alpha) * (turned[a] * w[b] + w[a] * turned[b]) + (1.0 - alpha) * (1.0 - alpha) * size * w[a] * w[b]
+        }
+        let own = turned[a] + (1.0 - alpha) * size * w[a]
+        out[a * (k + 1) + k] = -own
+        out[k * (k + 1) + a] = -own
+    }
+    out[(k + 1) * (k + 1) - 1] = size
+    out
+}
+
+/// The `count` lowest eigenvectors after the constant one, which always belongs to 0, and the sum of their
+/// values. One vector per column, with its largest entry above 0.
+priv fn lowest_ways(mut table: sanguine.Matrix, count: u64) -> (sanguine.Matrix, f64) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let n = table.rows
+    let trace: f64 = 0.0
+    for i in 0..n { trace += table.at(i, i) }
+    // Moves the constant vector out of the way, to the middle of the other values.
+    let lift = trace / (n.to_f64() * n.to_f64())
+    for v in mut table.data { v += lift }
+    let found: Option<sanguine.linalg.Symmetric> = if n >= 128 && count * 8 <= n { lowest_by_solving(table, count) } else { .None }
+    let parts = match found {
+        .Some(p) => p
+        .None => {
+            let all = sanguine.linalg.symmetric(table.data, n)?
+            sanguine.linalg.Symmetric { values: all.values[..count].to_vec(), vectors: all.vectors.select_rows([t for t in 0..count]) }
+        }
+    }
+    for t in 0..count {
+        let row = parts.vectors.row(t)
+        if row[sanguine.kernel.furthest_index(row)] < 0.0 { for j in 0..n { parts.vectors.data[t * n + j] *= -1.0 } }
+    }
+    (parts.vectors.transpose(), sanguine.kernel.sum(parts.values))
+}
+
+/// The lowest eigenvalues are the largest of the inverse. `None` when the table can not be inverted.
+priv fn lowest_by_solving(table: sanguine.Matrix, count: u64) -> Option<sanguine.linalg.Symmetric> needs { sanguine.linalg.Products, std.tasks.Tasks } {
+    let factored = try sanguine.linalg.Cholesky.new(table.data, table.rows)
+    if factored is .Ok(factor) {
+        let found = try sanguine.linalg.largest_by(table.rows, count, 1e-10) { v =>
+            let b = v.to_vec()
+            factor.solve(mut b)
+            b
+        }
+        if found is .Ok(parts) { return .Some(sanguine.linalg.Symmetric { values: [1.0 / v for v in parts.values], vectors: parts.vectors.clone() }) }
+    }
+    .None
+}
+
+/// Coordinates in `count` columns that keep the surroundings of each row, and how much of them is lost.
+/// `ridge` steadies the weights when there are more neighbours than columns.
+/// sklearn: manifold.locally_linear_embedding
+pub fn locally_linear_embedding(x: sanguine.Matrix, neighbors: u64, count: u64, keeps: Surroundings, ridge: f64) -> (sanguine.Matrix, f64) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    let (n, k) = (x.rows, neighbors)
+    if count == 0 || count > x.cols || count >= n { fail .InvalidParameter { name: "count" } }
+    if k == 0 || k >= n || (keeps == .Curves && k <= count * (count + 3) / 2) || (keeps != .Weights && k < count) { fail .InvalidParameter { name: "neighbors" } }
+    if !(ridge > 0.0) { fail .InvalidParameter { name: "ridge" } }
+    let finder = sanguine.neighbors.NearestNeighbors {}
+    finder.fit(x)?
+    let near = finder.kneighbors_within(k)?
+    let size = sanguine.parallel.block_rows(k * k * (x.cols + k))
+    let blocks = [b for b in 0..(n + size - 1) / size]
+    let shares: Vec<Vec<f64>> = []
+    if keeps == .ManyWeights {
+        let ways: Vec<sanguine.Matrix> = []
+        let sizes: Vec<Vec<f64>> = []
+        let parts = std.tasks.par_map(blocks) { b => [try local_ways(x, near.of(i), x.row(i)) for i in b * size..std.num.min((b + 1) * size, n)] }
+        for part in parts {
+            for found in part {
+                let (way, s) = found.clone()?
+                ways.push(move way)
+                sizes.push(move s)
+            }
+        }
+        let spare = spare_ways(sizes, k, count)?
+        shares.append_move(std.tasks.par_map(blocks) { b =>
+            let part: Vec<f64> = []
+            for i in b * size..std.num.min((b + 1) * size, n) { part.append_copy(by_many_weights(x, near.of(i), i, ways[i], spare[i])) }
+            part
+        })
+    } else {
+        let parts = std.tasks.par_map(blocks) { b => try some_shares(x, near, b * size, std.num.min((b + 1) * size, n), count, keeps, ridge) }
+        for found in parts { shares.push(found.clone()?) }
+    }
+    let wide = if keeps == .Weights || keeps == .ManyWeights { k + 1 } else { k }
+    let table = sanguine.Matrix.zeros(n, n)
+    for i in 0..n {
+        let who = near.of(i).to_vec()
+        if wide > k { who.push(i) }
+        let share = shares[i / size][(i % size) * wide * wide..][..wide * wide]
+        for a in 0..wide {
+            let row = who[a] * n
+            for b in 0..wide { table.data[row + who[b]] += share[a * wide + b] }
+        }
+    }
+    lowest_ways(mut table, count)?
+}
+
+priv fn some_shares(x: sanguine.Matrix, near: sanguine.neighbors.Neighbors, from: u64, to: u64, count: u64, keeps: Surroundings, ridge: f64) -> Vec<f64> fails { sanguine.Error } {
+    let part: Vec<f64> = []
+    for i in from..to {
+        part.append_copy(match keeps {
+            .Curves => by_curves(x, near.of(i), count)?
+            .Tangents => by_tangents(x, near.of(i), count)?
+            _ => by_weights(x, near.of(i), i, ridge)
+        })
+    }
+    part
+}

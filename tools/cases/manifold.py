@@ -42,3 +42,9 @@ def Isomap():
     r = np.random.RandomState(0); t = 4.7 * (1 + 2 * r.uniform(size=1000)); z = 21 * r.uniform(size=1000)
     x = np.c_[t * np.cos(t), z, t * np.sin(t)]
     return lambda: manifold.Isomap(n_neighbors=8).fit(x).embedding_
+
+@case("1000 rows on a rolled up strip", features=['manifold.locally_linear_embedding'], tolerance=1e-4)
+def locally_linear_embedding():
+    r = np.random.RandomState(0); t = 4.7 * (1 + 2 * r.uniform(size=1000)); z = 21 * r.uniform(size=1000)
+    x = np.c_[t * np.cos(t), z, t * np.sin(t)]
+    return lambda: [manifold.locally_linear_embedding(x, n_neighbors=10, n_components=2, eigen_solver='arpack', tol=1e-10)[1]]
