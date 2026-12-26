@@ -1,7 +1,7 @@
 """Benchmark sanguine against scikit-learn and write one Markdown report per case.
 
 usage: bench.py run CASE... [--parity-only]
-       bench.py run --all [--parity-only]
+       bench.py run --all [--parity-only] [--shard 2/4]
        bench.py parse [CASE...]    print the reports as JSON
        bench.py index              rebuild docs/benchmarks/README.md
 
@@ -206,40 +206,55 @@ def write_index():
     (REPORTS / "README.md").write_text("\n".join(text) + "\n")
 
 
+def outputs(name):
+    """What both sides compute, without timing. Single-threaded, as many cases run at once."""
+    python = [sys.executable, str(ROOT / "tools/run_case.py"), name, "1"]
+    return execute([str(BINARY), name, "1"], {})[0], execute(python, SINGLE_THREAD)[0]
+
+
+def check_all(names):
+    """Compares the outputs of many cases at the same time."""
+    failed = 0
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        for name, (ours, theirs) in zip(names, pool.map(outputs, names)):
+            case = cases.REGISTRY[name]
+            error = parity(ours["output"], theirs["output"])[1]
+            ok = error <= case.tolerance
+            failed += not ok
+            print(f"{'ok  ' if ok else 'FAIL'} {name} max_rel_error={error:.3g} tolerance={case.tolerance}", flush=True)
+    print(f"{len(names) - failed} of {len(names)} cases match", flush=True)
+    return failed == 0
+
+
 def run(names, parity_only):
     BINARY.parent.mkdir(exist_ok=True)
     subprocess.run(["blood", "build", "bench.main", "-o", str(BINARY)], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+    if parity_only:
+        return check_all(names)
     failed = []
     for name in names:
         case = cases.REGISTRY[name]
         python = [sys.executable, str(ROOT / "tools/run_case.py"), name]
-        if parity_only:
-            ours = execute([str(BINARY), name, "1"], {})[0]
-            theirs = execute([*python, "1"], {})[0]
-            rows = None
-        else:
-            programs = [
-                ("sanguine", [str(BINARY), name], {}),
-                ("sklearn", python, {}),
-                ("sklearn_1t", python, SINGLE_THREAD),
-            ]
-            # Setup runs report no wall time, so they can share the machine. Timed runs never do.
-            with ThreadPoolExecutor(len(programs)) as pool:
-                setups = list(pool.map(lambda p: execute([*p[1], "0"], p[2]), programs))
-            (mine, ours), (default, theirs), (single, _) = [measure(*p, s) for p, s in zip(programs, setups)]
-            rows = [mine, default, single]
+        programs = [
+            ("sanguine", [str(BINARY), name], {}),
+            ("sklearn", python, {}),
+            ("sklearn_1t", python, SINGLE_THREAD),
+        ]
+        # Setup runs report no wall time, so they can share the machine. Timed runs never do.
+        with ThreadPoolExecutor(len(programs)) as pool:
+            setups = list(pool.map(lambda p: execute([*p[1], "0"], p[2]), programs))
+        (mine, ours), (default, theirs), (single, _) = [measure(*p, s) for p, s in zip(programs, setups)]
+        rows = [mine, default, single]
         errors = parity(ours["output"], theirs["output"])
         ok = errors[1] <= case.tolerance
-        detail = f"max_rel_error={errors[1]:.3g} tolerance={case.tolerance}"
-        if rows:
-            detail += f" speedup={rows[1]['wall_ms_median'] / rows[0]['wall_ms_median']:.2f}x"
+        speedup = rows[1]["wall_ms_median"] / rows[0]["wall_ms_median"]
+        detail = f"max_rel_error={errors[1]:.3g} tolerance={case.tolerance} speedup={speedup:.2f}x"
         print(f"{'ok  ' if ok else 'FAIL'} {name} {detail}", flush=True)
         if not ok:
             failed.append(name)
-        elif rows:
+        else:
             write_report(case, rows, ours, errors)
-    if not parity_only:
-        write_index()
+    write_index()
     return not failed
 
 
@@ -249,6 +264,7 @@ def main():
     parser.add_argument("names", nargs="*")
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--parity-only", action="store_true")
+    parser.add_argument("--shard", default="1/1", help="with --all: which part of the cases to run, such as 2/4")
     args = parser.parse_args()
     if unknown := [n for n in args.names if n not in cases.REGISTRY]:
         sys.exit(f"bench: no case named {', '.join(unknown)}")
@@ -257,7 +273,8 @@ def main():
     elif args.verb == "index":
         write_index()
     else:
-        names = list(cases.REGISTRY) if args.all else args.names
+        part, parts = map(int, args.shard.split("/"))
+        names = list(cases.REGISTRY)[part - 1 :: parts] if args.all else args.names
         if not names:
             sys.exit("bench: name at least one case, or pass --all")
         sys.exit(not run(names, args.parity_only))
