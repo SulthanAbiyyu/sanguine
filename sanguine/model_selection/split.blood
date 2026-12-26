@@ -384,3 +384,13 @@ pub fn LeavePOut.split(m: LeavePOut, rows: u64) -> Plan fails { sanguine.Error }
     if m.left_out == 0 || m.left_out >= rows { fail .InvalidParameter { name: "left_out" } }
     Plan { kind: .Choices { of: [i.to_u32() for i in 0..rows], count: rows, chosen: m.left_out } }
 }
+
+/// Tests on every group in turn.
+/// sklearn: model_selection.LeaveOneGroupOut
+pub struct LeaveOneGroupOut {}
+
+pub fn LeaveOneGroupOut.split(_: LeaveOneGroupOut, groups: [f64]) -> Plan fails { sanguine.Error } {
+    let (codes, count) = coded(groups)?
+    if count < 2 { fail .InvalidParameter { name: "groups" } }
+    Plan { kind: .Parts { of: [codes], count } }
+}
