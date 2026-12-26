@@ -1,0 +1,218 @@
+/// Columns at random points of the spectrum of a kernel.
+namespace sanguine.kernel_approximation
+
+/// Random waves over the rows: a direction and a shift per new column.
+priv fn waves(x: sanguine.Matrix, directions: sanguine.Matrix, shifts: [f64]) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } {
+    let k = shifts.len()
+    let out = sanguine.Matrix.zeros(x.rows, k)
+    sanguine.linalg.Products.multiply(x.rows, x.cols, k, x.data, .AsStored, directions.data, .AsStored, mut out.data)
+    let size = std.simd.f64x4.splat((2.0 / k.to_f64()).sqrt())
+    // The cosine is the sine a quarter turn on.
+    let turned = [s + 1.5707963267948966 for s in shifts]
+    std.tasks.par_for_chunks_mut(mut out.data, 64 * k) { _, mut part =>
+        for i in 0..part.len() / k {
+            sanguine.kernel.blend(mut part[i * k..][..k], turned) { v, shift => size * sanguine.simd_math.sin(v + shift) }
+        }
+    }
+    out
+}
+
+/// How fast the RBF kernel falls with the squared distance.
+@derive(Copy, Eq)
+pub enum Gamma {
+    Value(f64)
+    /// 1 over the number of columns times the variance of all values.
+    Scale
+}
+
+/// Comes close to the RBF kernel with random waves.
+/// sklearn: kernel_approximation.RBFSampler
+pub struct RBFSampler {
+    pub gamma: Gamma = .Value(1.0)
+    /// How many columns to make.
+    pub count: u64 = 100
+    pub seed: u64 = 0
+    /// A row per original column.
+    pub weights: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub offsets: Vec<f64> = []
+}
+
+pub fn RBFSampler.fit(mut m: RBFSampler, x: sanguine.Matrix) fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    if m.count == 0 { fail .InvalidParameter { name: "count" } }
+    x.check_finite()?
+    let gamma = match m.gamma {
+        .Value(v) => v
+        .Scale => {
+            let mean = sanguine.kernel.sum(x.data) / x.data.len().to_f64()
+            let variance = sanguine.kernel.sum_pairs(x.data, x.data, []) { a, _ => (a - mean) * (a - mean) } / x.data.len().to_f64()
+            if variance == 0.0 { 1.0 } else { 1.0 / (x.cols.to_f64() * variance) }
+        }
+    }
+    if !(gamma >= 0.0) { fail .InvalidParameter { name: "gamma" } }
+    let r = sanguine.random.State.seeded(m.seed)
+    let data = r.normals(x.cols * m.count)
+    for v in mut data { v *= (2.0 * gamma).sqrt() }
+    m.weights = sanguine.Matrix { rows: x.cols, cols: m.count, data }
+    m.offsets = [2.0 * std.f64.PI * u for u in r.units(m.count)]
+}
+
+pub fn RBFSampler.transform(m: RBFSampler, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if m.offsets.is_empty() { fail .NotFitted }
+    if x.cols != m.weights.rows { fail .Shape { expected: m.weights.rows, actual: x.cols } }
+    waves(x, m.weights, m.offsets)
+}
+
+/// Comes close to the skewed chi-squared kernel, for histograms. Values must be above minus `skewedness`.
+/// sklearn: kernel_approximation.SkewedChi2Sampler
+pub struct SkewedChi2Sampler {
+    pub skewedness: f64 = 1.0
+    /// How many columns to make.
+    pub count: u64 = 100
+    pub seed: u64 = 0
+    /// A row per original column.
+    pub weights: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub offsets: Vec<f64> = []
+}
+
+pub fn SkewedChi2Sampler.fit(mut m: SkewedChi2Sampler, x: sanguine.Matrix) fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    if m.count == 0 { fail .InvalidParameter { name: "count" } }
+    x.check_finite()?
+    let r = sanguine.random.State.seeded(m.seed)
+    // The inverse of the distribution function of the hyperbolic secant.
+    let data = [1.0 / std.f64.PI * (std.f64.PI / 2.0 * u).tan().ln() for u in r.units(x.cols * m.count)]
+    m.weights = sanguine.Matrix { rows: x.cols, cols: m.count, data }
+    m.offsets = [2.0 * std.f64.PI * u for u in r.units(m.count)]
+}
+
+pub fn SkewedChi2Sampler.transform(m: SkewedChi2Sampler, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if m.offsets.is_empty() { fail .NotFitted }
+    if x.cols != m.weights.rows { fail .Shape { expected: m.weights.rows, actual: x.cols } }
+    x.check_finite()?
+    for v in x.data { if v <= -m.skewedness { fail .InvalidParameter { name: "x" } } }
+    let (logs, by) = (x.clone(), std.simd.f64x4.splat(m.skewedness))
+    std.tasks.par_for_chunks_mut(mut logs.data, 4096) { _, mut part =>
+        let same = part.to_vec()
+        sanguine.kernel.blend(mut part, same) { v, _ => sanguine.simd_math.ln(v + by) }
+    }
+    waves(logs, m.weights, m.offsets)
+}
+
+/// Comes close to the additive chi-squared kernel, for histograms, with `2 steps - 1` columns for each.
+/// There is nothing to learn.
+/// sklearn: kernel_approximation.AdditiveChi2Sampler
+pub struct AdditiveChi2Sampler {
+    /// How many points to sample the spectrum at.
+    pub steps: u64 = 2
+    /// How far these are apart. `.None` knows a good distance for 1, 2 and 3 steps.
+    pub interval: Option<f64> = .None
+}
+
+pub fn AdditiveChi2Sampler.transform(m: AdditiveChi2Sampler, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if m.steps == 0 || (m.interval.is_none() && m.steps > 3) { fail .InvalidParameter { name: "steps" } }
+    let gap = if m.interval is .Some(v) { v } else { [0.8f64, 0.5, 0.4][m.steps - 1] }
+    if !(gap >= 0.0) { fail .InvalidParameter { name: "interval" } }
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    x.check_finite()?
+    for v in x.data { if v < 0.0 { fail .InvalidParameter { name: "x" } } }
+    let (p, wide) = (x.cols, x.cols * (2 * m.steps - 1))
+    // The size of each wave.
+    let sizes: Vec<f64> = [{
+        let a = std.f64.PI * j.to_f64() * gap
+        if j == 0 { gap.sqrt() } else { (4.0 * gap / (a.exp() + (-a).exp())).sqrt() }
+    } for j in 0..m.steps]
+    let out = sanguine.Matrix.zeros(x.rows, wide)
+    std.tasks.par_for_chunks_mut(mut out.data, 64 * wide) { index, mut part =>
+        for i in 0..part.len() / wide {
+            let row = x.row(index * 64 + i)
+            for j in 0..m.steps {
+                let (size, turn) = (std.simd.f64x4.splat(sizes[j]), std.simd.f64x4.splat(j.to_f64() * gap))
+                let quarter = std.simd.f64x4.splat(1.5707963267948966)
+                if j == 0 {
+                    sanguine.kernel.blend(mut part[i * wide..][..p], row) { _, v => size * sanguine.simd_math.sqrt(v) }
+                } else {
+                    let at = i * wide + (2 * j - 1) * p
+                    sanguine.kernel.blend(mut part[at..][..p], row) { _, v => wave(v, size, turn, quarter) }
+                    sanguine.kernel.blend(mut part[at + p..][..p], row) { _, v => wave(v, size, turn, std.simd.f64x4.splat(0.0)) }
+                }
+            }
+        }
+    }
+    out
+}
+
+@inline(always)
+priv fn wave(v: simd<f64, 4>, size: simd<f64, 4>, turn: simd<f64, 4>, shift: simd<f64, 4>) -> simd<f64, 4> {
+    let zero = std.simd.f64x4.splat(0.0)
+    let some = std.simd.f64x4.select(v == zero, std.simd.f64x4.splat(1.0), v)
+    std.simd.f64x4.select(v == zero, zero, size * sanguine.simd_math.sqrt(some) * sanguine.simd_math.sin(turn * sanguine.simd_math.ln(some) + shift))
+}
+
+/// Comes close to the polynomial kernel `(gamma a . b + coef0)^degree` by adding columns together at random,
+/// once per degree, and convolving the results.
+/// sklearn: kernel_approximation.PolynomialCountSketch
+pub struct PolynomialCountSketch {
+    pub gamma: f64 = 1.0
+    pub degree: u64 = 2
+    pub coef0: f64 = 0.0
+    /// How many columns to make.
+    pub count: u64 = 100
+    pub seed: u64 = 0
+    /// Where each column goes and its sign, a row per degree. The last column is `coef0`, unless that is 0.
+    pub places: Vec<u64> = []
+    pub signs: Vec<f64> = []
+    pub cols: u64 = 0
+}
+
+pub fn PolynomialCountSketch.fit(mut m: PolynomialCountSketch, x: sanguine.Matrix) fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    if m.count == 0 { fail .InvalidParameter { name: "count" } }
+    if m.degree == 0 { fail .InvalidParameter { name: "degree" } }
+    if !(m.gamma >= 0.0) { fail .InvalidParameter { name: "gamma" } }
+    if !(m.coef0 >= 0.0) { fail .InvalidParameter { name: "coef0" } }
+    x.check_finite()?
+    let wide = x.cols + (if m.coef0 == 0.0 { 0 } else { 1 })
+    let r = sanguine.random.State.seeded(m.seed)
+    m.places = r.integers(m.count, m.degree * wide)
+    m.signs = [if v == 1 { 1.0 } else { -1.0 } for v in r.integers(2, m.degree * wide)]
+    m.cols = x.cols
+}
+
+/// Up to this many products per output, adding them up beats the Fourier transform.
+const FEW: u64 = 192
+
+pub fn PolynomialCountSketch.transform(m: PolynomialCountSketch, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if m.cols == 0 { fail .NotFitted }
+    if x.cols != m.cols { fail .Shape { expected: m.cols, actual: x.cols } }
+    let (k, wide) = (m.count, m.places.len() / m.degree)
+    let (scale, own) = (m.gamma.sqrt(), m.coef0.sqrt())
+    let waves: Option<sanguine.fourier.Waves> = if std.num.min(k, wide) > FEW { .Some(sanguine.fourier.Waves.at_least(2 * k - 1)) } else { .None }
+    let out = sanguine.Matrix.zeros(x.rows, k)
+    std.tasks.par_for_chunks_mut(mut out.data, 32 * k) { index, mut part =>
+        let (one, twice): (Vec<f64>, Vec<f64>) = (Vec.filled(k, 0.0), Vec.filled(2 * k, 0.0))
+        for i in 0..part.len() / k {
+            let (row, line) = (x.row(index * 32 + i), i * k)
+            for d in 0..m.degree {
+                for v in mut one { v = 0.0 }
+                for j in 0..wide { one[m.places[d * wide + j]] += m.signs[d * wide + j] * (if j < x.cols { row[j] * scale } else { own }) }
+                if d == 0 {
+                    for t in 0..k { part[line + t] = one[t] }
+                    continue
+                }
+                if waves is .Some(w) {
+                    w.convolve(mut part[line..][..k], one)
+                    continue
+                }
+                // Every turn of what is there is a stretch of two copies of it.
+                for t in 0..k {
+                    twice[t] = part[line + t]
+                    twice[k + t] = part[line + t]
+                    part[line + t] = 0.0
+                }
+                for t in 0..k { if one[t] != 0.0 { sanguine.kernel.add_scaled(mut part[line..][..k], one[t], twice[k - t..][..k]) } }
+            }
+        }
+    }
+    out
+}

@@ -1,0 +1,41 @@
+namespace bench
+
+fn Nystroem(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 20000, cols: 20, data: r.normals(400000) }
+    c.run() { let m = sanguine.kernel_approximation.Nystroem { count: 300 }
+ m.fit(x)?
+ m.transform(x)?.data }?
+}
+
+fn RBFSampler(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 20000, cols: 50, data: r.normals(1000000) }
+    c.run() { let m = sanguine.kernel_approximation.RBFSampler { gamma: .Value(0.02), count: 200 }
+ m.fit(x)?
+ m.transform(x)?.data }?
+}
+
+fn SkewedChi2Sampler(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 20000, cols: 50, data: r.normals(1000000) }
+    for v in mut x.data { v = v.abs() }
+    c.run() { let m = sanguine.kernel_approximation.SkewedChi2Sampler { count: 200 }
+ m.fit(x)?
+ m.transform(x)?.data }?
+}
+
+fn AdditiveChi2Sampler(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 20000, cols: 50, data: r.normals(1000000) }
+    for v in mut x.data { v = v.abs() }
+    c.run() { sanguine.kernel_approximation.AdditiveChi2Sampler {}.transform(x)?.data }?
+}
+
+fn PolynomialCountSketch(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 5000, cols: 300, data: r.normals(1500000) }
+    c.run() { let m = sanguine.kernel_approximation.PolynomialCountSketch { count: 500, gamma: 0.01, coef0: 1.0 }
+ m.fit(x)?
+ m.transform(x)?.data }?
+}

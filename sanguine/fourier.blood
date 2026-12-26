@@ -1,0 +1,122 @@
+/// The fast Fourier transform, for convolutions.
+namespace sanguine.fourier
+
+/// The turns of the unit circle for transforms of one length, a power of two.
+pub struct Waves {
+    pub len: u64
+    /// Cosines and sines of the first half turn. Goes on with every second one, and so on.
+    priv re: Vec<f64>
+    priv im: Vec<f64>
+}
+
+pub fn Waves.new(len: u64) -> Waves requires len > 0 && len & (len - 1) == 0 {
+    let (re, im): (Vec<f64>, Vec<f64>) = ([], [])
+    let n = len
+    while n > 1 {
+        for t in 0..n / 2 {
+            let a = 2.0 * std.f64.PI * t.to_f64() / n.to_f64()
+            re.push(a.cos())
+            im.push(-a.sin())
+        }
+        n /= 2
+    }
+    Waves { len, re, im }
+}
+
+/// For the smallest length that is not below `count`.
+pub fn Waves.at_least(count: u64) -> Waves {
+    let len: u64 = 1
+    while len < count { len *= 2 }
+    Waves.new(len)
+}
+
+/// Transforms in place and leaves the result in bit-reversed order.
+priv fn Waves.forward(w: Waves, mut re: [f64], mut im: [f64]) {
+    let (n, at): (u64, u64) = (w.len, 0)
+    while n > 1 {
+        let half = n / 2
+        let start: u64 = 0
+        while start < w.len {
+            let t: u64 = 0
+            while t + 4 <= half {
+                let (c, s) = (std.simd.f64x4.load_slice(w.re, at + t), std.simd.f64x4.load_slice(w.im, at + t))
+                let (ar, ai) = (std.simd.f64x4.load_slice(re, start + t), std.simd.f64x4.load_slice(im, start + t))
+                let (br, bi) = (std.simd.f64x4.load_slice(re, start + half + t), std.simd.f64x4.load_slice(im, start + half + t))
+                std.simd.f64x4.store_slice(ar + br, mut re, start + t)
+                std.simd.f64x4.store_slice(ai + bi, mut im, start + t)
+                let (dr, di) = (ar - br, ai - bi)
+                std.simd.f64x4.store_slice(dr * c - di * s, mut re, start + half + t)
+                std.simd.f64x4.store_slice(dr * s + di * c, mut im, start + half + t)
+                t += 4
+            }
+            while t < half {
+                let (i, j) = (start + t, start + half + t)
+                let (dr, di) = (re[i] - re[j], im[i] - im[j])
+                re[i] += re[j]
+                im[i] += im[j]
+                re[j] = dr * w.re[at + t] - di * w.im[at + t]
+                im[j] = dr * w.im[at + t] + di * w.re[at + t]
+                t += 1
+            }
+            start += n
+        }
+        at += half
+        n = half
+    }
+}
+
+/// Undoes `forward`, except that everything comes out `len` times as large.
+priv fn Waves.backward(w: Waves, mut re: [f64], mut im: [f64]) {
+    let (n, at): (u64, u64) = (2, w.re.len())
+    while n <= w.len {
+        let half = n / 2
+        at -= half
+        let start: u64 = 0
+        while start < w.len {
+            let t: u64 = 0
+            while t + 4 <= half {
+                let (c, s) = (std.simd.f64x4.load_slice(w.re, at + t), std.simd.f64x4.load_slice(w.im, at + t))
+                let (ar, ai) = (std.simd.f64x4.load_slice(re, start + t), std.simd.f64x4.load_slice(im, start + t))
+                let (br, bi) = (std.simd.f64x4.load_slice(re, start + half + t), std.simd.f64x4.load_slice(im, start + half + t))
+                let (dr, di) = (br * c + bi * s, bi * c - br * s)
+                std.simd.f64x4.store_slice(ar + dr, mut re, start + t)
+                std.simd.f64x4.store_slice(ai + di, mut im, start + t)
+                std.simd.f64x4.store_slice(ar - dr, mut re, start + half + t)
+                std.simd.f64x4.store_slice(ai - di, mut im, start + half + t)
+                t += 4
+            }
+            while t < half {
+                let (i, j) = (start + t, start + half + t)
+                let (dr, di) = (re[j] * w.re[at + t] + im[j] * w.im[at + t], im[j] * w.re[at + t] - re[j] * w.im[at + t])
+                re[j] = re[i] - dr
+                im[j] = im[i] - di
+                re[i] += dr
+                im[i] += di
+                t += 1
+            }
+            start += n
+        }
+        n *= 2
+    }
+}
+
+/// Replaces `a` by its circular convolution with `b`. Needs a length of at least `2 a.len() - 1`.
+pub fn Waves.convolve(w: Waves, mut a: [f64], b: [f64]) requires a.len() == b.len() && w.len + 1 >= 2 * a.len() {
+    let k = a.len()
+    // Both at once, as the two parts of complex numbers. The square then holds the product twice in its
+    // imaginary part.
+    let (re, im): (Vec<f64>, Vec<f64>) = (Vec.filled(w.len, 0.0), Vec.filled(w.len, 0.0))
+    for t in 0..k {
+        re[t] = a[t]
+        im[t] = b[t]
+    }
+    w.forward(mut re, mut im)
+    for t in 0..w.len {
+        let (x, y) = (re[t], im[t])
+        re[t] = x * x - y * y
+        im[t] = 2.0 * x * y
+    }
+    w.backward(mut re, mut im)
+    let by = 0.5 / w.len.to_f64()
+    for t in 0..k { a[t] = by * (im[t] + (if t + k < w.len { im[t + k] } else { 0.0 })) }
+}

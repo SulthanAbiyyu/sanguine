@@ -453,6 +453,14 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "RFE" => RFE(mut c)?
             "RFECV" => RFECV(mut c)?
             "SequentialFeatureSelector" => SequentialFeatureSelector(mut c)?
+            "johnson_lindenstrauss_min_dim" => johnson_lindenstrauss_min_dim(mut c)?
+            "GaussianRandomProjection" => GaussianRandomProjection(mut c)?
+            "SparseRandomProjection" => SparseRandomProjection(mut c)?
+            "Nystroem" => Nystroem(mut c)?
+            "RBFSampler" => RBFSampler(mut c)?
+            "SkewedChi2Sampler" => SkewedChi2Sampler(mut c)?
+            "AdditiveChi2Sampler" => AdditiveChi2Sampler(mut c)?
+            "PolynomialCountSketch" => PolynomialCountSketch(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

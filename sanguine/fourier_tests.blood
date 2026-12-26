@@ -1,0 +1,12 @@
+namespace sanguine.fourier
+
+test "Waves.convolve equals a plain loop at every length" {
+    let r = sanguine.random.State.seeded(0)
+    for k in 1u64..40 {
+        let (a, b) = (r.normals(k), r.normals(k))
+        let want: Vec<f64> = Vec.filled(k, 0.0)
+        for i in 0..k { for j in 0..k { want[(i + j) % k] += a[i] * b[j] } }
+        Waves.at_least(2 * k - 1).convolve(mut a, b)
+        for i in 0..k { assert (a[i] - want[i]).abs() < 1e-12 }
+    }
+}
