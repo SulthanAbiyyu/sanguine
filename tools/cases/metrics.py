@@ -210,3 +210,8 @@ def brier_score_loss():
 def d2_log_loss_score():
     y_true, proba = class_probabilities(20_000, 5)
     return lambda: metrics.d2_log_loss_score(y_true, proba)
+
+@case("20000 samples, 5 classes", features=['metrics.d2_brier_score'], tolerance=1e-12)
+def d2_brier_score():
+    y_true, proba = class_probabilities(20_000, 5)
+    return lambda: metrics.d2_brier_score(y_true, proba)

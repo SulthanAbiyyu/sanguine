@@ -35,3 +35,8 @@ test "d2_log_loss_score matches scikit-learn" {
     assert close(d2_log_loss_score(OUTCOMES, outcome_probabilities(), [], [])?, 0.37908834077860376)
     assert close(d2_log_loss_score(BINARY, binary_probabilities(), [], [])?, 0.3692727259363424)
 }
+
+test "d2_brier_score matches scikit-learn" {
+    assert close(d2_brier_score(OUTCOMES, outcome_probabilities(), [], [])?, 0.418)
+    assert close(d2_brier_score(BINARY, binary_probabilities(), [], [])?, 0.42)
+}

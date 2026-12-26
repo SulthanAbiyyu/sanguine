@@ -86,6 +86,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "log_loss" => log_loss(mut c)?
             "brier_score_loss" => brier_score_loss(mut c)?
             "d2_log_loss_score" => d2_log_loss_score(mut c)?
+            "d2_brier_score" => d2_brier_score(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2
