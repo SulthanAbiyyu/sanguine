@@ -132,3 +132,8 @@ fn check_symmetric(mut c: Case) fails { sanguine.Error } {
     let x = sanguine.Matrix { rows: 1000, cols: 1000, data: r.units(1_000_000) }
     c.run() { sanguine.utils.check_symmetric(x, 1e-10)?.data.clone() }?
 }
+
+fn type_of_target(mut c: Case) fails { sanguine.Error } {
+    let y = sanguine.Matrix { rows: 1_000_000, cols: 1, data: labels(1_000_000) }
+    c.run() { [if sanguine.utils.type_of_target(y)? == .Multiclass { 1.0 } else { 0.0 }] }?
+}

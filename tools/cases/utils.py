@@ -118,3 +118,8 @@ def check_scalar():
 def check_symmetric():
     x = np.random.RandomState(0).random_sample((1000, 1000))
     return lambda: validation.check_symmetric(x, raise_warning=False)
+
+@case("1000000 labels, 5 classes", features=['utils.multiclass.type_of_target'], tolerance=0)
+def type_of_target():
+    y = labels(1_000_000)
+    return lambda: [float(multiclass.type_of_target(y) == "multiclass")]
