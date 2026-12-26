@@ -1,0 +1,12 @@
+/// Small calculations on arrays.
+namespace sanguine.utils
+
+/// Share of values that are not zero.
+/// sklearn: utils.extmath.density
+pub fn density(xs: [f64]) -> f64 {
+    if xs.is_empty() { return 0.0 }
+    let zero = std.simd.f64x4.splat(0.0)
+    let one = std.simd.f64x4.splat(1.0)
+    let zeros = sanguine.kernel.sum_pairs(xs, xs, []) { v, _ => std.simd.f64x4.select(v == zero, one, zero) }
+    (xs.len().to_f64() - zeros) / xs.len().to_f64()
+}

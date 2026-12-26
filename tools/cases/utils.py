@@ -39,3 +39,8 @@ def gen_batches():
 def gen_even_slices():
     pass
     return lambda: [s.stop for s in utils.gen_even_slices(1_000_000, 100_000)]
+
+@case("20000 rows, 10 columns", features=['utils.extmath.density'], tolerance=1e-12)
+def density():
+    x = np.random.RandomState(0).randn(20_000, 10)
+    return lambda: [utils.extmath.density(x)]

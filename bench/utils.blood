@@ -33,3 +33,9 @@ fn gen_batches(mut c: Case) {
 fn gen_even_slices(mut c: Case) {
     c.run() { [to.to_f64() for (_, to) in sanguine.utils.gen_even_slices(1_000_000, 100_000)] }
 }
+
+fn density(mut c: Case) {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 20_000, cols: 10, data: r.normals(200_000) }
+    c.run() { [sanguine.utils.density(x.data)] }
+}
