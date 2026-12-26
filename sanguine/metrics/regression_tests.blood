@@ -119,3 +119,9 @@ test "mean_gamma_deviance matches scikit-learn" {
     assert close(mean_gamma_deviance(TRUE_POSITIVE, PRED_POSITIVE, [])?, 0.13611184784569552)
     assert close(mean_gamma_deviance(TRUE_POSITIVE, PRED_POSITIVE, WEIGHTS)?, 0.2576724684091753)
 }
+
+test "d2_tweedie_score matches scikit-learn" {
+    assert close(d2_tweedie_score(TRUE_POSITIVE, PRED_POSITIVE, [], 0.0)?, 0.936740890688259)
+    assert close(d2_tweedie_score(TRUE_POSITIVE, PRED_POSITIVE, [], 1.0)?, 0.9390878835136224)
+    assert close(d2_tweedie_score(TRUE_POSITIVE, PRED_POSITIVE, [], 2.0)?, 0.783299666563509)
+}

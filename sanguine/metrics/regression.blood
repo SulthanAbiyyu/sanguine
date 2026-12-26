@@ -194,3 +194,12 @@ pub fn mean_poisson_deviance(y_true: [f64], y_pred: [f64], weights: [f64]) -> f6
 pub fn mean_gamma_deviance(y_true: [f64], y_pred: [f64], weights: [f64]) -> f64 fails { sanguine.Error } {
     mean_tweedie_deviance(y_true, y_pred, weights, 2.0)?
 }
+
+/// Like `r2_score`, with Tweedie deviance in place of squared error.
+/// sklearn: metrics.d2_tweedie_score
+pub fn d2_tweedie_score(y_true: [f64], y_pred: [f64], weights: [f64], power: f64) -> f64 fails { sanguine.Error } {
+    let residual = mean_tweedie_deviance(y_true, y_pred, weights, power)?
+    if y_true.len() < 2 { return std.f64.NAN }
+    let baseline: Vec<f64> = Vec.filled(y_true.len(), sanguine.kernel.mean(y_true, weights))
+    1.0 - residual / mean_tweedie_deviance(y_true, baseline, weights, power)?
+}

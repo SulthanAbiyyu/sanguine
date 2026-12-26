@@ -89,3 +89,8 @@ fn mean_gamma_deviance(mut c: Case) fails { sanguine.Error } {
     let (y_true, y_pred) = regression_pair(100_000, true)
     c.run() { [sanguine.metrics.mean_gamma_deviance(y_true, y_pred, [])?] }?
 }
+
+fn d2_tweedie_score(mut c: Case) fails { sanguine.Error } {
+    let (y_true, y_pred) = regression_pair(100_000, true)
+    c.run() { [sanguine.metrics.d2_tweedie_score(y_true, y_pred, [], 1.0)?] }?
+}
