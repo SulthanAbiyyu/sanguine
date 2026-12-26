@@ -516,3 +516,68 @@ priv fn mixed(mut r: sanguine.random.State, rows: u64, learned: u64, tested: u64
     let order = r.permutation(rows)
     Draw { train: order[tested..][..learned].to_vec(), held: order[..tested].to_vec() }
 }
+
+/// Random divisions in which every class is as common as in the whole.
+/// sklearn: model_selection.StratifiedShuffleSplit
+pub struct StratifiedShuffleSplit {
+    pub splits: u64 = 10
+    pub held: Size = .Rest
+    pub train: Size = .Rest
+    pub seed: u64 = 0
+}
+
+pub fn StratifiedShuffleSplit.split(m: StratifiedShuffleSplit, y: [f64]) -> Plan fails { sanguine.Error } {
+    let (learned, tested) = sizes(y.len(), m.train, m.held, 0.1)?
+    if m.splits == 0 { fail .InvalidParameter { name: "splits" } }
+    let (codes, count) = coded(y)?
+    let totals = tally(codes, count)
+    for total in totals {
+        if total < 2 { fail .InvalidTarget }
+    }
+    if learned < count || tested < count { fail .InvalidParameter { name: "size" } }
+    let members: Vec<Vec<u64>> = [Vec.with_capacity<u64>(total) for total in totals]
+    for i in 0..codes.len() { members[codes[i].to_u64()].push(i) }
+    let r = sanguine.random.State.seeded(m.seed)
+    let splits: Vec<Draw> = []
+    for _ in 0..m.splits {
+        let learn = deal(totals, learned, mut r)
+        let hold = deal([totals[c] - learn[c] for c in 0..count], tested, mut r)
+        let train = Vec.with_capacity<u64>(learned)
+        let held = Vec.with_capacity<u64>(tested)
+        for c in 0..count {
+            let order = r.permutation(totals[c])
+            for i in order[..learn[c]] { train.push(members[c][i]) }
+            for i in order[learn[c]..][..hold[c]] { held.push(members[c][i]) }
+        }
+        let train_order = r.permutation(train.len())
+        let test_order = r.permutation(held.len())
+        splits.push(Draw { train: [train[i] for i in train_order], held: [held[i] for i in test_order] })
+    }
+    Plan { kind: .Drawn(splits) }
+}
+
+/// Divides `count` draws over classes in proportion to `sizes`. The largest remainders round up, and
+/// chance decides between equal ones.
+priv fn deal(sizes: [u64], count: u64, mut r: sanguine.random.State) -> Vec<u64> {
+    let total: u64 = 0
+    for size in sizes { total += size }
+    let exact = [size.to_f64() / total.to_f64() * count.to_f64() for size in sizes]
+    let out = [v.floor().to_u64() for v in exact]
+    let left = count
+    for v in out { left -= v }
+    let rests = [v - v.floor() for v in exact]
+    let order = sanguine.stats.argsort(rests)
+    let end = order.len()
+    while left > 0 && end > 0 {
+        // Classes that share the largest remainder still waiting, in their own order.
+        let start = end - 1
+        while start > 0 && rests[order[start - 1]] == rests[order[end - 1]] { start -= 1 }
+        let picked = r.permutation(end - start)
+        for i in picked[..std.num.min(left, end - start)] {
+            out[order[start + i]] += 1
+            left -= 1
+        }
+        end = start
+    }
+    out
+}

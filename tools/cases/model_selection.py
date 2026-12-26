@@ -72,3 +72,8 @@ def RepeatedStratifiedKFold():
 def ShuffleSplit():
     y = classes_of(200_000, 5)
     return lambda: summary(model_selection.ShuffleSplit(random_state=0).split(y))
+
+@case("200000 rows, 5 classes, 10 splits", features=['model_selection.StratifiedShuffleSplit'], tolerance=1e-12)
+def StratifiedShuffleSplit():
+    y = classes_of(200_000, 5)
+    return lambda: summary(model_selection.StratifiedShuffleSplit(random_state=0).split(y, y))

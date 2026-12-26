@@ -73,3 +73,8 @@ fn RepeatedStratifiedKFold(mut c: Case) fails { sanguine.Error } {
 fn ShuffleSplit(mut c: Case) fails { sanguine.Error } {
     c.run() { summary(sanguine.model_selection.ShuffleSplit {}.split(200_000)?) }?
 }
+
+fn StratifiedShuffleSplit(mut c: Case) fails { sanguine.Error } {
+    let y = classes_of(200_000, 5)
+    c.run() { summary(sanguine.model_selection.StratifiedShuffleSplit {}.split(y)?) }?
+}
