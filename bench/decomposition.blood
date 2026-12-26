@@ -147,3 +147,10 @@ fn dict_learning(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks 
     let (x, _) = worded(300, 20, 5)
     c.run() { sanguine.decomposition.dict_learning(x, 5, 0.5, .LassoAngles, 0)?.dictionary.data.clone() }?
 }
+
+fn MiniBatchDictionaryLearning(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = worded(5_000, 64, 20)
+    c.run() { let m = sanguine.decomposition.MiniBatchDictionaryLearning { count: .Some(20), alpha: 0.1, max_rounds: 5 }
+ m.fit(x)?
+ m.components.data.clone() }?
+}

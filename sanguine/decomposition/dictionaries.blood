@@ -186,3 +186,118 @@ pub fn dict_learning(x: sanguine.Matrix, count: u64, alpha: f64, by: sanguine.li
     let code = m.fit_transform(x)?
     Coded { code, dictionary: m.components.clone(), errors: m.errors.clone() }
 }
+
+/// `DictionaryLearning` that learns from a few rows at a time.
+/// sklearn: decomposition.MiniBatchDictionaryLearning
+pub struct MiniBatchDictionaryLearning {
+    pub count: Option<u64> = .None
+    pub alpha: f64 = 1.0
+    /// Times to go through all rows.
+    pub max_rounds: u64 = 1000
+    pub batch: u64 = 256
+    /// Whether to take the rows in random order.
+    pub shuffle: bool = true
+    /// Stops when the dictionary changes less than this.
+    pub tolerance: f64 = 1e-3
+    /// Stops after this many batches without a lower cost.
+    pub patience: Option<u64> = .Some(10)
+    pub fit_by: sanguine.linear_model.Coding = .LassoAngles
+    pub options: sanguine.linear_model.CodeOptions = sanguine.linear_model.CodeOptions { by: .Pursuit }
+    pub signs: Signs = .Kept
+    pub positive_words: bool = false
+    pub seed: u64 = 0
+    pub components: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// How many batches it has seen.
+    pub steps: u64 = 0
+    pub rounds: u64 = 0
+    /// Fading sums over all batches, and the random numbers for the next one.
+    pub gram: Vec<f64> = []
+    pub cross: Vec<f64> = []
+    pub random: sanguine.random.State = sanguine.random.State.seeded(0)
+}
+
+priv fn MiniBatchDictionaryLearning.begin(mut m: MiniBatchDictionaryLearning, x: sanguine.Matrix) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let k = m.count.unwrap_or(x.cols)
+    if k == 0 { fail .InvalidParameter { name: "count" } }
+    if m.batch == 0 { fail .InvalidParameter { name: "batch" } }
+    let short = std.num.min(x.rows, x.cols)
+    let known = std.num.min(k, short)
+    let parts = sanguine.utils.randomized_svd(x, known, m.seed)?
+    m.random = sanguine.random.State.seeded(m.seed)
+    // The decomposition has used these.
+    let _ = m.random.normals(short * (k + 10))
+    m.components = sanguine.Matrix.zeros(k, x.cols)
+    for t in 0..known {
+        for j in 0..x.cols { m.components.set(t, j, parts.s[t] * parts.vt.at(t, j)) }
+    }
+    m.gram = Vec.filled(k * k, 0.0)
+    m.cross = Vec.filled(k * x.cols, 0.0)
+    m.steps = 0
+}
+
+/// Learns from some rows and returns their cost per row.
+priv fn MiniBatchDictionaryLearning.step(mut m: MiniBatchDictionaryLearning, x: sanguine.Matrix) -> f64 needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let code = sanguine.linear_model.encode(x, m.components, for_fitting(m.fit_by, m.options, m.alpha)?, [])?
+    let size = x.rows.to_f64()
+    let cost = coding_cost(x, code, m.components, m.alpha) / size
+    let step = m.steps.to_f64()
+    let seen = if step < size - 1.0 { (step + 1.0) * size } else { size * size + step + 1.0 - size }
+    let stays = (seen + 1.0 - size) / (seen + 1.0)
+    let (gram, cross) = code_products(x, code)
+    for i in 0..gram.len() { m.gram[i] = m.gram[i] * stays + gram[i] / size }
+    for i in 0..cross.len() { m.cross[i] = m.cross[i] * stays + cross[i] / size }
+    improve_words(mut m.components, x, mut code, m.gram, m.cross, mut m.random, m.positive_words)
+    m.steps += 1
+    cost
+}
+
+pub fn MiniBatchDictionaryLearning.fit(mut m: MiniBatchDictionaryLearning, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    x.check_finite()?
+    m.begin(x)?
+    let order: Vec<u64> = if m.shuffle { m.random.permutation(x.rows) } else { [i for i in 0..x.rows] }
+    let batches = sanguine.utils.gen_batches(x.rows, std.num.min(m.batch, x.rows), 0)
+    let (level, best): (Option<f64>, f64) = (.None, std.f64.INFINITY)
+    let idle: u64 = 0
+    while m.steps < m.max_rounds * batches.len() {
+        let (from, to) = batches[m.steps % batches.len()]
+        let rows = x.select_rows(order[from..to])
+        let before = m.components.data.clone()
+        let cost = m.step(rows)?
+        let size = (to - from).to_f64()
+        if m.steps.to_f64() <= (x.rows.to_f64() / size).min(100.0) { continue }
+        let share = (size / (x.rows + 1).to_f64()).min(1.0)
+        let smooth = match level {
+            .None => cost
+            .Some(v) => v * (1.0 - share) + cost * share
+        }
+        level = .Some(smooth)
+        let moved = sanguine.kernel.sum_pairs(m.components.data, before, []) { a, b => (a - b) * (a - b) }.sqrt()
+        if m.tolerance > 0.0 && moved / m.components.rows.to_f64() <= m.tolerance { break }
+        if smooth < best {
+            idle = 0
+            best = smooth
+        } else { idle += 1 }
+        if idle >= m.patience.unwrap_or(std.u64.MAX) { break }
+    }
+    m.rounds = (m.steps + batches.len() - 1) / batches.len()
+}
+
+/// Learns from more rows.
+pub fn MiniBatchDictionaryLearning.partial_fit(mut m: MiniBatchDictionaryLearning, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    x.check_finite()?
+    if m.components.rows == 0 { m.begin(x)? }
+    if x.cols != m.components.cols { fail .Shape { expected: m.components.cols, actual: x.cols } }
+    let _ = m.step(x)?
+}
+
+pub fn MiniBatchDictionaryLearning.transform(m: MiniBatchDictionaryLearning, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if m.components.rows == 0 { fail .NotFitted }
+    split(sparse_encode(x, m.components, with_alpha(m.options, m.alpha))?, m.signs)
+}
+
+pub fn MiniBatchDictionaryLearning.inverse_transform(m: MiniBatchDictionaryLearning, code: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if m.components.rows == 0 { fail .NotFitted }
+    decode(code, m.components, m.signs)?
+}
