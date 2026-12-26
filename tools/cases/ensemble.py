@@ -12,3 +12,9 @@ def stepped(y):
 def RandomForestClassifier():
     x, y = valleys(10_000, 20)
     return lambda: ensemble.RandomForestClassifier(random_state=0).fit(x, y).predict_proba(x)
+
+@case("10000 rows, 20 columns, 100 trees, fit and predict", features=['ensemble.RandomForestRegressor'], tolerance=1e-9)
+def RandomForestRegressor():
+    x, y = hills(10_000, 20)
+    y = stepped(y)
+    return lambda: ensemble.RandomForestRegressor(random_state=0).fit(x, y).predict(x)

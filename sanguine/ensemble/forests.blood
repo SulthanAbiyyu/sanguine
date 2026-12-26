@@ -164,3 +164,30 @@ pub fn RandomForestClassifier.predict(m: RandomForestClassifier, x: sanguine.Mat
 
 /// The accuracy.
 pub fn RandomForestClassifier.score(m: RandomForestClassifier, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.accuracy_score(y, m.predict(x)?, [])? }
+
+/// Averages trees for numbers that each saw a random part of the rows.
+/// sklearn: ensemble.RandomForestRegressor
+pub struct RandomForestRegressor {
+    /// How many trees to grow.
+    pub count: u64 = 100
+    pub criterion: sanguine.tree.Criterion = .SquaredError
+    pub limits: sanguine.tree.Limits = sanguine.tree.Limits {}
+    pub breadth: Breadth = .AsLimited
+    pub sample: Sample = .AsMany
+    /// Whether to rate the forest with the rows that its trees did not draw.
+    pub scores_unseen: bool = false
+    pub seed: u64 = 0
+    pub forest: Forest = Forest {}
+}
+
+/// `weights` may be empty.
+pub fn RandomForestRegressor.fit(mut m: RandomForestRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let how = sanguine.tree.Grove { trees: m.count, criterion: m.criterion, limits: limits_for(m.limits, m.breadth, x.cols)?, splitter: .Best, seed: m.seed, draw: rows_to_draw(m.sample, x.rows, weights)? }
+    m.forest.grow(x, sanguine.tree.Goal { criterion: m.criterion, classes: 0, codes: [], y: y.to_vec() }, weights, how, m.scores_unseen)?
+    if m.scores_unseen { m.forest.unseen_score = .Some(sanguine.metrics.r2_score(y, m.forest.unseen.data, [])?) }
+}
+
+pub fn RandomForestRegressor.predict(m: RandomForestRegressor, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.tree.mean_leaves(m.forest.trees, x)?.data.clone() }
+
+/// The part of the variance that the forest explains.
+pub fn RandomForestRegressor.score(m: RandomForestRegressor, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.r2_score(y, m.predict(x)?, [])? }
