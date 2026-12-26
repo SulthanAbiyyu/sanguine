@@ -106,3 +106,8 @@ fn load_breast_cancer(mut c: Case) {
 fn load_diabetes(mut c: Case) {
     c.run() { sanguine.datasets.load_diabetes(true).x.data.clone() }
 }
+
+fn load_linnerud(mut c: Case) {
+    c.run() { let t = sanguine.datasets.load_linnerud()
+ [t.x.data[i] * t.y.data[i] for i in 0..60] }
+}

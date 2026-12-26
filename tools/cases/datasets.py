@@ -122,3 +122,8 @@ def load_breast_cancer():
 def load_diabetes():
     
     return lambda: datasets.load_diabetes().data
+
+@case("20 rows, 3 columns, 3 targets", features=['datasets.load_linnerud'], tolerance=0)
+def load_linnerud():
+    
+    return lambda: (lambda b: b.data * b.target)(datasets.load_linnerud())

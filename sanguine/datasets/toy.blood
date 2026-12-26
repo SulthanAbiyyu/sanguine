@@ -81,3 +81,22 @@ pub fn load_diabetes(is_scaled: bool) -> Toy {
     }
     t
 }
+
+/// Three exercises and three measures of the body of 20 people.
+pub struct Linnerud {
+    pub x: sanguine.Matrix
+    pub y: sanguine.Matrix
+    pub feature_names: Vec<str>
+    pub target_names: Vec<str>
+}
+
+/// What 20 members of a gym can do, to predict weight, waist and pulse from.
+/// sklearn: datasets.load_linnerud
+pub fn load_linnerud() -> Linnerud {
+    Linnerud {
+        x: sanguine.Matrix { rows: 20, cols: 3, data: numbers(EXERCISES) }
+        y: sanguine.Matrix { rows: 20, cols: 3, data: numbers(BODIES) }
+        feature_names: ["Chins", "Situps", "Jumps"]
+        target_names: ["Weight", "Waist", "Pulse"]
+    }
+}
