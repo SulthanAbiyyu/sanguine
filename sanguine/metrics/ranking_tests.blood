@@ -77,3 +77,14 @@ test "average_precision_score matches scikit-learn" {
     assert close(average_precision_score(BINARY, SCORES, 1.0, BINARY_WEIGHTS)?, 0.9340659340659341)
     assert average_precision_score([0.0, 0.0], [0.1, 0.2], 1.0, [])? == 0.0
 }
+
+test "det_curve matches scikit-learn" {
+    let third = 1.0 / 3.0
+    let curve = det_curve(BINARY, SCORES, 1.0, [])?
+    assert close_all(curve.false_positive_rate, [third, third, 0.0])
+    assert close_all(curve.false_negative_rate, [0.0, third, third])
+    assert curve.thresholds == [0.4, 0.6, 0.8]
+    let reversed_scores = det_curve([0.0, 1.0], [0.9, 0.1], 1.0, [])?
+    assert reversed_scores.false_negative_rate == [0.0, 1.0, 1.0]
+    assert try { det_curve([1.0, 1.0], [0.1, 0.2], 1.0, [])? } is .Err(.InvalidTarget)
+}

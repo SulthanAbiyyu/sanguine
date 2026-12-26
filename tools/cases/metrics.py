@@ -256,3 +256,8 @@ def precision_recall_curve():
 def average_precision_score():
     y_true, score = binary_scores(50_000)
     return lambda: metrics.average_precision_score(y_true, score)
+
+@case("50000 binary labels and distinct scores", features=['metrics.det_curve'], tolerance=1e-12)
+def det_curve():
+    y_true, score = binary_scores(50_000)
+    return lambda: metrics.det_curve(y_true, score)[1]

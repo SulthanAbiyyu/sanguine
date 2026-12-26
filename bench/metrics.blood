@@ -287,3 +287,8 @@ fn average_precision_score(mut c: Case) fails { sanguine.Error } {
     let (y_true, score) = binary_scores(50_000)
     c.run() { [sanguine.metrics.average_precision_score(y_true, score, 1.0, [])?] }?
 }
+
+fn det_curve(mut c: Case) fails { sanguine.Error } {
+    let (y_true, score) = binary_scores(50_000)
+    c.run() { sanguine.metrics.det_curve(y_true, score, 1.0, [])?.false_negative_rate }?
+}

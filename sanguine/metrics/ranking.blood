@@ -270,3 +270,38 @@ pub fn average_precision_score(y_true: [f64], y_score: [f64], positive: f64, wei
     }
     sum / positives
 }
+
+/// Error rates of both kinds, from the lowest threshold up.
+@derive(Eq)
+pub struct DetCurve {
+    pub false_positive_rate: Vec<f64>
+    pub false_negative_rate: Vec<f64>
+    pub thresholds: Vec<f64>
+}
+
+/// Detection error tradeoff curve, from full recall down to the last threshold without false positives.
+/// sklearn: metrics.det_curve
+pub fn det_curve(y_true: [f64], y_score: [f64], positive: f64, weights: [f64]) -> DetCurve fails { sanguine.Error } {
+    let run = run_thresholds(y_true, y_score, positive, weights)?
+    let negatives = last_of(run.negatives)
+    let positives = last_of(run.positives)
+    if negatives == 0.0 || positives == 0.0 { fail .InvalidTarget }
+    let false_positive_rate = []
+    let false_negative_rate = []
+    let thresholds = []
+    let n = run.thresholds.len()
+    for step in 0..n {
+        let i = n - 1 - step
+        // Past full recall, only the first threshold to reach it matters.
+        if i > 0 && run.positives[i - 1] == positives { continue }
+        false_positive_rate.push(run.negatives[i] / negatives)
+        false_negative_rate.push((positives - run.positives[i]) / positives)
+        thresholds.push(run.thresholds[i])
+        // Without false positives, a higher threshold can only add false negatives.
+        if run.negatives[i] == 0.0 { return DetCurve { false_positive_rate, false_negative_rate, thresholds } }
+    }
+    false_positive_rate.push(0.0)
+    false_negative_rate.push(1.0)
+    thresholds.push(std.f64.INFINITY)
+    DetCurve { false_positive_rate, false_negative_rate, thresholds }
+}
