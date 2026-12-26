@@ -58,3 +58,14 @@ test "Lasso matches scikit-learn and drops useless columns" {
         assert huge.coef == [0.0f64; 5]
     }
 }
+
+test "enet_path matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = noisy(5)
+        let path = enet_path(x, y, 0.5, PathOptions { count: 4, tolerance: 1e-14 })?
+        assert close(path.alphas, [5.4593071160624564, 0.5459307116062457, 0.05459307116062458, 0.005459307116062457], 1e-10) && close(path.coefs.data, [0.0, 0.0, 0.0, 0.0, 0.0, 1.623376791364917, -0.23389603469813616, 0.0, 0.0, 0.1883129309706694, 2.2640236888122853, -0.7821846345259151, 0.01625022146127531, -0.051341715969961656, 0.8048176259440478, 2.3657051979367543, -0.8694175809949298, 0.013718678238717853, -0.1062153065173004, 0.9106301469276632], 1e-6)
+        let chosen = enet_path(x, y, 0.5, PathOptions { alphas: [0.1, 0.5], tolerance: 1e-14 })?
+        assert chosen.alphas == [0.5, 0.1] && close(chosen.coefs.data, [1.6702665926665543, -0.2702205991884667, 0.0, 0.0, 0.22905935374631176, 2.176616129378075, -0.7084539029455058, 0.015366069638517733, -0.005205402574085481, 0.7165070458942383], 1e-6)
+        assert try { enet_path(x, y, 0.0, PathOptions {})? } is .Err(.InvalidParameter { .. })
+    }
+}

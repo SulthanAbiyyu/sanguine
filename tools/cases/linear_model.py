@@ -42,3 +42,8 @@ def ElasticNet():
 def Lasso():
     x, y = regression(20_000, 100)
     return lambda: linear_model.Lasso(alpha=0.1, tol=1e-10).fit(x, y).coef_
+
+@case("20000 rows, 100 columns, 100 penalties, tolerance 1e-8", features=['linear_model.enet_path'], tolerance=1e-5)
+def enet_path():
+    x, y = regression(20_000, 100)
+    return lambda: linear_model.enet_path(x, y, tol=1e-8)[1].T

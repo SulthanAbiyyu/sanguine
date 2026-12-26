@@ -243,3 +243,69 @@ pub fn Lasso.fit(mut m: Lasso, x: sanguine.Matrix, y: [f64], weights: [f64]) nee
 }
 
 pub fn Lasso.predict(m: Lasso, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
+
+/// Coefficients for a series of penalties.
+pub struct Path {
+    /// From the largest to the smallest.
+    pub alphas: Vec<f64>
+    /// A row for every penalty.
+    pub coefs: sanguine.Matrix
+}
+
+/// `count` penalties with equal ratios, from the smallest that sets every coefficient to zero down to
+/// `least` times that.
+priv fn penalties(q: Quadratic, ratio: f64, least: f64, count: u64) -> Vec<f64> fails { sanguine.Error } {
+    if !(ratio > 0.0) { fail .InvalidParameter { name: "l1_ratio" } }
+    if !(least > 0.0 && least < 1.0) { fail .InvalidParameter { name: "least" } }
+    if count == 0 { fail .InvalidParameter { name: "count" } }
+    let steepest: f64 = 0.0
+    for j in 0..q.squares.len() {
+        let sum: f64 = 0.0
+        for t in 0..q.products.len() { sum += q.products[t][j] * q.products[t][j] }
+        steepest = std.f64.max(steepest, sum)
+    }
+    let top = steepest.sqrt() / (q.rows * ratio)
+    if top <= std.f64.EPSILON { return Vec.filled(count, std.f64.EPSILON) }
+    let last = std.num.max(count - 1, 1).to_f64()
+    [top * least.pow(i.to_f64() / last) for i in 0..count]
+}
+
+/// Every fit starts from the one before, which makes the whole path cheap. Row k of the result holds the
+/// coefficients for penalty k, with the targets of a column next to each other.
+priv fn follow(q: Quadratic, alphas: [f64], ratio: f64, limits: Limits) -> sanguine.Matrix fails { sanguine.Error } {
+    let d = Descent.start(q)
+    let coefs = sanguine.Matrix { rows: alphas.len(), cols: d.coef.len(), data: Vec.with_capacity<f64>(alphas.len() * d.coef.len()) }
+    for alpha in alphas {
+        check_penalty(alpha, ratio, limits.tolerance)?
+        d.run(q, alpha * ratio * q.rows, alpha * (1.0 - ratio) * q.rows, limits)
+        for v in d.coef { coefs.data.push(v) }
+    }
+    coefs
+}
+
+/// The way to a series of penalties.
+pub struct PathOptions {
+    /// The smallest penalty as a share of the largest.
+    pub least: f64 = 1e-3
+    pub count: u64 = 100
+    /// Penalties to use instead of computed ones.
+    pub alphas: Vec<f64> = []
+    pub tolerance: f64 = 1e-4
+    pub max_rounds: u64 = 1000
+    pub positive: bool = false
+}
+
+/// Elastic net coefficients for many penalties, without an intercept.
+/// sklearn: linear_model.enet_path
+pub fn enet_path(x: sanguine.Matrix, y: [f64], l1_ratio: f64, options: PathOptions) -> Path needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let q = Quadratic.new(x, [y.to_vec()], [], false)?
+    let alphas = options.alphas.clone()
+    if alphas.is_empty() {
+        alphas = penalties(q, l1_ratio, options.least, options.count)?
+    } else {
+        std.slice.sort_f64(mut alphas)
+        alphas.reverse()
+    }
+    let coefs = follow(q, alphas, l1_ratio, Limits { tolerance: options.tolerance, rounds: options.max_rounds, positive: options.positive })?
+    Path { alphas, coefs }
+}
