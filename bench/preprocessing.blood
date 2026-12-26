@@ -107,3 +107,12 @@ fn label_binarizer(mut c: Case) fails { sanguine.Error } {
  encoder.fit(y)?
  encoder.transform(y)?.data } }?
 }
+
+fn multi_label_binarizer(mut c: Case) fails { sanguine.Error } {
+    let x = categories(10_000, 3, 20)
+    let sets: Vec<Vec<f64>> = []
+    for i in 0..x.rows { sets.push(x.row(i).to_vec()) }
+    c.run() { { let encoder = sanguine.preprocessing.MultiLabelBinarizer {}
+ encoder.fit(sets)?
+ encoder.transform(sets)?.data } }?
+}

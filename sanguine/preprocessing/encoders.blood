@@ -87,3 +87,42 @@ priv fn largest(xs: [f64]) -> u64 {
     }
     best
 }
+
+/// One column per class, holding 1 where a row's set of labels has that class.
+/// sklearn: preprocessing.MultiLabelBinarizer
+pub struct MultiLabelBinarizer {
+    pub classes: Vec<f64> = []
+}
+
+pub fn MultiLabelBinarizer.fit(mut m: MultiLabelBinarizer, sets: Vec<Vec<f64>>) fails { sanguine.Error } {
+    if sets.is_empty() { fail .Empty }
+    let all = Vec.with_capacity<f64>(sets.len())
+    for labels in sets {
+        for label in labels { all.push(label) }
+    }
+    if all.is_empty() { fail .Empty }
+    m.classes = sanguine.labels.distinct(all)?
+}
+
+/// Ignores labels that `fit` did not see.
+pub fn MultiLabelBinarizer.transform(m: MultiLabelBinarizer, sets: Vec<Vec<f64>>) -> sanguine.Matrix fails { sanguine.Error } {
+    if m.classes.is_empty() { fail .NotFitted }
+    let encoder = sanguine.labels.Encoder.new(m.classes.clone())
+    let out = sanguine.Matrix.zeros(sets.len(), m.classes.len())
+    for i in 0..sets.len() {
+        for label in sets[i] {
+            let code = encoder.index(label)
+            if code != sanguine.labels.MISSING { out.set(i, code.to_u64(), 1.0) }
+        }
+    }
+    out
+}
+
+/// The classes marked in each row.
+pub fn MultiLabelBinarizer.inverse_transform(m: MultiLabelBinarizer, x: sanguine.Matrix) -> Vec<Vec<f64>> fails { sanguine.Error } {
+    if m.classes.is_empty() { fail .NotFitted }
+    check_table(x, m.classes.len())?
+    let sets: Vec<Vec<f64>> = Vec.with_capacity(x.rows)
+    for i in 0..x.rows { sets.push([m.classes[j] for j in 0..x.cols if x.at(i, j) != 0.0]) }
+    sets
+}

@@ -27,3 +27,12 @@ test "LabelBinarizer undoes itself for one, two and more classes" (seed: u64) {
         assert encoder.inverse_transform(encoder.transform(y)?)? == y
     }
 }
+
+test "MultiLabelBinarizer marks sets and goes back" {
+    let sets: Vec<Vec<f64>> = [[3.0, 1.0], [], [2.0]]
+    let encoder = MultiLabelBinarizer {}
+    encoder.fit(sets)?
+    let out = encoder.transform(sets)?
+    assert out.data == [1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+    assert encoder.inverse_transform(out)? == [[1.0, 3.0], [], [2.0]]
+}

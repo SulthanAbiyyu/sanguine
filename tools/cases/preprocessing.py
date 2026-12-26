@@ -95,3 +95,8 @@ def label_binarize():
 def label_binarizer():
     y = categories(100_000, 1, 10).ravel()
     return lambda: preprocessing.LabelBinarizer().fit_transform(y)
+
+@case("10000 rows, 3 labels each, 20 classes", features=['preprocessing.MultiLabelBinarizer'], tolerance=1e-12)
+def multi_label_binarizer():
+    sets = categories(10_000, 3, 20).astype(int).tolist()
+    return lambda: preprocessing.MultiLabelBinarizer().fit_transform(sets)
