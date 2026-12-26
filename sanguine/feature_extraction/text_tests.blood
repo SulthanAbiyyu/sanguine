@@ -90,3 +90,17 @@ test "CountVectorizer refuses what makes no sense and finds terms again" {
     assert listed(back[0]) == "dog|fox|ça" && back[1].is_empty() && (try m.inverse_transform(sanguine.Sparse { rows: 0, cols: 1, starts: [0], places: [], values: [] })).is_err()
     }
 }
+
+test "TfidfTransformer weighs like scikit-learn" {
+    provide { std.tasks.PoolTasks } {
+    let c = CountVectorizer {}
+    let counts = c.fit_transform(TEXTS)?
+    let more = c.transform(MORE)?
+    let t = TfidfTransformer { sublinear: true }
+    assert (try t.transform(counts)).is_err()
+    t.fit(counts)?
+    assert holds(t.transform(counts)?, [2, 4, 5, 7, 15, 19, 3, 6, 9, 10, 12, 13, 14, 18, 19, 24, 0, 17, 22, 25, 26, 28, 30, 1, 4, 5, 8, 11, 16, 20, 5, 21, 23, 27, 29], [0, 6, 16, 23, 30, 35], [0.4094290894610923, 0.33032481140202913, 0.27419943292491866, 0.4094290894610923, 0.4094290894610923, 0.5592885230943413, 0.2946577089971233, 0.2946577089971233, 0.2946577089971233, 0.2946577089971233, 0.2946577089971233, 0.2946577089971233, 0.2946577089971233, 0.2946577089971233, 0.23772798430307474, 0.49889886921873217, 0.3779644730092272, 0.3779644730092272, 0.3779644730092272, 0.3779644730092272, 0.3779644730092272, 0.3779644730092272, 0.3779644730092272, 0.4049070906159763, 0.3266764912066096, 0.27117099759647145, 0.4049070906159763, 0.4049070906159763, 0.4049070906159763, 0.4049070906159763, 0.2341304473319276, 0.5919223655263506, 0.5919223655263506, 0.3495988844458249, 0.3495988844458249])
+    assert holds(t.transform(more)?, [4, 5, 23, 9, 11, 26], [0, 3, 3, 6], [0.4707966166519205, 0.6616882177196495, 0.5835402713438881, 0.5773502691896258, 0.5773502691896258, 0.5773502691896258])
+    assert (try t.transform(sanguine.Sparse { rows: 0, cols: 1, starts: [0], places: [], values: [] })).is_err()
+    }
+}

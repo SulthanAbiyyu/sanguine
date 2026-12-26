@@ -31,3 +31,12 @@ fn CountVectorizer(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error
     c.run() { let m = sanguine.feature_extraction.CountVectorizer {}
  column_sums(m.fit_transform(x)?) }?
 }
+
+fn TfidfTransformer(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let x = made_texts(2000, 200)
+    let counter = sanguine.feature_extraction.CountVectorizer {}
+    let counts = counter.fit_transform(x)?
+    c.run() { let m = sanguine.feature_extraction.TfidfTransformer {}
+ m.fit(counts)?
+ m.transform(counts)?.values }?
+}

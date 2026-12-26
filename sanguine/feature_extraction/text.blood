@@ -232,3 +232,67 @@ pub fn CountVectorizer.inverse_transform(m: CountVectorizer, x: sanguine.Sparse)
     }
     out
 }
+
+/// What every row is divided by.
+@derive(Copy, Eq)
+pub enum RowNorm {
+    /// Nothing.
+    One
+    /// Sum of absolute values.
+    L1
+    /// Square root of the sum of squares.
+    L2
+}
+
+priv fn scale_rows(mut x: sanguine.Sparse, norm: RowNorm) {
+    if norm == .One { return }
+    for i in 0..x.rows {
+        let (from, to) = (x.starts[i], x.starts[i + 1])
+        let total: f64 = 0.0
+        for v in x.values[from..to] { total += if norm == .L1 { v.abs() } else { v * v } }
+        if norm == .L2 { total = total.sqrt() }
+        if total == 0.0 { continue }
+        for k in from..to { x.values[k] /= total }
+    }
+}
+
+/// Weighs counts of terms by how few texts have the term.
+/// sklearn: feature_extraction.text.TfidfTransformer
+pub struct TfidfTransformer {
+    pub norm: RowNorm = .L2
+    /// Whether rare terms weigh more.
+    pub weighs: bool = true
+    /// Acts as if one more text had every term.
+    pub smooth: bool = true
+    /// Whether a count turns into one plus its logarithm.
+    pub sublinear: bool = false
+    /// What every term weighs. Empty without `weighs`.
+    pub idf: Vec<f64> = []
+    pub cols: u64 = 0
+}
+
+pub fn TfidfTransformer.fit(mut m: TfidfTransformer, x: sanguine.Sparse) fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    m.cols = x.cols
+    m.idf = []
+    if !m.weighs { return }
+    let extra: f64 = if m.smooth { 1.0 } else { 0.0 }
+    let texts = Vec.filled(x.cols, extra)
+    for c in x.places { texts[c] += 1.0 }
+    m.idf = [((x.rows.to_f64() + extra) / d).ln() + 1.0 for d in texts]
+}
+
+pub fn TfidfTransformer.transform(m: TfidfTransformer, x: sanguine.Sparse) -> sanguine.Sparse fails { sanguine.Error } {
+    let out = sanguine.Sparse { rows: x.rows, cols: x.cols, starts: x.starts.clone(), places: x.places.clone(), values: x.values.clone() }
+    m.weigh(mut out)?
+    out
+}
+
+/// Like `transform`, but in place.
+pub fn TfidfTransformer.weigh(m: TfidfTransformer, mut x: sanguine.Sparse) fails { sanguine.Error } {
+    if m.cols == 0 { fail .NotFitted }
+    if x.cols != m.cols { fail .Shape { expected: m.cols, actual: x.cols } }
+    if m.sublinear { for v in mut x.values { v = v.ln() + 1.0 } }
+    if m.weighs { for k in 0..x.places.len() { x.values[k] *= m.idf[x.places[k]] } }
+    scale_rows(mut x, m.norm)
+}
