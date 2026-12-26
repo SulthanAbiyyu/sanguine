@@ -1,0 +1,62 @@
+namespace data
+
+const HELLO: str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+
+test "a file keeps the name and the place of its address" {
+    assert place_of("https://Example.com:8080/a b/c%20d/File Name (1).TXT?x=1#y") == .Some(("example.com/a-b_c_20d", "file-name-_1_.txt"))
+    assert place_of("https://example.com") == .Some(("example.com", "downloaded_file"))
+    assert place_of("https://me@www.example.com/x/") == .Some(("www.example.com/x", "downloaded_file"))
+    assert place_of("nowhere") == .None
+    assert place_of("file:///etc/hosts") == .None
+}
+
+test "fetch_file downloads once" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/a/hello.txt", 200, "hello")
+        let source = Source { home: "/home" }
+        let path = fetch_file("https://example.com/a/hello.txt", FileFetch { sha256: HELLO.clone() }, source)?
+        assert path == "/home/example.com/a/hello.txt"
+        assert std.sys.Fs.read_text(path)? == "hello"
+        assert !std.sys.Fs.exists("$path.part")?
+        assert fetch_file("https://example.com/a/hello.txt", FileFetch { sha256: HELLO.clone() }, source)? == path
+        assert http.ClientStubCtrl.request_count() == 1
+        assert http.ClientStubCtrl.open_body_count() == 0
+        // A file that has changed is fetched again.
+        std.sys.Fs.write(path, std.bytes.of_str("hullo"))?
+        let _ = fetch_file("https://example.com/a/hello.txt", FileFetch { sha256: HELLO.clone() }, source)?
+        assert std.sys.Fs.read_text(path)? == "hello"
+    }
+}
+
+test "fetch_file refuses the wrong file and leaves nothing behind" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/f", 200, "hullo")
+        let got = try { fetch_file("https://example.com/f", FileFetch { folder: "/x", sha256: HELLO.clone() }, Source {})? } catch { Error.Checksum { path, .. } => "refused $path", _ => ? }
+        assert got == "refused /x/f"
+        assert std.sys.Fs.list("/x")?.is_empty()
+    }
+}
+
+test "fetch_file tries again, and then gives up" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/f", 503, "busy")
+        let got = try { fetch_file("https://example.com/f", FileFetch { folder: "/x" }, Source { retries: 2 })? } catch { Error.Network { reason, .. } => reason, _ => ? }
+        assert got == "status 503"
+        assert http.ClientStubCtrl.request_count() == 3
+        let missing = try { fetch_file("https://example.com/f", FileFetch { folder: "/x" }, Source { download: false })? } catch { Error.Missing { path } => "no $path", _ => ? }
+        assert missing == "no /x/f"
+        assert http.ClientStubCtrl.request_count() == 3
+        let bad = try { fetch_file("https://example.com/f", FileFetch { name: "a/b" }, Source {})? } catch { Error.InvalidParameter { name } => name, _ => ? }
+        assert bad == "name"
+    }
+}
+
+test "redirects are followed" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+        let headers = http.ClientHeaders.new()
+        headers.append("location", "https://other.example/to")?
+        http.ClientStubCtrl.add_route(http.StubRoute { method: .Some(.Get), matcher: .Exact { path: "/from" }, reply: .Ok { status: 302, headers } })
+        http.ClientStubCtrl.on_get("/to", 200, "hello")
+        assert std.sys.Fs.read_text(fetch_file("https://example.com/from", FileFetch { folder: "/x" }, Source {})?)? == "hello"
+    }
+}

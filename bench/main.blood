@@ -40,7 +40,7 @@ priv fn Case.report(c: Case) -> str {
     "{\"wall_ns\":[${std.text.join(times, ",")}],\"heap_allocs\":${c.heap_allocs},\"heap_bytes\":${c.heap_bytes},\"output\":[${std.text.join(picked, ",")}]}\n"
 }
 
-pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys.IoError } {
+pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overflow, std.sys.IoError } {
     provide { std.sys.Host, std.tasks.PoolTasks, blas.cblas.Sys, blas.cblas.Live, native.Blas } {
         let args = std.os.args()
         if args.len() != 2 {
@@ -385,6 +385,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "load_files" => load_files(mut c)?
             "get_data_home" => get_data_home(mut c)?
             "clear_data_home" => clear_data_home(mut c)?
+            "fetch_file" => fetch_file(mut c)?
             "assert_all_finite" => assert_all_finite(mut c)?
             "check_consistent_length" => check_consistent_length(mut c)?
             "check_array" => check_array(mut c)?

@@ -5,8 +5,10 @@ Package {
     deps: [
         Dep { name: "sanguine", source: .Path { path: "../sanguine" }, caps: [.Env, .Fs] }
         Dep { name: "native", allow_ffi: true, caps: [.Env, .Fs] }
+        Dep { name: "data", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "blas", source: .Blood }
         Dep { name: "blas.cblas", source: .Blood, allow_ffi: true }
     ]
-    caps: [.Env, .Fs, .Scheduler, .Stdio]
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
 }

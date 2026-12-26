@@ -1,0 +1,15 @@
+import numpy as np
+from sklearn import datasets
+
+from cases import case
+from cases.datasets import fresh_folder
+from downloads import give
+
+ZEROS = "dbcb3a959f7dba70347a2e6f528f421c67701b8ed5dbed575ff22f6eb4fb94b7"
+
+@case("a file of 64 MB that is there, checked against its hash", features=['datasets.fetch_file'], tolerance=0)
+def fetch_file():
+    folder = fresh_folder()
+    with open(folder + "/zeros", "wb") as f:
+        f.write(bytes(64_000_000))
+    return lambda: np.array([len(str(datasets.fetch_file("https://example.com/zeros", folder, "zeros", ZEROS))) - len(folder)])

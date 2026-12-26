@@ -1,0 +1,20 @@
+namespace bench
+
+/// Datasets that `tools/downloads.py` has put there. The client answers nothing, so no case can reach the network.
+const DOWNLOADS: str = ".build/downloads"
+
+fn fetch_file(mut c: Case) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+    let file = std.fs_ops.TempFile.create("sanguine")?
+    let folder = "${file.path()}-files"
+    defer file.remove()
+    defer { let _ = (try std.sys.Fs.remove_tree(folder)).ok() }
+    std.sys.Fs.make_dir_all(folder)?
+    let zeros = std.sys.Fs.open("$folder/zeros", .Truncate)?
+    defer std.sys.Fs.close_quiet(move zeros)
+    let piece: Vec<u8> = Vec.filled(1_000_000, 0)
+    for _ in 0..64 { std.sys.Fs.write_all(zeros, piece)? }
+    let o = data.FileFetch { folder: folder.clone(), name: "zeros", sha256: "dbcb3a959f7dba70347a2e6f528f421c67701b8ed5dbed575ff22f6eb4fb94b7" }
+    provide { http.Client.Stub(.empty()) } {
+        c.run() { [data.fetch_file("https://example.com/zeros", o, data.Source {})?.len().to_f64() - folder.len().to_f64()] }?
+    }
+}
