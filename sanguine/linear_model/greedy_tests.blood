@@ -79,3 +79,15 @@ test "Lars matches scikit-learn" {
         assert try { model.fit(x, y)? } is .Err(.InvalidParameter { .. })
     }
 }
+
+test "LassoLars matches scikit-learn and Lasso" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = tangled(20)
+        let model = LassoLars { alpha: 0.05 }
+        model.fit(x, y)?
+        assert close(model.coef, [0.0, -1.2023590135751592, 0.5595857768511934, 0.4362335143520169, 0.37912249443145374, 0.633621565939029, 0.20419364076836877, -0.22596933612056064], 1e-9) && close([model.intercept], [0.5333608543001], 1e-9)
+        let other = Lasso { alpha: 0.05, tolerance: 1e-14, max_rounds: 1_000_000 }
+        other.fit(x, y, [])?
+        assert close(model.coef, other.coef, 1e-6)
+    }
+}

@@ -268,3 +268,24 @@ pub fn Lars.fit(mut m: Lars, x: sanguine.Matrix, y: [f64]) needs { sanguine.lina
 }
 
 pub fn Lars.predict(m: Lars, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
+
+/// The lasso by way of least angle regression. Exact, and fast when few columns matter.
+/// sklearn: linear_model.LassoLars
+pub struct LassoLars {
+    pub alpha: f64 = 1.0
+    pub fit_intercept: bool = true
+    pub positive: bool = false
+    pub max_steps: u64 = 500
+    pub coef: Vec<f64> = []
+    pub intercept: f64 = 0.0
+    pub path: AnglePath = AnglePath { alphas: [], active: [], coefs: sanguine.Matrix { rows: 0, cols: 0, data: [] } }
+}
+
+pub fn LassoLars.fit(mut m: LassoLars, x: sanguine.Matrix, y: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let q = describe(x, [y.to_vec()], [], m.fit_intercept)?
+    m.path = angles(q, AngleOptions { crossing: .Leave, least: m.alpha, max_steps: m.max_steps, positive: m.positive })?
+    m.coef = m.path.last().to_vec()
+    m.intercept = q.y_mean[0] - sanguine.kernel.dot(q.x_mean, m.coef)
+}
+
+pub fn LassoLars.predict(m: LassoLars, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }

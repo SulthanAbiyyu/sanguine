@@ -102,3 +102,8 @@ def lars_path_gram():
 def Lars():
     x, y = regression(20_000, 100)
     return lambda: linear_model.Lars().fit(x, y).coef_
+
+@case("20000 rows, 100 columns", features=['linear_model.LassoLars'], tolerance=1e-6)
+def LassoLars():
+    x, y = regression(20_000, 100)
+    return lambda: linear_model.LassoLars(alpha=0.1).fit(x, y).coef_
