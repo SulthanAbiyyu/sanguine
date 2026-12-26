@@ -99,6 +99,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "contingency_matrix" => contingency_matrix(mut c)?
             "pair_confusion_matrix" => pair_confusion_matrix(mut c)?
             "rand_score" => rand_score(mut c)?
+            "adjusted_rand_score" => adjusted_rand_score(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

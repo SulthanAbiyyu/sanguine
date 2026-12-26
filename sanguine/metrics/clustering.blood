@@ -97,3 +97,12 @@ pub fn rand_score(y_true: [f64], y_pred: [f64]) -> f64 fails { sanguine.Error } 
     let pairs = c.true_negative + c.false_positive + c.false_negative + c.true_positive
     if pairs == 0.0 { 1.0 } else { (c.true_negative + c.true_positive) / pairs }
 }
+
+/// `rand_score` rescaled so that random groupings score 0 on average and equal ones score 1.
+/// sklearn: metrics.adjusted_rand_score
+pub fn adjusted_rand_score(y_true: [f64], y_pred: [f64]) -> f64 fails { sanguine.Error } {
+    let c = count_grouped_pairs(overlap(y_true, y_pred)?)
+    if c.false_positive == 0.0 && c.false_negative == 0.0 { return 1.0 }
+    let (tn, fp, missed, tp) = (c.true_negative, c.false_positive, c.false_negative, c.true_positive)
+    2.0 * (tp * tn - missed * fp) / ((tp + missed) * (missed + tn) + (tp + fp) * (fp + tn))
+}

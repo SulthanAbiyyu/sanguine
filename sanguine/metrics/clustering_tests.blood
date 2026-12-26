@@ -31,3 +31,14 @@ test "rand_score matches scikit-learn" {
     assert close(rand_score(GROUPS, OTHER_GROUPS)?, 0.7142857142857143)
     assert rand_score([1.0], [2.0])? == 1.0
 }
+
+test "adjusted_rand_score matches scikit-learn" {
+    assert close(adjusted_rand_score(GROUPS, OTHER_GROUPS)?, 0.2125)
+    assert adjusted_rand_score(HALVES, ALTERNATING)? == -0.5
+}
+
+test "adjusted_rand_score ignores group names" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    let a = [v.to_f64() for v in r.integers(5, 40)]
+    assert adjusted_rand_score(a, [10.0 - v for v in a])? == 1.0
+}
