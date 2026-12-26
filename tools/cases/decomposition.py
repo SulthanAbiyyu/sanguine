@@ -44,3 +44,8 @@ def KernelPCA():
 def FactorAnalysis():
     x = driven(5_000, 40)
     return lambda: decomposition.FactorAnalysis(5, svd_method='lapack').fit(x).score_samples(x)
+
+@case("20000 rows, 10 signals", features=['decomposition.FastICA'], tolerance=1e-6)
+def FastICA_model():
+    x = signals(20_000, 10)
+    return lambda: decomposition.FastICA(fun='exp', random_state=0).fit_transform(x)
