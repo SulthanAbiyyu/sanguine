@@ -250,3 +250,8 @@ fn hinge_loss(mut c: Case) fails { sanguine.Error } {
     let (y_true, proba) = class_probabilities(20_000, 5)
     c.run() { [sanguine.metrics.hinge_loss(y_true, proba, [], [])?] }?
 }
+
+fn top_k_accuracy_score(mut c: Case) fails { sanguine.Error } {
+    let (y_true, proba) = class_probabilities(20_000, 5)
+    c.run() { [sanguine.metrics.top_k_accuracy_score(y_true, proba, 2, [], [])?] }?
+}

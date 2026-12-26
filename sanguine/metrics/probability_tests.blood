@@ -50,3 +50,9 @@ test "hinge_loss matches scikit-learn" {
     let scaled = sanguine.Matrix { rows: 4, cols: 3, data: [3.0 * v for v in many.data] }
     assert close(hinge_loss(OUTCOMES, scaled, [], [])?, 0.575)
 }
+
+test "top_k_accuracy_score matches scikit-learn" {
+    assert top_k_accuracy_score(OUTCOMES, outcome_probabilities(), 2, [], [])? == 1.0
+    assert top_k_accuracy_score(OUTCOMES, outcome_probabilities(), 1, [], [])? == 0.75
+    assert try { top_k_accuracy_score(OUTCOMES, outcome_probabilities(), 0, [], [])? } is .Err(.InvalidParameter { .. })
+}

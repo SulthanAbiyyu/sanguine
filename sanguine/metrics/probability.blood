@@ -133,3 +133,21 @@ pub fn hinge_loss(y_true: [f64], decision: sanguine.Matrix, labels: [f64], weigh
     }
     sum / sanguine.kernel.total_weight(codes.len(), weights)
 }
+
+/// Fraction of samples whose true class is among the `k` highest scores. Of two equal scores, the later column ranks higher.
+/// sklearn: metrics.top_k_accuracy_score
+pub fn top_k_accuracy_score(y_true: [f64], scores: sanguine.Matrix, k: u64, labels: [f64], weights: [f64]) -> f64 fails { sanguine.Error } {
+    let encoder = column_classes(y_true, scores, labels, weights)?
+    if k == 0 || scores.cols < 2 { fail .InvalidParameter { name: "k" } }
+    if !sanguine.kernel.all_finite(scores.data) { fail .NonFinite }
+    let codes = encoder.encode(y_true)?
+    let hits = 0.0
+    for i in 0..codes.len() {
+        let row = scores.row(i)
+        let own = codes[i].to_u64()
+        let ahead: u64 = 0
+        for j in 0..row.len() { ahead += if row[j] > row[own] || (row[j] == row[own] && j > own) { 1 } else { 0 } }
+        if ahead < k { hits += if weights.is_empty() { 1.0 } else { weights[i] } }
+    }
+    hits / sanguine.kernel.total_weight(codes.len(), weights)
+}

@@ -220,3 +220,8 @@ def d2_brier_score():
 def hinge_loss():
     y_true, proba = class_probabilities(20_000, 5)
     return lambda: metrics.hinge_loss(y_true, proba)
+
+@case("20000 samples, 5 classes", features=['metrics.top_k_accuracy_score'], tolerance=1e-12)
+def top_k_accuracy_score():
+    y_true, proba = class_probabilities(20_000, 5)
+    return lambda: metrics.top_k_accuracy_score(y_true, proba, k=2)
