@@ -1,0 +1,30 @@
+namespace sanguine.linalg
+
+/// Compares every shape and flag with the textbook sum.
+fn check_products(seed: u64) needs { sanguine.linalg.Products } {
+    let r = sanguine.random.State.seeded(seed)
+    for (rows, inner, cols) in [(1u64, 1u64, 1u64), (3, 2, 5), (7, 4, 17), (16, 1, 33), (2, 0, 3), (0, 3, 2)] {
+        let a = r.normals(rows * inner)
+        let b = r.normals(inner * cols)
+        let want = Vec.with_capacity<f64>(rows * cols)
+        for i in 0..rows {
+            for j in 0..cols {
+                let sum: f64 = 0.0
+                for k in 0..inner { sum += a[i * inner + k] * b[k * cols + j] }
+                want.push(sum)
+            }
+        }
+        let a_turned = sanguine.linalg.flip(a, rows, inner)
+        let b_turned = sanguine.linalg.flip(b, inner, cols)
+        for flags in 0u64..4 {
+            let (fa, fb) = (flags & 1 == 1, flags & 2 == 2)
+            let out: Vec<f64> = Vec.filled(rows * cols, 9.0)
+            sanguine.linalg.Products.multiply(rows, inner, cols, if fa { a_turned } else { a }, fa, if fb { b_turned } else { b }, fb, mut out)
+            for i in 0..out.len() { assert (out[i] - want[i]).abs() < 1e-12 }
+        }
+    }
+}
+
+test "Pure multiplies every shape and orientation" (seed: u64) {
+    provide { std.tasks.PoolTasks, Pure } { check_products(seed) }
+}
