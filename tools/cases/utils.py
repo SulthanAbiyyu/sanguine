@@ -189,3 +189,9 @@ def safe_sparse_dot():
     x = scattered(100_000)
     b = np.random.RandomState(1).random_sample((1000, 20))
     return lambda: extmath.safe_sparse_dot(x, b)
+
+@case("10000 nodes with 3 steps out of each", features=['utils.graph.single_source_shortest_path_length'], tolerance=0)
+def single_source_shortest_path_length():
+    k = np.arange(30_000)
+    g = sparse.csr_matrix((np.ones(30_000), (k // 3, (k // 3 * (k % 3 + 2) + 1) % 10_000)), shape=(10_000, 10_000))
+    return lambda: (lambda d: np.array([float(d.get(i, 0)) for i in range(10_000)]))(graph.single_source_shortest_path_length(g, 0))

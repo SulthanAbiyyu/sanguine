@@ -217,3 +217,14 @@ fn safe_sparse_dot(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error
     let b = sanguine.Matrix { rows: 1000, cols: 20, data: r.units(20_000) }
     c.run() { sanguine.utils.safe_sparse_dot(x, b)?.data.clone() }?
 }
+
+fn single_source_shortest_path_length(mut c: Case) fails { sanguine.Error } {
+    let g = sanguine.Sparse {
+        rows: 10_000
+        cols: 10_000
+        starts: [3 * i for i in 0u64..10_001]
+        places: [(k / 3 * (k % 3 + 2) + 1) % 10_000 for k in 0u64..30_000]
+        values: Vec.filled(30_000, 1.0)
+    }
+    c.run() { [s.unwrap_or(0).to_f64() for s in sanguine.utils.single_source_shortest_path_length(g, 0, .None)?] }?
+}
