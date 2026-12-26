@@ -150,3 +150,59 @@ pub fn NuSVR.predict(m: NuSVR, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks
 
 /// The slopes of the line, for a linear kernel.
 pub fn NuSVR.coef(m: NuSVR) -> Vec<f64> fails { sanguine.Error } { m.support.line(m.dual_coef)? }
+
+/// Learns where rows usually are, to tell which new ones are odd.
+/// sklearn: svm.OneClassSVM
+pub struct OneClassSVM {
+    /// At most this share of the rows counts as odd, and at least this share supports the border.
+    pub nu: f64 = 0.5
+    /// How alike two rows are.
+    pub kernel: Kernel = .Rbf(.Scale)
+    pub tolerance: f64 = 1e-3
+    /// Whether to set rows aside that no longer seem to matter. It only changes the speed.
+    pub is_shrinking: bool = true
+    /// Memory for similarities, in megabytes.
+    pub cache_mb: u64 = 200
+    /// At most this many steps for each machine.
+    pub max_steps: Option<u64> = .None
+    pub support: Support = Support {}
+    /// What each support vector adds, for a row just like it.
+    pub dual_coef: Vec<f64> = []
+    pub intercept: f64 = 0.0
+    pub steps: u64 = 0
+    /// Whether it did not run out of steps.
+    pub is_settled: bool = true
+}
+
+pub fn OneClassSVM.fit(mut m: OneClassSVM, x: sanguine.Matrix, weights: [f64]) fails { sanguine.Error } {
+    if !(m.nu > 0.0 && m.nu <= 1.0) { fail .InvalidParameter { name: "nu" } }
+    let (support, found) = alone(x, weights, m.kernel, effort_of(m.tolerance, m.max_steps, m.is_shrinking, m.cache_mb)) { rows =>
+        let size = rows.len()
+        let caps = [if weights.is_empty() { 1.0 } else { weights[r] } for r in rows]
+        let left = sanguine.kernel.sum(caps) * m.nu
+        let at: Vec<f64> = []
+        for cap in caps {
+            let v = std.num.min(cap, left)
+            at.push(v)
+            left -= v
+        }
+        Task { pull: Vec.filled(size, 0.0), at, low: Vec.filled(size, 0.0), high: caps, ends: [size] }
+    }?
+    m.support = support.clone()
+    m.dual_coef = found.coef.clone()
+    m.intercept = -found.offset
+    m.steps = found.steps
+    m.is_settled = found.is_settled
+}
+
+/// Positive where rows usually are.
+pub fn OneClassSVM.decision_function(m: OneClassSVM, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { m.support.sums(x, m.dual_coef, m.intercept)? }
+
+/// `decision_function` before the border is taken off.
+pub fn OneClassSVM.score_samples(m: OneClassSVM, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { m.support.sums(x, m.dual_coef, 0.0)? }
+
+/// 1 for usual rows and -1 for odd ones.
+pub fn OneClassSVM.predict(m: OneClassSVM, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { [if v > 0.0 { 1.0 } else { -1.0 } for v in m.decision_function(x)?] }
+
+/// The slopes of the line, for a linear kernel.
+pub fn OneClassSVM.coef(m: OneClassSVM) -> Vec<f64> fails { sanguine.Error } { m.support.line(m.dual_coef)? }
