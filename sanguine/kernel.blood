@@ -123,3 +123,34 @@ pub fn all_positive(xs: [f64]) -> bool {
     let one = std.simd.f64x4.splat(1.0)
     sum_pairs(xs, xs, []) { x, _ => std.simd.f64x4.select(x > zero, zero, one) } == 0.0
 }
+
+/// Index of the first smallest value. NaN counts as larger than anything.
+pub fn min_index(xs: [f64]) -> u64 requires xs.len() > 0 {
+    let s0 = std.simd.f64x4.splat(std.f64.INFINITY)
+    let s1 = s0
+    let s2 = s0
+    let s3 = s0
+    let full = xs.len() & ~15
+    let i: u64 = 0
+    while i < full {
+        for group in 0..4 {
+            let v = std.simd.f64x4.load_slice(xs, i + group * 4)
+            let next = std.simd.f64x4.select(v < s0, v, s0)
+            s0 = s1
+            s1 = s2
+            s2 = s3
+            s3 = next
+        }
+        i += 16
+    }
+    s0 = std.simd.f64x4.select(s1 < s0, s1, s0)
+    s2 = std.simd.f64x4.select(s3 < s2, s3, s2)
+    let least = std.simd.f64x4.reduce_min(std.simd.f64x4.select(s2 < s0, s2, s0))
+    for j in full..xs.len() {
+        if xs[j] < least { least = xs[j] }
+    }
+    for j in 0..xs.len() {
+        if xs[j] == least { return j }
+    }
+    0
+}

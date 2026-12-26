@@ -57,3 +57,17 @@ test "all_positive rejects zero, negatives and NaN" {
         assert !all_positive([1.0, bad, 1.0, 1.0, 1.0])
     }
 }
+
+test "min_index finds the first smallest value in any position" {
+    for n in 1..40 {
+        for at in 0..n {
+            let xs: Vec<f64> = Vec.filled(n, 3.0)
+            xs[at] = -2.0
+            xs[n - 1] = -2.0
+            assert min_index(xs) == at
+            xs[0] = 0.0 / 0.0
+            assert at == 0 || min_index(xs) == at
+        }
+    }
+    assert min_index([0.0 / 0.0, 0.0 / 0.0]) == 0
+}
