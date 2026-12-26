@@ -120,3 +120,17 @@ priv fn best_amount(x: sanguine.Matrix, g: Gauss) -> f64 needs { std.tasks.Tasks
     let error = std.f64.min((sanguine.kernel.sum(parts) / n - whole) / (p * n), spread)
     if error == 0.0 { 0.0 } else { error / spread }
 }
+
+/// The covariance of the training rows, shrunk by the amount that is best on average.
+/// sklearn: covariance.LedoitWolf
+pub struct LedoitWolf {
+    pub centered: bool = true
+    pub amount: f64 = 0.0
+    pub gauss: Gauss = Gauss {}
+}
+
+pub fn LedoitWolf.fit(mut m: LedoitWolf, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    m.gauss = estimate(x, m.centered)?
+    m.amount = best_amount(x, m.gauss)
+    m.gauss.covariance = shrunk_covariance(m.gauss.covariance, m.amount)?
+}

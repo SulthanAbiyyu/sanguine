@@ -57,3 +57,11 @@ test "ledoit_wolf_shrinkage matches scikit-learn" {
         assert near([ledoit_wolf_shrinkage(x, true)?, ledoit_wolf_shrinkage(x, false)?], [0.392818285996088, 0.29327655016077786], 1e-11) && ledoit_wolf_shrinkage(x.select_columns([0]), true)? == 0.0
     }
 }
+
+test "LedoitWolf matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let m = LedoitWolf {}
+        m.fit(sample())?
+        assert near(m.gauss.covariance.data, [1.6711493145107583, 1.1312488387029833, -0.06947620448099943, -0.05635783257640476, 1.1312488387029833, 6.511915541118314, -0.31316807095358656, -0.23917915186955854, -0.06947620448099943, -0.31316807095358656, 1.5810731185898086, 0.12485644107813336, -0.05635783257640476, -0.23917915186955854, 0.12485644107813336, 1.9923598841739742], 1e-11)
+    }
+}
