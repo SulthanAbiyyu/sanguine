@@ -47,3 +47,8 @@ def Sum():
 def Product():
     r = np.random.RandomState(0); x = r.standard_normal((1000, 5)); w = r.random_sample((1000, 1000))
     return lambda: pulled(kernels.Product(kernels.ConstantKernel(2.5), kernels.RBF(1.7)), x, w)
+
+@case("1000 rows, 5 columns, the kernel and its gradient summed with weights", features=['gaussian_process.kernels.Exponentiation'], tolerance=1e-9)
+def Exponentiation():
+    r = np.random.RandomState(0); x = r.standard_normal((1000, 5)); w = r.random_sample((1000, 1000))
+    return lambda: pulled(kernels.Exponentiation(kernels.RBF(1.7), 2.5), x, w)

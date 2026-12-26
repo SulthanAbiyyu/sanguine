@@ -86,6 +86,7 @@ pub enum Kernel {
     White(WhiteKernel)
     Sum(Sum)
     Product(Product)
+    Power(Exponentiation)
 }
 
 /// All numbers, those of the parts of a kernel in their order.
@@ -96,6 +97,7 @@ pub fn Kernel.hyperparameters(k: Kernel) -> Vec<Hyperparameter> {
         .White(own) => own.hyperparameters()
         .Sum(own) => all_numbers(own.parts)
         .Product(own) => all_numbers(own.parts)
+        .Power(own) => own.base.view().hyperparameters()
     }
 }
 
@@ -107,6 +109,7 @@ priv fn Kernel.renewed(k: Kernel, values: [f64]) -> Kernel {
         .White(own) => .White(own.renewed(values))
         .Sum(own) => .Sum(Sum { parts: renewed_all(own.parts, values) })
         .Product(own) => .Product(Product { parts: renewed_all(own.parts, values) })
+        .Power(own) => own.base.view().renewed(values).power(own.exponent)
     }
 }
 
@@ -162,6 +165,7 @@ pub fn Kernel.is_stationary(k: Kernel) -> bool {
         .White(_) => true
         .Sum(own) => own.parts.all({ part => part.is_stationary() })
         .Product(own) => own.parts.all({ part => part.is_stationary() })
+        .Power(own) => own.base.view().is_stationary()
     }
 }
 
@@ -177,6 +181,7 @@ priv fn Kernel.check_parts(k: Kernel, cols: u64) fails { sanguine.Error } {
         .Rbf(own) => check_lengths(own.length_scale, cols)?
         .Sum(own) => for part in own.parts { part.check_parts(cols)? }
         .Product(own) => for part in own.parts { part.check_parts(cols)? }
+        .Power(own) => own.base.view().check_parts(cols)?
         _ => {}
     }
 }
@@ -197,6 +202,7 @@ pub fn Kernel.diagonal(k: Kernel, x: sanguine.Matrix) -> Vec<f64> fails { sangui
             for part in own.parts { sanguine.kernel.blend(mut out, part.diagonal(x)?, { a, b => a * b }) }
             out
         }
+        .Power(own) => [v.pow(own.exponent) for v in own.base.view().diagonal(x)?]
         _ => Vec.filled(x.rows, 1.0)
     }
 }
@@ -251,6 +257,7 @@ priv fn Kernel.wants(k: Kernel, s: Source) -> bool {
     match k {
         .Sum(own) => own.parts.any({ part => part.wants(s) })
         .Product(own) => own.parts.any({ part => part.wants(s) })
+        .Power(own) => own.base.view().wants(s)
         _ => k.source() == s
     }
 }
@@ -333,6 +340,13 @@ priv fn grow_on(k: Kernel, t: Table) -> Grown needs { std.tasks.Tasks } fails { 
             for one in below { one.form.join(mut out, t.y.rows, true) }
             return Grown { form: .Full(out), below }
         }
+        .Power(own) => {
+            let below = grow_on(own.base.view(), t)?
+            let out = filled(t, below.form.clone()).data
+            let e = own.exponent
+            std.tasks.par_for_chunks_mut(mut out, PIECE) { _, mut part => for v in mut part { v = v.pow(e) } }
+            return Grown { form: .Full(out), below: [below] }
+        }
         _ => {}
     }
     let base: Vec<f64> = if k.source() == .Own { k.measure(t)? } else { [] }
@@ -404,6 +418,14 @@ priv fn Kernel.pull(k: Kernel, t: Table, grown: Grown, weights: [f64], scale: f6
                 grown.below[j].form.join(mut own_weights, n, true)
             }
             if own_weights.is_empty() { own.parts[i].pull(t, grown.below[i], weights, all, mut out)? } else { own.parts[i].pull(t, grown.below[i], own_weights, all, mut out)? }
+        }
+        .Power(own) => {
+            let own_weights = filled(t, grown.below[0].form.clone()).data
+            let e = own.exponent
+            std.tasks.par_for_chunks_mut(mut own_weights, PIECE) { k, mut part =>
+                for i in 0..part.len() { part[i] = e * part[i].pow(e - 1.0) * weights[k * PIECE + i] }
+            }
+            own.base.view().pull(t, grown.below[0], own_weights, scale, mut out)?
         }
         .Rbf(own) => if grown.form is .Full(values) { pull_lengths(k, own.length_scale, t, grown.base, values, weights, scale, mut out) }
     }
@@ -501,3 +523,12 @@ pub fn Kernel.plus(k: Kernel, other: Kernel) -> Kernel { .Sum(Sum { parts: [k.cl
 pub struct Product { pub parts: Vec<Kernel> }
 
 pub fn Kernel.times(k: Kernel, other: Kernel) -> Kernel { .Product(Product { parts: [k.clone(), other.clone()] }) }
+
+/// Raises the similarities of another kernel to a power.
+/// sklearn: gaussian_process.kernels.Exponentiation
+pub struct Exponentiation {
+    pub base: Box<Kernel>
+    pub exponent: f64
+}
+
+pub fn Kernel.power(k: Kernel, exponent: f64) -> Kernel { .Power(Exponentiation { base: Box.new(k.clone()), exponent }) }
