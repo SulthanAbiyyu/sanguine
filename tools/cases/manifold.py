@@ -36,3 +36,9 @@ def MDS():
     r = np.random.RandomState(0); t = 4.7 * (1 + 2 * r.uniform(size=1000)); z = 21 * r.uniform(size=1000)
     x = np.c_[t * np.cos(t), z, t * np.sin(t)]
     return lambda: [manifold.MDS(n_init=1).fit(x).stress_]
+
+@case("1000 rows on a rolled up strip", features=['manifold.Isomap'], tolerance=1e-6)
+def Isomap():
+    r = np.random.RandomState(0); t = 4.7 * (1 + 2 * r.uniform(size=1000)); z = 21 * r.uniform(size=1000)
+    x = np.c_[t * np.cos(t), z, t * np.sin(t)]
+    return lambda: manifold.Isomap(n_neighbors=8).fit(x).embedding_

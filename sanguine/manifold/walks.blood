@@ -1,0 +1,277 @@
+/// Distances along a surface instead of through the air.
+namespace sanguine.manifold
+
+/// The links of a graph in both directions.
+priv fn both_ways(graph: sanguine.Sparse) -> sanguine.Sparse {
+    let back = graph.transpose()
+    let out = sanguine.Sparse { rows: graph.rows, cols: graph.cols, starts: [0], places: [], values: [] }
+    for i in 0..graph.rows {
+        out.places.append_copy(graph.row_places(i).to_vec())
+        out.values.append_copy(graph.row_values(i).to_vec())
+        out.places.append_copy(back.row_places(i).to_vec())
+        out.values.append_copy(back.row_values(i).to_vec())
+        out.starts.push(out.places.len())
+    }
+    out
+}
+
+/// The number of the part each row belongs to, and how many parts there are. `graph` links both ways.
+priv fn parts_of(graph: sanguine.Sparse) -> (Vec<u64>, u64) {
+    let part: Vec<u64> = Vec.filled(graph.rows, graph.rows)
+    let count: u64 = 0
+    for i in 0..graph.rows {
+        if part[i] < graph.rows { continue }
+        part[i] = count
+        let (queue, at): (Vec<u64>, u64) = ([i], 0)
+        while at < queue.len() {
+            for j in graph.row_places(queue[at]).to_vec() {
+                if part[j] == graph.rows {
+                    part[j] = count
+                    queue.push(j)
+                }
+            }
+            at += 1
+        }
+        count += 1
+    }
+    (part, count)
+}
+
+/// Rows waiting for their turn, the closest on top.
+priv struct Line {
+    far: Vec<f64> = []
+    who: Vec<u64> = []
+}
+
+priv fn Line.add(mut l: Line, far: f64, who: u64) {
+    let at = l.far.len()
+    l.far.push(far)
+    l.who.push(who)
+    while at > 0 {
+        let up = (at - 1) / 2
+        if l.far[up] <= far { break }
+        l.far[at] = l.far[up]
+        l.who[at] = l.who[up]
+        at = up
+    }
+    l.far[at] = far
+    l.who[at] = who
+}
+
+/// Takes out the closest.
+priv fn Line.next(mut l: Line) -> (f64, u64) {
+    let (top, last) = ((l.far[0], l.who[0]), l.far.len() - 1)
+    let (far, who) = (l.far[last], l.who[last])
+    l.far.truncate(last)
+    l.who.truncate(last)
+    if last == 0 { return top }
+    let at: u64 = 0
+    loop {
+        let child = 2 * at + 1
+        if child >= last { break }
+        if child + 1 < last && l.far[child + 1] < l.far[child] { child += 1 }
+        if l.far[child] >= far { break }
+        l.far[at] = l.far[child]
+        l.who[at] = l.who[child]
+        at = child
+    }
+    l.far[at] = far
+    l.who[at] = who
+    top
+}
+
+/// The length of the shortest way from each row to each other. `graph` links both ways.
+priv fn shortest_ways(graph: sanguine.Sparse) -> sanguine.Matrix needs { std.tasks.Tasks } {
+    let n = graph.rows
+    let out = sanguine.Matrix { rows: n, cols: n, data: Vec.filled(n * n, std.f64.INFINITY) }
+    let size = sanguine.parallel.block_rows(8 * graph.places.len() + 40 * n)
+    std.tasks.par_for_chunks_mut(mut out.data, n * size) { index, mut block =>
+        let line = Line {}
+        for t in 0..block.len() / n {
+            walk_from(graph, index * size + t, mut line, mut block[t * n..][..n])
+        }
+    }
+    out
+}
+
+/// Lowers `far` to the shortest ways from row `start`. `line` is empty before and after.
+priv fn walk_from(graph: sanguine.Sparse, start: u64, mut line: Line, mut far: [f64]) {
+    far[start] = 0.0
+    line.add(0.0, start)
+    while !line.far.is_empty() {
+        let (own, i) = line.next()
+        // A shorter way to it turned up while it waited.
+        if own > far[i] { continue }
+        for k in graph.starts[i]..graph.starts[i + 1] {
+            let (j, next) = (graph.places[k], own + graph.values[k])
+            if next < far[j] {
+                far[j] = next
+                line.add(next, j)
+            }
+        }
+    }
+}
+
+/// Links every two parts at the two rows that are closest.
+priv fn bridged(graph: sanguine.Sparse, x: sanguine.Matrix, apart: Apart, part: [u64], count: u64) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let extra: Vec<Vec<(u64, f64)>> = [[] for _ in 0..graph.rows]
+    let members = [[i for i in 0..graph.rows if part[i] == p] for p in 0..count]
+    for a in 1..count {
+        for b in 0..a {
+            let far = match apart {
+                .By(metric) => sanguine.metrics.pairwise_distances(x.select_rows(members[a]), x.select_rows(members[b]), metric)?
+                .Given => x.select_rows(members[a]).select_columns(members[b])
+            }
+            let k = sanguine.kernel.min_index(far.data)
+            let (i, j) = (members[a][k / far.cols], members[b][k % far.cols])
+            extra[i].push((j, far.data[k]))
+            extra[j].push((i, far.data[k]))
+        }
+    }
+    let out = sanguine.Sparse { rows: graph.rows, cols: graph.cols, starts: [0], places: [], values: [] }
+    for i in 0..graph.rows {
+        out.places.append_copy(graph.row_places(i).to_vec())
+        out.values.append_copy(graph.row_values(i).to_vec())
+        for (j, v) in extra[i] {
+            out.places.push(j)
+            out.values.push(v)
+        }
+        out.starts.push(out.places.len())
+    }
+    out
+}
+
+/// Which rows of `x` are next to those that were fitted, and how far.
+priv struct Around {
+    apart: Apart = .By(.Euclidean)
+    finder: sanguine.neighbors.NearestNeighbors = sanguine.neighbors.NearestNeighbors {}
+    rows: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+}
+
+priv fn find_around(mut a: Around, x: sanguine.Matrix, apart: Apart) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    a.apart = apart
+    match apart {
+        .By(metric) => {
+            a.finder = sanguine.neighbors.NearestNeighbors { metric }
+            a.finder.fit(x)?
+            a.rows = x.clone()
+        }
+        .Given => { a.rows = gaps(apart, x)? }
+    }
+}
+
+/// The `k` closest rows, or all within `radius` if that is given. With `skip_own`, `x` holds the fitted
+/// rows, which are not next to themselves.
+priv fn links_around(a: Around, x: sanguine.Matrix, k: u64, radius: Option<f64>, skip_own: bool) -> sanguine.Sparse needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let n = a.rows.rows
+    if a.apart is .By(_) {
+        if radius is .Some(r) { return without_own(a.finder.radius_neighbors(x, r)?, skip_own) }
+        let found = if skip_own { a.finder.kneighbors_within(k)? } else { a.finder.kneighbors(x, k)? }
+        return found.to_graph(n, .Distances)
+    }
+    if x.cols != n { fail .Shape { expected: n, actual: x.cols } }
+    if radius is .None && (k == 0 || k + (if skip_own { 1 } else { 0 }) > n) { fail .InvalidParameter { name: "neighbors" } }
+    let out = sanguine.Sparse { rows: x.rows, cols: n, starts: [0], places: [], values: [] }
+    for i in 0..x.rows {
+        let row = x.row(i)
+        let near = sanguine.stats.argsort(row)
+        if skip_own { near = [j for j in near if j != i] }
+        match radius {
+            .Some(r) => { near = [j for j in near if row[j] <= r] }
+            .None => near.truncate(k)
+        }
+        for j in near {
+            out.places.push(j)
+            out.values.push(row[j])
+        }
+        out.starts.push(out.places.len())
+    }
+    out
+}
+
+priv fn without_own(graph: sanguine.Sparse, skip_own: bool) -> sanguine.Sparse {
+    let out = sanguine.Sparse { rows: graph.rows, cols: graph.cols, starts: [0], places: [], values: [] }
+    for i in 0..graph.rows {
+        for k in graph.starts[i]..graph.starts[i + 1] {
+            if skip_own && graph.places[k] == i { continue }
+            out.places.push(graph.places[k])
+            out.values.push(graph.values[k])
+        }
+        out.starts.push(out.places.len())
+    }
+    out
+}
+
+/// Unrolls a bent surface: keeps the distances for someone who walks from neighbour to neighbour.
+/// sklearn: manifold.Isomap
+pub struct Isomap {
+    /// Links each row to this many others.
+    pub neighbors: u64 = 5
+    /// Links rows up to this far apart instead.
+    pub radius: Option<f64> = .None
+    pub count: u64 = 2
+    pub apart: Apart = .By(.Euclidean)
+    pub embedding: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// The shortest ways between the training rows.
+    pub distances: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub eigenvalues: Vec<f64> = []
+    /// Parts of the graph without links between them. The closest rows of any two were linked.
+    pub parts: u64 = 0
+    around: Around = Around {}
+    ways: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    means: Vec<f64> = []
+    mean: f64 = 0.0
+    error: f64 = 0.0
+}
+
+pub fn Isomap.fit(mut m: Isomap, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows < 2 { fail .Empty }
+    if m.radius is .Some(r) { if !(r > 0.0) { fail .InvalidParameter { name: "radius" } } }
+    find_around(mut m.around, x, m.apart)?
+    let graph = both_ways(links_around(m.around, m.around.rows, m.neighbors, m.radius, true)?)
+    let (part, count) = parts_of(graph)
+    m.parts = count
+    if count > 1 { graph = bridged(graph, m.around.rows, m.apart, part, count)? }
+    m.distances = shortest_ways(graph)
+    let inner = inner_of(m.distances)
+    let found = main_ways(inner, m.count)?
+    m.embedding = along(found)
+    m.error = std.f64.max(sanguine.kernel.dot(inner.table.data, inner.table.data) - sanguine.kernel.dot(found.values, found.values), 0.0).sqrt() / x.rows.to_f64()
+    m.eigenvalues = found.values.clone()
+    m.ways = found.vectors.clone()
+    m.means = inner.means.clone()
+    m.mean = inner.mean
+}
+
+/// How much of the inner products the columns leave out, per row.
+pub fn Isomap.reconstruction_error(m: Isomap) -> f64 { m.error }
+
+/// Places new rows among the old ones.
+pub fn Isomap.transform(m: Isomap, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if m.embedding.rows == 0 { fail .NotFitted }
+    x.check_finite()?
+    let graph = links_around(m.around, x, m.neighbors, m.radius, false)?
+    for i in 0..x.rows { if graph.starts[i] == graph.starts[i + 1] { fail .InvalidParameter { name: "radius" } } }
+    let (n, cols) = (m.embedding.rows, m.count)
+    let out = sanguine.Matrix.zeros(x.rows, cols)
+    let size = sanguine.parallel.block_rows(n * (m.neighbors + cols))
+    std.tasks.par_for_chunks_mut(mut out.data, cols * size) { index, mut block =>
+        let far: Vec<f64> = Vec.filled(n, 0.0)
+        for t in 0..block.len() / cols {
+            let i = index * size + t
+            for v in mut far { v = std.f64.INFINITY }
+            for k in graph.starts[i]..graph.starts[i + 1] {
+                let step = std.simd.f64x4.splat(graph.values[k])
+                sanguine.kernel.blend(mut far, m.distances.row(graph.places[k])) { a, b => std.simd.f64x4.min(a, b + step) }
+            }
+            for v in mut far { v = -0.5 * v * v }
+            let shift = m.mean - sanguine.kernel.sum(far) / n.to_f64()
+            for j in 0..n { far[j] += shift - m.means[j] }
+            for c in 0..cols {
+                let size_of = m.eigenvalues[c]
+                block[t * cols + c] = if size_of > 0.0 { sanguine.kernel.dot(far, m.ways.row(c)) / size_of.sqrt() } else { 0.0 }
+            }
+        }
+    }
+    out
+}
