@@ -516,3 +516,22 @@ pub fn orthogonal_mp_gram(gram: sanguine.Matrix, products: [f64], y_square: f64,
     let path = pursue(describe_gram(gram, products, y_square, 1)?, until)?
     path.row(path.rows - 1).to_vec()
 }
+
+/// A linear model with few columns, chosen one at a time.
+/// sklearn: linear_model.OrthogonalMatchingPursuit
+pub struct OrthogonalMatchingPursuit {
+    /// Without it, a tenth of the columns.
+    pub until: Option<Until> = .None
+    pub fit_intercept: bool = true
+    pub coef: Vec<f64> = []
+    pub intercept: f64 = 0.0
+}
+
+pub fn OrthogonalMatchingPursuit.fit(mut m: OrthogonalMatchingPursuit, x: sanguine.Matrix, y: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let q = describe(x, [y.to_vec()], [], m.fit_intercept)?
+    let path = pursue(q, m.until ?? .Columns(std.num.max(x.cols / 10, 1)))?
+    m.coef = path.row(path.rows - 1).to_vec()
+    m.intercept = q.y_mean[0] - sanguine.kernel.dot(q.x_mean, m.coef)
+}
+
+pub fn OrthogonalMatchingPursuit.predict(m: OrthogonalMatchingPursuit, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }

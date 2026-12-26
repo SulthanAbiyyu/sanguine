@@ -149,3 +149,15 @@ test "orthogonal_mp_gram agrees with orthogonal_mp" {
         assert close(orthogonal_mp_gram(gram, products, square, .Error(20.0))?, [0.0, -1.5612892508795417, 0.9574534543792207, 0.8980731474139882, 0.0, 0.6060709445307594, 0.0, -0.2325277553672709], 1e-9)
     }
 }
+
+test "OrthogonalMatchingPursuit matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = tangled(20)
+        let model = OrthogonalMatchingPursuit { until: .Some(.Columns(3)) }
+        model.fit(x, y)?
+        assert close(model.predict(x)?, [-1.5852569607100917, -0.5765263831499483, 0.7453371717438, -0.7215516906145534, -1.0700686091758551, 1.2258554088591462, 0.4403085577396586, 1.7814013724982318, 4.661255937825191, -2.793637813353733, 1.2754355551078331, 2.170253898129372, 0.07275163873406187, 0.3621396326333374, -1.1739380059397178, 4.172978040710689, -0.5210889474657929, 0.8898994035191703, 2.4144067221397956, 1.2940619849915], 1e-9)
+        let one = OrthogonalMatchingPursuit {}
+        one.fit(x, y)?
+        assert close(one.coef, [0.0, 0.0, 0.0, 1.2174824491730227, 0.0, 0.0, 0.0, 0.0], 1e-9)
+    }
+}

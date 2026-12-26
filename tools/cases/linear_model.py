@@ -133,3 +133,8 @@ def orthogonal_mp_gram():
     x, y = regression(1_000, 100)
     gram, products = x.T @ x, x.T @ y
     return lambda: linear_model.orthogonal_mp_gram(gram, products, n_nonzero_coefs=20)
+
+@case("20000 rows, 100 columns", features=['linear_model.OrthogonalMatchingPursuit'], tolerance=1e-12)
+def OrthogonalMatchingPursuit():
+    x, y = regression(20_000, 100)
+    return lambda: linear_model.OrthogonalMatchingPursuit(n_nonzero_coefs=20).fit(x, y).coef_

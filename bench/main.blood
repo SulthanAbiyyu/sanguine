@@ -260,6 +260,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "LassoLarsIC" => LassoLarsIC(mut c)?
             "orthogonal_mp" => orthogonal_mp(mut c)?
             "orthogonal_mp_gram" => orthogonal_mp_gram(mut c)?
+            "OrthogonalMatchingPursuit" => OrthogonalMatchingPursuit(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

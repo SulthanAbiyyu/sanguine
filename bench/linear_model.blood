@@ -187,3 +187,10 @@ fn orthogonal_mp_gram(mut c: Case) fails { sanguine.Error } {
     }
     c.run() { sanguine.linear_model.orthogonal_mp_gram(gram, products, 0.0, .Columns(20))? }?
 }
+
+fn OrthogonalMatchingPursuit(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = regression(20_000, 100)
+    c.run() { { let model = sanguine.linear_model.OrthogonalMatchingPursuit { until: .Some(.Columns(20)) }
+ model.fit(x, y)?
+ model.coef.clone() } }?
+}
