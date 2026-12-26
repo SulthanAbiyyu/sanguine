@@ -465,6 +465,18 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "SimpleImputer" => SimpleImputer(mut c)?
             "KNNImputer" => KNNImputer(mut c)?
             "IterativeImputer" => IterativeImputer(mut c)?
+            "OneVsRestClassifier" => OneVsRestClassifier(mut c)?
+            "OneVsOneClassifier" => OneVsOneClassifier(mut c)?
+            "OutputCodeClassifier" => OutputCodeClassifier(mut c)?
+            "MultiOutputRegressor" => MultiOutputRegressor(mut c)?
+            "MultiOutputClassifier" => MultiOutputClassifier(mut c)?
+            "RegressorChain" => RegressorChain(mut c)?
+            "ClassifierChain" => ClassifierChain(mut c)?
+            "calibration_curve" => calibration_curve(mut c)?
+            "CalibratedClassifierCV" => CalibratedClassifierCV(mut c)?
+            "LabelPropagation" => LabelPropagation(mut c)?
+            "LabelSpreading" => LabelSpreading(mut c)?
+            "SelfTrainingClassifier" => SelfTrainingClassifier(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

@@ -1,0 +1,103 @@
+namespace sanguine.multioutput
+
+fn near(a: [f64], b: [f64], slack: f64) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if !((a[i] - b[i]).abs() <= slack) { return false } }
+    true
+}
+
+/// Rows of four classes, rows to ask about, a target of two classes and three numbers for each row.
+struct Told4 {
+    x: sanguine.Matrix
+    q: sanguine.Matrix
+    y: Vec<f64>
+    b: Vec<f64>
+    many: sanguine.Matrix
+}
+
+fn told4() -> Told4 {
+    let r = sanguine.random.State.seeded(8)
+    let x = sanguine.Matrix { rows: 60, cols: 3, data: r.normals(180) }
+    let e = sanguine.Matrix { rows: 60, cols: 2, data: r.normals(120) }
+    for i in 0u64..60 { if i % 4 > 0 { x.set(i, i % 4 - 1, x.at(i, i % 4 - 1) + 2.0) } }
+    let many = sanguine.Matrix.zeros(60, 3)
+    for i in 0u64..60 {
+        many.set(i, 0, x.at(i, 0) * 2.0 + e.at(i, 0))
+        many.set(i, 1, x.at(i, 1) - x.at(i, 2) + e.at(i, 1))
+        many.set(i, 2, x.at(i, 0) + e.at(i, 1))
+    }
+    let q = sanguine.Matrix { rows: 9, cols: 3, data: [v * 0.8 + 0.1 for v in x.data[..27]] }
+    Told4 { x: x.clone(), q, y: [(i % 4).to_f64() for i in 0u64..60], b: [if x.at(i, 0) + e.at(i, 0) > 0.5 { 1.0 } else { 0.0 } for i in 0u64..60], many }
+}
+
+fn flags(t: sanguine.Matrix) -> sanguine.Matrix { sanguine.Matrix { rows: t.rows, cols: t.cols, data: [if v > 0.3 { 1.0 } else { 0.0 } for v in t.data] } }
+
+fn logit(x: sanguine.Matrix, y: [f64]) -> sanguine.linear_model.LogisticRegression needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let m = sanguine.linear_model.LogisticRegression { tolerance: 1e-10, max_rounds: 1000 }
+    m.fit(x, y, [])?
+    m
+}
+
+fn ridge(x: sanguine.Matrix, y: [f64]) -> sanguine.linear_model.Ridge needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let m = sanguine.linear_model.Ridge {}
+    m.fit(x, y, [])?
+    m
+}
+
+test "MultiOutputRegressor matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let t = told4()
+        let m = Regressor.fit<sanguine.linear_model.Ridge, sanguine.Error>(t.x, t.many, { a, b => ridge(a, b)? })?
+        assert near(m.predict<sanguine.linear_model.Ridge, sanguine.Error>(t.q, { m, a => m.predict(a)? })?.data, [-0.15501961401940384, 2.226608197292289, -0.01088522786251489, 1.2376595137984898, -3.725383548052526, 0.5994193414725815, 3.111763139431832, 2.8423896147323227, 1.6014703010106572, 2.116264783956303, -3.883246985186166, 1.0394742917865296, -2.006987983359687, -0.3594696233261665, -0.9185548054588093, 1.9538899119346853, 0.7978940449880767, 0.9902262377342619, 0.11535789827003301, 0.4409493008050327, 0.13649665114088397, -0.701250942689007, -1.9679020907365645, -0.28404590317131095, -2.728910414613166, -0.8654646979773887, -1.2564760946379723], 1e-10)
+        assert (try Regressor.fit<sanguine.linear_model.Ridge, sanguine.Error>(t.q, t.many, { a, b => ridge(a, b)? })).is_err()
+    }
+}
+
+test "MultiOutputClassifier matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let t = told4()
+        let marks = flags(t.many)
+        let m = Classifier.fit<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.x, marks, { a, b => logit(a, b)? })?
+        assert m.predict<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.q, { m, a => m.predict(a)? })?.data == [0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        let chances = m.predict_proba<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.q, { m, a => m.predict_proba(a)? })?
+        assert near(chances[0].data, [0.7234514808646493, 0.2765485191353507, 0.13867032528206613, 0.8613296747179339, 0.05758037161335128, 0.9424196283866487, 0.047940110557759485, 0.9520598894422405, 0.9144552536463773, 0.08554474635362272, 0.15918398508414622, 0.8408160149158538, 0.4956595714887999, 0.5043404285112001, 0.5988739198336321, 0.40112608016636786, 0.9493196150719123, 0.0506803849280877], 1e-6)
+        assert near(chances[2].data, [0.672408331956496, 0.327591668043504, 0.520112007995688, 0.4798879920043119, 0.05571789584240272, 0.9442821041575973, 0.2851364246029644, 0.7148635753970356, 0.9398769619982097, 0.06012303800179026, 0.2375030083705033, 0.7624969916294967, 0.5901917248987554, 0.40980827510124457, 0.8143170619591497, 0.18568293804085031, 0.9672658213598401, 0.032734178640159914], 1e-6)
+        assert (m.score<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.x, marks, { m, a => m.predict(a)? })? - 0.6833333333333333).abs() < 1e-12 && m.classes.len() == 3
+        assert (try m.score<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.x, t.x.select_columns([0]), { m, a => m.predict(a)? })).is_err()
+    }
+}
+
+test "RegressorChain matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let t = told4()
+        let plan = sanguine.model_selection.KFold { splits: 4 }.split(60)?
+        {
+            let m = RegressorChain.fit<sanguine.linear_model.Ridge, sanguine.Error>(t.x, t.many, .AsGiven, .None, { a, b => ridge(a, b)? }, { m, a => m.predict(a)? })?
+            assert near(m.predict<sanguine.linear_model.Ridge, sanguine.Error>(t.q, { m, a => m.predict(a)? })?.data, [-0.15501961401940384, 2.2266081972922884, -0.010885227862515279, 1.2376595137984898, -3.7253835480525255, 0.5994193414725817, 3.111763139431832, 2.842389614732322, 1.6014703010106561, 2.116264783956303, -3.883246985186165, 1.0394742917865305, -2.006987983359687, -0.35946962332616694, -0.9185548054588095, 1.9538899119346853, 0.7978940449880765, 0.9902262377342619, 0.11535789827003301, 0.4409493008050331, 0.1364966511408841, -0.701250942689007, -1.9679020907365639, -0.2840459031713107, -2.728910414613166, -0.8654646979773888, -1.256476094637972], 1e-10)
+        }
+        {
+            let m = RegressorChain.fit<sanguine.linear_model.Ridge, sanguine.Error>(t.x, t.many, .These([2, 0, 1]), .Some(plan), { a, b => ridge(a, b)? }, { m, a => m.predict(a)? })?
+            assert near(m.predict<sanguine.linear_model.Ridge, sanguine.Error>(t.q, { m, a => m.predict(a)? })?.data, [-0.13813354011872006, 2.1992679730841185, -0.01088522786251489, 1.2308789824470265, -3.7163703713647624, 0.5994193414725815, 3.1124629046280328, 2.8455370541708875, 1.6014703010106572, 2.0947441989621964, -3.847680346637736, 1.0394742917865296, -2.018119475505829, -0.33955892271322624, -0.9185548054588093, 1.9710252626564666, 0.7689520243168904, 0.9902262377342619, 0.09243533052829739, 0.4834052320441728, 0.13649665114088397, -0.7357666261917355, -1.9073794353952085, -0.28404590317131095, -2.7584406877453196, -0.8131129206352796, -1.2564760946379723], 1e-10)
+        }
+        {
+            let m = RegressorChain.fit<sanguine.linear_model.Ridge, sanguine.Error>(t.x, t.many, .Random(3), .None, { a, b => ridge(a, b)? }, { m, a => m.predict(a)? })?
+            assert near(m.predict<sanguine.linear_model.Ridge, sanguine.Error>(t.q, { m, a => m.predict(a)? })?.data, [-0.1550196140194039, 2.226608197292289, -0.010885227862514724, 1.2376595137984898, -3.725383548052526, 0.5994193414725812, 3.1117631394318312, 2.8423896147323227, 1.6014703010106577, 2.116264783956303, -3.883246985186166, 1.0394742917865292, -2.006987983359687, -0.3594696233261665, -0.9185548054588091, 1.9538899119346853, 0.7978940449880767, 0.9902262377342623, 0.1153578982700329, 0.4409493008050327, 0.13649665114088377, -0.701250942689007, -1.9679020907365645, -0.284045903171311, -2.7289104146131664, -0.8654646979773887, -1.2564760946379723], 1e-10)
+        }
+        let (random, twice, short): (Order, Order, Order) = (.Random(3), .These([0, 0, 1]), .These([0]))
+        assert random.places_for(3)? == [1, 0, 2] && (try twice.places_for(3)).is_err() && (try short.places_for(3)).is_err()
+    }
+}
+
+test "ClassifierChain matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let t = told4()
+        let marks = flags(t.many)
+        let m = ClassifierChain.fit<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.x, marks, .AsGiven, .None, { a, b => logit(a, b)? }, { m, a => m.predict(a)? })?
+        assert m.predict<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.q, { m, a => m.predict(a)? }, { m, a => m.predict(a)? })?.data == [0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        assert near(m.predict<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.q, { m, a => m.predict(a)? }, { m, a => m.predict_proba(a)?.column(1) })?.data, [0.2765485191353507, 0.9139709244941506, 0.3598923348492133, 0.8613296747179339, 0.0019915156345156324, 0.4966967426146266, 0.9424196283866487, 0.830758548391187, 0.9597016733097544, 0.9520598894422405, 0.0007515014538524272, 0.7598068956871538, 0.08554474635362272, 0.2556149620160557, 0.03724138836211232, 0.8408160149158538, 0.4871486021358791, 0.65072364912241, 0.5043404285112001, 0.2591023711579619, 0.3084272897916211, 0.40112608016636786, 0.013459042637526368, 0.17330867394348465, 0.0506803849280877, 0.11879755624937836, 0.022066982789471234], 1e-6)
+        let plan = sanguine.model_selection.KFold { splits: 4 }.split(60)?
+        let n = ClassifierChain.fit<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.x, marks, .These([1, 2, 0]), .Some(plan), { a, b => logit(a, b)? }, { m, a => m.predict_proba(a)?.column(1) })?
+        assert n.predict<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.q, { m, a => m.predict_proba(a)?.column(1) }, { m, a => m.predict(a)? })?.data == [0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        assert near(n.predict<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.q, { m, a => m.predict_proba(a)?.column(1) }, { m, a => m.decision_function(a)?.data.clone() })?.data, [-1.0190882881183412, 2.4209471651423247, -0.732803290519415, 1.8175627675074804, -6.255519834852063, -0.09228427866357769, 2.864287986919871, 1.587534040248114, 2.821421287841182, 3.0535583828587436, -7.197157180626196, 0.8999139675216528, -2.4157326721439647, -1.0331545912844917, -2.736698092215523, 1.7832421928781685, -0.09537296058833122, 1.1716584455574794, 0.0032777381535714634, -1.1089193108704598, -0.34810450351368216, -0.49598386266285, -4.205509658443572, -1.4712955310205755, -2.9348609190178117, -1.971275715951291, -3.3694363832653833], 1e-5)
+    }
+}

@@ -1,0 +1,297 @@
+/// Learns from rows of which only a few have a class. The others are marked with -1.
+namespace sanguine.semi_supervised
+
+/// Which rows are close to each other, and how close.
+@derive(Copy, Eq)
+pub enum Closeness {
+    Kernel(sanguine.similarity.Kernel)
+    /// The same for this many of the nearest rows, counting the row itself, and nothing for the others.
+    Nearest(u64)
+}
+
+/// The classes that were spread over the rows.
+pub struct Spread {
+    pub classes: Vec<f64> = []
+    /// A row per row and a column per class, adding up to 1.
+    pub shares: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// The class of every row.
+    pub labels: Vec<f64> = []
+    pub rounds: u64 = 0
+    pub settled: bool = false
+    rows: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    near: sanguine.neighbors.NearestNeighbors = sanguine.neighbors.NearestNeighbors {}
+}
+
+/// One column per class with 1 for the rows that have it.
+priv fn known(x: sanguine.Matrix, y: [f64]) -> (Vec<f64>, sanguine.Matrix) fails { sanguine.Error } {
+    sanguine.check_paired(x.rows, y.len())?
+    if x.cols == 0 { fail .Empty }
+    x.check_finite()?
+    let classes = [v for v in sanguine.labels.distinct(y)? if v != -1.0]
+    if classes.is_empty() { fail .InvalidTarget }
+    let marks = sanguine.Matrix.zeros(y.len(), classes.len())
+    for i in 0..y.len() { for c in 0..classes.len() { if y[i] == classes[c] { marks.set(i, c, 1.0) } } }
+    (classes, marks)
+}
+
+/// The nearest rows of each, as many for all.
+priv fn nearest_places(mut near: sanguine.neighbors.NearestNeighbors, x: sanguine.Matrix, count: u64) -> Vec<u64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if count == 0 || count > x.rows { fail .InvalidParameter { name: "closeness" } }
+    near.fit(x)?
+    near.kneighbors(x, count)?.places.clone()
+}
+
+/// Makes every row with a sum add up to 1.
+priv fn even_out(mut t: sanguine.Matrix) {
+    for i in 0..t.rows {
+        let sum = sanguine.kernel.sum(t.row(i))
+        if sum != 0.0 { for c in 0..t.cols { t.set(i, c, t.at(i, c) / sum) } }
+    }
+}
+
+priv fn change(a: [f64], b: [f64]) -> f64 { sanguine.kernel.sum_pairs(a, b, []) { u, v => sanguine.kernel.magnitude(u - v) } }
+
+priv fn Spread.finish(mut s: Spread, x: sanguine.Matrix, classes: Vec<f64>, shares: sanguine.Matrix) {
+    s.shares = shares.clone()
+    even_out(mut s.shares)
+    s.labels = sanguine.scores.leaders(s.shares, classes)
+    s.classes = classes.clone()
+    s.rows = x.clone()
+}
+
+/// The chances of the classes for new rows.
+pub fn Spread.predict_proba(s: Spread, x: sanguine.Matrix, closeness: Closeness) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if s.classes.is_empty() { fail .NotFitted }
+    if x.cols != s.rows.cols { fail .Shape { expected: s.rows.cols, actual: x.cols } }
+    let k = s.classes.len()
+    let out = sanguine.Matrix.zeros(x.rows, k)
+    match closeness {
+        .Kernel(kernel) => {
+            let similar = sanguine.metrics.pairwise_kernels(x, s.rows, kernel)?
+            sanguine.linalg.Products.multiply(x.rows, s.rows.rows, k, similar.data, .AsStored, s.shares.data, .AsStored, mut out.data)
+        }
+        .Nearest(count) => {
+            let places = s.near.kneighbors(x, count)?.places
+            for i in 0..x.rows { for t in 0..count { sanguine.kernel.add_scaled(mut out.data[i * k..][..k], 1.0, s.shares.row(places[i * count + t])) } }
+        }
+    }
+    even_out(mut out)
+    out
+}
+
+/// Rows pass their classes on to close ones, while those with a class keep it.
+/// sklearn: semi_supervised.LabelPropagation
+pub struct LabelPropagation {
+    pub closeness: Closeness = .Kernel(.Rbf(.Some(20.0)))
+    pub max_rounds: u64 = 1000
+    /// Stops when all shares together change by less than this.
+    pub tolerance: f64 = 1e-3
+    pub spread: Spread = Spread {}
+}
+
+pub fn LabelPropagation.fit(mut m: LabelPropagation, x: sanguine.Matrix, y: [f64]) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if m.max_rounds == 0 { fail .InvalidParameter { name: "max_rounds" } }
+    let (classes, shares) = known(x, y)?
+    let k = classes.len()
+    // Rows with a class never change, so what they pass on is the same in every round.
+    let open = [i for i in 0..y.len() if y[i] == -1.0]
+    let (u, fixed) = (open.len(), sanguine.Matrix.zeros(open.len(), k))
+    let links = sanguine.Matrix.zeros(u, if m.closeness is .Nearest(_) { 0 } else { u })
+    let places: Vec<u64> = []
+    let (inner, starts): (Vec<u64>, Vec<u64>) = ([], [0])
+    let slot: Vec<u64> = Vec.filled(y.len(), y.len())
+    for t in 0..u { slot[open[t]] = t }
+    let share_each: f64 = 1.0
+    match m.closeness {
+        .Kernel(kernel) => if u > 0 {
+            let similar = sanguine.metrics.pairwise_kernels(x.select_rows(open), x, kernel)?
+            for t in 0..u {
+                let own = similar.row(t)
+                let sum = sanguine.kernel.sum(own)
+                let next: u64 = 0
+                for j in 0..own.len() {
+                    if slot[j] < y.len() {
+                        links.data[t * u + next] = own[j] / sum
+                        next += 1
+                    } else { sanguine.kernel.add_scaled(mut fixed.data[t * k..][..k], own[j] / sum, shares.row(j)) }
+                }
+            }
+        }
+        .Nearest(count) => {
+            places = nearest_places(mut m.spread.near, x, count)?
+            share_each = 1.0 / count.to_f64()
+            for t in 0..u {
+                for j in places[open[t] * count..][..count] {
+                    if slot[j] < y.len() { inner.push(slot[j]) } else { sanguine.kernel.add_scaled(mut fixed.data[t * k..][..k], share_each, shares.row(j)) }
+                }
+                starts.push(inner.len())
+            }
+        }
+    }
+    let (now, before) = (sanguine.Matrix.zeros(u, k), sanguine.Matrix.zeros(u, k))
+    m.spread.rounds = 0
+    m.spread.settled = false
+    // Nothing was there before the first round.
+    let moved = (y.len() - u).to_f64()
+    while m.spread.rounds < m.max_rounds {
+        if moved < m.tolerance {
+            m.spread.settled = true
+            break
+        }
+        before.data = now.data.clone()
+        if u > 0 {
+            if m.closeness is .Nearest(_) {
+                for t in 0..u {
+                    for c in 0..k { now.data[t * k + c] = 0.0 }
+                    for j in inner[starts[t]..starts[t + 1]] { sanguine.kernel.add_scaled(mut now.data[t * k..][..k], share_each, before.row(j)) }
+                }
+            } else { sanguine.linalg.Products.multiply(u, u, k, links.data, .AsStored, before.data, .AsStored, mut now.data) }
+            sanguine.kernel.add_scaled(mut now.data, 1.0, fixed.data)
+            even_out(mut now)
+        }
+        moved = change(now.data, before.data)
+        m.spread.rounds += 1
+    }
+    for t in 0..u { for c in 0..k { shares.set(open[t], c, now.at(t, c)) } }
+    m.spread.finish(x, classes, shares)
+}
+
+pub fn LabelPropagation.predict_proba(m: LabelPropagation, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { m.spread.predict_proba(x, m.closeness)? }
+
+pub fn LabelPropagation.predict(m: LabelPropagation, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { sanguine.scores.leaders(m.predict_proba(x)?, m.spread.classes) }
+
+/// Rows pass their classes on to close ones, and those with a class only hold on to a part of it. Copes with
+/// some wrong classes.
+/// sklearn: semi_supervised.LabelSpreading
+pub struct LabelSpreading {
+    pub closeness: Closeness = .Kernel(.Rbf(.Some(20.0)))
+    /// How much a row takes from the others, between 0 and 1.
+    pub alpha: f64 = 0.2
+    pub max_rounds: u64 = 30
+    /// Stops when all shares together change by less than this.
+    pub tolerance: f64 = 1e-3
+    pub spread: Spread = Spread {}
+}
+
+pub fn LabelSpreading.fit(mut m: LabelSpreading, x: sanguine.Matrix, y: [f64]) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if m.max_rounds == 0 { fail .InvalidParameter { name: "max_rounds" } }
+    if !(m.alpha > 0.0 && m.alpha < 1.0) { fail .InvalidParameter { name: "alpha" } }
+    let (classes, marks) = known(x, y)?
+    let (n, k) = (y.len(), classes.len())
+    let links = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    let (places, sizes, count): (Vec<u64>, Vec<f64>, u64) = ([], Vec.filled(n, 0.0), 0)
+    match m.closeness {
+        .Kernel(kernel) => {
+            links = sanguine.metrics.pairwise_kernels(x, x, kernel)?
+            for i in 0..n { links.set(i, i, 0.0) }
+            for i in 0..n { sizes[i] = sanguine.kernel.sum(links.row(i)) }
+        }
+        .Nearest(some) => {
+            count = some
+            places = nearest_places(mut m.spread.near, x, count)?
+            for i in 0..n { for j in places[i * count..][..count] { if j != i { sizes[j] += 1.0 } } }
+        }
+    }
+    let scales = [if v == 0.0 { 1.0 } else { 1.0 / v.sqrt() } for v in sizes]
+    // Scaling what goes in and what comes out saves scaling every link.
+    let (now, before, scaled) = (marks.clone(), sanguine.Matrix.zeros(n, k), sanguine.Matrix.zeros(n, k))
+    m.spread.rounds = 0
+    m.spread.settled = false
+    while m.spread.rounds < m.max_rounds {
+        if change(now.data, before.data) < m.tolerance {
+            m.spread.settled = true
+            break
+        }
+        before.data = now.data.clone()
+        for i in 0..n { for c in 0..k { scaled.data[i * k + c] = scales[i] * before.data[i * k + c] } }
+        if count == 0 { sanguine.linalg.Products.multiply(n, n, k, links.data, .AsStored, scaled.data, .AsStored, mut now.data) } else {
+            for i in 0..n {
+                for c in 0..k { now.data[i * k + c] = 0.0 }
+                for j in places[i * count..][..count] { if j != i { sanguine.kernel.add_scaled(mut now.data[i * k..][..k], 1.0, scaled.row(j)) } }
+            }
+        }
+        for i in 0..n { for c in 0..k { now.data[i * k + c] = m.alpha * scales[i] * now.data[i * k + c] + (1.0 - m.alpha) * marks.data[i * k + c] } }
+        m.spread.rounds += 1
+    }
+    m.spread.finish(x, classes, now)
+}
+
+pub fn LabelSpreading.predict_proba(m: LabelSpreading, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { m.spread.predict_proba(x, m.closeness)? }
+
+pub fn LabelSpreading.predict(m: LabelSpreading, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { sanguine.scores.leaders(m.predict_proba(x)?, m.spread.classes) }
+
+/// Which guesses to believe.
+@derive(Copy, Eq)
+pub enum Trust {
+    /// Those with a chance above this.
+    Above(f64)
+    /// This many in each round, those with the highest chances.
+    Best(u64)
+}
+
+/// Why `SelfTrainingClassifier` stopped.
+@derive(Copy, Eq)
+pub enum Ending {
+    /// Every row has a class.
+    AllLabeled
+    /// No guess could be believed.
+    NoChange
+    MaxRounds
+}
+
+/// Trains a model on the rows with a class, gives its safest guesses to other rows, and trains again.
+/// sklearn: semi_supervised.SelfTrainingClassifier
+pub struct SelfTrainingClassifier {
+    pub trust: Trust = .Above(0.75)
+    /// `.None` goes on until nothing changes.
+    pub max_rounds: Option<u64> = .Some(10)
+}
+
+/// The last model, and the classes that it learned from.
+pub struct SelfTrained<M> {
+    pub model: M
+    /// -1 for rows that never got one.
+    pub labels: Vec<f64>
+    /// The round in which each row got its class, and 0 for those that had one.
+    pub labeled_in: Vec<Option<u64>>
+    pub rounds: u64
+    pub ending: Ending
+}
+
+/// `fit` trains a model, and `chances` gives a column for every class in order.
+pub fn SelfTrainingClassifier.search<M, E>(m: SelfTrainingClassifier, x: sanguine.Matrix, y: [f64], fit: (sanguine.Matrix, Vec<f64>) -> M fails E, chances: (M, sanguine.Matrix) -> sanguine.Matrix fails E) -> SelfTrained<M> fails { sanguine.Error, E } {
+    let (classes, _) = known(x, y)?
+    let (labels, rounds): (Vec<f64>, u64) = (y.to_vec(), 0)
+    let labeled_in: Vec<Option<u64>> = [if v == -1.0 { .None } else { .Some(0) } for v in y]
+    while true {
+        let (seen, open) = ([i for i in 0..labels.len() if labels[i] != -1.0], [i for i in 0..labels.len() if labels[i] == -1.0])
+        let model = fit(x.select_rows(seen), [labels[i] for i in seen])?
+        let is_last = if m.max_rounds is .Some(most) { rounds >= most } else { false }
+        if open.is_empty() { return SelfTrained<M> { model, labels, labeled_in, rounds, ending: .AllLabeled } }
+        if is_last { return SelfTrained<M> { model, labels, labeled_in, rounds, ending: .MaxRounds } }
+        rounds += 1
+        let told = chances(model, x.select_rows(open))?
+        if told.cols != classes.len() { fail sanguine.Error.Shape { expected: classes.len(), actual: told.cols } }
+        sanguine.check_paired(open.len(), told.rows)?
+        let guesses = sanguine.scores.leaders(told, classes)
+        let highest = [{
+            let top: f64 = 0.0
+            for v in told.row(i) { top = top.max(v) }
+            top
+        } for i in 0..told.rows]
+        let picked: Vec<u64> = match m.trust {
+            .Above(least) => [i for i in 0..open.len() if highest[i] > least]
+            .Best(count) => {
+                let order = sanguine.stats.argsort([-v for v in highest])
+                order.truncate(std.num.min(count, open.len()))
+                order
+            }
+        }
+        if picked.is_empty() { return SelfTrained<M> { model, labels, labeled_in, rounds, ending: .NoChange } }
+        for i in picked {
+            labels[open[i]] = guesses[i]
+            labeled_in[open[i]] = .Some(rounds)
+        }
+    }
+    fail sanguine.Error.Empty
+}

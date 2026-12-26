@@ -1,0 +1,44 @@
+namespace bench
+
+/// Eight sums of columns with noise.
+fn spread_targets(x: sanguine.Matrix) -> sanguine.Matrix {
+    let r = sanguine.random.State.seeded(1)
+    let out = sanguine.Matrix { rows: x.rows, cols: 8, data: r.normals(x.rows * 8) }
+    for i in 0..x.rows { for t in 0u64..8 { out.set(i, t, out.at(i, t) + x.at(i, t) - x.at(i, t + 1)) } }
+    out
+}
+
+/// Whether these sums are positive.
+fn spread_marks(x: sanguine.Matrix) -> sanguine.Matrix {
+    let out = spread_targets(x)
+    for v in mut out.data { v = if v > 0.0 { 1.0 } else { 0.0 } }
+    out
+}
+
+fn MultiOutputRegressor(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, _) = camps(20_000, 20, 6)
+    let y = spread_targets(x)
+    c.run() { let m = sanguine.multioutput.Regressor.fit<sanguine.linear_model.Ridge, sanguine.Error>(x, y, { a, b => fitted(1.0, a, b)? })?
+ m.predict<sanguine.linear_model.Ridge, sanguine.Error>(x, { m, a => m.predict(a)? })?.data }?
+}
+
+fn MultiOutputClassifier(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, _) = camps(20_000, 20, 6)
+    let y = spread_marks(x)
+    c.run() { let m = sanguine.multioutput.Classifier.fit<sanguine.linear_model.LogisticRegression, sanguine.Error>(x, y, { a, b => logit(a, b)? })?
+ m.predict<sanguine.linear_model.LogisticRegression, sanguine.Error>(x, { m, a => m.predict(a)? })?.data }?
+}
+
+fn RegressorChain(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, _) = camps(20_000, 20, 6)
+    let y = spread_targets(x)
+    c.run() { let m = sanguine.multioutput.RegressorChain.fit<sanguine.linear_model.Ridge, sanguine.Error>(x, y, .AsGiven, .None, { a, b => fitted(1.0, a, b)? }, { m, a => m.predict(a)? })?
+ m.predict<sanguine.linear_model.Ridge, sanguine.Error>(x, { m, a => m.predict(a)? })?.data }?
+}
+
+fn ClassifierChain(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, _) = camps(20_000, 20, 6)
+    let y = spread_marks(x)
+    c.run() { let m = sanguine.multioutput.ClassifierChain.fit<sanguine.linear_model.LogisticRegression, sanguine.Error>(x, y, .AsGiven, .None, { a, b => logit(a, b)? }, { m, a => m.predict(a)? })?
+ m.predict<sanguine.linear_model.LogisticRegression, sanguine.Error>(x, { m, a => m.predict(a)? }, { m, a => m.predict(a)? })?.data }?
+}
