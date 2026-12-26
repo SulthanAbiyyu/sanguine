@@ -19,3 +19,53 @@ test "dump_svmlight_file writes the file of scikit-learn" {
         assert short is .None
     }
 }
+
+test "load_svmlight_file reads what scikit-learn reads" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        wrote("/a", "# top\n+1 qid:7 1:0.5 3:-2e3 # note: 1\n\n-1 2:1\r\n  0.5 qid:8\n2 1:1 4:nan")?
+        let all = load_svmlight_file("/a", SvmlightReader {})?
+        assert (all.x.rows, all.x.cols) == (4, 4) && all.y == [1.0, -1.0, 0.5, 2.0] && all.queries == [7, 8]
+        assert all.x.starts == [0, 2, 3, 3, 5] && all.x.places == [0, 2, 1, 0, 3] && all.x.values[1] == -2000.0 && all.x.values[4].is_nan()
+        let same = load_svmlight_file("/a", SvmlightReader { zero_based: .Some(true), cols: .Some(9) })?
+        assert same.x.cols == 9 && same.x.places == [1, 3, 2, 1, 4]
+        let narrow: Option<Svmlight> = try load_svmlight_file("/a", SvmlightReader { cols: .Some(3) })
+        assert narrow is .None
+        wrote("/b", "1,3 0:1\n1:5\n2 2:1\n")?
+        let many = load_svmlight_file("/b", SvmlightReader { multilabel: true })?
+        assert many.labels == [[1.0, 3.0], [], [2.0]] && many.x.places == [0, 1, 2] && many.y.is_empty()
+        let one_based: Option<Svmlight> = try load_svmlight_file("/b", SvmlightReader { multilabel: true, zero_based: .Some(false) })
+        assert one_based is .None
+        for text in ["1 2:1\n1 3:1 2:1\n", "1 2:1\n1 2:1 2:1\n", "1 2:1\n1 -1:1\n", "1 2:1\n1 2:x\n", "1 2:1\n1 2:\n", "1 2:1\nx 2:1\n", "1 2:1\n1 2\n"] {
+            let bytes: [u8] = text
+            assert try { read_parts(bytes, SvmlightReader {})? } is .Err(std.Malformed { at: 6 })
+        }
+    }
+}
+
+test "load_svmlight_file reads every row once in parts of any size" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        wrote("/a", "1 0:1\n2 1:22\n# a note\n3 0:333 1:3\n4\n5 1:5")?
+        let size: u64 = std.sys.Fs.read("/a")?.len()
+        for length in 1..size + 2 {
+            let seen: Vec<f64> = []
+            let at: u64 = 0
+            while at < size {
+                seen.append_copy(load_svmlight_file("/a", SvmlightReader { offset: at, length: .Some(length) })?.y)
+                at += length
+            }
+            assert seen == [1.0, 2.0, 3.0, 4.0, 5.0]
+        }
+    }
+}
+
+test "load_svmlight_file joins the work of many threads" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let r = sanguine.random.State.seeded(1)
+        let x = sanguine.Matrix { rows: 3000, cols: 20, data: r.normals(60_000) }
+        let y = r.normals(3000)
+        dump_svmlight_file("/a", x, y, SvmlightWriter {})?
+        let back = load_svmlight_file("/a", SvmlightReader {})?
+        assert back.x.rows == 3000 && back.x.cols == 20 && back.x.starts[3000] == 60_000
+        for i in 0u64..60_000 { assert (back.x.values[i] - x.data[i]).abs() <= 1e-15 * x.data[i].abs() && back.x.places[i] == i % 20 }
+    }
+}
