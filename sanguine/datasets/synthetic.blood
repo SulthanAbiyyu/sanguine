@@ -424,3 +424,22 @@ pub fn swiss_roll(rows: u64, noise: f64, hole: bool, seed: u64) -> Sample {
     arc(t, mut cos, mut sin)
     sheet([t[i] * cos[i] for i in 0..rows], y, [t[i] * sin[i] for i in 0..rows], t, noise, mut r)
 }
+
+/// One normal cloud, cut into rings with equally many rows. The target is the number of the ring.
+/// sklearn: datasets.make_gaussian_quantiles
+pub fn gaussian_quantiles(rows: u64, center: [f64], variance: f64, classes: u64, mix: bool, seed: u64) -> Sample fails { sanguine.Error } {
+    if classes == 0 || rows < classes { fail .InvalidParameter { name: "classes" } }
+    if center.is_empty() { fail .Empty }
+    if !(variance >= 0.0) { fail .InvalidParameter { name: "variance" } }
+    let r = sanguine.random.State.seeded(seed)
+    let (cols, spread) = (center.len(), variance.sqrt())
+    let x = sanguine.Matrix { rows, cols, data: r.normals(rows * cols) }
+    let far = [sanguine.kernel.dot(x.row(i), x.row(i)) for i in 0..rows]
+    for i in 0..rows {
+        for j in 0..cols { x.data[i * cols + j] = center[j] + spread * x.data[i * cols + j] }
+    }
+    let order = sanguine.stats.argsort(far)
+    let step = rows / classes
+    let s = Sample { x: x.select_rows(order), y: [std.num.min(i / step, classes - 1).to_f64() for i in 0..rows] }
+    if mix { mixed(s, mut r) } else { s }
+}

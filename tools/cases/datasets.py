@@ -67,3 +67,8 @@ def make_s_curve():
 def make_swiss_roll():
     pass
     return lambda: datasets.make_swiss_roll(1_000_000, noise=0.1, random_state=0)[0]
+
+@case("100000 rows, 10 columns", features=['datasets.make_gaussian_quantiles'], tolerance=1e-9)
+def make_gaussian_quantiles():
+    pass
+    return lambda: datasets.make_gaussian_quantiles(n_samples=100_000, n_features=10, random_state=0)[0]
