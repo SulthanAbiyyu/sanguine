@@ -52,3 +52,12 @@ def enet_path():
 def lasso_path():
     x, y = regression(20_000, 100)
     return lambda: linear_model.lasso_path(x, y, tol=1e-8)[1].T
+
+def targets(rows, cols, count):
+    x, y = regression(rows, cols)
+    return x, y[:, None] * np.arange(count) + x[:, :count]
+
+@case("20000 rows, 50 columns, 4 targets, tolerance 1e-10", features=['linear_model.MultiTaskElasticNet'], tolerance=1e-6)
+def MultiTaskElasticNet():
+    x, y = targets(20_000, 50, 4)
+    return lambda: linear_model.MultiTaskElasticNet(alpha=0.1, tol=1e-10).fit(x, y).coef_

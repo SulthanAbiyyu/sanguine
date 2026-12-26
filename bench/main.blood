@@ -245,6 +245,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "Lasso" => Lasso(mut c)?
             "enet_path" => enet_path(mut c)?
             "lasso_path" => lasso_path(mut c)?
+            "MultiTaskElasticNet" => MultiTaskElasticNet(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

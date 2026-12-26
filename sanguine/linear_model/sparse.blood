@@ -315,3 +315,32 @@ pub fn enet_path(x: sanguine.Matrix, y: [f64], l1_ratio: f64, options: PathOptio
 pub fn lasso_path(x: sanguine.Matrix, y: [f64], options: PathOptions) -> Path needs { sanguine.linalg.Products } fails { sanguine.Error } {
     enet_path(x, y, 1.0, options)?
 }
+
+/// `ElasticNet` for several targets at once. A column gets coefficients for all targets or for none.
+/// sklearn: linear_model.MultiTaskElasticNet
+pub struct MultiTaskElasticNet {
+    pub alpha: f64 = 1.0
+    pub l1_ratio: f64 = 0.5
+    pub fit_intercept: bool = true
+    pub tolerance: f64 = 1e-4
+    pub max_rounds: u64 = 1000
+    /// A row for every target.
+    pub coef: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub intercept: Vec<f64> = []
+    pub rounds: u64 = 0
+}
+
+/// Each column of `y` is a target.
+pub fn MultiTaskElasticNet.fit(mut m: MultiTaskElasticNet, x: sanguine.Matrix, y: sanguine.Matrix) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if y.cols == 0 { fail .Empty }
+    let limits = Limits { tolerance: m.tolerance, rounds: m.max_rounds, positive: false }
+    let found = fit_sparse(x, [y.column(t) for t in 0..y.cols], [], m.alpha, m.l1_ratio, m.fit_intercept, limits)?
+    m.coef = found.coef.transpose()
+    m.intercept = found.intercept.clone()
+    m.rounds = found.rounds
+}
+
+/// A column for every target.
+pub fn MultiTaskElasticNet.predict(m: MultiTaskElasticNet, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    scores(x, m.coef, m.intercept)?
+}

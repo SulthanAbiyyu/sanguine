@@ -77,3 +77,22 @@ test "lasso_path matches scikit-learn" {
         assert close(path.coefs.data, [0.0, 0.0, 0.0, 0.0, 0.0, 2.014636564937781, -0.3775540097473556, 0.0, 0.0, 0.3894341207510182, 2.3337361089486266, -0.8265341318517386, 0.0, -0.0787304220215164, 0.8670381056043988, 2.373170358219445, -0.8743170182146814, 0.011442687015695192, -0.10935316332995072, 0.917641571876174], 1e-6)
     }
 }
+
+fn two_targets(y: [f64], x: sanguine.Matrix) -> sanguine.Matrix {
+    let data = Vec.with_capacity<f64>(y.len() * 2)
+    for i in 0..y.len() {
+        data.push(y[i])
+        data.push(x.at(i, 2) - y[i])
+    }
+    sanguine.Matrix { rows: y.len(), cols: 2, data }
+}
+
+test "MultiTaskElasticNet matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = noisy(5)
+        let model = MultiTaskElasticNet { alpha: 0.3, tolerance: 1e-14 }
+        model.fit(x, two_targets(y, x))?
+        assert close(model.coef.data, [1.7076114247042544, -0.7711915998376506, -0.04657510240125551, 0.020150256573312573, -0.08552890252472649, -1.7031022040661221, 0.7916016271601661, 0.708299692308281, -0.03432455157819489, 0.12193372786949713], 1e-7) && close(model.intercept, [2.980344788575398, -2.956961299845527], 1e-7)
+        assert close(model.predict(x)?.row(0), [5.523902416403603, -4.800517174540948], 1e-7)
+    }
+}

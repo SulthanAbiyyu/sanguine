@@ -66,3 +66,16 @@ fn lasso_path(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.E
     let (x, y) = regression(20_000, 100)
     c.run() { sanguine.linear_model.lasso_path(x, y, sanguine.linear_model.PathOptions { tolerance: 1e-8 })?.coefs.data }?
 }
+
+/// Several targets, each a turned copy of the first.
+fn targets(rows: u64, cols: u64, count: u64) -> (sanguine.Matrix, sanguine.Matrix) {
+    let (x, y) = regression(rows, cols)
+    (x, sanguine.Matrix { rows, cols: count, data: [y[i / count] * (i % count).to_f64() + x.at(i / count, i % count) for i in 0..rows * count] })
+}
+
+fn MultiTaskElasticNet(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = targets(20_000, 50, 4)
+    c.run() { { let model = sanguine.linear_model.MultiTaskElasticNet { alpha: 0.1, tolerance: 1e-10 }
+ model.fit(x, y)?
+ model.coef.data.clone() } }?
+}
