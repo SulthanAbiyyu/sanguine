@@ -154,3 +154,73 @@ pub fn min_index(xs: [f64]) -> u64 requires xs.len() > 0 {
     }
     0
 }
+
+/// Adds `scale * x` to `y`.
+@inline
+pub fn add_scaled(mut y: [f64], scale: f64, x: [f64]) requires x.len() == y.len() {
+    let factor = std.simd.f64x4.splat(scale)
+    let wide = x.len() & ~15
+    let i: u64 = 0
+    while i < wide {
+        for group in 0..4 {
+            let at = i + group * 4
+            std.simd.f64x4.store_slice(std.simd.f64x4.fma(std.simd.f64x4.load_slice(x, at), factor, std.simd.f64x4.load_slice(y, at)), mut y, at)
+        }
+        i += 16
+    }
+    let full = x.len() & ~3
+    while i < full {
+        std.simd.f64x4.store_slice(std.simd.f64x4.fma(std.simd.f64x4.load_slice(x, i), factor, std.simd.f64x4.load_slice(y, i)), mut y, i)
+        i += 4
+    }
+    while i < x.len() {
+        y[i] = x[i].fma(scale, y[i])
+        i += 1
+    }
+}
+
+/// Index of the first value furthest from zero. NaN never wins.
+pub fn furthest_index(xs: [f64]) -> u64 requires xs.len() > 0 {
+    let best: [simd<f64, 4>; 4] = [std.simd.f64x4.splat(0.0); 4]
+    let full = xs.len() & ~15
+    let i: u64 = 0
+    while i < full {
+        for group in 0..4 {
+            let v = magnitude(std.simd.f64x4.load_slice(xs, i + group * 4))
+            best[group] = std.simd.f64x4.select(v > best[group], v, best[group])
+        }
+        i += 16
+    }
+    let most: f64 = 0.0
+    for group in best { most = std.f64.max(most, std.simd.f64x4.reduce_max(group)) }
+    for v in xs[full..] {
+        if v.abs() > most { most = v.abs() }
+    }
+    for j in 0..xs.len() {
+        if xs[j].abs() == most { return j }
+    }
+    0
+}
+
+/// Turns two runs of `len` values in `data`, which start at `first` and `second` and do not overlap,
+/// by the angle with cosine `c` and sine `s`: `x` becomes `c x - s y` and `y` becomes `s x + c y`.
+@inline
+pub fn rotate(mut data: [f64], first: u64, second: u64, len: u64, c: f64, s: f64)
+    requires first + len <= data.len() && second + len <= data.len()
+{
+    let (cosine, sine) = (std.simd.f64x4.splat(c), std.simd.f64x4.splat(s))
+    let full = len & ~3
+    let i: u64 = 0
+    while i < full {
+        let (x, y) = (std.simd.f64x4.load_slice(data, first + i), std.simd.f64x4.load_slice(data, second + i))
+        std.simd.f64x4.store_slice(cosine * x - sine * y, mut data, first + i)
+        std.simd.f64x4.store_slice(sine * x + cosine * y, mut data, second + i)
+        i += 4
+    }
+    while i < len {
+        let (x, y) = (data[first + i], data[second + i])
+        data[first + i] = c * x - s * y
+        data[second + i] = s * x + c * y
+        i += 1
+    }
+}

@@ -81,3 +81,34 @@ test "max_pairs finds the maximum at every length, also below one" (seed: u64) {
         assert max_pairs(xs, xs) { v, _ => v } == want
     }
 }
+
+test "add_scaled and rotate match plain loops at every length" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    for n in 0u64..37 {
+        let (x, y) = (r.normals(n), r.normals(n))
+        let sum = y.clone()
+        add_scaled(mut sum, 1.5, x)
+        let both = x.clone()
+        for v in y { both.push(v) }
+        rotate(mut both, 0, n, n, 0.6, 0.8)
+        for i in 0..n {
+            assert (sum[i] - (y[i] + 1.5 * x[i])).abs() < 1e-14
+            assert (both[i] - (0.6 * x[i] - 0.8 * y[i])).abs() < 1e-14 && (both[n + i] - (0.8 * x[i] + 0.6 * y[i])).abs() < 1e-14
+        }
+    }
+}
+
+test "furthest_index finds the first largest magnitude" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    for n in 1u64..37 {
+        let xs = r.normals(n)
+        let want: u64 = 0
+        for i in 0..n {
+            if xs[i].abs() > xs[want].abs() { want = i }
+        }
+        assert furthest_index(xs) == want
+        xs.push(-xs[want])
+        assert furthest_index(xs) == want
+    }
+    assert furthest_index([0.0, 0.0]) == 0 && furthest_index([std.f64.NAN, 1.0]) == 1
+}
