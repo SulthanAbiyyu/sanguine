@@ -44,3 +44,13 @@ def KNeighborsTransformer():
 def RadiusNeighborsTransformer():
     x = np.random.RandomState(0).standard_normal((20_000, 3))
     return lambda: (lambda g: [g.nnz, g.sum()])(neighbors.RadiusNeighborsTransformer(radius=0.2).fit_transform(x))
+
+def labelled(rows, cols):
+    x = np.random.RandomState(0).standard_normal((rows, cols))
+    return x, np.where(x[:, 0] < 0, 0.0, np.where(x[:, 1] < 0, 1.0, 2.0))
+
+
+@case("20000 rows, 5 columns, 3 classes", features=['neighbors.KNeighborsClassifier'], tolerance=1e-12)
+def KNeighborsClassifier():
+    x, y = labelled(20_000, 5)
+    return lambda: neighbors.KNeighborsClassifier().fit(x, y).predict_proba(x)

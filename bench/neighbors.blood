@@ -58,3 +58,18 @@ fn RadiusNeighborsTransformer(mut c: Case) needs { std.tasks.Tasks } fails { san
  let g = m.transform(x)?
  [g.values.len().to_f64(), sanguine.kernel.sum(g.values)] }?
 }
+
+/// Normal columns and three classes that depend on the first two.
+fn labelled(rows: u64, cols: u64) -> (sanguine.Matrix, Vec<f64>) {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows, cols, data: r.normals(rows * cols) }
+    let y: Vec<f64> = [if x.at(i, 0) < 0.0 { 0.0 } else if x.at(i, 1) < 0.0 { 1.0 } else { 2.0 } for i in 0..rows]
+    (x, y)
+}
+
+fn KNeighborsClassifier(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = labelled(20_000, 5)
+    c.run() { let m = sanguine.neighbors.KNeighborsClassifier {}
+ m.fit(x, y)?
+ m.predict_proba(x)?.data.clone() }?
+}
