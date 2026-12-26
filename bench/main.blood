@@ -421,6 +421,12 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "PLSCanonical" => PLSCanonical(mut c)?
             "CCA" => CCA(mut c)?
             "PLSSVD" => PLSSVD(mut c)?
+            "DistanceMetric_jaccard" => DistanceMetric_jaccard(mut c)?
+            "DistanceMetric_mahalanobis" => DistanceMetric_mahalanobis(mut c)?
+            "make_scorer" => made_scorer(mut c)?
+            "get_scorer" => get_scorer(mut c)?
+            "get_scorer_names" => get_scorer_names(mut c)
+            "check_scoring" => check_scoring(mut c)?
             "HDBSCAN" => HDBSCAN(mut c)?
             "spectral_embedding" => spectral_embedding(mut c)?
             "SpectralEmbedding" => SpectralEmbedding(mut c)?

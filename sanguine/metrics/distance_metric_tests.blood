@@ -1,0 +1,46 @@
+namespace sanguine.metrics
+
+fn truth_rows() -> (sanguine.Matrix, sanguine.Matrix) {
+    (sanguine.Matrix { rows: 3, cols: 5, data: [1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0] },
+        sanguine.Matrix { rows: 3, cols: 5, data: [1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0] })
+}
+
+fn same_or_nan(a: [f64], b: [f64]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if !((a[i].is_nan() && b[i].is_nan()) || (a[i] - b[i]).abs() < 1e-14) { return false }
+    }
+    true
+}
+
+test "DistanceMetric for true and false matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (a, b) = truth_rows()
+        assert same_or_nan(DistanceMetric.named("jaccard")?.pairwise(a, b)?.data, [0.5, 1.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0])
+        assert same_or_nan(DistanceMetric.named("dice")?.pairwise(a, b)?.data, [0.3333333333333333, 1.0, 1.0, 1.0, std.f64.NAN, 1.0, 0.0, 1.0, 1.0])
+        assert same_or_nan(DistanceMetric.named("rogerstanimoto")?.pairwise(a, b)?.data, [0.5714285714285714, 0.75, 0.8888888888888888, 0.75, 0.0, 0.3333333333333333, 0.0, 0.75, 0.8888888888888888])
+        assert same_or_nan(DistanceMetric.named("russellrao")?.pairwise(a, b)?.data, [0.6, 1.0, 1.0, 1.0, 1.0, 1.0, 0.4, 1.0, 1.0])
+        assert same_or_nan(DistanceMetric.named("sokalmichener")?.pairwise(a, b)?.data, [0.5714285714285714, 0.75, 0.8888888888888888, 0.75, 0.0, 0.3333333333333333, 0.0, 0.75, 0.8888888888888888])
+        assert same_or_nan(DistanceMetric.named("sokalsneath")?.pairwise(a, b)?.data, [0.6666666666666666, 1.0, 1.0, 1.0, std.f64.NAN, 1.0, 0.0, 1.0, 1.0])
+    }
+}
+
+test "DistanceMetric with data matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = sanguine.Matrix { rows: 3, cols: 3, data: [1.76, 0.4, 0.98, 2.24, 1.87, -0.98, 0.95, -0.15, -0.1] }
+        let y = sanguine.Matrix { rows: 2, cols: 3, data: [0.41, 0.14, 1.45, 0.76, 0.12, 0.44] }
+        let v = sanguine.Matrix { rows: 3, cols: 3, data: [2.0, 0.5, 0.0, 0.5, 1.0, 0.25, 0.0, 0.25, 3.0] }
+        assert close_all(DistanceMetric.Mahalanobis(v).pairwise(x, y)?.data, [2.1599074054227416, 1.8190107201443317, 5.335667718289811, 3.852272056851645, 2.8183239700218996, 1.0205390732353172])
+        assert close_all(DistanceMetric.Standardized([1.0, 2.0, 0.5]).pairwise(x, y)?.data, [1.5159485479395403, 1.2737346662472526, 4.081072163047353, 2.784681310311828, 2.2668590604622953, 0.8097839217964259])
+        assert DistanceMetric.named("minkowski")?.pairwise(x, y)?.data == euclidean_distances(x, y)?.data
+        let narrow = try DistanceMetric.Standardized([1.0]).pairwise(x, y)
+        assert narrow == .Err(.Shape { expected: 3, actual: 1 })
+        assert (try DistanceMetric.named("mahalanobis")).is_err()
+    }
+}
+
+test "DistanceMetric reduces distances and back" {
+    let metrics: Vec<DistanceMetric> = [.Plain(.Euclidean), .Plain(.Minkowski(3.0)), .Plain(.Haversine), .Plain(.Manhattan), .Standardized([1.0])]
+    for m in metrics { assert (m.from_reduced(m.to_reduced(0.7)) - 0.7).abs() < 1e-14 }
+    assert DistanceMetric.Plain(.Euclidean).to_reduced(3.0) == 9.0
+}

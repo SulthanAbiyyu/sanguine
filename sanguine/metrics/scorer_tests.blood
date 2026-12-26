@@ -1,0 +1,76 @@
+namespace sanguine.metrics
+
+const TWO_TRUE: [f64; 8] = [0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0]
+const TWO_SURE: [f64; 8] = [0.1, 0.8, 0.4, 0.35, 0.9, 0.6, 0.55, 0.3]
+
+fn two_answers(kind: Answer) -> sanguine.Matrix {
+    match kind {
+        .Predictions => sanguine.Matrix { rows: 8, cols: 1, data: [if v >= 0.5 { 1.0f64 } else { 0.0 } for v in TWO_SURE] }
+        .Decisions => sanguine.Matrix { rows: 8, cols: 1, data: TWO_SURE.to_vec() }
+        .Shares => {
+            let out = sanguine.Matrix.zeros(8, 2)
+            for i in 0..8 {
+                out.set(i, 0, 1.0 - TWO_SURE[i])
+                out.set(i, 1, TWO_SURE[i])
+            }
+            out
+        }
+    }
+}
+
+test "Scorer.new matches scikit-learn" {
+    let f2 = Scorer.new(.Predictions, .High, { t, p, w => try fbeta_score(t, p.data, w, .Binary { positive: 1.0 }, 2.0) })
+    let weights: [f64; 8] = [1.0, 2.0, 1.0, 1.0, 0.5, 1.0, 1.0, 3.0]
+    assert (f2.score<sanguine.Error>(TWO_TRUE, [], two_answers)? - 0.625).abs() < 1e-14
+    assert (f2.score<sanguine.Error>(TWO_TRUE, weights, two_answers)? - 0.5072463768115942).abs() < 1e-14
+    let loss = Scorer.new(.Shares, .Low, { t, p, w => try log_loss(t, p, [], w) })
+    assert (loss.score<sanguine.Error>(TWO_TRUE, [], two_answers)? + 0.5623798459440228).abs() < 1e-14
+}
+
+test "Scorer.score passes on failures" {
+    let loss = Scorer.new(.Predictions, .Low, { t, p, w => try mean_squared_error(t, p.data, w) })
+    assert (try loss.score<sanguine.Error>(TWO_TRUE, [1.0], two_answers)) == .Err(.Shape { expected: 8, actual: 1 })
+    assert (try loss.score<sanguine.Error>([1.0], [], two_answers)) == .Err(.Shape { expected: 1, actual: 8 })
+    assert (try loss.score<sanguine.Error>(TWO_TRUE, [], { _ => two_answers(.Shares) })) == .Err(.Shape { expected: 1, actual: 2 })
+}
+
+test "get_scorer matches scikit-learn for two classes" {
+    let names = ["accuracy", "adjusted_mutual_info_score", "adjusted_rand_score", "average_precision", "balanced_accuracy", "completeness_score", "d2_absolute_error_score", "d2_brier_score", "d2_log_loss_score", "explained_variance", "f1", "f1_macro", "f1_micro", "f1_weighted", "fowlkes_mallows_score", "homogeneity_score", "jaccard", "jaccard_macro", "jaccard_micro", "jaccard_weighted", "matthews_corrcoef", "mutual_info_score", "neg_brier_score", "neg_log_loss", "neg_max_error", "neg_mean_absolute_error", "neg_mean_squared_error", "neg_mean_squared_log_error", "neg_median_absolute_error", "neg_negative_likelihood_ratio", "neg_root_mean_squared_error", "neg_root_mean_squared_log_error", "normalized_mutual_info_score", "positive_likelihood_ratio", "precision", "precision_macro", "precision_micro", "precision_weighted", "r2", "rand_score", "recall", "recall_macro", "recall_micro", "recall_weighted", "roc_auc", "v_measure_score"]
+    let expected: Vec<f64> = [0.625, -0.08334785773425742, -0.08247422680412371, 0.852857142857143, 0.6333333333333333, 0.04879494069539853, 0.0, 0.14933333333333332, 0.14992276851736763, -0.5333333333333334, 0.6666666666666666, 0.6190476190476191, 0.625, 0.6309523809523809, 0.40032038451271784, 0.05112447853477687, 0.5, 0.45, 0.45454545454545453, 0.4625, 0.2581988897471611, 0.033822075568605225, -0.199375, -0.5623798459440228, -1.0, -0.375, -0.375, -0.1801698802193255, -0.0, -0.6, -0.6123724356957945, -0.42446422725516636, 0.04993255400015867, 1.8, 0.75, 0.625, 0.625, 0.65625, -0.6000000000000001, 0.4642857142857143, 0.6, 0.6333333333333333, 0.625, 0.625, 0.7333333333333334, 0.04993255400015867]
+    let got = [get_scorer(name)?.score<sanguine.Error>(TWO_TRUE, [], two_answers)? for name in names]
+    assert same_or_nan(got, expected)
+    let positive = [v + 0.5 for v in TWO_TRUE]
+    assert (get_scorer("neg_mean_poisson_deviance")?.score<sanguine.Error>(positive, [], { _ => two_answers(.Decisions) })? - -0.8756977166230732).abs() < 1e-14
+    assert (get_scorer("neg_mean_gamma_deviance")?.score<sanguine.Error>(positive, [], { _ => two_answers(.Decisions) })? - -1.8557806779491768).abs() < 1e-14
+    assert (get_scorer("neg_mean_absolute_percentage_error")?.score<sanguine.Error>(positive, [], { _ => two_answers(.Decisions) })? - -0.5416666666666666).abs() < 1e-14
+}
+
+test "get_scorer matches scikit-learn for three classes" {
+    let names = ["roc_auc_ovr", "roc_auc_ovo", "roc_auc_ovr_weighted", "roc_auc_ovo_weighted", "top_k_accuracy", "neg_log_loss", "neg_brier_score"]
+    let expected: Vec<f64> = [0.9166666666666666, 0.9166666666666666, 0.9166666666666666, 0.9166666666666666, 1.0, -0.7512649762748712, -0.43]
+    let shares = sanguine.Matrix { rows: 6, cols: 3, data: [0.7, 0.2, 0.1, 0.2, 0.5, 0.3, 0.1, 0.3, 0.6, 0.4, 0.35, 0.25, 0.5, 0.25, 0.25, 0.2, 0.5, 0.3] }
+    let got = [get_scorer(name)?.score<sanguine.Error>([0.0, 1.0, 2.0, 1.0, 0.0, 2.0], [], { _ => shares.clone() })? for name in names]
+    assert same_or_nan(got, expected)
+}
+
+test "get_scorer refuses unknown names and useless weights" {
+    assert (try get_scorer("f1_samples")).is_err()
+    let bad = try get_scorer("rand_score")?.score<sanguine.Error>(TWO_TRUE, TWO_SURE, two_answers)
+    assert bad == .Err(.InvalidParameter { name: "weights" })
+}
+
+test "get_scorer knows all of get_scorer_names" {
+    let names = get_scorer_names()
+    assert names.len() == 54
+    for i in 0..names.len() {
+        assert (try get_scorer(names[i])).is_ok()
+        assert i == 0 || std.Ord.cmp(names[i - 1], names[i]) == .Less
+    }
+}
+
+test "check_scoring gives what each scorer gives alone" {
+    let names = ["neg_log_loss", "accuracy", "roc_auc", "f1", "neg_brier_score"]
+    let all = check_scoring(names)?.score<sanguine.Error>(TWO_TRUE, [], two_answers)?
+    for k in 0..names.len() { assert all[k] == get_scorer(names[k])?.score<sanguine.Error>(TWO_TRUE, [], two_answers)? }
+    assert (try check_scoring([])).is_err() && (try check_scoring(["accuracy", "what"])).is_err()
+}

@@ -1,0 +1,145 @@
+/// Scores that ask a model for what they need, so that model selection can treat them all alike.
+namespace sanguine.metrics
+
+/// What a score needs to know from a model.
+@derive(Copy, Eq)
+pub enum Answer {
+    /// One column with the predicted label or value of every row.
+    Predictions
+    /// How sure the model is: one column for two classes, else a column per class. Shares do as well.
+    Decisions
+    /// The share of every class, which add up to 1 in each row.
+    Shares
+}
+
+/// Whether a good model has a high or a low value.
+@derive(Copy, Eq)
+pub enum Aim { High, Low }
+
+/// Turns a metric into a score where higher is always better.
+pub struct Scorer {
+    pub answer: Answer
+    pub aim: Aim
+    /// Takes the true targets, the answers of the model and the weights, which may be empty.
+    pub measure: fn([f64], sanguine.Matrix, [f64]) -> Result<f64, sanguine.Error>
+}
+
+/// `aim` is `Low` for a loss, whose score is its negative. Settings of the metric go inside `measure`.
+/// sklearn: metrics.make_scorer
+pub fn Scorer.new(answer: Answer, aim: Aim, measure: fn([f64], sanguine.Matrix, [f64]) -> Result<f64, sanguine.Error>) -> Scorer { Scorer { answer, aim, measure } }
+
+/// Asks the model for what the metric needs and scores it. `ask` gives the answers for the rows that belong to `y_true`.
+pub fn Scorer.score<E>(s: Scorer, y_true: [f64], weights: [f64], ask: Answer -> sanguine.Matrix fails E) -> f64 fails { sanguine.Error, E } {
+    s.score_answers(y_true, ask(s.answer)?, weights)?
+}
+
+priv fn Scorer.score_answers(s: Scorer, y_true: [f64], answers: sanguine.Matrix, weights: [f64]) -> f64 fails { sanguine.Error } {
+    sanguine.check_paired(y_true.len(), answers.rows)?
+    if s.answer == .Predictions && answers.cols != 1 { fail .Shape { expected: 1, actual: answers.cols } }
+    let measure = s.measure
+    let value = match measure(y_true, answers, weights) {
+        .Ok(v) => v
+        .Err(e) => fail e.clone()
+    }
+    if s.aim == .Low { -value } else { value }
+}
+
+/// For metrics that cannot weight their samples.
+priv fn unweighted(weights: [f64], score: Result<f64, sanguine.Error>) -> Result<f64, sanguine.Error> {
+    if weights.is_empty() { score.clone() } else { .Err(.InvalidParameter { name: "weights" }) }
+}
+
+priv fn predictions_scorer(aim: Aim, measure: fn([f64], sanguine.Matrix, [f64]) -> Result<f64, sanguine.Error>) -> Scorer { Scorer.new(.Predictions, aim, measure) }
+
+/// The scorer with this scikit-learn name. Scores for two classes take 1 as the positive label. The names
+/// that end in `_samples` fail, because they need several labels per row.
+/// sklearn: metrics.get_scorer
+pub fn get_scorer(name: str) -> Scorer fails { sanguine.Error } {
+    match name {
+        "explained_variance" => predictions_scorer(.High) { t, p, w => try explained_variance_score(t, p.data, w) }
+        "r2" => predictions_scorer(.High) { t, p, w => try r2_score(t, p.data, w) }
+        "neg_max_error" => predictions_scorer(.Low) { t, p, w => unweighted(w, try max_error(t, p.data)) }
+        "neg_median_absolute_error" => predictions_scorer(.Low) { t, p, w => try median_absolute_error(t, p.data, w) }
+        "neg_mean_absolute_error" => predictions_scorer(.Low) { t, p, w => try mean_absolute_error(t, p.data, w) }
+        "neg_mean_absolute_percentage_error" => predictions_scorer(.Low) { t, p, w => try mean_absolute_percentage_error(t, p.data, w) }
+        "neg_mean_squared_error" => predictions_scorer(.Low) { t, p, w => try mean_squared_error(t, p.data, w) }
+        "neg_mean_squared_log_error" => predictions_scorer(.Low) { t, p, w => try mean_squared_log_error(t, p.data, w) }
+        "neg_root_mean_squared_error" => predictions_scorer(.Low) { t, p, w => try root_mean_squared_error(t, p.data, w) }
+        "neg_root_mean_squared_log_error" => predictions_scorer(.Low) { t, p, w => try root_mean_squared_log_error(t, p.data, w) }
+        "neg_mean_poisson_deviance" => predictions_scorer(.Low) { t, p, w => try mean_poisson_deviance(t, p.data, w) }
+        "neg_mean_gamma_deviance" => predictions_scorer(.Low) { t, p, w => try mean_gamma_deviance(t, p.data, w) }
+        "d2_absolute_error_score" => predictions_scorer(.High) { t, p, w => try d2_absolute_error_score(t, p.data, w) }
+        "accuracy" => predictions_scorer(.High) { t, p, w => try accuracy_score(t, p.data, w) }
+        "balanced_accuracy" => predictions_scorer(.High) { t, p, w => try balanced_accuracy_score(t, p.data, w, false) }
+        "matthews_corrcoef" => predictions_scorer(.High) { t, p, w => try matthews_corrcoef(t, p.data, w) }
+        "positive_likelihood_ratio" => predictions_scorer(.High) { t, p, w => try { class_likelihood_ratios(t, p.data, w)?.positive } }
+        "neg_negative_likelihood_ratio" => predictions_scorer(.Low) { t, p, w => try { class_likelihood_ratios(t, p.data, w)?.negative } }
+        "roc_auc" => Scorer.new(.Decisions, .High) { t, p, w => try roc_auc_score(t, p, w, .OneVsRest, false) }
+        "average_precision" => Scorer.new(.Decisions, .High) { t, p, w => try average_precision_score(t, p.data, 1.0, w) }
+        "top_k_accuracy" => Scorer.new(.Decisions, .High) { t, p, w => try top_k_accuracy_score(t, p, 2, [], w) }
+        "roc_auc_ovr" => Scorer.new(.Shares, .High) { t, p, w => try roc_auc_score(t, p, w, .OneVsRest, false) }
+        "roc_auc_ovo" => Scorer.new(.Shares, .High) { t, p, w => try roc_auc_score(t, p, w, .OneVsOne, false) }
+        "roc_auc_ovr_weighted" => Scorer.new(.Shares, .High) { t, p, w => try roc_auc_score(t, p, w, .OneVsRest, true) }
+        "roc_auc_ovo_weighted" => Scorer.new(.Shares, .High) { t, p, w => try roc_auc_score(t, p, w, .OneVsOne, true) }
+        "neg_log_loss" => Scorer.new(.Shares, .Low) { t, p, w => try log_loss(t, p, [], w) }
+        "neg_brier_score" => Scorer.new(.Shares, .Low) { t, p, w => try brier_score_loss(t, p, [], w) }
+        "d2_log_loss_score" => Scorer.new(.Shares, .High) { t, p, w => try d2_log_loss_score(t, p, [], w) }
+        "d2_brier_score" => Scorer.new(.Shares, .High) { t, p, w => try d2_brier_score(t, p, [], w) }
+        "adjusted_rand_score" => predictions_scorer(.High) { t, p, w => unweighted(w, try adjusted_rand_score(t, p.data)) }
+        "rand_score" => predictions_scorer(.High) { t, p, w => unweighted(w, try rand_score(t, p.data)) }
+        "homogeneity_score" => predictions_scorer(.High) { t, p, w => unweighted(w, try homogeneity_score(t, p.data)) }
+        "completeness_score" => predictions_scorer(.High) { t, p, w => unweighted(w, try completeness_score(t, p.data)) }
+        "v_measure_score" => predictions_scorer(.High) { t, p, w => unweighted(w, try v_measure_score(t, p.data, 1.0)) }
+        "mutual_info_score" => predictions_scorer(.High) { t, p, w => unweighted(w, try mutual_info_score(t, p.data)) }
+        "adjusted_mutual_info_score" => predictions_scorer(.High) { t, p, w => unweighted(w, try adjusted_mutual_info_score(t, p.data, .Arithmetic)) }
+        "normalized_mutual_info_score" => predictions_scorer(.High) { t, p, w => unweighted(w, try normalized_mutual_info_score(t, p.data, .Arithmetic)) }
+        "fowlkes_mallows_score" => predictions_scorer(.High) { t, p, w => unweighted(w, try fowlkes_mallows_score(t, p.data)) }
+        "precision" => predictions_scorer(.High) { t, p, w => try precision_score(t, p.data, w, .Binary { positive: 1.0 }) }
+        "precision_macro" => predictions_scorer(.High) { t, p, w => try precision_score(t, p.data, w, .Macro) }
+        "precision_micro" => predictions_scorer(.High) { t, p, w => try precision_score(t, p.data, w, .Micro) }
+        "precision_weighted" => predictions_scorer(.High) { t, p, w => try precision_score(t, p.data, w, .Weighted) }
+        "recall" => predictions_scorer(.High) { t, p, w => try recall_score(t, p.data, w, .Binary { positive: 1.0 }) }
+        "recall_macro" => predictions_scorer(.High) { t, p, w => try recall_score(t, p.data, w, .Macro) }
+        "recall_micro" => predictions_scorer(.High) { t, p, w => try recall_score(t, p.data, w, .Micro) }
+        "recall_weighted" => predictions_scorer(.High) { t, p, w => try recall_score(t, p.data, w, .Weighted) }
+        "f1" => predictions_scorer(.High) { t, p, w => try f1_score(t, p.data, w, .Binary { positive: 1.0 }) }
+        "f1_macro" => predictions_scorer(.High) { t, p, w => try f1_score(t, p.data, w, .Macro) }
+        "f1_micro" => predictions_scorer(.High) { t, p, w => try f1_score(t, p.data, w, .Micro) }
+        "f1_weighted" => predictions_scorer(.High) { t, p, w => try f1_score(t, p.data, w, .Weighted) }
+        "jaccard" => predictions_scorer(.High) { t, p, w => try jaccard_score(t, p.data, w, .Binary { positive: 1.0 }) }
+        "jaccard_macro" => predictions_scorer(.High) { t, p, w => try jaccard_score(t, p.data, w, .Macro) }
+        "jaccard_micro" => predictions_scorer(.High) { t, p, w => try jaccard_score(t, p.data, w, .Micro) }
+        "jaccard_weighted" => predictions_scorer(.High) { t, p, w => try jaccard_score(t, p.data, w, .Weighted) }
+        _ => fail .InvalidParameter { name: "name" }
+    }
+}
+
+/// All names that `get_scorer` knows, in order.
+/// sklearn: metrics.get_scorer_names
+pub fn get_scorer_names() -> Vec<str> {
+    ["accuracy", "adjusted_mutual_info_score", "adjusted_rand_score", "average_precision", "balanced_accuracy", "completeness_score", "d2_absolute_error_score", "d2_brier_score", "d2_log_loss_score", "explained_variance", "f1", "f1_macro", "f1_micro", "f1_weighted", "fowlkes_mallows_score", "homogeneity_score", "jaccard", "jaccard_macro", "jaccard_micro", "jaccard_weighted", "matthews_corrcoef", "mutual_info_score", "neg_brier_score", "neg_log_loss", "neg_max_error", "neg_mean_absolute_error", "neg_mean_absolute_percentage_error", "neg_mean_gamma_deviance", "neg_mean_poisson_deviance", "neg_mean_squared_error", "neg_mean_squared_log_error", "neg_median_absolute_error", "neg_negative_likelihood_ratio", "neg_root_mean_squared_error", "neg_root_mean_squared_log_error", "normalized_mutual_info_score", "positive_likelihood_ratio", "precision", "precision_macro", "precision_micro", "precision_weighted", "r2", "rand_score", "recall", "recall_macro", "recall_micro", "recall_weighted", "roc_auc", "roc_auc_ovo", "roc_auc_ovo_weighted", "roc_auc_ovr", "roc_auc_ovr_weighted", "top_k_accuracy", "v_measure_score"]
+}
+
+/// Several scores of one model.
+pub struct ScorerSet {
+    pub scorers: Vec<Scorer>
+}
+
+/// The scorers with these names, to use on the same rows.
+/// sklearn: metrics.check_scoring
+pub fn check_scoring(names: [str]) -> ScorerSet fails { sanguine.Error } {
+    if names.is_empty() { fail .Empty }
+    ScorerSet { scorers: [get_scorer(name)? for name in names] }
+}
+
+/// One score per scorer. Asks the model only once for each kind of answer.
+pub fn ScorerSet.score<E>(s: ScorerSet, y_true: [f64], weights: [f64], ask: Answer -> sanguine.Matrix fails E) -> Vec<f64> fails { sanguine.Error, E } {
+    let out: Vec<f64> = Vec.filled(s.scorers.len(), 0.0)
+    for kind in [Answer.Predictions, Answer.Decisions, Answer.Shares] {
+        let asked = [k for k in 0..s.scorers.len() if s.scorers[k].answer == kind]
+        if asked.is_empty() { continue }
+        let answers = ask(kind)?
+        for k in asked { out[k] = s.scorers[k].score_answers(y_true, answers, weights)? }
+    }
+    out
+}

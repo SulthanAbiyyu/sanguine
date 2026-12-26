@@ -609,3 +609,53 @@ fn classification_report(mut c: Case) fails { sanguine.Error } {
     let (y_true, y_pred) = label_pair(100_000, 10)
     c.run() { [b.to_f64() for b in std.bytes.of_str(sanguine.metrics.classification_report(y_true, y_pred, [], ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"], 3)?)] }?
 }
+
+fn DistanceMetric_jaccard(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let data = [if v < 0.3 { 1.0f64 } else { 0.0 } for v in r.units(1_000 * 100)]
+    let x = sanguine.Matrix { rows: 1_000, cols: 100, data }
+    let metric = sanguine.metrics.DistanceMetric.named("jaccard")?
+    c.run() { metric.pairwise(x, x)?.data }?
+}
+
+fn DistanceMetric_mahalanobis(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 1_000, cols: 20, data: r.normals(1_000 * 20) }
+    let v = sanguine.Matrix.identity(20)
+    for i in 1..20 {
+        v.set(i, i - 1, 0.3)
+        v.set(i - 1, i, 0.3)
+    }
+    let metric = sanguine.metrics.DistanceMetric.Mahalanobis(v)
+    c.run() { metric.pairwise(x, x)?.data }?
+}
+
+/// Answers of a model for two classes that is right most of the time.
+fn two_class_answers(n: u64) -> (Vec<f64>, sanguine.Matrix) {
+    let r = sanguine.random.State.seeded(0)
+    let y = [if v < 0.5 { 1.0f64 } else { 0.0 } for v in r.units(n)]
+    let noise = r.normals(n)
+    (y.clone(), sanguine.Matrix { rows: n, cols: 1, data: [y[i] + noise[i] for i in 0..n] })
+}
+
+fn made_scorer(mut c: Case) fails { sanguine.Error } {
+    let (y, sure) = two_class_answers(100_000)
+    let labels = sanguine.Matrix { rows: y.len(), cols: 1, data: [if v >= 0.5 { 1.0f64 } else { 0.0 } for v in sure.data] }
+    let scorer = sanguine.metrics.Scorer.new(.Predictions, .High, { t, p, w => try sanguine.metrics.fbeta_score(t, p.data, w, .Binary { positive: 1.0 }, 2.0) })
+    c.run() { [scorer.score<sanguine.Error>(y, [], { _ => labels.clone() })?] }?
+}
+
+fn get_scorer(mut c: Case) fails { sanguine.Error } {
+    let (y, sure) = two_class_answers(100_000)
+    c.run() { [sanguine.metrics.get_scorer("roc_auc")?.score<sanguine.Error>(y, [], { _ => sure.clone() })?] }?
+}
+
+fn get_scorer_names(mut c: Case) {
+    c.run() { [name.len().to_f64() for name in sanguine.metrics.get_scorer_names()] }
+}
+
+fn check_scoring(mut c: Case) fails { sanguine.Error } {
+    let (y, sure) = two_class_answers(100_000)
+    let labels = sanguine.Matrix { rows: 100_000, cols: 1, data: [if v >= 0.5 { 1.0f64 } else { 0.0 } for v in sure.data] }
+    c.run() { sanguine.metrics.check_scoring(["roc_auc", "average_precision", "accuracy", "f1"])?.score<sanguine.Error>(y, [], { kind => if kind == .Predictions { labels.clone() } else { sure.clone() } })? }?
+}

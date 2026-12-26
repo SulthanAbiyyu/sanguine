@@ -1,5 +1,6 @@
 import numpy as np
 from sklearn import metrics
+from sklearn.base import BaseEstimator, ClassifierMixin
 
 from cases import case
 
@@ -545,3 +546,60 @@ def metric_at_thresholds():
 def classification_report():
     y_true, y_pred = label_pair(100_000, 10)
     return lambda: list(metrics.classification_report(y_true, y_pred, digits=3).encode())
+
+@case("1000 x 1000 rows, 100 columns of zeros and ones", features=["metrics.DistanceMetric"], tolerance=1e-12)
+def DistanceMetric_jaccard():
+    x = (np.random.RandomState(0).random_sample((1_000, 100)) < 0.3).astype(float)
+    metric = metrics.DistanceMetric.get_metric("jaccard")
+    return lambda: metric.pairwise(x, x)
+
+@case("1000 x 1000 rows, 20 columns", features=["metrics.DistanceMetric"], tolerance=1e-12)
+def DistanceMetric_mahalanobis():
+    x = np.random.RandomState(0).randn(1_000, 20)
+    v = np.eye(20) + 0.3 * (np.eye(20, k=1) + np.eye(20, k=-1))
+    metric = metrics.DistanceMetric.get_metric("mahalanobis", VI=v)
+    return lambda: metric.pairwise(x, x)
+
+class Fixed(ClassifierMixin, BaseEstimator):
+    """A model for the classes 0 and 1 whose answers are known beforehand."""
+
+    def __init__(self, sure):
+        self.sure = sure
+        self.labels = (sure >= 0.5).astype(float)
+        self.classes_ = np.array([0.0, 1.0])
+
+    def fit(self, x, y):
+        return self
+
+    def predict(self, x):
+        return self.labels
+
+    def decision_function(self, x):
+        return self.sure
+
+
+def two_class_answers(n):
+    r = np.random.RandomState(0)
+    y = (r.random_sample(n) < 0.5).astype(float)
+    return y, Fixed(y + r.randn(n))
+
+@case("F2 of 100000 predictions", features=["metrics.make_scorer"], tolerance=1e-12)
+def make_scorer():
+    y, model = two_class_answers(100_000)
+    scorer = metrics.make_scorer(metrics.fbeta_score, beta=2)
+    return lambda: scorer(model, None, y)
+
+@case("roc_auc of 100000 rows, by name", features=["metrics.get_scorer"], tolerance=1e-12)
+def get_scorer():
+    y, model = two_class_answers(100_000)
+    return lambda: metrics.get_scorer("roc_auc")(model, None, y)
+
+@case("all names but the four for several labels per row", features=["metrics.get_scorer_names"], tolerance=0)
+def get_scorer_names():
+    return lambda: np.array([len(n) for n in metrics.get_scorer_names() if not n.endswith("_samples")])
+
+@case("4 scores of 100000 rows", features=["metrics.check_scoring"], tolerance=1e-12)
+def check_scoring():
+    y, model = two_class_answers(100_000)
+    names = ["roc_auc", "average_precision", "accuracy", "f1"]
+    return lambda: list(metrics.check_scoring(model, scoring=names)(model, None, y).values())
