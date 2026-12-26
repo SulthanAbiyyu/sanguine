@@ -1,0 +1,698 @@
+namespace sanguine.tree
+
+/// How far a tree may grow.
+pub struct Limits {
+    pub max_depth: Option<u64> = .None
+    /// Nodes with fewer rows stay leaves.
+    pub min_split: u64 = 2
+    /// Splits that leave a child with fewer rows do not count.
+    pub min_leaf: u64 = 1
+    /// The same for the part of the total weight.
+    pub min_leaf_share: f64 = 0.0
+    /// Columns to look at in each node, drawn at random. All of them when `.None`.
+    pub max_features: Option<u64> = .None
+    /// With a limit, the nodes that gain most are split first.
+    pub max_leaves: Option<u64> = .None
+    /// Splits that lower the impurity by less do not count.
+    pub min_decrease: f64 = 0.0
+    /// The impurity each leaf has to be worth. Weaker branches are cut off in the end.
+    pub pruning: f64 = 0.0
+}
+
+/// How a node picks the threshold for a column.
+@derive(Copy, Eq)
+pub enum Splitter {
+    /// The best of all.
+    Best
+    /// A random one.
+    Random
+}
+
+priv fn check_limits(l: Limits) fails { sanguine.Error } {
+    if l.max_depth is .Some(v) { if v == 0 { fail .InvalidParameter { name: "max_depth" } } }
+    if l.min_split < 2 { fail .InvalidParameter { name: "min_split" } }
+    if l.min_leaf == 0 { fail .InvalidParameter { name: "min_leaf" } }
+    if !(l.min_leaf_share >= 0.0 && l.min_leaf_share <= 0.5) { fail .InvalidParameter { name: "min_leaf_share" } }
+    if l.max_features is .Some(v) { if v == 0 { fail .InvalidParameter { name: "max_features" } } }
+    if l.max_leaves is .Some(v) { if v < 2 { fail .InvalidParameter { name: "max_leaves" } } }
+    if !(l.min_decrease >= 0.0) { fail .InvalidParameter { name: "min_decrease" } }
+    if !(l.pruning >= 0.0) { fail .InvalidParameter { name: "pruning" } }
+}
+
+/// Entries to scan in one node from which on threads pay off.
+const MANY: u64 = 60_000
+
+/// The best split of one column.
+@derive(Copy)
+priv struct Found {
+    score: f64
+    /// How many rows go left.
+    count: u64
+    threshold: f64
+    missing_left: bool
+    /// The distances from the median on both sides, for `AbsoluteError`.
+    errors: (f64, f64)
+}
+
+/// The fewest rows and the least weight a child may have.
+@derive(Copy)
+priv struct Room {
+    rows: u64
+    weight: f64
+}
+
+/// Everything about a tree while it grows.
+priv struct Grower {
+    way: Way
+    room: Room
+    visits: u64
+    whole_weight: f64
+    /// Rows by node.
+    order: Vec<u32>
+    /// For each column its entries by node, and in order within a node. Unused for random splits.
+    lists: Vec<u64>
+    /// The rows of each node by target, for `AbsoluteError`.
+    ranking: Vec<u64>
+    rank: Vec<u32>
+    /// Whether each row goes left.
+    goes: Vec<u8>
+    spare: Vec<u64>
+    values: Vec<f32>
+    /// Columns that are constant in the node come first.
+    features: Vec<u64>
+    constant: Vec<u64>
+    r: sanguine.random.XorShift
+    bench: Bench
+    near: Near
+    total: Sums
+    left: Sums
+    right: Sums
+}
+
+/// A node whose children are not there yet.
+@derive(Copy)
+priv struct Bud {
+    start: u64
+    end: u64
+    depth: u64
+    parent: u32
+    goes_left: bool
+    impurity: f64
+    /// Columns known to be constant.
+    known: u64
+}
+
+/// How many entries at the end of a sorted list are missing.
+priv fn missing_in(list: [u64]) -> u64 {
+    let n = list.len()
+    let count: u64 = 0
+    while count < n {
+        let v = value_of(list[n - 1 - count])
+        if v == v { break }
+        count += 1
+    }
+    count
+}
+
+/// Looks through all splits of a sorted column.
+priv fn scan(g: Goal, way: Way, weights: [f64], total: Sums, room: Room, list: [u64], rank: [u32], ranking: [u64], mut bench: Bench) -> Found {
+    let n = list.len()
+    let best = Found { score: -std.f64.INFINITY, count: n, threshold: 0.0, missing_left: false, errors: (0.0, 0.0) }
+    let missing = missing_in(list)
+    let square: f64 = 0.0
+    if way == .Squares { for v in total.parts { square += v * v } }
+    // Missing values go right first, and then left.
+    for pass in 0..(if missing > 0 { 2u64 } else { 1 }) {
+        let turned: Vec<u64> = if pass == 1 { [list[(i + n - missing) % n] for i in 0..n] } else { [] }
+        let line = if pass == 1 { turned.view_of() } else { list }
+        let edge = if pass == 1 { missing } else { n - missing }
+        if way == .Median { measure(mut bench.distances, g, weights, line, rank, ranking) }
+        for v in mut bench.left { v = 0.0 }
+        let running = (0.0f64, 0.0f64, square)
+        let from: u64 = 0
+        while from + 1 < n {
+            let count = std.num.min(BLOCK, n - 1 - from)
+            advance(g, way, weights, line[from..][..count], total, mut bench, mut running)
+            rate(g, way, total, from + 1, count, mut bench)
+            for k in 0..count {
+                if !(bench.score[k] > best.score) { continue }
+                let p = from + k + 1
+                if p < room.rows || n - p < room.rows { continue }
+                let (below, above) = (value_of(line[p - 1]), value_of(line[p]))
+                // All values left and all missing ones right is a split as well.
+                let is_edge = pass == 0 && missing > 0 && p == edge
+                if !is_edge && !(above > below + GAP) { continue }
+                if bench.weight[k] < room.weight || total.weight - bench.weight[k] < room.weight { continue }
+                best.score = bench.score[k]
+                best.count = p
+                best.missing_left = if missing > 0 { pass == 1 } else { p > n - p }
+                best.threshold = if is_edge { std.f64.INFINITY } else { below.to_f64() / 2.0 + above.to_f64() / 2.0 }
+                if way == .Median { best.errors = (bench.distances.from_left[p - 1], bench.distances.from_right[p]) }
+            }
+            from += count
+        }
+    }
+    best
+}
+
+/// Moves the entries of rows that go left to the front. Both sides keep their order.
+priv fn part(mut list: [u64], goes: [u8], mut spare: [u64]) requires spare.len() >= list.len() {
+    let (l, r) = (0u64, 0u64)
+    for i in 0..list.len() {
+        let e = list[i]
+        let left = goes[row_of(e)].to_u64()
+        list[l] = e
+        spare[r] = e
+        l += left
+        r += 1 - left
+    }
+    for i in 0..r { list[l + i] = spare[i] }
+}
+
+priv fn Grower.new(c: Columns, g: Goal, weights: [f64], limits: Limits, splitter: Splitter, seed: u32) -> Grower {
+    let (n, p) = (c.rows, c.cols)
+    let used = [i.to_u32() for i in 0..n if weights.is_empty() || weights[i] != 0.0]
+    let whole = true
+    for w in weights { whole = whole && w.fract() == 0.0 }
+    let weight = if weights.is_empty() { n.to_f64() } else { sanguine.kernel.sum(weights) }
+    let lists: Vec<u64> = []
+    if splitter == .Best {
+        lists = c.sorted.clone()
+        if used.len() < n {
+            for j in 0..p {
+                let at = j * n
+                for i in 0..n {
+                    let e = c.sorted[j * n + i]
+                    if weights[row_of(e)] != 0.0 {
+                        lists[at] = e
+                        at += 1
+                    }
+                }
+            }
+        }
+    }
+    let ranking: Vec<u64> = []
+    if g.criterion == .AbsoluteError {
+        for i in sanguine.stats.argsort(g.y) { if weights.is_empty() || weights[i] != 0.0 { ranking.push(i) } }
+    }
+    Grower {
+        way: way_of(g, whole), room: Room { rows: limits.min_leaf, weight: limits.min_leaf_share * weight }, visits: limits.max_features ?? p, whole_weight: weight
+        order: used, lists, ranking, rank: Vec.filled(n, 0), goes: Vec.filled(n, 0), spare: Vec.filled(n, 0), values: if splitter == .Random { Vec.filled(n, 0.0) } else { [] }
+        features: [j for j in 0..p], constant: Vec.filled(p, 0), r: sanguine.random.XorShift.seeded(seed)
+        bench: new_bench(g), near: Near { weights: [], y: [], codes: [], tags: [] }, total: empty_sums(g), left: empty_sums(g), right: empty_sums(g)
+    }
+}
+
+/// The next column to look at.
+priv enum Draw {
+    Column(u64)
+    /// One that is known to be constant.
+    Useless
+    Done
+}
+
+/// Which columns were drawn so far. The same draws as in scikit-learn, which decide between equal splits.
+priv struct Lottery {
+    known: u64
+    /// Columns found to be constant in this node.
+    found: u64
+    drawn: u64
+    visited: u64
+    end: u64
+}
+
+priv fn Grower.draw(mut w: Grower, mut l: Lottery) -> Draw {
+    if l.end <= l.known + l.found || (l.visited >= w.visits && l.visited > l.found + l.drawn) { return .Done }
+    l.visited += 1
+    let at = l.drawn + w.r.below((l.end - l.found - l.drawn).to_u32()).to_u64()
+    if at < l.known {
+        let held = w.features[l.drawn]
+        w.features[l.drawn] = w.features[at]
+        w.features[at] = held
+        l.drawn += 1
+        return .Useless
+    }
+    .Column(at + l.found)
+}
+
+/// Puts the column at place `at` to those that are constant, or to those that were looked at.
+priv fn Grower.file(mut w: Grower, mut l: Lottery, at: u64, is_constant: bool) {
+    let to = if is_constant { l.known + l.found } else { l.end - 1 }
+    let held = w.features[to]
+    w.features[to] = w.features[at]
+    w.features[at] = held
+    if is_constant { l.found += 1 } else { l.end -= 1 }
+}
+
+/// Keeps what was learned about constant columns for the nodes below.
+priv fn Grower.close(mut w: Grower, l: Lottery) -> u64 {
+    for j in 0..l.known { w.features[j] = w.constant[j] }
+    for j in l.known..l.known + l.found { w.constant[j] = w.features[j] }
+    l.known + l.found
+}
+
+/// Orders the rows of a node by side, the way scikit-learn does, since sums depend on the order.
+priv fn Grower.sides(mut w: Grower, c: Columns, start: u64, end: u64, feature: u64, best: Found) {
+    let column = c.values[feature * c.rows..][..c.rows]
+    let (low, high) = (start, end)
+    while low < high {
+        let row = w.order[low]
+        let v = column[row.to_u64()]
+        if if v == v { v.to_f64() <= best.threshold } else { best.missing_left } { low += 1 } else {
+            high -= 1
+            w.order[low] = w.order[high]
+            w.order[high] = row
+        }
+    }
+}
+
+/// Finds the best split of a node, and orders its rows by it. Gives the split and the number of
+/// constant columns.
+priv fn Grower.search(mut w: Grower, c: Columns, g: Goal, weights: [f64], start: u64, end: u64, known: u64) -> (Option<(u64, Found)>, u64) needs { std.tasks.Tasks } {
+    let (n, rows) = (end - start, c.rows)
+    let l = Lottery { known, found: 0, drawn: 0, visited: 0, end: c.cols }
+    let picked: Vec<u64> = []
+    loop {
+        match w.draw(mut l) {
+            .Done => break
+            .Useless => continue
+            .Column(at) => {
+                let j = w.features[at]
+                let list = w.lists[j * rows + start..][..n]
+                let (first, last) = (value_of(list[0]), value_of(list[n - 1]))
+                let is_constant = if last == last { last <= first + GAP } else { first != first }
+                w.file(mut l, at, is_constant)
+                if !is_constant { picked.push(j) }
+            }
+        }
+    }
+    let known_now = w.close(l)
+    if picked.is_empty() { return (.None, known_now) }
+    if w.way == .Median { for k in start..end { w.rank[row_of(w.ranking[k])] = (k - start).to_u32() } }
+    let ranking: [u64] = if w.way == .Median { w.ranking[start..end] } else { [] }
+    let (way, room) = (w.way, w.room)
+    let (winner, best) = (picked[0], Found { score: -std.f64.INFINITY, count: n, threshold: 0.0, missing_left: false, errors: (0.0, 0.0) })
+    if n * picked.len() >= MANY && picked.len() > 1 {
+        let (lists, rank, total) = (w.lists.view_of(), w.rank.view_of(), copy_sums(w.total))
+        let all = std.tasks.par_map(picked) { j =>
+            let bench = new_bench(g)
+            scan(g, way, weights, total, room, lists[j * rows + start..][..n], rank, ranking, mut bench)
+        }
+        for t in 0..picked.len() {
+            if all[t].score > best.score {
+                best = all[t]
+                winner = picked[t]
+            }
+        }
+    } else {
+        for j in picked {
+            let one = scan(g, way, weights, w.total, room, w.lists[j * rows + start..][..n], w.rank, ranking, mut w.bench)
+            if one.score > best.score {
+                best = one
+                winner = j
+            }
+        }
+    }
+    if best.count == n { return (.None, known_now) }
+    let list = w.lists[picked[picked.len() - 1] * rows + start..][..n]
+    let missing = missing_in(list)
+    for k in 0..n { w.order[start + k] = row_of(list[(k + n - missing) % n]).to_u32() }
+    w.sides(c, start, end, winner, best)
+    (.Some((winner, best)), known_now)
+}
+
+priv fn gather(mut to: [f32], rows: [u32], column: [f32]) requires to.len() == rows.len() {
+    for k in 0..to.len() { to[k] = column[rows[k].to_u64()] }
+}
+
+/// The lowest and the highest value, and how many are missing.
+priv fn extremes(values: [f32], any_missing: bool) -> (f32, f32, u64) {
+    let (least, most, missing) = (std.f32.INFINITY, -std.f32.INFINITY, 0u64)
+    let k: u64 = 0
+    if !any_missing {
+        let (low, high) = (std.simd.f32x8.splat(least), std.simd.f32x8.splat(most))
+        while k + 8 <= values.len() {
+            let v = std.simd.f32x8.load_slice(values, k)
+            low = std.simd.f32x8.min(low, v)
+            high = std.simd.f32x8.max(high, v)
+            k += 8
+        }
+        for i in 0u64..8 {
+            least = std.f32.min(least, low.lane(i))
+            most = std.f32.max(most, high.lane(i))
+        }
+    }
+    while k < values.len() {
+        let v = values[k]
+        if v == v {
+            least = std.f32.min(least, v)
+            most = std.f32.max(most, v)
+        } else { missing += 1 }
+        k += 1
+    }
+    (least, most, missing)
+}
+
+/// The largest `f32` that is not above `x`.
+priv fn round_down(x: f64) -> f32 {
+    let v = x.to_f32()
+    if v.to_f64() <= x || v == 0.0 && x == 0.0 { return v }
+    if v > 0.0 { std.f32.from_bits(v.to_bits() - 1) } else if v == 0.0 { std.f32.from_bits(0x8000_0001) } else { std.f32.from_bits(v.to_bits() + 1) }
+}
+
+/// The targets of a node, in the order of its rows.
+priv struct Near {
+    /// The weights, or nothing when every row counts the same.
+    weights: Vec<f64>
+    /// The targets times their weights.
+    y: Vec<f64>
+    codes: Vec<u32>
+    /// A one for every class, 13 bits apart, which floats add up exactly. For up to four classes and rows
+    /// that count the same.
+    tags: Vec<f64>
+}
+
+priv fn Near.fill(mut near: Near, g: Goal, weights: [f64], rows: [u32]) {
+    near.weights.clear()
+    near.y.clear()
+    near.codes.clear()
+    near.tags.clear()
+    if !weights.is_empty() { for r in rows { near.weights.push(weights[r.to_u64()]) } }
+    if g.classes == 0 { for r in rows { near.y.push(weight_of(weights, r.to_u64()) * g.y[r.to_u64()]) } }
+    else if g.classes <= 4 && weights.is_empty() { for r in rows { near.tags.push((1u64 << (13 * g.codes[r.to_u64()].to_u64())).to_f64()) } }
+    else { for r in rows { near.codes.push(g.codes[r.to_u64()]) } }
+}
+
+/// One column with its random threshold.
+@derive(Copy)
+priv struct Trial {
+    feature: u64
+    threshold: f64
+    missing: u64
+    missing_left: bool
+}
+
+@inline(always)
+priv fn goes_left(v: f32, edge: f32, missing_left: bool) -> bool { v <= edge || (missing_left && v != v) }
+
+/// `goes_left` for four values.
+@inline(always)
+priv fn left_of(values: [f32], k: u64, edge: f32, missing_left: bool) -> simd<bool, 4> {
+    let v = std.simd.f32x4.load_slice(values, k)
+    let stays = v <= std.simd.f32x4.splat(edge)
+    if missing_left { stays | (v != v) } else { stays }
+}
+
+@inline(always)
+priv fn sum_of(v: simd<f64, 4>) -> f64 { v.lane(0) + v.lane(1) + (v.lane(2) + v.lane(3)) }
+
+/// Adds up the targets of rows whose value is up to `edge`, and gives their number.
+priv fn tally(g: Goal, near: Near, values: [f32], edge: f32, missing_left: bool, total: Sums, mut left: Sums, mut right: Sums) -> u64 {
+    let n = values.len()
+    let count: u64 = 0
+    if !near.tags.is_empty() {
+        for v in mut left.parts { v = 0.0 }
+        let from: u64 = 0
+        while from < n {
+            // Counts of 13 bits hold this many rows.
+            let to = std.num.min(from + 8191, n)
+            let zero = std.simd.f64x4.splat(0.0)
+            let sums = zero
+            let k = from
+            while k + 4 <= to {
+                sums = sums + std.simd.f64x4.select(left_of(values, k, edge, missing_left), lanes_of(near.tags, k), zero)
+                k += 4
+            }
+            let sum = sum_of(sums)
+            while k < to {
+                sum += if goes_left(values[k], edge, missing_left) { near.tags[k] } else { 0.0 }
+                k += 1
+            }
+            let packed = sum.to_u64()
+            for c in 0..left.parts.len() { left.parts[c] += ((packed >> (13 * c)) & 8191).to_f64() }
+            from = to
+        }
+        left.weight = sanguine.kernel.sum(left.parts)
+        count = left.weight.to_u64()
+    } else if !near.codes.is_empty() {
+        for v in mut left.parts { v = 0.0 }
+        left.weight = 0.0
+        for k in 0..n {
+            let stays = goes_left(values[k], edge, missing_left)
+            let w = if stays { weight_of(near.weights, k) } else { 0.0 }
+            left.parts[near.codes[k].to_u64()] += w
+            left.weight += w
+            count += if stays { 1 } else { 0 }
+        }
+    } else {
+        let (zero, one) = (std.simd.f64x4.splat(0.0), std.simd.f64x4.splat(1.0))
+        let (a, b, ones) = (zero, zero, zero)
+        let k: u64 = 0
+        while k + 4 <= n {
+            let (y, stays) = (lanes_of(near.y, k), left_of(values, k, edge, missing_left))
+            a = a + std.simd.f64x4.select(stays, y, zero)
+            b = b + std.simd.f64x4.select(stays, zero, y)
+            ones = ones + std.simd.f64x4.select(stays, one, zero)
+            k += 4
+        }
+        let (ours, others) = (sum_of(a), sum_of(b))
+        count = sum_of(ones).to_u64()
+        while k < n {
+            if goes_left(values[k], edge, missing_left) {
+                ours += near.y[k]
+                count += 1
+            } else { others += near.y[k] }
+            k += 1
+        }
+        // Like scikit-learn, which adds up the shorter side.
+        left.parts[0] = if count <= n - count { ours } else { total.parts[0] - others }
+        left.weight = if near.weights.is_empty() { count.to_f64() } else { 0.0 }
+        if !near.weights.is_empty() { for i in 0..n { left.weight += if goes_left(values[i], edge, missing_left) { near.weights[i] } else { 0.0 } } }
+    }
+    rest(total, left, mut right)
+    count
+}
+
+/// `search` with one random threshold per column. Keeps the order of the rows on both sides, so the sums
+/// for the same rows are the same whatever the column is.
+priv fn Grower.guess(mut w: Grower, c: Columns, g: Goal, weights: [f64], start: u64, end: u64, known: u64) -> (Option<(u64, Found)>, u64) needs { std.tasks.Tasks } {
+    let (n, rows) = (end - start, c.rows)
+    let l = Lottery { known, found: 0, drawn: 0, visited: 0, end: c.cols }
+    if w.way == .Median { for k in start..end { w.rank[row_of(w.ranking[k])] = (k - start).to_u32() } }
+    w.near.fill(g, weights, w.order[start..end])
+    // With many rows and all columns in play, threads look up all values first.
+    let is_wide = w.visits >= c.cols && n * c.cols >= MANY / 4 && w.way != .Median
+    let ends: Vec<(f32, f32, u64)> = []
+    if is_wide {
+        if w.values.len() < rows * c.cols { w.values = Vec.filled(rows * c.cols, 0.0) }
+        let order = w.order.view_of()
+        std.tasks.par_for_chunks_mut(mut w.values, rows) { j, mut to => gather(mut to[..n], order[start..end], c.values[j * rows..][..rows]) }
+        let values = w.values.view_of()
+        ends = std.tasks.par_map([j for j in 0..c.cols]) { j => extremes(values[j * rows..][..n], c.has_missing[j]) }
+    }
+    let best = Found { score: -std.f64.INFINITY, count: n, threshold: 0.0, missing_left: false, errors: (0.0, 0.0) }
+    let winner: u64 = 0
+    let trials: Vec<Trial> = []
+    loop {
+        let at = match w.draw(mut l) {
+            .Done => break
+            .Useless => continue
+            .Column(v) => v
+        }
+        let j = w.features[at]
+        if !is_wide { gather(mut w.values[..n], w.order[start..end], c.values[j * rows..][..rows]) }
+        let (least, most, missing) = if is_wide { ends[j] } else { extremes(w.values[..n], c.has_missing[j]) }
+        let is_constant = missing == n || (most <= least + GAP && missing == 0)
+        w.file(mut l, at, is_constant)
+        if is_constant { continue }
+        let one = Trial { feature: j, threshold: 0.0, missing, missing_left: missing > 0 && w.r.below(2) == 1 }
+        let (from, to) = (least.to_f64(), most.to_f64())
+        one.threshold = (to - from) * w.r.below(0x8000_0000).to_f64() / 2147483647.0 + from
+        if one.threshold == to { one.threshold = from }
+        if is_wide {
+            trials.push(one)
+            continue
+        }
+        let found = w.attempt(g, weights, one, start, end)
+        if found.score > best.score {
+            best = found
+            winner = j
+        }
+    }
+    if is_wide {
+        let (values, room) = (w.values.view_of(), w.room)
+        let all = std.tasks.par_map(trials) { one =>
+            let (left, right) = (empty_sums(g), empty_sums(g))
+            judge(g, w.near, values[one.feature * rows..][..n], one, w.total, room, mut left, mut right)
+        }
+        for t in 0..trials.len() {
+            if all[t].score > best.score {
+                best = all[t]
+                winner = trials[t].feature
+            }
+        }
+    }
+    let known_now = w.close(l)
+    if best.count == n { return (.None, known_now) }
+    // The rows that go right wait in `spare`.
+    let column = c.values[winner * rows..][..rows]
+    let edge = round_down(best.threshold)
+    let (to, others) = (start, 0u64)
+    for k in start..end {
+        let row = w.order[k]
+        let step = if goes_left(column[row.to_u64()], edge, best.missing_left) { 1u64 } else { 0 }
+        w.order[to] = row
+        w.spare[others] = row.to_u64()
+        to += step
+        others += 1 - step
+    }
+    for k in 0..others { w.order[to + k] = w.spare[k].to_u32() }
+    (.Some((winner, best)), known_now)
+}
+
+/// Rates one threshold. A score of minus infinity stands for a split that is not allowed.
+priv fn judge(g: Goal, near: Near, values: [f32], one: Trial, total: Sums, room: Room, mut left: Sums, mut right: Sums) -> Found {
+    let n = values.len()
+    let count = tally(g, near, values, round_down(one.threshold), one.missing_left, total, mut left, mut right)
+    let out = Found { score: -std.f64.INFINITY, count, threshold: one.threshold, missing_left: if one.missing == 0 { count > n - count } else { one.missing_left }, errors: (0.0, 0.0) }
+    if count < room.rows || n - count < room.rows || left.weight < room.weight || right.weight < room.weight { return out }
+    out.score = score_of(g, total, left, right, out.errors)
+    out
+}
+
+/// `judge` for the values at hand.
+priv fn Grower.attempt(mut w: Grower, g: Goal, weights: [f64], one: Trial, start: u64, end: u64) -> Found {
+    let n = end - start
+    let out = judge(g, w.near, w.values[..n], one, w.total, w.room, mut w.left, mut w.right)
+    if w.way != .Median || out.count == 0 || out.count >= n { return out }
+    let edge = round_down(one.threshold)
+    let line = Vec.with_capacity<u64>(n)
+    for side in [true, false] {
+        for k in 0..n { if goes_left(w.values[k], edge, one.missing_left) == side { line.push(w.order[start + k].to_u64()) } }
+    }
+    measure(mut w.bench.distances, g, weights, line, w.rank, w.ranking[start..end])
+    out.errors = (w.bench.distances.from_left[out.count - 1], w.bench.distances.from_right[out.count])
+    if out.score > -std.f64.INFINITY { out.score = score_of(g, w.total, w.left, w.right, out.errors) }
+    out
+}
+
+/// Splits a node, unless that gains nothing, and gives its place in the tree.
+priv fn Grower.open(mut w: Grower, c: Columns, g: Goal, weights: [f64], limits: Limits, splitter: Splitter, mut bud: Bud, mut tree: Nodes) -> (u32, Option<Split>) needs { std.tasks.Tasks } {
+    let (start, end, n) = (bud.start, bud.end, bud.end - bud.start)
+    add_up(g, weights, w.order[start..end], mut w.total)
+    if w.way == .Median { add_distances(g, weights, w.ranking[start..end], mut w.total) }
+    if bud.parent == NONE { bud.impurity = impurity_of(g, weights, w.order[start..end], w.total) }
+    let is_leaf = bud.depth >= (limits.max_depth ?? 0xffff_ffff) || n < limits.min_split || n < 2 * limits.min_leaf || w.total.weight < 2.0 * w.room.weight || bud.impurity <= EPSILON
+    let node = push_node(mut tree, bud.parent, bud.goes_left, bud.impurity, n, w.total.weight)
+    tree.depth = std.num.max(tree.depth, bud.depth)
+    push_value(g, w.total, mut tree.values.data)
+    if is_leaf { return (node, .None) }
+    let (found, known) = if splitter == .Best { w.search(c, g, weights, start, end, bud.known) } else { w.guess(c, g, weights, start, end, bud.known) }
+    bud.known = known
+    if found is .Some((feature, best)) {
+        let rows = w.order[start..end]
+        divide(g, weights, rows, best.count, w.total, mut w.left, mut w.right)
+        let (a, b) = if w.way == .Median { (best.errors.0 / w.left.weight, best.errors.1 / w.right.weight) }
+            else { (impurity_of(g, weights, rows[..best.count], w.left), impurity_of(g, weights, rows[best.count..], w.right)) }
+        let gain = w.total.weight / w.whole_weight * (bud.impurity - w.right.weight / w.total.weight * b - w.left.weight / w.total.weight * a)
+        if gain + EPSILON < limits.min_decrease { return (node, .None) }
+        let at = node.to_u64()
+        tree.feature[at] = feature.to_u32()
+        tree.threshold[at] = best.threshold
+        tree.missing_left[at] = best.missing_left
+        let split = Split { count: best.count, improvement: gain, left_impurity: a, right_impurity: b }
+        // Children that end up as leaves need no sorted columns, but do need their medians.
+        let small = std.num.max(limits.min_split, 2 * limits.min_leaf)
+        let ends = bud.depth + 1 >= (limits.max_depth ?? 0xffff_ffff) || ((best.count < small || a <= EPSILON) && (n - best.count < small || b <= EPSILON))
+        w.part_lists(c, start, end, best.count, if ends { c.cols } else if limits.max_leaves is .Some(_) { 0 } else { known })
+        return (node, .Some(split))
+    }
+    (node, .None)
+}
+
+/// Splits the sorted lists of a node like its rows. The first `known` columns need none anymore.
+priv fn Grower.part_lists(mut w: Grower, c: Columns, start: u64, end: u64, count: u64, known: u64) needs { std.tasks.Tasks } {
+    let needs_columns = known < c.cols && !w.lists.is_empty()
+    if !needs_columns && w.ranking.is_empty() { return }
+    for k in start..end { w.goes[w.order[k].to_u64()] = if k < start + count { 1 } else { 0 } }
+    if !w.ranking.is_empty() { part(mut w.ranking[start..end], w.goes, mut w.spare) }
+    if !needs_columns { return }
+    let (n, rows) = (end - start, c.rows)
+    if n * c.cols >= MANY {
+        let is_known: Vec<bool> = Vec.filled(c.cols, false)
+        for j in w.constant[..known] { is_known[j] = true }
+        let goes = w.goes.view_of()
+        std.tasks.par_for_chunks_mut(mut w.lists, rows) { j, mut list =>
+            if !is_known[j] {
+                let spare: Vec<u64> = Vec.filled(n, 0)
+                part(mut list[start..end], goes, mut spare)
+            }
+        }
+        return
+    }
+    // The places after the known ones hold all other columns.
+    for t in known..c.cols {
+        let j = w.features[t]
+        part(mut w.lists[j * rows + start..][..n], w.goes, mut w.spare)
+    }
+}
+
+/// Grows a tree. `c` must be sorted for `Best`, and `weights` may be empty.
+priv fn grow(c: Columns, g: Goal, weights: [f64], limits: Limits, splitter: Splitter, seed: u32) -> Nodes needs { std.tasks.Tasks } {
+    let w = Grower.new(c, g, weights, limits, splitter, seed)
+    let tree = Nodes { cols: c.cols }
+    let todo: Vec<Bud> = [Bud { start: 0, end: w.order.len(), depth: 0, parent: NONE, goes_left: false, impurity: 0.0, known: 0 }]
+    if limits.max_leaves is .Some(leaves) {
+        // Nodes that can be split, with their splits.
+        let ready: Vec<(u32, Bud, Split)> = []
+        let left = leaves - 1
+        loop {
+            while !todo.is_empty() {
+                let bud = todo[todo.len() - 1]
+                todo.truncate(todo.len() - 1)
+                bud.known = 0
+                let (node, split) = w.open(c, g, weights, limits, splitter, mut bud, mut tree)
+                if split is .Some(s) { ready.push((node, bud, s)) }
+            }
+            if left == 0 || ready.is_empty() { break }
+            left -= 1
+            let best: u64 = 0
+            for i in 1..ready.len() { if ready[i].2.improvement > ready[best].2.improvement { best = i } }
+            let (node, bud, s) = ready[best]
+            ready[best] = ready[ready.len() - 1]
+            ready.truncate(ready.len() - 1)
+            let (first, second) = below(bud, node, s)
+            todo.push(second)
+            todo.push(first)
+        }
+        // What was not split after all is a leaf.
+        for (node, _, _) in ready {
+            tree.feature[node.to_u64()] = NONE
+            tree.threshold[node.to_u64()] = -2.0
+            tree.missing_left[node.to_u64()] = false
+        }
+    } else {
+        while !todo.is_empty() {
+            let bud = todo[todo.len() - 1]
+            todo.truncate(todo.len() - 1)
+            let (node, split) = w.open(c, g, weights, limits, splitter, mut bud, mut tree)
+            if split is .Some(s) {
+                let (first, second) = below(bud, node, s)
+                todo.push(second)
+                todo.push(first)
+            }
+        }
+    }
+    tree.values.cols = std.num.max(g.classes, 1)
+    tree.values.rows = tree.len()
+    if limits.pruning > 0.0 { tree.pruned(limits.pruning) } else { tree }
+}
+
+/// Both children of a node.
+priv fn below(bud: Bud, node: u32, s: Split) -> (Bud, Bud) {
+    let middle = bud.start + s.count
+    (
+        Bud { start: bud.start, end: middle, depth: bud.depth + 1, parent: node, goes_left: true, impurity: s.left_impurity, known: bud.known },
+        Bud { start: middle, end: bud.end, depth: bud.depth + 1, parent: node, goes_left: false, impurity: s.right_impurity, known: bud.known },
+    )
+}

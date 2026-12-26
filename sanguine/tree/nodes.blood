@@ -1,0 +1,276 @@
+namespace sanguine.tree
+
+/// Stands in for the children and the column of a leaf.
+pub const NONE: u32 = 0xffff_ffff
+
+/// A grown tree. Node 0 is the root, and every list has one place per node.
+pub struct Nodes {
+    /// Where rows go whose value is at most the threshold. `NONE` at a leaf.
+    pub left: Vec<u32> = []
+    pub right: Vec<u32> = []
+    /// The column asked about. `NONE` at a leaf.
+    pub feature: Vec<u32> = []
+    pub threshold: Vec<f64> = []
+    /// Whether rows with a missing value go left.
+    pub missing_left: Vec<bool> = []
+    pub impurity: Vec<f64> = []
+    /// How many training rows came by.
+    pub samples: Vec<u64> = []
+    pub weight: Vec<f64> = []
+    /// What each node predicts: one share per class, or one number.
+    pub values: sanguine.Matrix = sanguine.Matrix {}
+    pub depth: u64 = 0
+    /// How many columns the rows had.
+    pub cols: u64 = 0
+}
+
+pub fn Nodes.len(t: Nodes) -> u64 { t.left.len() }
+
+pub fn Nodes.is_leaf(t: Nodes, node: u64) -> bool { t.left[node] == NONE }
+
+pub fn Nodes.leaves(t: Nodes) -> u64 {
+    let count: u64 = 0
+    for l in t.left { if l == NONE { count += 1 } }
+    count
+}
+
+/// What a split does to a node.
+@derive(Copy)
+priv struct Split {
+    /// How many rows go left.
+    count: u64
+    improvement: f64
+    left_impurity: f64
+    right_impurity: f64
+}
+
+/// Adds a leaf below `parent` and gives its place.
+priv fn push_node(mut t: Nodes, parent: u32, goes_left: bool, impurity: f64, samples: u64, weight: f64) -> u32 {
+    let node = t.left.len().to_u32()
+    if parent != NONE { if goes_left { t.left[parent.to_u64()] = node } else { t.right[parent.to_u64()] = node } }
+    t.left.push(NONE)
+    t.right.push(NONE)
+    t.feature.push(NONE)
+    t.threshold.push(-2.0)
+    t.missing_left.push(false)
+    t.impurity.push(impurity)
+    t.samples.push(samples)
+    t.weight.push(weight)
+    node
+}
+
+/// Rows walked down the tree side by side, so that waiting for one does not hold up the others.
+const TEAM: u64 = 8
+
+/// A node as `walk` wants it. The children of a leaf are the leaf itself.
+@derive(Copy)
+priv struct Step {
+    threshold: f64
+    feature: u32
+    left: u32
+    right: u32
+    /// Where rows with a missing value go.
+    missing: u32
+}
+
+/// The tree, packed for finding leaves quickly.
+pub struct Walker {
+    priv steps: Vec<Step>
+    priv depth: u64
+    priv cols: u64
+}
+
+pub fn Nodes.walker(t: Nodes) -> Walker {
+    let steps = Vec.with_capacity<Step>(t.len())
+    for i in 0..t.len() {
+        let own = i.to_u32()
+        steps.push(if t.is_leaf(i) {
+            Step { threshold: 0.0, feature: 0, left: own, right: own, missing: own }
+        } else {
+            Step { threshold: t.threshold[i], feature: t.feature[i], left: t.left[i], right: t.right[i], missing: if t.missing_left[i] { t.left[i] } else { t.right[i] } }
+        })
+    }
+    Walker { steps, depth: t.depth, cols: t.cols }
+}
+
+@inline(always)
+priv fn Walker.next(w: Walker, at: u32, row: [f64]) -> u32 {
+    let step = w.steps[at.to_u64()]
+    let value = row[step.feature.to_u64()].to_f32().to_f64()
+    let next = if value <= step.threshold { step.left } else { step.right }
+    if value != value { step.missing } else { next }
+}
+
+/// The leaf of every row in `data`, which holds whole rows.
+pub fn Walker.walk(w: Walker, data: [f64], mut out: [u32]) requires data.len() >= out.len() * w.cols {
+    let (n, cols) = (out.len(), w.cols)
+    let i: u64 = 0
+    while i + TEAM <= n {
+        let at: [u32; 8] = [0; 8]
+        let rows = data[i * cols..][..TEAM * cols]
+        for _ in 0..w.depth {
+            let moved: u32 = 0
+            for k in 0..TEAM {
+                let next = w.next(at[k], rows[k * cols..][..cols])
+                moved |= next ^ at[k]
+                at[k] = next
+            }
+            if moved == 0 { break }
+        }
+        for k in 0..TEAM { out[i + k] = at[k] }
+        i += TEAM
+    }
+    while i < n {
+        let at: u32 = 0
+        loop {
+            let next = w.next(at, data[i * cols..][..cols])
+            if next == at { break }
+            at = next
+        }
+        out[i] = at
+        i += 1
+    }
+}
+
+/// The leaf that every row ends up in.
+pub fn Nodes.apply(t: Nodes, x: sanguine.Matrix) -> Vec<u32> needs { std.tasks.Tasks } {
+    let w = t.walker()
+    let out: Vec<u32> = Vec.filled(x.rows, 0)
+    let block = sanguine.parallel.block_rows(4 * (t.depth + 1))
+    std.tasks.par_for_chunks_mut(mut out, block) { index, mut leaves => w.walk(x.data[index * block * x.cols..], mut leaves) }
+    out
+}
+
+/// The nodes each row passes, from the root to its leaf, as a table with a one for each.
+pub fn Nodes.decision_path(t: Nodes, x: sanguine.Matrix) -> sanguine.Sparse {
+    let w = t.walker()
+    let starts: Vec<u64> = [0]
+    let places: Vec<u64> = []
+    for i in 0..x.rows {
+        let at: u32 = 0
+        loop {
+            places.push(at.to_u64())
+            let next = w.next(at, x.row(i))
+            if next == at { break }
+            at = next
+        }
+        starts.push(places.len())
+    }
+    let values: Vec<f64> = Vec.filled(places.len(), 1.0)
+    sanguine.Sparse { rows: x.rows, cols: t.len(), starts, places, values }
+}
+
+/// How much each column lowered the impurity over the whole tree. Sums up to 1 unless the tree is a single leaf.
+pub fn Nodes.importances(t: Nodes, normalized: bool) -> Vec<f64> {
+    let out: Vec<f64> = Vec.filled(t.cols, 0.0)
+    for i in 0..t.len() {
+        if t.is_leaf(i) { continue }
+        let (l, r) = (t.left[i].to_u64(), t.right[i].to_u64())
+        out[t.feature[i].to_u64()] += t.weight[i] * t.impurity[i] - t.weight[l] * t.impurity[l] - t.weight[r] * t.impurity[r]
+    }
+    for v in mut out { v = v / t.weight[0] }
+    let total = sanguine.kernel.sum(out)
+    if normalized && total > 0.0 { for v in mut out { v = v / total } }
+    out
+}
+
+/// The steps of cutting a tree back to its root, weakest branch first.
+pub struct Pruning {
+    /// The price per leaf from which on each cut pays off. Starts with 0 for the full tree.
+    pub alphas: Vec<f64> = []
+    /// The impurity of all leaves together after each cut.
+    pub impurities: Vec<f64> = []
+}
+
+/// Cuts branches off until the next cut would cost more than `alpha`. Also tells which nodes are leaves then.
+priv fn Nodes.cut_back(t: Nodes, alpha: f64) -> (Pruning, Vec<bool>) {
+    let n = t.len()
+    let own = [t.weight[i] * t.impurity[i] / t.weight[0] for i in 0..n]
+    let parent: Vec<u64> = Vec.filled(n, n)
+    for i in 0..n {
+        if !t.is_leaf(i) {
+            parent[t.left[i].to_u64()] = i
+            parent[t.right[i].to_u64()] = i
+        }
+    }
+    let is_end = [t.is_leaf(i) for i in 0..n]
+    let is_open = [!t.is_leaf(i) for i in 0..n]
+    let branch: Vec<f64> = Vec.filled(n, 0.0)
+    let count: Vec<u64> = Vec.filled(n, 0)
+    for i in 0..n {
+        if !is_end[i] { continue }
+        branch[i] = own[i]
+        let at = parent[i]
+        while at != n {
+            branch[at] += own[i]
+            count[at] += 1
+            at = parent[at]
+        }
+    }
+    let out = Pruning { alphas: [0.0], impurities: [branch[0]] }
+    let todo: Vec<u64> = []
+    while is_open[0] {
+        let (least, weakest) = (std.f64.MAX, 0u64)
+        for i in 0..n {
+            if !is_open[i] { continue }
+            let price = (own[i] - branch[i]) / (count[i] - 1).to_f64()
+            if price < least {
+                least = price
+                weakest = i
+            }
+        }
+        if alpha < least { break }
+        todo.push(weakest)
+        while !todo.is_empty() {
+            let i = todo[todo.len() - 1]
+            todo.truncate(todo.len() - 1)
+            is_open[i] = false
+            is_end[i] = false
+            if !t.is_leaf(i) {
+                todo.push(t.left[i].to_u64())
+                todo.push(t.right[i].to_u64())
+            }
+        }
+        is_end[weakest] = true
+        let (gone, more) = (count[weakest] - 1, own[weakest] - branch[weakest])
+        count[weakest] = 0
+        branch[weakest] = own[weakest]
+        let at = parent[weakest]
+        while at != n {
+            count[at] -= gone
+            branch[at] += more
+            at = parent[at]
+        }
+        out.alphas.push(least)
+        out.impurities.push(branch[0])
+    }
+    (out, is_end)
+}
+
+/// The impurity left at every step of cutting the tree back.
+pub fn Nodes.pruning_path(t: Nodes) -> Pruning { t.cut_back(std.f64.INFINITY).0 }
+
+/// The smallest tree for which every cut left would cost more than `alpha` per leaf.
+pub fn Nodes.pruned(t: Nodes, alpha: f64) -> Nodes {
+    let (_, is_end) = t.cut_back(alpha)
+    let out = Nodes { cols: t.cols }
+    let classes = t.values.cols
+    let todo: Vec<(u64, u32, bool, u64)> = [(0, NONE, false, 0)]
+    while !todo.is_empty() {
+        let (i, parent, goes_left, depth) = todo[todo.len() - 1]
+        todo.truncate(todo.len() - 1)
+        let node = push_node(mut out, parent, goes_left, t.impurity[i], t.samples[i], t.weight[i])
+        for c in 0..classes { out.values.data.push(t.values.at(i, c)) }
+        out.depth = std.num.max(out.depth, depth)
+        if is_end[i] { continue }
+        let at = node.to_u64()
+        out.feature[at] = t.feature[i]
+        out.threshold[at] = t.threshold[i]
+        out.missing_left[at] = t.missing_left[i]
+        todo.push((t.right[i].to_u64(), node, false, depth + 1))
+        todo.push((t.left[i].to_u64(), node, true, depth + 1))
+    }
+    out.values.rows = out.len()
+    out.values.cols = classes
+    out
+}
