@@ -55,3 +55,37 @@ def OAS_estimator():
 def oas():
     x = mixed(20_000, 60)
     return lambda: covariance.oas(x)[0]
+
+def chained(rows, cols):
+    x = np.random.RandomState(0).standard_normal((rows, cols))
+    for j in range(1, cols):
+        x[:, j] = 0.8 * x[:, j] + 0.6 * x[:, j - 1]
+    return x
+@case("1000 rows, 100 columns in a chain, alpha 0.05, gap below 1e-8", features=['covariance.GraphicalLasso'], tolerance=1e-5)
+def GraphicalLasso():
+    x = chained(1000, 100)
+    return lambda: covariance.GraphicalLasso(0.05,tol=1e-8,enet_tol=1e-10,max_iter=1000).fit(x).precision_
+
+@case("covariance of 100 columns in a chain, alpha 0.05, gap below 1e-8", features=['covariance.graphical_lasso'], tolerance=1e-5)
+def graphical_lasso():
+    a = covariance.empirical_covariance(chained(1000, 100))
+    return lambda: covariance.graphical_lasso(a, 0.05,tol=1e-8,enet_tol=1e-10,max_iter=1000)[1]
+
+@case("500 rows, 30 columns in a chain, 4 times 4 penalties, 5 folds, gap below 1e-8", features=['covariance.GraphicalLassoCV'], tolerance=1e-5)
+def GraphicalLassoCV():
+    x = chained(500, 30)
+    return lambda: covariance.GraphicalLassoCV(tol=1e-8,enet_tol=1e-10,max_iter=1000).fit(x).precision_
+
+def spoiled(rows, cols):
+    x = chained(rows, cols)
+    x[: rows // 10 * 10 : 10] = 3.0 * x[: rows // 10 * 10 : 10] + 8.0
+    return x
+@case("2000 rows, 10 columns, a tenth of the rows far away", features=['covariance.MinCovDet'], tolerance=1e-6)
+def MinCovDet():
+    x = spoiled(2000, 10)
+    return lambda: covariance.MinCovDet(random_state=0).fit(x).dist_
+
+@case("400 rows, 10 columns, a tenth of the rows far away", features=['covariance.EllipticEnvelope'], tolerance=1e-6)
+def EllipticEnvelope():
+    x = spoiled(400, 10)
+    return lambda: covariance.EllipticEnvelope(random_state=0).fit(x).decision_function(x)

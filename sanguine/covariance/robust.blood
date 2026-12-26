@@ -1,0 +1,322 @@
+namespace sanguine.covariance
+
+/// The rows that lie closest together, and what they look like.
+pub struct Core {
+    pub mean: Vec<f64>
+    pub covariance: sanguine.Matrix
+    /// Whether each row is among them.
+    pub support: Vec<bool>
+    /// The squared distance of every row, in units of the covariance.
+    pub distances: Vec<f64>
+}
+
+/// Rows with one list per column, which makes sums over many rows fast.
+priv struct Columns {
+    data: Vec<f64>
+    rows: u64
+    cols: u64
+}
+
+priv fn columns(x: sanguine.Matrix, rows: [u64]) -> Columns {
+    let n = rows.len()
+    let out = Columns { data: Vec.filled(n * x.cols, 0.0), rows: n, cols: x.cols }
+    for t in 0..n {
+        let row = x.row(rows[t])
+        for j in 0..x.cols { out.data[j * n + t] = row[j] }
+    }
+    out
+}
+
+/// Some rows, and the normal distribution that fits them.
+priv struct Guess {
+    mean: Vec<f64>
+    covariance: Vec<f64>
+    /// The inverse of the lower triangular factor of the covariance.
+    factor: Vec<f64>
+    /// The logarithm of the determinant of the covariance.
+    volume: f64
+}
+
+/// Gives nothing for a covariance without an inverse.
+priv fn guess(move mean: Vec<f64>, move covariance: Vec<f64>) -> Option<Guess> {
+    let p = mean.len()
+    let lower = covariance.clone()
+    let volume: f64 = 0.0
+    for j in 0..p {
+        for i in j..p {
+            let v = lower[i * p + j] - sanguine.kernel.dot(lower[i * p..][..j], lower[j * p..][..j])
+            if i == j {
+                // Rounding leaves about this much of a column that follows from the others.
+                if !(v > covariance[j * p + j] * 1e-15 * p.to_f64()) { return .None }
+                volume += v.ln()
+                lower[i * p + j] = v.sqrt()
+            } else { lower[i * p + j] = v / lower[j * p + j] }
+        }
+    }
+    let factor: Vec<f64> = Vec.filled(p * p, 0.0)
+    for i in 0..p {
+        let line: Vec<f64> = Vec.filled(p, 0.0)
+        for k in 0..i { sanguine.kernel.add_scaled(mut line, -lower[i * p + k], factor[k * p..][..p]) }
+        line[i] = 1.0
+        for j in 0..=i { factor[i * p + j] = line[j] / lower[i * p + i] }
+    }
+    .Some(Guess { mean, covariance, factor, volume })
+}
+
+/// The fit to chosen rows.
+priv fn Columns.fit(c: Columns, chosen: [u64]) -> Option<Guess> {
+    let (h, p) = (chosen.len(), c.cols)
+    let moved = Vec.with_capacity<f64>(h * p)
+    let mean = Vec.with_capacity<f64>(p)
+    for j in 0..p {
+        let line = c.data[j * c.rows..][..c.rows]
+        let own = [line[i] for i in chosen]
+        let middle = sanguine.kernel.mean(own, [])
+        for v in own { moved.push(v - middle) }
+        mean.push(middle)
+    }
+    let covariance: Vec<f64> = Vec.filled(p * p, 0.0)
+    for j in 0..p {
+        let line: Vec<f64> = Vec.filled(j + 1, 0.0)
+        sanguine.kernel.add_lines(mut line, moved[..(j + 1) * h], moved[j * h..][..h])
+        for k in 0..=j {
+            covariance[j * p + k] = line[k] / h.to_f64()
+            covariance[k * p + j] = line[k] / h.to_f64()
+        }
+    }
+    guess(mean, covariance)
+}
+
+/// The squared distances of all rows to `mean`, with the units of `g`.
+priv fn Columns.distances(c: Columns, mean: [f64], g: Guess) -> Vec<f64> {
+    let (n, p) = (c.rows, c.cols)
+    let out: Vec<f64> = Vec.filled(n, 0.0)
+    for j in 0..p {
+        let weights = g.factor[j * p..][..j + 1]
+        let line = Vec.filled(n, -sanguine.kernel.dot(weights, mean[..j + 1]))
+        sanguine.kernel.add_rows(mut line, c.data[..(j + 1) * n], weights)
+        for i in 0..n { out[i] += line[i] * line[i] }
+    }
+    out
+}
+
+/// The `count` rows with the smallest distances, in order of rows.
+priv fn nearest(distances: [f64], count: u64) -> Vec<u64> {
+    let out = Vec.with_capacity<u64>(count)
+    if count == 0 || count > distances.len() { return out }
+    let sorted = distances.to_vec()
+    let edge = sanguine.stats.select(mut sorted, count - 1)
+    let below = 0u64
+    for d in distances { if d < edge { below += 1 } }
+    for i in 0..distances.len() {
+        let d = distances[i]
+        if d < edge { out.push(i) }
+        else if d == edge && below < count {
+            below += 1
+            out.push(i)
+        }
+    }
+    out
+}
+
+/// Where `settle` stopped.
+priv struct Settled {
+    guess: Guess
+    chosen: Vec<u64>
+    distances: Vec<f64>
+}
+
+/// Fits the rows and takes the ones that then are the nearest, until the volume shrinks no more.
+priv fn Columns.settle(c: Columns, move first: Guess, move start: Vec<u64>, count: u64, max_rounds: u64) -> Option<Settled> {
+    let (now, chosen, before) = (first, start, std.f64.INFINITY)
+    for left in 0..max_rounds {
+        let far = c.distances(now.mean, now)
+        let rows = nearest(far, count)
+        let next = c.fit(rows)?
+        let same = rows == chosen || (next.volume - now.volume).abs() <= 1e-8 + 1e-5 * now.volume.abs()
+        if next.volume > now.volume && !same && left + 1 < max_rounds { return .Some(Settled { guess: now, chosen, distances: far }) }
+        before = now.volume
+        if !(next.volume < before) || left + 1 == max_rounds {
+            let distances = c.distances(next.mean, now)
+            return .Some(Settled { guess: next, chosen: rows, distances })
+        }
+        now = next
+        chosen = rows
+    }
+    .None
+}
+
+/// `settle` from some rows.
+priv fn Columns.start(c: Columns, move rows: Vec<u64>, count: u64, max_rounds: u64) -> Option<Settled> {
+    let first = c.fit(rows)?
+    c.settle(first, rows, count, max_rounds)
+}
+
+/// The guesses with the smallest volumes come first.
+priv fn best_of(all: [Option<Settled>], count: u64) -> Vec<u64> {
+    let volumes = [if s is .Some(v) { v.guess.volume } else { std.f64.INFINITY } for s in all]
+    let order = sanguine.stats.argsort(volumes)
+    [i for i in order[..std.num.min(count, order.len())] if volumes[i] < std.f64.INFINITY]
+}
+
+/// Starts from other guesses, and gives the best results first.
+priv fn Columns.refine(c: Columns, from: Vec<Guess>, count: u64, keep: u64) -> Vec<Settled> needs { std.tasks.Tasks } {
+    let all = std.tasks.par_map(from) { g => c.start(nearest(c.distances(g.mean, g), count), count, 30) }
+    let out: Vec<Settled> = []
+    for i in best_of(all, keep) { if all[i] is .Some(s) { out.push(s.copied()) } }
+    out
+}
+
+priv fn Guess.copied(g: Guess) -> Guess { Guess { mean: g.mean.clone(), covariance: g.covariance.clone(), factor: g.factor.clone(), volume: g.volume } }
+
+priv fn Settled.copied(s: Settled) -> Settled { Settled { guess: s.guess.copied(), chosen: s.chosen.clone(), distances: s.distances.clone() } }
+
+/// `rows` of all `n` rows scaled to a part of them.
+priv fn part_of(rows: u64, part: u64, n: u64) -> u64 { (part.to_f64() * (rows.to_f64() / n.to_f64())).ceil().to_u64() }
+
+/// The rows around the middle, for a single column.
+priv fn middle_rows(x: sanguine.Matrix, count: u64) -> Core fails { sanguine.Error } {
+    let n = x.rows
+    let sorted = x.data.clone()
+    std.slice.sort_f64(mut sorted)
+    let least = std.f64.INFINITY
+    for i in 0..n - count { least = std.f64.min(least, sorted[count + i] - sorted[i]) }
+    let (sum, ways) = (0.0f64, 0.0f64)
+    for i in 0..n - count {
+        if sorted[count + i] - sorted[i] == least {
+            sum += sorted[count + i] + sorted[i]
+            ways += 1.0
+        }
+    }
+    let mean = if ways > 0.0 { 0.5 * sum / ways } else { sanguine.kernel.mean(x.data, []) }
+    let chosen = nearest([(v - mean).abs() for v in x.data], count)
+    let own = [x.data[i] for i in chosen]
+    let center = sanguine.kernel.mean(own, [])
+    let spread = sanguine.kernel.mean([(v - center) * (v - center) for v in own], [])
+    if !(spread > 0.0) { fail .Singular }
+    let support = Vec.filled(n, false)
+    for i in chosen { support[i] = true }
+    Core { mean: [mean], covariance: sanguine.Matrix { rows: 1, cols: 1, data: [spread] }, support, distances: [(v - mean) * (v - mean) / spread for v in x.data] }
+}
+
+/// Looks for the rows whose covariance has the smallest determinant, so that outliers have no say.
+/// `share` is the part of the rows to look for, and a bit more than half of them when `.None`.
+/// Fails with `Singular` when those rows lie in a plane.
+pub fn fast_mcd(x: sanguine.Matrix, share: Option<f64>, seed: u64) -> Core needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (n, p) = (x.rows, x.cols)
+    if n < 2 || p == 0 { fail .Empty }
+    x.check_finite()?
+    let count = std.num.min((n + p + 2) / 2, n)
+    if share is .Some(v) {
+        if !(v > 0.0 && v <= 1.0) { fail .InvalidParameter { name: "share" } }
+        count = (v * n.to_f64()).to_u64()
+        if count == 0 { fail .InvalidParameter { name: "share" } }
+    }
+    if p == 1 { return middle_rows(x, count)? }
+    let r = sanguine.random.State.seeded(seed)
+    let everything = columns(x, [i for i in 0..n])
+    // Many short tries on parts of the rows, the best of which go on.
+    let (parts, tries): (u64, u64) = if n > 500 { (n / 300, std.num.max(10, 500 / (n / 300))) } else { (1, 30) }
+    let size = n / parts
+    let shuffled = if n > 500 { r.permutation(n) } else { [i for i in 0..n] }
+    let few = if n > 500 { part_of(count, size, n) } else { count }
+    let sets = [columns(x, shuffled[k * size..][..size]) for k in 0..parts]
+    let starts: Vec<Vec<u64>> = []
+    for _ in 0..parts * tries { starts.push(r.permutation(size)[..few].to_vec()) }
+    let found = std.tasks.par_map([t for t in 0..parts * tries]) { t => sets[t / tries].start(starts[t].clone(), few, 2) }
+    let good: Vec<Guess> = []
+    for k in 0..parts {
+        for t in best_of(found[k * tries..][..tries], 10) { if found[k * tries + t] is .Some(s) { good.push(s.guess.copied()) } }
+    }
+    if n <= 500 { return finish(everything.refine(good, count, 1), [i for i in 0..n])? }
+    let merged = std.num.min(1500, n)
+    let picked = r.permutation(n)[..merged].to_vec()
+    let middle = columns(x, picked)
+    let next = middle.refine(good, part_of(count, merged, n), if n > 1500 { 10 } else { 1 })
+    if n < 1500 { return finish(next, picked)? }
+    finish(everything.refine([s.guess.copied() for s in next], count, 1), [i for i in 0..n])?
+}
+
+/// The first of the results, whose rows are `rows` of all.
+priv fn finish(found: [Settled], rows: [u64]) -> Core fails { sanguine.Error } {
+    if found.is_empty() { fail .Singular }
+    let (best, n) = (found[0].copied(), rows.len())
+    let p = best.guess.mean.len()
+    let (support, distances): (Vec<bool>, Vec<f64>) = (Vec.filled(n, false), Vec.filled(n, 0.0))
+    for i in best.chosen { support[rows[i]] = true }
+    for i in 0..n { distances[rows[i]] = best.distances[i] }
+    Core { mean: best.guess.mean.clone(), covariance: sanguine.Matrix { rows: p, cols: p, data: best.guess.covariance.clone() }, support, distances }
+}
+
+/// The mean and covariance of most rows, without outliers.
+/// sklearn: covariance.MinCovDet
+pub struct MinCovDet {
+    /// The part of the rows to start from. A bit more than half of them when `.None`.
+    pub share: Option<f64> = .None
+    /// Takes the means as 0 when off.
+    pub centered: bool = true
+    pub seed: u64 = 0
+    pub gauss: Gauss = Gauss {}
+    /// The rows that count.
+    pub support: Vec<bool> = []
+    /// The squared distance of every training row.
+    pub distances: Vec<f64> = []
+    /// What `fast_mcd` found, before adding the rows that fit in as well.
+    pub raw: Core = Core { mean: [], covariance: sanguine.Matrix { rows: 0, cols: 0, data: [] }, support: [], distances: [] }
+}
+
+/// By how much the covariance of the innermost `share` of a normal distribution is too small.
+priv fn shortfall(share: f64, cols: u64) -> f64 {
+    let p = cols.to_f64()
+    share / sanguine.special.chi_square_share(sanguine.special.chi_square_quantile(share, p), p + 2.0)
+}
+
+priv fn indices(support: [bool]) -> Vec<u64> { [i for i in 0..support.len() if support[i]] }
+
+pub fn MinCovDet.fit(mut m: MinCovDet, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (n, p) = (x.rows, x.cols)
+    let raw = fast_mcd(x, m.share, m.seed)?
+    if !m.centered {
+        let own = estimate(x.select_rows(indices(raw.support)), false)?
+        let distances = own.mahalanobis(x)?
+        raw = Core { mean: own.mean.clone(), covariance: own.covariance.clone(), support: raw.support.clone(), distances }
+    }
+    let scale = shortfall(indices(raw.support).len().to_f64() / n.to_f64(), p)
+    let edge = sanguine.special.chi_square_quantile(0.975, p.to_f64())
+    let support = [d / scale < edge for d in raw.distances]
+    let own = estimate(x.select_rows(indices(support)), m.centered)?
+    let more = shortfall(0.975, p)
+    let covariance = sanguine.Matrix { rows: p, cols: p, data: [v * more for v in own.covariance.data] }
+    m.gauss = Gauss { mean: own.mean.clone(), covariance }
+    m.support = support
+    m.distances = m.gauss.mahalanobis(x)?
+    m.raw = raw
+}
+
+/// Finds outliers, as rows too far from the middle of a normal distribution fitted by `MinCovDet`.
+/// sklearn: covariance.EllipticEnvelope
+pub struct EllipticEnvelope {
+    pub model: MinCovDet = MinCovDet {}
+    /// The part of the training rows to count as outliers.
+    pub contamination: f64 = 0.1
+    /// Scores below this belong to outliers.
+    pub offset: f64 = 0.0
+}
+
+pub fn EllipticEnvelope.fit(mut m: EllipticEnvelope, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if !(m.contamination > 0.0 && m.contamination <= 0.5) { fail .InvalidParameter { name: "contamination" } }
+    m.model.fit(x)?
+    m.offset = sanguine.stats.interpolated([-d for d in m.model.distances], m.contamination)?
+}
+
+/// How normal each row is. Higher is better.
+pub fn EllipticEnvelope.score_samples(m: EllipticEnvelope, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { [-d for d in m.model.gauss.mahalanobis(x)?] }
+
+/// `score_samples`, moved so that outliers are below 0.
+pub fn EllipticEnvelope.decision_function(m: EllipticEnvelope, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { [s - m.offset for s in m.score_samples(x)?] }
+
+/// -1 for outliers and 1 for other rows.
+pub fn EllipticEnvelope.predict(m: EllipticEnvelope, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { [if v >= 0.0 { 1.0 } else { -1.0 } for v in m.decision_function(x)?] }
+
+/// The share of rows whose prediction is right.
+pub fn EllipticEnvelope.score(m: EllipticEnvelope, x: sanguine.Matrix, y: [f64]) -> f64 needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.accuracy_score(y, m.predict(x)?, [])? }
