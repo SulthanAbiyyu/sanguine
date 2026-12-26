@@ -158,6 +158,15 @@ priv fn tweedie_sum(y_true: [f64], y_pred: [f64], weights: [f64], power: f64) ->
             two * (sanguine.simd_math.ln(p / t) + t / p - one)
         }
     }
+    if power == 1.5 {
+        // The general formula below reduces to 4 * (sqrt(t) - sqrt(p))^2 / sqrt(p).
+        let four = std.simd.f64x4.splat(4.0)
+        return sanguine.kernel.sum_pairs(y_true, y_pred, weights) { t, p =>
+            let root = std.simd.f64x4.sqrt(p)
+            let gap = std.simd.f64x4.sqrt(t) - root
+            four * gap * gap / root
+        }
+    }
     let a = std.simd.f64x4.splat(1.0 - power)
     let b = std.simd.f64x4.splat(2.0 - power)
     sanguine.kernel.sum_pairs(y_true, y_pred, weights) { t, p =>

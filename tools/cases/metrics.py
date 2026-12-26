@@ -76,8 +76,14 @@ def d2_absolute_error_score():
     y_true, y_pred = regression_pair(100_000)
     return lambda: metrics.d2_absolute_error_score(y_true, y_pred)
 
-@case("100000 targets and predictions", features=["metrics.mean_tweedie_deviance"], tolerance=1e-11)
+@case("100000 targets and predictions, power 1.7", features=["metrics.mean_tweedie_deviance"], tolerance=1e-11)
 def mean_tweedie_deviance():
+    y_true, y_pred = regression_pair(100_000, positive=True)
+    return lambda: metrics.mean_tweedie_deviance(y_true, y_pred, power=1.7)
+
+
+@case("100000 targets and predictions, power 1.5", tolerance=1e-11)
+def mean_tweedie_deviance_sqrt():
     y_true, y_pred = regression_pair(100_000, positive=True)
     return lambda: metrics.mean_tweedie_deviance(y_true, y_pred, power=1.5)
 

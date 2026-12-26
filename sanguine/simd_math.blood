@@ -12,11 +12,11 @@ const SPLIT_BITS: u64 = 0x0009_5f61_9980_c433
 /// `1.5 * 2^52`. Adding it rounds to an integer, which then sits in the low bits.
 const ROUNDER: f64 = 6755399441055744.0
 
-@inline
+@inline(always)
 priv fn splat(x: f64) -> simd<f64, 4> { std.simd.f64x4.splat(x) }
 
 /// `a * b + c`
-@inline
+@inline(always)
 priv fn fma(a: simd<f64, 4>, b: simd<f64, 4>, c: f64) -> simd<f64, 4> { std.simd.f64x4.fma(a, b, splat(c)) }
 
 @cold
@@ -27,7 +27,7 @@ priv fn each_lane(v: simd<f64, 4>, f: f64 -> f64) -> simd<f64, 4> {
 
 /// Natural logarithm, within 2 units in the last place. Zero, negative, subnormal and non-finite
 /// lanes give the same results as `std.f64.ln`.
-@inline @overflow(wrap)
+@inline(always) @overflow(wrap)
 pub fn ln(v: simd<f64, 4>) -> simd<f64, 4> {
     let xs = std.simd.f64x4.to_array(v)
     let exponents: [f64; 4] = [0.0; 4]
@@ -62,7 +62,7 @@ pub fn ln(v: simd<f64, 4>) -> simd<f64, 4> {
 
 /// `e^v`, within 2 units in the last place. Lanes that would overflow or go subnormal give the same
 /// results as `std.f64.exp`.
-@inline @overflow(wrap)
+@inline(always) @overflow(wrap)
 pub fn exp(v: simd<f64, 4>) -> simd<f64, 4> {
     let limit = splat(708.0)
     if !((v < limit) & (v > -limit)).all() { return each_lane(v) { x => x.exp() } }
@@ -89,7 +89,7 @@ pub fn exp(v: simd<f64, 4>) -> simd<f64, 4> {
 }
 
 /// `ln(1 + v)`, accurate for small `v`.
-@inline
+@inline(always)
 pub fn log1p(v: simd<f64, 4>) -> simd<f64, 4> {
     let sum = v + splat(1.0)
     // What rounding `1 + v` lost, to first order.
@@ -97,11 +97,11 @@ pub fn log1p(v: simd<f64, 4>) -> simd<f64, 4> {
 }
 
 /// `base^exponent` for positive bases. The relative error grows with `|exponent * ln(base)|`.
-@inline
+@inline(always)
 pub fn pow(base: simd<f64, 4>, exponent: f64) -> simd<f64, 4> { exp(ln(base) * splat(exponent)) }
 
 /// `x * ln(y)`, or 0 where `x` is 0.
-@inline
+@inline(always)
 pub fn xlogy(x: simd<f64, 4>, y: simd<f64, 4>) -> simd<f64, 4> {
     let absent = x == splat(0.0)
     std.simd.f64x4.select(absent, splat(0.0), x * ln(std.simd.f64x4.select(absent, splat(1.0), y)))

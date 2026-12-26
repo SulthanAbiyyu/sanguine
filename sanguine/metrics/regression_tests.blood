@@ -102,6 +102,13 @@ test "mean_tweedie_deviance matches scikit-learn at each kind of power" {
     }
 }
 
+test "power 1.5 agrees with its neighbours through the general formula" {
+    let exact = mean_tweedie_deviance(TRUE_POSITIVE, PRED_POSITIVE, WEIGHTS, 1.5)?
+    let below = mean_tweedie_deviance(TRUE_POSITIVE, PRED_POSITIVE, WEIGHTS, 1.5 - 1e-6)?
+    let above = mean_tweedie_deviance(TRUE_POSITIVE, PRED_POSITIVE, WEIGHTS, 1.5 + 1e-6)?
+    assert (exact - (below + above) / 2.0).abs() < 1e-9
+}
+
 test "mean_tweedie_deviance rejects targets outside the distribution" {
     assert try { mean_tweedie_deviance([1.0], [1.0], [], 0.5)? } is .Err(.InvalidParameter { .. })
     assert try { mean_tweedie_deviance([1.0], [0.0], [], 1.0)? } is .Err(.InvalidTarget)

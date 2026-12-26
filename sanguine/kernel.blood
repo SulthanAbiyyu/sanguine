@@ -4,7 +4,7 @@ namespace sanguine.kernel
 
 /// `|v|` in each lane. `std.simd.f64x4.abs` in Blood 0.0.23 goes through memory lane by lane, which
 /// made `mean_absolute_error` five times slower.
-@inline
+@inline(always)
 pub fn magnitude(v: simd<f64, 4>) -> simd<f64, 4> { std.simd.f64x4.max(v, -v) }
 
 /// The up to three values after the last full group of four, then `pad`.
