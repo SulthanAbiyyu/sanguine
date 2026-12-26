@@ -66,3 +66,8 @@ def binarize():
 def binarizer():
     x = samples(20_000, 20)
     return lambda: preprocessing.Binarizer().fit_transform(x)
+
+@case("20000 rows, 20 columns", features=['preprocessing.add_dummy_feature'], tolerance=1e-12)
+def add_dummy_feature():
+    x = samples(20_000, 20)
+    return lambda: preprocessing.add_dummy_feature(x)

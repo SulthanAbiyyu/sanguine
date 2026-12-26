@@ -399,3 +399,15 @@ impl sanguine.Transformer for Binarizer {
         binarize(x, m.threshold)?
     }
 }
+
+/// Puts a column holding `value` in front.
+/// sklearn: preprocessing.add_dummy_feature
+pub fn add_dummy_feature(x: sanguine.Matrix, value: f64) -> sanguine.Matrix fails { sanguine.Error } {
+    x.check_finite()?
+    let data = Vec.with_capacity<f64>(x.data.len() + x.rows)
+    for i in 0..x.rows {
+        data.push(value)
+        for v in x.row(i) { data.push(v) }
+    }
+    sanguine.Matrix { rows: x.rows, cols: x.cols + 1, data }
+}
