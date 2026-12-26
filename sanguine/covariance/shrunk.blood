@@ -68,3 +68,16 @@ pub struct EmpiricalCovariance {
 }
 
 pub fn EmpiricalCovariance.fit(mut m: EmpiricalCovariance, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { m.gauss = estimate(x, m.centered)? }
+
+/// Moves a covariance towards one where all columns are alone and equal. `amount` goes from 0 to 1.
+/// sklearn: covariance.shrunk_covariance
+pub fn shrunk_covariance(covariance: sanguine.Matrix, amount: f64) -> sanguine.Matrix fails { sanguine.Error } {
+    let p = covariance.rows
+    if p != covariance.cols { fail .Shape { expected: p, actual: covariance.cols } }
+    if !(amount >= 0.0 && amount <= 1.0) { fail .InvalidParameter { name: "amount" } }
+    let trace: f64 = 0.0
+    for j in 0..p { trace += covariance.at(j, j) }
+    let out = sanguine.Matrix { rows: p, cols: p, data: [(1.0 - amount) * v for v in covariance.data] }
+    for j in 0..p { out.data[j * p + j] += amount * trace / p.to_f64() }
+    out
+}

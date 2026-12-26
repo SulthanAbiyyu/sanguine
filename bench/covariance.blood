@@ -21,3 +21,9 @@ fn EmpiricalCovariance(mut c: Case) needs { sanguine.linalg.Products, std.tasks.
  m.fit(x)?
  m.gauss.mahalanobis(x)? }?
 }
+
+fn shrunk_covariance(mut c: Case) fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let a = sanguine.Matrix { rows: 1000, cols: 1000, data: r.normals(1_000_000) }
+    c.run() { sanguine.covariance.shrunk_covariance(a, 0.1)?.data.clone() }?
+}

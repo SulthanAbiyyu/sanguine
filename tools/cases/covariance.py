@@ -20,3 +20,8 @@ def empirical_covariance():
 def EmpiricalCovariance():
     x = mixed(20_000, 60)
     return lambda: covariance.EmpiricalCovariance().fit(x).mahalanobis(x)
+
+@case("1000 columns", features=['covariance.shrunk_covariance'], tolerance=1e-12)
+def shrunk_covariance():
+    a = np.random.RandomState(0).standard_normal((1000, 1000))
+    return lambda: covariance.shrunk_covariance(a, 0.1)

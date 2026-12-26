@@ -34,3 +34,11 @@ test "EmpiricalCovariance matches scikit-learn" {
         assert try { m.fit(sanguine.Matrix.zeros(0, 2))? } is .Err(.Empty)
     }
 }
+
+test "shrunk_covariance matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let c = empirical_covariance(sample(), true)?
+        assert near(shrunk_covariance(c, 0.3)?.data, [1.4773172583036245, 1.3041799000669285, -0.0800968507697619, -0.06497310754524659, 1.3041799000669285, 7.058078800479212, -0.36104125768533635, -0.2757418453936053, -0.0800968507697619, -0.36104125768533635, 1.3734713490965191, 0.1439429197864978, -0.06497310754524659, -0.2757418453936053, 0.1439429197864978, 1.8476304505134982], 1e-12)
+        assert try { shrunk_covariance(c, 1.1)? } is .Err(.InvalidParameter { .. })
+    }
+}
