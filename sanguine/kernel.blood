@@ -224,3 +224,45 @@ pub fn rotate(mut data: [f64], first: u64, second: u64, len: u64, c: f64, s: f64
         i += 1
     }
 }
+
+/// Adds up `v - shift` and its square for every column of a table with `sum.len()` columns.
+pub fn add_moments(mut sum: [f64], mut square: [f64], data: [f64], shift: [f64])
+    requires square.len() == sum.len() && shift.len() == sum.len()
+{
+    let cols = sum.len()
+    if cols == 0 { return }
+    let rows = data.len() / cols
+    let wide = cols & ~3
+    let i: u64 = 0
+    while i < rows {
+        // Taking rows together keeps additions to one column from waiting on each other.
+        let count = std.num.min(4, rows - i)
+        let block = data[i * cols..][..count * cols]
+        let j: u64 = 0
+        while j < wide {
+            let base = std.simd.f64x4.load_slice(shift, j)
+            let first = std.simd.f64x4.splat(0.0)
+            let second = std.simd.f64x4.splat(0.0)
+            for k in 0..count {
+                let gap = std.simd.f64x4.load_slice(block, k * cols + j) - base
+                first = first + gap
+                second = std.simd.f64x4.fma(gap, gap, second)
+            }
+            std.simd.f64x4.store_slice(std.simd.f64x4.load_slice(sum, j) + first, mut sum, j)
+            std.simd.f64x4.store_slice(std.simd.f64x4.load_slice(square, j) + second, mut square, j)
+            j += 4
+        }
+        while j < cols {
+            let (first, second) = (0.0f64, 0.0f64)
+            for k in 0..count {
+                let gap = block[k * cols + j] - shift[j]
+                first += gap
+                second += gap * gap
+            }
+            sum[j] += first
+            square[j] += second
+            j += 1
+        }
+        i += count
+    }
+}

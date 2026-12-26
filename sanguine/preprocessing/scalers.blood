@@ -11,19 +11,33 @@ priv fn check_table(x: sanguine.Matrix, cols: u64) fails { sanguine.Error } {
     }
 }
 
+/// Every value of `x` combined with the entries of `a` and `b` for its column.
+priv fn by_column(x: sanguine.Matrix, a: [f64], b: [f64], term: (simd<f64, 4>, simd<f64, 4>, simd<f64, 4>) -> simd<f64, 4>) -> sanguine.Matrix
+    requires a.len() == x.cols && b.len() == x.cols
+{
+    let data: Vec<f64> = Vec.filled(x.data.len(), 0.0)
+    let wide = x.cols & ~3
+    for i in 0..x.rows {
+        let row = x.row(i)
+        let start = i * x.cols
+        let j: u64 = 0
+        while j < wide {
+            std.simd.f64x4.store_slice(term(std.simd.f64x4.load_slice(row, j), std.simd.f64x4.load_slice(a, j), std.simd.f64x4.load_slice(b, j)), mut data, start + j)
+            j += 4
+        }
+        while j < x.cols {
+            data[start + j] = std.simd.f64x4.to_array(term(std.simd.f64x4.splat(row[j]), std.simd.f64x4.splat(a[j]), std.simd.f64x4.splat(b[j])))[0]
+            j += 1
+        }
+    }
+    sanguine.Matrix { rows: x.rows, cols: x.cols, data }
+}
+
 /// `(x - shift) * factor`, or `(x - shift) / factor` if `divide`, with one of each per column.
 priv fn rescale(x: sanguine.Matrix, shift: [f64], factor: [f64], divide: bool) -> sanguine.Matrix
     requires shift.len() == x.cols && factor.len() == x.cols
 {
-    let data = Vec.with_capacity<f64>(x.data.len())
-    for i in 0..x.rows {
-        let row = x.row(i)
-        for j in 0..row.len() {
-            let v = row[j] - shift[j]
-            data.push(if divide { v / factor[j] } else { v * factor[j] })
-        }
-    }
-    sanguine.Matrix { rows: x.rows, cols: x.cols, data }
+    if divide { by_column(x, shift, factor) { v, a, b => (v - a) / b } } else { by_column(x, shift, factor) { v, a, b => (v - a) * b } }
 }
 
 /// Subtracts each column's mean and divides by its standard deviation.
@@ -46,26 +60,38 @@ pub fn StandardScaler.partial_fit(mut m: StandardScaler, x: sanguine.Matrix, wei
     let cols = x.cols
     let count: Vec<f64> = Vec.filled(cols, 0.0)
     let mean: Vec<f64> = Vec.filled(cols, 0.0)
-    for i in 0..x.rows {
-        let row = x.row(i)
-        let w = if weights.is_empty() { 1.0 } else { weights[i] }
-        for j in 0..cols {
-            let missing = row[j] != row[j]
-            count[j] += if missing { 0.0 } else { w }
-            mean[j] += if missing { 0.0 } else { w * row[j] }
+    let spread: Vec<f64> = Vec.filled(cols, 0.0)
+    // Without weights and gaps in the data, whole rows can be added at once.
+    let plain = weights.is_empty() && sanguine.kernel.all_finite(x.data)
+    if plain {
+        count = Vec.filled(cols, x.rows.to_f64())
+        sanguine.kernel.add_moments(mut mean, mut spread, x.data, Vec.filled(cols, 0.0f64))
+        spread = Vec.filled(cols, 0.0)
+    } else {
+        for i in 0..x.rows {
+            let row = x.row(i)
+            let w = if weights.is_empty() { 1.0 } else { weights[i] }
+            for j in 0..cols {
+                let missing = row[j] != row[j]
+                count[j] += if missing { 0.0 } else { w }
+                mean[j] += if missing { 0.0 } else { w * row[j] }
+            }
         }
     }
     for j in 0..cols { mean[j] = if count[j] == 0.0 { 0.0 } else { mean[j] / count[j] } }
-    let spread: Vec<f64> = Vec.filled(cols, 0.0)
     // The gaps should add up to zero. What they do add up to corrects the rounding in the mean.
     let drift: Vec<f64> = Vec.filled(cols, 0.0)
-    for i in 0..x.rows {
-        let row = x.row(i)
-        let w = if weights.is_empty() { 1.0 } else { weights[i] }
-        for j in 0..cols {
-            let gap = if row[j] != row[j] { 0.0 } else { row[j] - mean[j] }
-            drift[j] += w * gap
-            spread[j] += w * gap * gap
+    if plain {
+        sanguine.kernel.add_moments(mut drift, mut spread, x.data, mean)
+    } else {
+        for i in 0..x.rows {
+            let row = x.row(i)
+            let w = if weights.is_empty() { 1.0 } else { weights[i] }
+            for j in 0..cols {
+                let gap = if row[j] != row[j] { 0.0 } else { row[j] - mean[j] }
+                drift[j] += w * gap
+                spread[j] += w * gap * gap
+            }
         }
     }
     if m.mean.is_empty() {
@@ -129,9 +155,19 @@ priv struct Range {
 priv fn column_range(x: sanguine.Matrix) -> Range {
     let low: Vec<f64> = Vec.filled(x.cols, std.f64.INFINITY)
     let high: Vec<f64> = Vec.filled(x.cols, -std.f64.INFINITY)
+    let wide = x.cols & ~3
     for i in 0..x.rows {
         let row = x.row(i)
-        for j in 0..row.len() {
+        let j: u64 = 0
+        while j < wide {
+            let v = std.simd.f64x4.load_slice(row, j)
+            let (least, most) = (std.simd.f64x4.load_slice(low, j), std.simd.f64x4.load_slice(high, j))
+            // A comparison with NaN is false, which keeps the old value.
+            std.simd.f64x4.store_slice(std.simd.f64x4.select(v < least, v, least), mut low, j)
+            std.simd.f64x4.store_slice(std.simd.f64x4.select(v > most, v, most), mut high, j)
+            j += 4
+        }
+        for j in wide..row.len() {
             low[j] = if row[j] < low[j] { row[j] } else { low[j] }
             high[j] = if row[j] > high[j] { row[j] } else { high[j] }
         }
@@ -191,13 +227,9 @@ impl sanguine.Transformer for MinMaxScaler {
     fn transform(m: Self, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
         if m.scale.is_empty() { fail .NotFitted }
         check_table(x, m.scale.len())?
-        let data = Vec.with_capacity<f64>(x.data.len())
-        for i in 0..x.rows {
-            let row = x.row(i)
-            for j in 0..row.len() { data.push(row[j] * m.scale[j] + m.offset[j]) }
-        }
-        if m.clip { clip(mut data, m.low, m.high) }
-        sanguine.Matrix { rows: x.rows, cols: x.cols, data }
+        let out = by_column(x, m.scale, m.offset) { v, scale, offset => v * scale + offset }
+        if m.clip { clip(mut out.data, m.low, m.high) }
+        out
     }
 }
 

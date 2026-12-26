@@ -112,3 +112,23 @@ test "furthest_index finds the first largest magnitude" (seed: u64) {
     }
     assert furthest_index([0.0, 0.0]) == 0 && furthest_index([std.f64.NAN, 1.0]) == 1
 }
+
+test "add_moments equals a plain loop" (seed: u64) {
+    let cols = seed + 1
+    for rows in [0u64, 1, 4, 7] {
+        let data = [(i * 7 % 11).to_f64() for i in 0..rows * cols]
+        let shift = [j.to_f64() for j in 0..cols]
+        let sum: Vec<f64> = Vec.filled(cols, 1.0)
+        let square: Vec<f64> = Vec.filled(cols, 2.0)
+        add_moments(mut sum, mut square, data, shift)
+        for j in 0..cols {
+            let (first, second) = (1.0f64, 2.0f64)
+            for i in 0..rows {
+                let gap = data[i * cols + j] - shift[j]
+                first += gap
+                second += gap * gap
+            }
+            assert sum[j] == first && square[j] == second
+        }
+    }
+}
