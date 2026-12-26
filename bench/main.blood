@@ -129,6 +129,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "pairwise_distances_argmin" => pairwise_distances_argmin(mut c)?
             "paired_distances" => paired_distances(mut c)?
             "paired_euclidean_distances" => paired_euclidean_distances(mut c)?
+            "paired_manhattan_distances" => paired_manhattan_distances(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2
