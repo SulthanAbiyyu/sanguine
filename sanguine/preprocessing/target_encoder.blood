@@ -1,0 +1,153 @@
+/// Replaces categories with the average target seen with them.
+namespace sanguine.preprocessing
+
+/// How far `TargetEncoder` pulls a category's average towards the average of all rows.
+@derive(Copy, Eq)
+pub enum Smoothing {
+    /// By how much the target varies within the category compared to overall.
+    Auto
+    /// As if this many more rows had the overall average.
+    Rows(f64)
+}
+
+/// Each category becomes a smoothed average of the target. With `classes`, that is one column per
+/// class holding how often the class occurs, or a single column for the second of two classes.
+/// sklearn: preprocessing.TargetEncoder
+pub struct TargetEncoder {
+    pub smoothing: Smoothing = .Auto
+    /// Treats the target as class labels rather than numbers.
+    pub classify: bool = false
+    pub categories: Vec<Vec<f64>> = []
+    /// The distinct labels when `classify` is set.
+    pub classes: Vec<f64> = []
+    /// Average of each target column.
+    pub means: Vec<f64> = []
+    /// For each input column and then each target column, the value of every category.
+    pub encodings: Vec<Vec<f64>> = []
+}
+
+/// Average target per category, smoothed. Counts row `i` if `folds` is empty or `folds[i]` is not
+/// `left_out`.
+priv fn encode_column(codes: [u32], count: u64, y: [f64], folds: [u32], left_out: u32, smoothing: Smoothing) -> Vec<f64> {
+    let rows: Vec<f64> = Vec.filled(count, 0.0)
+    let sums: Vec<f64> = Vec.filled(count, 0.0)
+    let (total, seen) = (0.0f64, 0.0f64)
+    for i in 0..y.len() {
+        if !folds.is_empty() && folds[i] == left_out { continue }
+        let code = codes[i].to_u64()
+        rows[code] += 1.0
+        sums[code] += y[i]
+        total += y[i]
+        seen += 1.0
+    }
+    let mean = total / seen
+    if smoothing is .Rows(extra) {
+        return [if rows[k] + extra == 0.0 { mean } else { (sums[k] + extra * mean) / (rows[k] + extra) } for k in 0..count]
+    }
+    let averages = [sums[k] / rows[k] for k in 0..count]
+    let spreads: Vec<f64> = Vec.filled(count, 0.0)
+    let variance: f64 = 0.0
+    for i in 0..y.len() {
+        if !folds.is_empty() && folds[i] == left_out { continue }
+        let code = codes[i].to_u64()
+        let gap = y[i] - averages[code]
+        spreads[code] += gap * gap
+        variance += (y[i] - mean) * (y[i] - mean)
+    }
+    variance = variance / seen
+    let out = Vec.with_capacity<f64>(count)
+    for k in 0..count {
+        let share = variance * rows[k] / (variance * rows[k] + spreads[k] / rows[k])
+        // Not a number for a category without rows, or a target that never changes.
+        out.push(if share.is_nan() { mean } else { share * averages[k] + (1.0 - share) * mean })
+    }
+    out
+}
+
+/// One column of zeros and ones per class, or the target itself.
+priv fn TargetEncoder.columns(m: TargetEncoder, y: [f64]) -> Vec<Vec<f64>> {
+    if !m.classify { return [y.to_vec()] }
+    let first: u64 = if m.classes.len() == 2 { 1 } else { 0 }
+    let out: Vec<Vec<f64>> = []
+    for k in first..m.classes.len() { out.push([if v == m.classes[k] { 1.0 } else { 0.0 } for v in y]) }
+    out
+}
+
+/// Category numbers by column.
+priv fn TargetEncoder.codes(m: TargetEncoder, x: sanguine.Matrix) -> Vec<Vec<u32>> {
+    let encoders = column_encoders(m.categories)
+    let out: Vec<Vec<u32>> = []
+    for j in 0..x.cols { out.push([encoders[j].index(x.at(i, j)) for i in 0..x.rows]) }
+    out
+}
+
+pub fn TargetEncoder.fit(mut m: TargetEncoder, x: sanguine.Matrix, y: [f64]) fails { sanguine.Error } {
+    sanguine.check_paired(x.rows, y.len())?
+    if !sanguine.kernel.all_finite(y) { fail .NonFinite }
+    if m.smoothing is .Rows(extra) {
+        if !(extra >= 0.0) { fail .InvalidParameter { name: "smoothing" } }
+    }
+    if m.classify {
+        m.classes = sanguine.labels.distinct(y)?
+        if m.classes.len() < 2 { fail .InvalidTarget }
+    }
+    m.categories = column_categories(x)?
+    let codes = m.codes(x)
+    let targets = m.columns(y)
+    m.means = []
+    for t in 0..targets.len() { m.means.push(sanguine.kernel.sum(targets[t]) / y.len().to_f64()) }
+    m.encodings = []
+    for j in 0..x.cols {
+        for t in 0..targets.len() {
+            m.encodings.push(encode_column(codes[j], m.categories[j].len(), targets[t], [], 0, m.smoothing))
+        }
+    }
+}
+
+/// Encodes new rows. Categories that `fit` did not see get the overall average.
+pub fn TargetEncoder.transform(m: TargetEncoder, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    if m.categories.is_empty() { fail .NotFitted }
+    check_table(x, m.categories.len())?
+    let codes = m.codes(x)
+    let width = m.means.len()
+    let out = sanguine.Matrix.zeros(x.rows, x.cols * width)
+    for j in 0..x.cols {
+        for t in 0..width {
+            let values = m.encodings[j * width + t].view_of()
+            for i in 0..x.rows {
+                let code = codes[j][i].to_u64()
+                out.data[i * out.cols + j * width + t] = if code < values.len() { values[code] } else { m.means[t] }
+            }
+        }
+    }
+    out
+}
+
+/// Fits, then encodes each training row from the rows outside its own fold. `transform` on training
+/// rows would leak their targets into the features. `folds` holds the fold number of every row.
+pub fn TargetEncoder.fit_transform(mut m: TargetEncoder, x: sanguine.Matrix, y: [f64], folds: [u32]) -> sanguine.Matrix fails { sanguine.Error } {
+    sanguine.check_paired(x.rows, folds.len())?
+    m.fit(x, y)?
+    let codes = m.codes(x)
+    let targets = m.columns(y)
+    let width = targets.len()
+    let count: u32 = 0
+    for fold in folds { count = std.num.max(count, fold + 1) }
+    let sizes: Vec<u64> = Vec.filled(count.to_u64(), 0)
+    for fold in folds { sizes[fold.to_u64()] += 1 }
+    let out = sanguine.Matrix.zeros(x.rows, x.cols * width)
+    for fold in 0..count {
+        if sizes[fold.to_u64()] == 0 { continue }
+        // Nothing is left to learn from when one fold holds every row.
+        if sizes[fold.to_u64()] == x.rows { fail .InvalidParameter { name: "folds" } }
+        for j in 0..x.cols {
+            for t in 0..width {
+                let values = encode_column(codes[j], m.categories[j].len(), targets[t], folds, fold, m.smoothing)
+                for i in 0..x.rows {
+                    if folds[i] == fold { out.data[i * out.cols + j * width + t] = values[codes[j][i].to_u64()] }
+                }
+            }
+        }
+    }
+    out
+}

@@ -1,0 +1,41 @@
+namespace sanguine.preprocessing
+
+// Expected values come from sklearn.preprocessing.TargetEncoder.
+
+fn groups() -> sanguine.Matrix { sanguine.Matrix { rows: 8, cols: 1, data: [1.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 3.0] } }
+
+test "TargetEncoder matches scikit-learn for numbers" {
+    let y: Vec<f64> = [1.0, 2.0, 4.0, 8.0, 9.0, 0.0, 1.0, 1.5]
+    let encoder = TargetEncoder {}
+    encoder.fit(groups(), y)?
+    assert near(encoder.encodings[0], [2.3807740662133483, 8.437097385373248, 0.8644946342147718])
+    encoder.smoothing = .Rows(2.0)
+    encoder.fit(groups(), y)?
+    assert near(encoder.encodings[0], [2.725, 5.90625, 1.825])
+    let strange = encoder.transform(sanguine.Matrix { rows: 1, cols: 1, data: [77.0] })?
+    assert near(strange.data, encoder.means)
+}
+
+test "TargetEncoder matches scikit-learn for classes" {
+    let encoder = TargetEncoder { classify: true }
+    encoder.fit(groups(), [0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0])?
+    assert near(encoder.encodings[0], [0.6285714285714286, 0.5, 0.3714285714285714])
+    encoder.fit(groups(), [0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0])?
+    assert encoder.encodings.len() == 3 && near(encoder.encodings[1], [0.34333958724202623, 0.4565217391304348, 0.34333958724202623])
+    assert try { encoder.fit(groups(), [1.0f64; 8])? } is .Err(.InvalidTarget)
+}
+
+test "TargetEncoder.fit_transform never uses a row's own fold" {
+    let y: Vec<f64> = [1.0, 2.0, 4.0, 8.0, 9.0, 0.0, 1.0, 1.5]
+    let folds: Vec<u32> = [0, 0, 1, 0, 1, 1, 0, 1]
+    let encoder = TargetEncoder {}
+    let before = encoder.fit_transform(groups(), y, folds)?
+    assert near(before.data, [4.0, 4.0, 1.5217391304347825, 9.0, 8.0, 1.0, 0.8176470588235295, 1.0])
+    y[0] = 500.0
+    let after = encoder.fit_transform(groups(), y, folds)?
+    for i in 0..8 {
+        if folds[i] == 0 { assert before.data[i] == after.data[i] }
+    }
+    assert before.data[2] != after.data[2]
+    assert try { encoder.fit_transform(groups(), y, [0u32; 8])? } is .Err(.InvalidParameter { .. })
+}

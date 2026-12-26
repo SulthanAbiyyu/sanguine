@@ -150,3 +150,9 @@ def power_transform():
 def spline_transformer():
     x = samples(20_000, 10)
     return lambda: preprocessing.SplineTransformer().fit_transform(x)
+
+@case("20000 rows, 10 columns, 50 categories", features=['preprocessing.TargetEncoder'], tolerance=1e-12)
+def target_encoder():
+    x = categories(20_000, 10, 50)
+    y = samples(20_000, 1).ravel() * 1.5 - x[:, 0]
+    return lambda: preprocessing.TargetEncoder().fit(x, y).transform(x)

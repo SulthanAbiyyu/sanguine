@@ -180,3 +180,12 @@ fn spline_transformer(mut c: Case) fails { sanguine.Error } {
     c.run() { { let scaler = sanguine.preprocessing.SplineTransformer {}
  sanguine.fit_transform(mut scaler, x)?.data } }?
 }
+
+fn target_encoder(mut c: Case) fails { sanguine.Error } {
+    let x = categories(20_000, 10, 50)
+    let noise = samples(20_000, 1).data
+    let y = [noise[i] * 1.5 - x.at(i, 0) for i in 0..x.rows]
+    c.run() { { let encoder = sanguine.preprocessing.TargetEncoder {}
+ encoder.fit(x, y)?
+ encoder.transform(x)?.data } }?
+}
