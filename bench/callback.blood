@@ -1,0 +1,13 @@
+namespace bench
+
+
+fn CallbackContext(mut c: Case) {
+    let steps: u64 = 100
+    c.run() { let root = sanguine.callback.Task { model: "Model", name: "fit", steps: .Some(steps) }
+ let last: f64 = 0.0
+ for i in 0..steps {
+     let outer = root.part("outer", i, .Some(steps))
+     for j in 0..steps { last += outer.part("inner", j, .Some(0)).path[2].to_f64() }
+ }
+ [last] }
+}

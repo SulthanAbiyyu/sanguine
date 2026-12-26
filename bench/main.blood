@@ -553,6 +553,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "ValidationCurveDisplay" => ValidationCurveDisplay(mut c)?
             "DecisionBoundaryDisplay" => DecisionBoundaryDisplay(mut c)?
             "PartialDependenceDisplay" => PartialDependenceDisplay(mut c)?
+            "CallbackContext" => CallbackContext(mut c)
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

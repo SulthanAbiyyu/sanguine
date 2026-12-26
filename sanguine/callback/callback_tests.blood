@@ -1,0 +1,9 @@
+namespace sanguine.callback
+
+test "CallbackContext numbers tasks inside tasks" {
+    let root = Task { model: "Grid", name: "fit", steps: .Some(2) }
+    let one = root.part("candidate", 1, .None)
+    assert one.path == [0, 1] && one.model == "Grid" && one.depth == 0 && one.steps == .None
+    let inner = one.handed_to("Ridge", .Some(3))
+    assert inner.path == [0, 1] && inner.model == "Ridge" && inner.depth == 1 && inner.part("round", 2, .Some(0)).path == [0, 1, 2]
+}

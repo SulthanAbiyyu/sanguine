@@ -1,0 +1,28 @@
+/// Hearing about a fit while it runs.
+namespace sanguine.callback
+
+/// A piece of a fit. Pieces hold smaller ones, so they make a tree.
+/// sklearn: callback.CallbackContext
+@derive(Eq)
+pub struct Task {
+    pub model: str
+    pub name: str
+    /// The number of this task among its siblings, after those of all tasks around it. The first is the root's.
+    pub path: Vec<u64> = [0]
+    /// How many tasks it holds, when that is known.
+    pub steps: Option<u64> = .Some(0)
+    /// How many models are at work around the one that this task belongs to.
+    pub depth: u64 = 0
+}
+
+/// Task number `id` inside this one.
+pub fn Task.part(t: Task, name: str, id: u64, steps: Option<u64>) -> Task {
+    let path = t.path.clone()
+    path.push(id)
+    Task { model: t.model.clone(), name: name.clone(), path, steps, depth: t.depth }
+}
+
+/// The same task when another model does the work.
+pub fn Task.handed_to(t: Task, model: str, steps: Option<u64>) -> Task {
+    Task { model: model.clone(), name: "fit", path: t.path.clone(), steps, depth: t.depth + 1 }
+}
