@@ -1,0 +1,87 @@
+/// Keeping the columns that a model relies on.
+namespace sanguine.feature_selection
+
+/// A number of columns, or a share of them from 0 to 1.
+@derive(Copy, Eq)
+pub enum Portion {
+    Count(u64)
+    Share(f64)
+}
+
+priv fn Portion.of(p: Portion, cols: u64) -> u64 fails { sanguine.Error } {
+    match p {
+        .Count(n) => n
+        .Share(s) => {
+            if !(s > 0.0 && s <= 1.0) { fail .InvalidParameter { name: "share" } }
+            (s * cols.to_f64()).to_u64()
+        }
+    }
+}
+
+/// The importance above which a column is kept.
+@derive(Copy, Eq)
+pub enum Bar {
+    /// This many times the mean of all columns.
+    Mean(f64)
+    /// This many times the median.
+    Median(f64)
+    /// Use 1e-5 for models that set weights to zero, such as `Lasso`.
+    Value(f64)
+}
+
+/// The model that was trained on all rows, and what it kept.
+pub struct Selected<M> {
+    pub model: M
+    pub selection: SelectorMixin
+    /// 1 for kept columns, and more for each round that a column was dropped before.
+    pub ranking: Vec<u64>
+}
+
+/// Keeps the columns that matter to a model that was trained on all of them.
+/// sklearn: feature_selection.SelectFromModel
+pub struct SelectFromModel {
+    pub bar: Bar = .Mean(1.0)
+    /// Keeps no more than this many. `.None` sets no limit.
+    pub most: Option<u64> = .None
+    /// Which norm turns the weights for several outputs into one number.
+    pub norm: f64 = 1.0
+}
+
+/// `fit` trains a model, and `weigh` gives its weights, with a row per output and a column per column of `x`.
+pub fn SelectFromModel.search<M, E>(m: SelectFromModel, x: sanguine.Matrix, y: [f64], fit: (sanguine.Matrix, Vec<f64>) -> M fails E, weigh: M -> sanguine.Matrix) -> Selected<M> fails { sanguine.Error, E } {
+    let model = fit(x.clone(), y.to_vec())?
+    let selection = m.choose(weigh(model))?
+    if selection.kept.len() != x.cols { fail sanguine.Error.Shape { expected: x.cols, actual: selection.kept.len() } }
+    let ranking = [if k { 1u64 } else { 2 } for k in selection.kept]
+    Selected { model, selection, ranking }
+}
+
+/// Decides from the weights of a model that is already trained.
+pub fn SelectFromModel.choose(m: SelectFromModel, weights: sanguine.Matrix) -> SelectorMixin fails { sanguine.Error } {
+    if weights.rows == 0 || weights.cols == 0 { fail .Empty }
+    if !(m.norm > 0.0) { fail .InvalidParameter { name: "norm" } }
+    let p = weights.cols
+    let sizes = [size_of(weights.column(j), m.norm) for j in 0..p]
+    let bar = match m.bar {
+        .Mean(times) => times * sanguine.kernel.sum(sizes) / p.to_f64()
+        .Median(times) => times * sanguine.stats.median(sizes.clone())?
+        .Value(v) => v
+    }
+    let kept: Vec<bool> = [m.most.is_none() for _ in 0..p]
+    if m.most is .Some(most) {
+        for j in sanguine.stats.argsort([-v for v in sizes])[..std.num.min(most, p)] { kept[j] = true }
+    }
+    for j in 0..p { if sizes[j] < bar { kept[j] = false } }
+    SelectorMixin { kept }
+}
+
+priv fn size_of(v: [f64], norm: f64) -> f64 {
+    let out: f64 = 0.0
+    if v.len() == 1 { return v[0].abs() }
+    if norm == std.f64.INFINITY {
+        for a in v { out = out.max(a.abs()) }
+        return out
+    }
+    for a in v { out += if norm == 1.0 { a.abs() } else if norm == 2.0 { a * a } else { a.abs().pow(norm) } }
+    if norm == 1.0 { out } else if norm == 2.0 { out.sqrt() } else { out.pow(1.0 / norm) }
+}

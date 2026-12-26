@@ -95,3 +95,13 @@ def SelectFdr():
 def SelectFwe():
     x, y = kinds(20_000, 100)
     return lambda: feature_selection.SelectFwe().fit(x, y).get_support(indices=True)
+
+def leaning(rows, cols):
+    r = np.random.RandomState(0)
+    x = r.standard_normal((rows, cols))
+    return x, r.standard_normal(rows) + x @ (1 / np.arange(1, cols + 1))
+
+@case("5000 rows, 30 columns, Ridge", features=['feature_selection.SelectFromModel'], tolerance=0)
+def SelectFromModel():
+    x, y = leaning(5000, 30)
+    return lambda: feature_selection.SelectFromModel(linear_model.Ridge()).fit(x, y).get_support(indices=True)
