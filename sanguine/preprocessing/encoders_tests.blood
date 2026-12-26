@@ -50,3 +50,19 @@ test "OrdinalEncoder numbers each column and handles unknown categories" {
     assert coded.data == [-1.0, 1.0]
     assert near(encoder.inverse_transform(coded)?.data, [HOLE, 0.5])
 }
+
+test "OneHotEncoder drops, ignores and goes back" {
+    let x = sanguine.Matrix { rows: 3, cols: 2, data: [5.0, 1.0, 2.0, 2.0, 5.0, 3.0] }
+    let encoder = OneHotEncoder {}
+    let out = sanguine.fit_transform(mut encoder, x)?
+    assert out.cols == 5 && out.row(0) == [0.0, 1.0, 1.0, 0.0, 0.0]
+    for drop in [Drop.Nothing, Drop.First, Drop.IfBinary] {
+        encoder.drop = drop
+        assert encoder.inverse_transform(encoder.transform(x)?)? == x
+    }
+    assert encoder.transform(x)?.cols == 4
+    let strange = sanguine.Matrix { rows: 1, cols: 2, data: [5.0, 9.0] }
+    assert try { encoder.transform(strange)? } is .Err(.InvalidTarget)
+    encoder.ignore_unknown = true
+    assert encoder.transform(strange)?.data == [1.0, 0.0, 0.0, 0.0]
+}

@@ -122,3 +122,9 @@ fn ordinal_encoder(mut c: Case) fails { sanguine.Error } {
     c.run() { { let encoder = sanguine.preprocessing.OrdinalEncoder {}
  sanguine.fit_transform(mut encoder, x)?.data } }?
 }
+
+fn one_hot_encoder(mut c: Case) fails { sanguine.Error } {
+    let x = categories(20_000, 10, 8)
+    c.run() { { let encoder = sanguine.preprocessing.OneHotEncoder {}
+ sanguine.fit_transform(mut encoder, x)?.data } }?
+}

@@ -105,3 +105,8 @@ def multi_label_binarizer():
 def ordinal_encoder():
     x = categories(20_000, 10, 8)
     return lambda: preprocessing.OrdinalEncoder().fit_transform(x)
+
+@case("20000 rows, 10 columns, 8 categories", features=['preprocessing.OneHotEncoder'], tolerance=1e-12)
+def one_hot_encoder():
+    x = categories(20_000, 10, 8)
+    return lambda: preprocessing.OneHotEncoder(sparse_output=False).fit_transform(x)

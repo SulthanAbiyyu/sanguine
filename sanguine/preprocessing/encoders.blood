@@ -203,3 +203,92 @@ pub fn OrdinalEncoder.inverse_transform(m: OrdinalEncoder, x: sanguine.Matrix) -
     }
     sanguine.Matrix { rows: x.rows, cols: x.cols, data }
 }
+
+/// Which of a column's categories `OneHotEncoder` leaves out.
+@derive(Copy, Eq)
+pub enum Drop {
+    Nothing
+    /// The first category of every column.
+    First
+    /// The first category of columns that have exactly two.
+    IfBinary
+}
+
+/// One output column per category, holding 1 where a row has it. The result is dense.
+/// sklearn: preprocessing.OneHotEncoder
+pub struct OneHotEncoder {
+    pub drop: Drop = .Nothing
+    /// Encodes categories that `fit` did not see as all zeros instead of failing.
+    pub ignore_unknown: bool = false
+    pub categories: Vec<Vec<f64>> = []
+}
+
+/// How many of column `j`'s categories are left out: 0 or 1.
+priv fn OneHotEncoder.dropped(m: OneHotEncoder, j: u64) -> u64 {
+    match m.drop {
+        .Nothing => 0
+        .First => 1
+        .IfBinary => if m.categories[j].len() == 2 { 1 } else { 0 }
+    }
+}
+
+/// Where each input column's output starts, then the output width.
+priv fn OneHotEncoder.starts(m: OneHotEncoder) -> Vec<u64> {
+    let out: Vec<u64> = [0]
+    let width: u64 = 0
+    for j in 0..m.categories.len() {
+        width += m.categories[j].len() - m.dropped(j)
+        out.push(width)
+    }
+    out
+}
+
+impl sanguine.Transformer for OneHotEncoder {
+    fn fit(mut m: Self, x: sanguine.Matrix) fails { sanguine.Error } {
+        m.categories = column_categories(x)?
+    }
+
+    fn transform(m: Self, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+        if m.categories.is_empty() { fail .NotFitted }
+        check_table(x, m.categories.len())?
+        let encoders = column_encoders(m.categories)
+        let starts = m.starts()
+        let dropped = [m.dropped(j) for j in 0..x.cols]
+        let out = sanguine.Matrix.zeros(x.rows, starts[x.cols])
+        for i in 0..x.rows {
+            let row = x.row(i)
+            for j in 0..row.len() {
+                let code = encoders[j].index(row[j])
+                if code == sanguine.labels.MISSING {
+                    if m.ignore_unknown { continue }
+                    fail .InvalidTarget
+                }
+                if code.to_u64() >= dropped[j] { out.set(i, starts[j] + code.to_u64() - dropped[j], 1.0) }
+            }
+        }
+        out
+    }
+}
+
+/// Undoes `transform`. A block of zeros becomes the category left out, or NaN if there is none.
+pub fn OneHotEncoder.inverse_transform(m: OneHotEncoder, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    if m.categories.is_empty() { fail .NotFitted }
+    let starts = m.starts()
+    let cols = m.categories.len()
+    check_table(x, starts[cols])?
+    let data = Vec.with_capacity<f64>(x.rows * cols)
+    for i in 0..x.rows {
+        let row = x.row(i)
+        for j in 0..cols {
+            let block = row[starts[j]..starts[j + 1]]
+            let best = if block.is_empty() { 0 } else { largest(block) }
+            let dropped = m.dropped(j)
+            if !block.is_empty() && block[best] != 0.0 {
+                data.push(m.categories[j][best + dropped])
+            } else {
+                data.push(if dropped == 1 { m.categories[j][0] } else { std.f64.NAN })
+            }
+        }
+    }
+    sanguine.Matrix { rows: x.rows, cols, data }
+}
