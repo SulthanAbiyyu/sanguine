@@ -416,3 +416,8 @@ def haversine_distances():
 def pairwise_distances_chunked():
     x, y = two_samples(1_000, 20)
     return lambda: np.concatenate([d.sum(axis=1) for d in metrics.pairwise_distances_chunked(x, y, working_memory=0.8)])
+
+@case("1000 by 1000 rows, 20 columns", features=['metrics.pairwise_distances_argmin_min'], tolerance=1e-10)
+def pairwise_distances_argmin_min():
+    x, y = two_samples(1_000, 20)
+    return lambda: metrics.pairwise_distances_argmin_min(x, y)[1]

@@ -59,3 +59,32 @@ pub fn pairwise_distances_chunked(x: sanguine.Matrix, y: sanguine.Matrix, metric
         start += count
     }
 }
+
+pub struct Nearest {
+    pub indices: Vec<u64>
+    pub distances: Vec<f64>
+}
+
+/// The closest row of `y` to each row of `x`, and how far it is. Ties go to the lower index.
+/// sklearn: metrics.pairwise_distances_argmin_min
+pub fn pairwise_distances_argmin_min(x: sanguine.Matrix, y: sanguine.Matrix, metric: sanguine.distance.Metric) -> Nearest fails { sanguine.Error } {
+    // Squared distances have the same order, so only the smallest needs a square root.
+    let is_euclidean = metric == .Euclidean
+    let reference = sanguine.distance.Reference.new(y, if is_euclidean { .SquaredEuclidean } else { metric })?
+    reference.check(x)?
+    let nearest = Nearest { indices: Vec.with_capacity(x.rows), distances: Vec.with_capacity(x.rows) }
+    let buffer: Vec<f64> = Vec.filled(2 * y.rows, 0.0)
+    let start: u64 = 0
+    while start < x.rows {
+        let count = std.num.min(2, x.rows - start)
+        reference.measure(x, start, count, mut buffer[..count * y.rows])
+        for i in 0..count {
+            let row = buffer[i * y.rows..][..y.rows]
+            let j = sanguine.kernel.min_index(row)
+            nearest.indices.push(j)
+            nearest.distances.push(if is_euclidean { row[j].sqrt() } else { row[j] })
+        }
+        start += count
+    }
+    nearest
+}

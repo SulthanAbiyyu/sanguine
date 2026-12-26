@@ -62,3 +62,16 @@ test "pairwise_distances_chunked visits every row once" {
         assert seen == whole
     }
 }
+
+test "pairwise_distances_argmin_min matches scikit-learn" {
+    let nearest = pairwise_distances_argmin_min(left_rows(), right_rows(), .Euclidean)?
+    assert nearest.indices == [0, 0, 0]
+    assert close_all(nearest.distances, [1.4142135623730951, 1.4142135623730951, 2.5])
+}
+
+test "every row is nearest to itself" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    let x = sanguine.Matrix { rows: 37, cols: 3, data: r.normals(111) }
+    let nearest = pairwise_distances_argmin_min(x, x, .Euclidean)?
+    for i in 0..37 { assert nearest.indices[i] == i && nearest.distances[i] == 0.0 }
+}
