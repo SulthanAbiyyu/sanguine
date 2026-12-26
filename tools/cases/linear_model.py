@@ -237,3 +237,8 @@ def sgd_many():
 def Perceptron():
     x, y = classification(20_000, 20, 2)
     return lambda: linear_model.Perceptron().fit(x, y).coef_
+
+@case("20000 rows, 20 columns, 2 classes", features=['linear_model.SGDOneClassSVM'], tolerance=1e-9)
+def SGDOneClassSVM():
+    x, _ = regression(20_000, 20)
+    return lambda: linear_model.SGDOneClassSVM(random_state=0).fit(x).coef_

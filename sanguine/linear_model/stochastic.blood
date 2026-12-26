@@ -571,3 +571,57 @@ pub fn Perceptron.partial_fit(mut m: Perceptron, x: sanguine.Matrix, y: [f64], w
 }
 
 pub fn Perceptron.predict(m: Perceptron, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } { m.model.predict(x)? }
+
+/// Finds rows unlike the rest: a plane that keeps most rows on one side, as far from zero as it can.
+/// sklearn: linear_model.SGDOneClassSVM
+pub struct SGDOneClassSVM {
+    /// About this share of the rows ends up on the wrong side.
+    pub nu: f64 = 0.5
+    pub fit_intercept: bool = true
+    pub steps: Steps = Steps {}
+    pub seed: u64 = 0
+    pub coef: Vec<f64> = []
+    /// Rows below this height are outliers.
+    pub offset: f64 = 0.0
+    pub rounds: u64 = 0
+    pub walk: Vec<Walk> = []
+}
+
+pub fn SGDOneClassSVM.fit(mut m: SGDOneClassSVM, x: sanguine.Matrix, weights: [f64]) fails { sanguine.Error } {
+    m.walk = []
+    m.advance(x, weights, m.steps.max_rounds)?
+}
+
+/// Learns from more rows, once each.
+pub fn SGDOneClassSVM.partial_fit(mut m: SGDOneClassSVM, x: sanguine.Matrix, weights: [f64]) fails { sanguine.Error } { m.advance(x, weights, 1)? }
+
+priv fn SGDOneClassSVM.advance(mut m: SGDOneClassSVM, x: sanguine.Matrix, weights: [f64], max_rounds: u64) fails { sanguine.Error } {
+    if !(m.nu > 0.0 && m.nu <= 1.0) { fail .InvalidParameter { name: "nu" } }
+    // There is nothing to score held rows by.
+    if m.steps.held != 0.0 { fail .InvalidParameter { name: "held" } }
+    let y: Vec<f64> = Vec.filled(x.rows, 1.0)
+    check_rows(x, y, weights)?
+    let course = Course { loss: .Hinge(1.0), penalty: .L2, alpha: m.nu, intercept: m.fit_intercept, steps: m.steps.copied(), up: 1.0, down: 1.0, pull_base: true }
+    course.check()?
+    if m.walk.is_empty() { m.walk.push(Walk.new(x.cols, 1.0)) }
+    if m.walk[0].coef.len() != x.cols { fail .Shape { expected: m.walk[0].coef.len(), actual: x.cols } }
+    let r = sanguine.random.State.seeded(m.seed)
+    let walk = m.walk[0].clone_walk()
+    walk.rounds = 0
+    let seed = r.below(0x7fff_ffff).to_u32()
+    if !stroll(x, y, weights, [], { _, _ => 0.0 }, seed, course, max_rounds, mut walk) { fail .NonFinite }
+    walk.step = m.walk[0].step + (walk.rounds * x.rows).to_f64()
+    let (coef, base) = walk.result(m.steps)
+    m.coef = coef
+    m.offset = 1.0 - base
+    m.rounds = walk.rounds
+    m.walk = [walk]
+}
+
+/// Height of each row above the plane. Negative for outliers.
+pub fn SGDOneClassSVM.decision_function(m: SGDOneClassSVM, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, -m.offset)? }
+
+/// -1 for outliers and 1 for the rest.
+pub fn SGDOneClassSVM.predict(m: SGDOneClassSVM, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } {
+    [if v >= 0.0 { 1.0 } else { -1.0 } for v in m.decision_function(x)?]
+}

@@ -120,3 +120,19 @@ test "Perceptron matches scikit-learn" {
         assert close(slow.model.coef.data, [-2.459522797374229, 6.405087589680766, -0.517955279964516, -0.697443306855199, 0.5688760657798053, -0.9431090413528076, -1.3720139740533857, -1.1578746201996442, -3.37347743164251, 0.8265314682077156, 2.249035092625671, -4.618280724155971, -0.8853579816839392, -1.34357512684505, 2.5728424677150095], 1e-9)
     }
 }
+
+test "SGDOneClassSVM matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, _) = trail()
+        for v in mut x.data { v = v + 1.0 }
+        let model = SGDOneClassSVM { nu: 0.3, seed: 2 }
+        model.fit(x, [])?
+        assert close(model.coef, [0.5557316324133319, 0.3091433572990673, 0.5521745988947476, 0.38629240422055816, 0.26207400348568477], 1e-9) && close([model.offset, model.rounds.to_f64()], [1.6336503331386052, 24.0], 1e-9)
+        assert close(model.predict(x)?, [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, -1.0, 1.0, 1.0, -1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, -1.0, 1.0, 1.0, -1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, -1.0, 1.0, -1.0, 1.0, 1.0, 1.0, -1.0, 1.0, 1.0, -1.0, -1.0, 1.0, 1.0, -1.0, 1.0, -1.0, -1.0, 1.0, 1.0, 1.0, 1.0, -1.0, 1.0, 1.0, 1.0, 1.0, 1.0, -1.0, 1.0, 1.0, 1.0, -1.0], 0.0)
+        let other = SGDOneClassSVM { seed: 3, steps: Steps { average_from: 5 } }
+        other.fit(x, [1.0 + (i % 3).to_f64() for i in 0..60])?
+        assert close(other.coef, [0.34346224964271016, 0.17563110692083225, 0.4032561059328787, 0.25344402023737816, 0.19906239058572772], 1e-9) && close([other.offset], [0.9727150883686997], 1e-9)
+        let none = SGDOneClassSVM { nu: 0.0 }
+        assert try { none.fit(x, [])? } is .Err(.InvalidParameter { .. })
+    }
+}
