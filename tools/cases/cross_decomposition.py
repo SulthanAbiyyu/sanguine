@@ -15,3 +15,8 @@ def twins(rows, p, q):
 def PLSRegression():
     x, y = twins(20_000, 50, 10)
     return lambda: cross_decomposition.PLSRegression(3).fit(x, y).coef_.T
+
+@case("20000 rows, 50 and 10 columns, 3 directions", features=['cross_decomposition.PLSCanonical'], tolerance=1e-6)
+def PLSCanonical():
+    x, y = twins(20_000, 50, 10)
+    return lambda: cross_decomposition.PLSCanonical(3).fit(x, y).coef_.T
