@@ -51,3 +51,11 @@ fn safe_sqr(mut c: Case) fails { sanguine.Error } {
     let x = sanguine.Matrix { rows: 20_000, cols: 10, data: r.normals(200_000) }
     c.run() { sanguine.utils.safe_sqr(x)?.data }?
 }
+
+fn weighted_mode(mut c: Case) fails { sanguine.Error } {
+    let y = labels(100_000)
+    let r = sanguine.random.State.seeded(1)
+    let w = r.units(100_000)
+    c.run() { { let (value, weight) = sanguine.utils.weighted_mode(y, w)?
+ [value, weight] } }?
+}

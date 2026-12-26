@@ -54,3 +54,9 @@ def min_pos():
 def safe_sqr():
     x = np.random.RandomState(0).randn(20_000, 10)
     return lambda: utils.safe_sqr(x)
+
+@case("100000 values, 5 distinct", features=['utils.extmath.weighted_mode'], tolerance=1e-12)
+def weighted_mode():
+    y = labels(100_000)
+    w = np.random.RandomState(1).random_sample(100_000)
+    return lambda: np.ravel(utils.extmath.weighted_mode(y, w))

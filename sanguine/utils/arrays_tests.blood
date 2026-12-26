@@ -13,3 +13,8 @@ test "min_pos skips zero and below" {
 test "safe_sqr squares" {
     assert safe_sqr(sanguine.Matrix { rows: 1, cols: 2, data: [-3.0, 0.5] })?.data == [9.0, 0.25]
 }
+
+test "weighted_mode weighs votes and breaks ties downwards" {
+    assert weighted_mode([4.0, 1.0, 4.0, 2.0], [1.0, 3.0, 1.0, 0.0])? == (1.0, 3.0)
+    assert weighted_mode([4.0, 1.0], [2.0, 2.0])? == (1.0, 2.0)
+}

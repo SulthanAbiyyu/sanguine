@@ -45,3 +45,17 @@ pub fn safe_sqr(x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } 
     for v in mut data { v = v * v }
     sanguine.Matrix { rows: x.rows, cols: x.cols, data }
 }
+
+/// The value with the largest total weight, and that weight. The smallest value wins a tie.
+/// sklearn: utils.extmath.weighted_mode
+pub fn weighted_mode(xs: [f64], weights: [f64]) -> (f64, f64) fails { sanguine.Error } {
+    sanguine.check_paired(xs.len(), weights.len())?
+    let encoder = sanguine.labels.Encoder.new(sanguine.labels.distinct(xs)?)
+    let totals: Vec<f64> = Vec.filled(encoder.classes.len(), 0.0)
+    for i in 0..xs.len() { totals[encoder.index(xs[i]).to_u64()] += weights[i] }
+    let best: u64 = 0
+    for k in 1..totals.len() {
+        if totals[k] > totals[best] { best = k }
+    }
+    (encoder.classes[best], totals[best])
+}
