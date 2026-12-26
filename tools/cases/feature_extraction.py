@@ -69,3 +69,8 @@ def PatchExtractor():
 def img_to_graph():
     x = np.random.RandomState(0).uniform(size=(200, 200))
     return lambda: feature_extraction.image.img_to_graph(x).tocsr().sorted_indices().data
+
+@case("200 by 200 points", features=['feature_extraction.image.grid_to_graph'], tolerance=1e-12)
+def grid_to_graph():
+    pass
+    return lambda: feature_extraction.image.grid_to_graph(200, 200).tocsr().sorted_indices().data

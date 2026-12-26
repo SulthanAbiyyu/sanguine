@@ -47,3 +47,7 @@ pub fn img_to_graph(image: Image, mask: [bool]) -> sanguine.Sparse fails { sangu
     check_image(image)?
     linked(image.rows, image.cols, image.channels, mask, image.values)?
 }
+
+/// Links every point of a grid to the ones next to it and to itself. `mask` says which points to keep; empty for all.
+/// sklearn: feature_extraction.image.grid_to_graph
+pub fn grid_to_graph(a: u64, b: u64, c: u64, mask: [bool]) -> sanguine.Sparse fails { sanguine.Error } { linked(a, b, c, mask, [])? }

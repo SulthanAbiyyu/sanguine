@@ -91,3 +91,7 @@ fn img_to_graph(mut c: Case) fails { sanguine.Error } {
     let x = sanguine.feature_extraction.Image { rows: 200, cols: 200, values: r.units(40_000) }
     c.run() { sanguine.feature_extraction.img_to_graph(x, [])?.values }?
 }
+
+fn grid_to_graph(mut c: Case) fails { sanguine.Error } {
+    c.run() { sanguine.feature_extraction.grid_to_graph(200, 200, 1, [])?.values }?
+}
