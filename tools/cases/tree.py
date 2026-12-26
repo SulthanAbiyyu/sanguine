@@ -46,3 +46,24 @@ def export_graphviz():
     x, y = hills(20_000, 20)
     m = tree.DecisionTreeRegressor(min_samples_leaf=20, random_state=0).fit(x, y)
     return lambda: np.frombuffer(tree.export_graphviz(m, filled=True).encode(), np.uint8)
+
+def places(m):
+    # plot_tree without matplotlib: the labels, the layout and the scaling, but no drawing.
+    from sklearn.tree._export import _MPLTreeExporter
+    from sklearn.tree._reingold_tilford import buchheim
+
+    top = buchheim(_MPLTreeExporter()._make_tree(0, m.tree_, m.criterion))
+    wide = top.max_extents()[0] + 1
+    out, open_ = [], [top]
+    while open_:
+        node = open_.pop()
+        out.append((node.x + 0.5) / wide)
+        open_.extend(reversed(node.children))
+    return np.array(out)
+
+
+@case("the tree of 5000 rows and 20 columns with at least 20 rows per leaf", features=['tree.plot_tree'], tolerance=1e-12)
+def plot_tree():
+    x, y = hills(5_000, 20)
+    m = tree.DecisionTreeRegressor(min_samples_leaf=20, random_state=0).fit(x, y)
+    return lambda: places(m)

@@ -61,3 +61,11 @@ fn export_graphviz(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error
  let bytes: [u8] = text
  [b.to_f64() for b in bytes] }?
 }
+
+fn plot_tree(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = hills(5_000, 20)
+    let m = sanguine.tree.DecisionTreeRegressor { limits: sanguine.tree.Limits { min_leaf: 20 } }
+    m.fit(x, y, [])?
+    c.run() { let p = sanguine.tree.plot_tree(m.nodes, m.criterion, sanguine.tree.NodeStyle {})?
+ [b.x for b in p.boxes] }?
+}
