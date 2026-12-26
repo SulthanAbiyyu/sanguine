@@ -64,3 +64,12 @@ def FixedThresholdClassifier():
 def TunedThresholdClassifierCV():
     x, y = classification(20_000, 20, 2)
     return lambda: (lambda m: np.array([m.best_threshold_, m.best_score_]))(model_selection.TunedThresholdClassifierCV(linear_model.RidgeClassifier()).fit(x, y))
+
+def learning_display(x, y):
+    sizes, train, test = model_selection.learning_curve(linear_model.Ridge(), x, y, train_sizes=[1_600, 5_200, 8_800, 12_400, 16_000])
+    return model_selection.LearningCurveDisplay(train_sizes=sizes, train_scores=train, test_scores=test).test_scores
+
+@case("Ridge on 20000 rows, 20 columns, 5 divisions; no drawing on either side", features=['model_selection.LearningCurveDisplay'], tolerance=1e-9)
+def LearningCurveDisplay():
+    x, y = regression(20_000, 20)
+    return lambda: learning_display(x, y)

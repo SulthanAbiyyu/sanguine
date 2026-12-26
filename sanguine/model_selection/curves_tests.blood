@@ -1,0 +1,20 @@
+namespace sanguine.model_selection
+
+fn mean(y: [f64]) -> f64 { sanguine.kernel.sum(y) / y.len().to_f64() }
+
+test "LearningCurveDisplay shows means with a band" {
+    provide { sanguine.linalg.Pure, std.tasks.PoolTasks } {
+        let r = sanguine.random.State.seeded(1)
+        let x = sanguine.Matrix { rows: 60, cols: 3, data: r.normals(180) }
+        let y = [x.at(i, 0) - x.at(i, 1) for i in 0u64..60]
+        let plan = KFold { splits: 3 }.split(60)?
+        let d = LearningCurveDisplay.from_model<f64, sanguine.Error>(x, y, plan, [10, 20, 40], { _, b => mean(b) }, { m, _, b => -(mean(b) - m).abs() })?
+        assert d.curve.train_scores.rows == 3 && d.curve.test_scores.cols == 3
+        let c = d.chart()
+        assert c.marks.len() == 4 && c.x.spread == .Linear && c.to_svg(300.0, 300.0).contains(">Train<")
+        d.shown = .Test
+        d.sizes = [1, 10, 100]
+        let far = d.chart()
+        assert far.marks.len() == 2 && far.x.spread == .Log && !far.to_svg(300.0, 300.0).contains(">Train<")
+    }
+}
