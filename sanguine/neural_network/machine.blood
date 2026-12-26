@@ -1,0 +1,151 @@
+/// Finds features that explain which columns are on together.
+namespace sanguine.neural_network
+
+/// A layer of hidden switches that make some columns likely together. For values between 0 and 1.
+/// sklearn: neural_network.BernoulliRBM
+pub struct BernoulliRBM {
+    pub count: u64 = 256
+    pub rate: f64 = 0.1
+    /// Rows per step.
+    pub batch: u64 = 10
+    /// Times to go through all rows.
+    pub rounds: u64 = 10
+    pub seed: u64 = 0
+    /// One hidden switch per row.
+    pub components: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub hidden_intercept: Vec<f64> = []
+    pub visible_intercept: Vec<f64> = []
+    /// Whether each hidden switch is on, for as many dreams as rows per step.
+    dreams: Vec<f64> = []
+    chance: sanguine.random.State = sanguine.random.State.seeded(0)
+}
+
+priv fn BernoulliRBM.begin(mut m: BernoulliRBM, cols: u64) {
+    m.chance = sanguine.random.State.seeded(m.seed)
+    m.components = sanguine.Matrix { rows: m.count, cols, data: [0.01 * v for v in m.chance.normals(m.count * cols)] }
+    m.hidden_intercept = Vec.filled(m.count, 0.0)
+    m.visible_intercept = Vec.filled(cols, 0.0)
+    m.dreams = Vec.filled(m.batch * m.count, 0.0)
+}
+
+priv fn BernoulliRBM.check(m: BernoulliRBM, x: sanguine.Matrix) fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    x.check_finite()?
+    if m.count == 0 { fail .InvalidParameter { name: "count" } }
+    if m.batch == 0 { fail .InvalidParameter { name: "batch" } }
+    if !(m.rate > 0.0) { fail .InvalidParameter { name: "rate" } }
+}
+
+/// Weighted sums of each row of `from`, plus `extra`, as chances.
+priv fn chances(from: [f64], rows: u64, weights: sanguine.Matrix, order: sanguine.linalg.Order, extra: [f64]) -> Vec<f64> needs { sanguine.linalg.Products } {
+    let cols = extra.len()
+    let out: Vec<f64> = Vec.filled(rows * cols, 0.0)
+    sanguine.linalg.Products.multiply(rows, from.len() / rows, cols, from, .AsStored, weights.data, order, mut out)
+    for i in 0..rows { sanguine.kernel.add_scaled(mut out[i * cols..][..cols], 1.0, extra) }
+    bend_all(.Logistic, mut out)
+    out
+}
+
+/// 1 with the given chances, else 0.
+priv fn tossed(mut r: sanguine.random.State, chances: [f64]) -> Vec<f64> {
+    [if r.unit() < p { 1.0 } else { 0.0 } for p in chances]
+}
+
+/// Makes these rows more likely and what it dreams of less.
+priv fn BernoulliRBM.improve(mut m: BernoulliRBM, x: [f64]) needs { sanguine.linalg.Products } {
+    let (k, p) = (m.count, m.components.cols)
+    let (rows, dreams) = (x.len() / p, m.dreams.len() / k)
+    let awake = chances(x, rows, m.components, .Flipped, m.hidden_intercept)
+    let likely = chances(m.dreams, dreams, m.components, .AsStored, m.visible_intercept)
+    let seen = tossed(mut m.chance, likely)
+    let asleep = chances(seen, dreams, m.components, .Flipped, m.hidden_intercept)
+    let rate = m.rate / rows.to_f64()
+    let change: Vec<f64> = Vec.filled(k * p, 0.0)
+    sanguine.linalg.Products.multiply(k, rows, p, awake, .Flipped, x, .AsStored, mut change)
+    sanguine.kernel.add_scaled(mut m.components.data, rate, change)
+    sanguine.linalg.Products.multiply(k, dreams, p, asleep, .Flipped, seen, .AsStored, mut change)
+    sanguine.kernel.add_scaled(mut m.components.data, -rate, change)
+    for i in 0..rows {
+        sanguine.kernel.add_scaled(mut m.hidden_intercept, rate, awake[i * k..][..k])
+        sanguine.kernel.add_scaled(mut m.visible_intercept, rate, x[i * p..][..p])
+    }
+    for i in 0..dreams {
+        sanguine.kernel.add_scaled(mut m.hidden_intercept, -rate, asleep[i * k..][..k])
+        sanguine.kernel.add_scaled(mut m.visible_intercept, -rate, seen[i * p..][..p])
+    }
+    m.dreams = tossed(mut m.chance, asleep)
+}
+
+pub fn BernoulliRBM.fit(mut m: BernoulliRBM, x: sanguine.Matrix) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    m.check(x)?
+    m.begin(x.cols)
+    for _ in 0..m.rounds {
+        let start: u64 = 0
+        while start < x.rows {
+            let end = std.num.min(start + m.batch, x.rows)
+            m.improve(x.data[start * x.cols..end * x.cols])
+            start = end
+        }
+    }
+}
+
+/// Learns from these rows in one step.
+pub fn BernoulliRBM.partial_fit(mut m: BernoulliRBM, x: sanguine.Matrix) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    m.check(x)?
+    if m.components.rows == 0 { m.begin(x.cols) }
+    if x.cols != m.components.cols { fail .Shape { expected: m.components.cols, actual: x.cols } }
+    m.improve(x.data)
+}
+
+priv fn BernoulliRBM.fits(m: BernoulliRBM, x: sanguine.Matrix) fails { sanguine.Error } {
+    if m.components.rows == 0 { fail .NotFitted }
+    if x.cols != m.components.cols { fail .Shape { expected: m.components.cols, actual: x.cols } }
+    x.check_finite()?
+}
+
+/// The chance that each hidden switch is on.
+pub fn BernoulliRBM.transform(m: BernoulliRBM, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    m.fits(x)?
+    sanguine.Matrix { rows: x.rows, cols: m.count, data: if x.rows == 0 { [] } else { chances(x.data, x.rows, m.components, .Flipped, m.hidden_intercept) } }
+}
+
+/// Rows it could have seen instead of these: sets the switches by chance and looks what they make likely.
+pub fn BernoulliRBM.gibbs(mut m: BernoulliRBM, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let on = m.transform(x)?
+    let switches = tossed(mut m.chance, on.data)
+    let likely = chances(switches, x.rows, m.components, .AsStored, m.visible_intercept)
+    sanguine.Matrix { rows: x.rows, cols: x.cols, data: tossed(mut m.chance, likely) }
+}
+
+/// Low for rows it finds likely.
+priv fn BernoulliRBM.energy(m: BernoulliRBM, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } {
+    let k = m.count
+    let sums: Vec<f64> = Vec.filled(x.rows * k, 0.0)
+    sanguine.linalg.Products.multiply(x.rows, x.cols, k, x.data, .AsStored, m.components.data, .Flipped, mut sums)
+    let out: Vec<f64> = []
+    for i in 0..x.rows {
+        let row = sums[i * k..][..k]
+        let zero = std.simd.f64x4.splat(0.0)
+        // ln(1 + e^v), without overflow.
+        let open = sanguine.kernel.sum_pairs(row, m.hidden_intercept, []) { a, b =>
+            let v = a + b
+            std.simd.f64x4.max(v, zero) + sanguine.simd_math.log1p(sanguine.simd_math.exp(-sanguine.simd_math.abs(v)))
+        }
+        out.push(-sanguine.kernel.dot(x.row(i), m.visible_intercept) - open)
+    }
+    out
+}
+
+/// About the log-likelihood of each row, from what flipping one column at random does.
+pub fn BernoulliRBM.score_samples(m: BernoulliRBM, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    m.fits(x)?
+    let r = sanguine.random.State.seeded(m.seed)
+    let turned = x.clone()
+    let which = r.integers(x.cols, x.rows)
+    for i in 0..x.rows { turned.set(i, which[i], 1.0 - x.at(i, which[i])) }
+    let (before, after) = (m.energy(x), m.energy(turned))
+    [-x.cols.to_f64() * softplus(before[i] - after[i]) for i in 0..x.rows]
+}
+
+/// `ln(1 + e^v)`
+priv fn softplus(v: f64) -> f64 { std.f64.max(v, 0.0) + (1.0 + (-v.abs()).exp()).ln() }
