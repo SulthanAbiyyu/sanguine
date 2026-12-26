@@ -40,3 +40,9 @@ fn TfidfTransformer(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Erro
  m.fit(counts)?
  m.transform(counts)?.values }?
 }
+
+fn TfidfVectorizer(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let x = made_texts(2000, 200)
+    c.run() { let m = sanguine.feature_extraction.TfidfVectorizer {}
+ column_sums(m.fit_transform(x)?) }?
+}

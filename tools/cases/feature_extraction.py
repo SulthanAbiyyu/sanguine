@@ -26,3 +26,8 @@ def CountVectorizer():
 def TfidfTransformer():
     counts = feature_extraction.text.CountVectorizer().fit_transform(texts(2000, 200))
     return lambda: feature_extraction.text.TfidfTransformer().fit_transform(counts).data
+
+@case("2000 texts of 200 words, 20000 different ones", features=['feature_extraction.text.TfidfVectorizer'], tolerance=1e-12)
+def TfidfVectorizer():
+    x = texts(2000, 200)
+    return lambda: feature_extraction.text.TfidfVectorizer().fit_transform(x).sum(axis=0)

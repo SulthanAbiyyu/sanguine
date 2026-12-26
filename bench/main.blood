@@ -532,6 +532,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "BernoulliRBM" => BernoulliRBM(mut c)?
             "CountVectorizer" => CountVectorizer(mut c)?
             "TfidfTransformer" => TfidfTransformer(mut c)?
+            "TfidfVectorizer" => TfidfVectorizer(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

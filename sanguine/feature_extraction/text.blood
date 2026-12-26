@@ -296,3 +296,28 @@ pub fn TfidfTransformer.weigh(m: TfidfTransformer, mut x: sanguine.Sparse) fails
     if m.weighs { for k in 0..x.places.len() { x.values[k] *= m.idf[x.places[k]] } }
     scale_rows(mut x, m.norm)
 }
+
+/// Turns texts into weighted counts of their terms: `CountVectorizer`, then `TfidfTransformer`.
+/// sklearn: feature_extraction.text.TfidfVectorizer
+pub struct TfidfVectorizer {
+    pub counts: CountVectorizer = CountVectorizer {}
+    pub weights: TfidfTransformer = TfidfTransformer {}
+}
+
+pub fn TfidfVectorizer.fit_transform(mut m: TfidfVectorizer, texts: [str]) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let out = m.counts.fit_transform(texts)?
+    m.weights.fit(out)?
+    m.weights.weigh(mut out)?
+    out
+}
+
+pub fn TfidfVectorizer.fit(mut m: TfidfVectorizer, texts: [str]) needs { std.tasks.Tasks } fails { sanguine.Error } { let _ = m.fit_transform(texts)? }
+
+pub fn TfidfVectorizer.transform(m: TfidfVectorizer, texts: [str]) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let out = m.counts.transform(texts)?
+    m.weights.weigh(mut out)?
+    out
+}
+
+/// The term of every column.
+pub fn TfidfVectorizer.terms(m: TfidfVectorizer) -> [str] from { m } { m.counts.terms() }
