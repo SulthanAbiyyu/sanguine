@@ -1,0 +1,387 @@
+/// Clusters of clusters: two are merged at a time, until one is left.
+namespace sanguine.cluster
+
+/// How far apart two clusters are.
+@derive(Copy, Eq)
+pub enum Linkage {
+    /// How much merging them adds to the squared distances to the centres.
+    Ward
+    /// The largest distance between their rows.
+    Complete
+    /// The mean distance between their rows.
+    Average
+    /// The smallest distance between their rows.
+    Single
+}
+
+/// What was merged, in order. Rows are numbered first, then the merged clusters.
+pub struct Merges {
+    pub pairs: Vec<(u64, u64)>
+    /// How far apart the two of each pair were.
+    pub heights: Vec<f64>
+    /// Parts of the graph that were not linked, or 1 without a graph.
+    pub parts: u64
+    /// The number of rows.
+    pub leaves: u64
+}
+
+/// Two clusters, named after one of their rows each, and their distance.
+priv struct Link {
+    a: u64
+    b: u64
+    height: f64
+}
+
+/// Names of merged clusters by one of their rows.
+priv struct Names {
+    above: Vec<u64>
+    next: u64
+}
+
+priv fn Names.new(rows: u64) -> Names { Names { above: [i for i in 0..2 * rows], next: rows } }
+
+priv fn Names.find(mut m: Names, i: u64) -> u64 {
+    let top = i
+    while m.above[top] != top { top = m.above[top] }
+    let at = i
+    while m.above[at] != top {
+        let next = m.above[at]
+        m.above[at] = top
+        at = next
+    }
+    top
+}
+
+/// Puts links between rows in order of height and names the clusters that they merge.
+priv fn name_links(links: Vec<Link>, rows: u64, ordered: bool) -> Merges {
+    let names = Names.new(rows)
+    let out = Merges { pairs: [], heights: [], parts: 1, leaves: rows }
+    for t in sanguine.stats.argsort([l.height for l in links]) {
+        let (a, b) = (names.find(links[t].a), names.find(links[t].b))
+        out.pairs.push(if ordered && b < a { (b, a) } else { (a, b) })
+        out.heights.push(links[t].height)
+        names.above[a] = names.next
+        names.above[b] = names.next
+        names.next += 1
+    }
+    out
+}
+
+/// Merges by following nearest neighbours until two are nearest to each other. `d` holds all distances
+/// between rows, squared for `Ward`. A merge only writes the row of the new cluster: other rows catch up
+/// when they are read. Merged clusters leave gaps in `d`, which are closed when half of it is gone.
+priv fn follow(mut d: [f64], rows: u64, linkage: Linkage) -> Vec<Link> requires d.len() == rows * rows {
+    let n = rows
+    let (sizes, name): (Vec<f64>, Vec<u64>) = (Vec.filled(n, 1.0), [i for i in 0..n])
+    let (path, first, live): (Vec<u64>, u64, u64) = ([], 0, n)
+    let old: Vec<f64> = Vec.filled(n, 0.0)
+    let out: Vec<Link> = []
+    // Merges since the gaps were closed, and how many of them each row knows of.
+    let (merged, known): (Vec<(u64, u64)>, Vec<u64>) = ([], Vec.filled(n, 0))
+    for i in 0..n { d[i * n + i] = std.f64.INFINITY }
+    while out.len() + 1 < rows {
+        if n > 16 && live * 2 < n {
+            let kept = [i for i in 0..n if sizes[i] > 0.0]
+            for i in kept { catch_up(mut d, n, i, merged[known[i]..], sizes) }
+            for i in 0..live { for j in 0..live { d[i * live + j] = d[kept[i] * n + kept[j]] } }
+            let place: Vec<u64> = Vec.filled(n, 0)
+            for i in 0..live {
+                place[kept[i]] = i
+                sizes[i] = sizes[kept[i]]
+                name[i] = name[kept[i]]
+            }
+            for v in mut path { v = place[v] }
+            n = live
+            sizes.truncate(n)
+            old.truncate(n)
+            first = 0
+            merged.clear()
+            for v in mut known { v = 0 }
+        }
+        if path.is_empty() {
+            while sizes[first] == 0.0 { first += 1 }
+            path.push(first)
+        }
+        let (x, y) = (path[path.len() - 1], 0u64)
+        while true {
+            x = path[path.len() - 1]
+            catch_up(mut d, n, x, merged[known[x]..], sizes)
+            known[x] = merged.len()
+            let row = d[x * n..][..n]
+            y = sanguine.kernel.min_index(row)
+            if path.len() > 1 {
+                // Going back wins a tie, or the path could go in circles.
+                let last = path[path.len() - 2]
+                if row[last] == row[y] { y = last }
+                if y == last { break }
+            }
+            path.push(y)
+        }
+        path.truncate(path.len() - 2)
+        catch_up(mut d, n, y, merged[known[y]..], sizes)
+        let (a, b) = if x < y { (x, y) } else { (y, x) }
+        let height = d[a * n + b]
+        out.push(Link { a: name[a], b: name[b], height: if linkage == .Ward { height.sqrt() } else { height } })
+        sanguine.kernel.place(mut old, d[a * n..][..n])
+        merge_rows(mut d[b * n..][..n], old, sizes, linkage, height, sizes[a], sizes[b])
+        sizes[b] += sizes[a]
+        sizes[a] = 0.0
+        live -= 1
+        d[b * n + a] = std.f64.INFINITY
+        d[b * n + b] = std.f64.INFINITY
+        merged.push((a, b))
+        known[b] = merged.len()
+    }
+    out
+}
+
+/// Tells row `i` of the table about merges, each of a cluster into another.
+@inline
+priv fn catch_up(mut d: [f64], n: u64, i: u64, merged: [(u64, u64)], sizes: [f64]) {
+    for (a, b) in merged {
+        d[i * n + a] = std.f64.INFINITY
+        d[i * n + b] = if sizes[b] == 0.0 { std.f64.INFINITY } else { d[b * n + i] }
+    }
+}
+
+/// Turns the distances from one cluster into those from it merged with another.
+priv fn merge_rows(mut to: [f64], from: [f64], sizes: [f64], linkage: Linkage, height: f64, a: f64, b: f64) {
+    let (wa, wb) = (std.simd.f64x4.splat(a), std.simd.f64x4.splat(b))
+    if linkage == .Complete {
+        sanguine.kernel.blend(mut to, from) { v, u => std.simd.f64x4.max(v, u) }
+        return
+    }
+    if linkage == .Average {
+        sanguine.kernel.blend(mut to, from) { v, u => (wa * u + wb * v) / (wa + wb) }
+        return
+    }
+    if linkage == .Single {
+        sanguine.kernel.blend(mut to, from) { v, u => std.simd.f64x4.min(v, u) }
+        return
+    }
+    let gap = std.simd.f64x4.splat(height)
+    let i: u64 = 0
+    while i + 4 <= to.len() {
+        let own = std.simd.f64x4.load_slice(sizes, i)
+        let v = (own + wa) * std.simd.f64x4.load_slice(from, i) + (own + wb) * std.simd.f64x4.load_slice(to, i) - own * gap
+        std.simd.f64x4.store_slice(v / (own + wa + wb), mut to, i)
+        i += 4
+    }
+    while i < to.len() {
+        to[i] = ((sizes[i] + a) * from[i] + (sizes[i] + b) * to[i] - sizes[i] * height) / (sizes[i] + a + b)
+        i += 1
+    }
+}
+
+/// Adds the closest row not yet linked, one at a time. Needs no table of distances.
+priv fn link_closest(x: sanguine.Matrix, metric: sanguine.distance.Metric) -> Vec<Link> fails { sanguine.Error } {
+    let reference = sanguine.distance.Reference.new(x, metric)?
+    reference.check(x)?
+    let near: Vec<f64> = Vec.filled(x.rows, std.f64.INFINITY)
+    let (far, linked): (Vec<f64>, Vec<f64>) = (Vec.filled(x.rows, 0.0), Vec.filled(x.rows, 0.0))
+    let (at, out): (u64, Vec<Link>) = (0, [])
+    for _ in 1..x.rows {
+        reference.measure(x, at, 1, mut far)
+        linked[at] = std.f64.INFINITY
+        near[at] = std.f64.INFINITY
+        sanguine.kernel.blend(mut far, linked) { d, skip => d + skip }
+        sanguine.kernel.blend(mut near, far) { d, new => std.simd.f64x4.min(d, new) }
+        let next = sanguine.kernel.min_index(near)
+        out.push(Link { a: at, b: next, height: near[next] })
+        at = next
+    }
+    out
+}
+
+/// A graph as lists of neighbours, in both directions and without links from a row to itself.
+priv fn both_ways(links: sanguine.Sparse) -> Vec<Vec<u64>> {
+    let out: Vec<Vec<u64>> = [[] for _ in 0..links.rows]
+    for i in 0..links.rows {
+        for t in links.starts[i]..links.starts[i + 1] {
+            let j = links.places[t]
+            if links.values[t] == 0.0 || i == j { continue }
+            out[i].push(j)
+            out[j].push(i)
+        }
+    }
+    for list in mut out {
+        list.sort()
+        list.dedup()
+    }
+    out
+}
+
+/// The number of the linked part that each row is in, and how many there are.
+priv fn parts_of(near: Vec<Vec<u64>>) -> (Vec<u64>, u64) {
+    let none = near.len()
+    let part: Vec<u64> = Vec.filled(near.len(), none)
+    let (count, todo): (u64, Vec<u64>) = (0, [])
+    for i in 0..near.len() {
+        if part[i] != none { continue }
+        part[i] = count
+        todo.push(i)
+        while !todo.is_empty() {
+            let own = todo[todo.len() - 1]
+            todo.truncate(todo.len() - 1)
+            for j in near[own] {
+                if part[j] != none { continue }
+                part[j] = count
+                todo.push(j)
+            }
+        }
+        count += 1
+    }
+    (part, count)
+}
+
+/// Links every two separate parts where they are closest.
+priv fn bridge(x: sanguine.Matrix, metric: sanguine.distance.Metric, mut near: Vec<Vec<u64>>) -> u64 {
+    let (part, count) = parts_of(near)
+    if count < 2 { return count }
+    let best: Vec<(f64, u64, u64)> = Vec.filled(count * count, (std.f64.INFINITY, 0, 0))
+    for i in 0..x.rows {
+        for j in 0..x.rows {
+            let at = part[i] * count + part[j]
+            if part[j] >= part[i] { continue }
+            let d = metric.between(x.row(i), x.row(j))
+            if d < best[at].0 { best[at] = (d, i, j) }
+        }
+    }
+    for (d, i, j) in best {
+        if d == std.f64.INFINITY { continue }
+        near[i].push(j)
+        near[j].push(i)
+    }
+    count
+}
+
+/// Whether one link is taken before another: the lower one, and of equal ones the one with older clusters.
+priv fn Link.is_before(m: Link, other: Link) -> bool {
+    if m.height != other.height { return m.height < other.height }
+    if m.a != other.a { m.a < other.a } else { m.b < other.b }
+}
+
+/// The links still to look at. The first one to take is at the front.
+priv struct Waiting { links: Vec<Link> }
+
+priv fn Waiting.push(mut m: Waiting, link: Link) {
+    let at = m.links.len()
+    m.links.push(Link { a: link.a, b: link.b, height: link.height })
+    while at > 0 && m.links[at].is_before(m.links[(at - 1) / 2]) {
+        m.links.swap(at, (at - 1) / 2)
+        at = (at - 1) / 2
+    }
+}
+
+priv fn Waiting.pop(mut m: Waiting) -> Link requires m.links.len() > 0 {
+    let last = m.links.len() - 1
+    m.links.swap(0, last)
+    let out = Link { a: m.links[last].a, b: m.links[last].b, height: m.links[last].height }
+    m.links.truncate(last)
+    let at: u64 = 0
+    while 2 * at + 1 < last {
+        let child = 2 * at + 1
+        if child + 1 < last && m.links[child + 1].is_before(m.links[child]) { child += 1 }
+        if !m.links[child].is_before(m.links[at]) { break }
+        m.links.swap(at, child)
+        at = child
+    }
+    out
+}
+
+/// Merges only clusters with a link between them, until `stop` are left.
+priv fn merge_linked(x: sanguine.Matrix, links: sanguine.Sparse, linkage: Linkage, metric: sanguine.distance.Metric, stop: u64) -> Merges fails { sanguine.Error } {
+    let (n, p) = (x.rows, x.cols)
+    if links.rows != n || links.cols != n { fail .Shape { expected: n, actual: links.rows } }
+    let near = both_ways(links)
+    let parts = bridge(x, metric, mut near)
+    if linkage == .Single {
+        let all: Vec<Link> = []
+        for i in 0..n { for j in near[i] { if i < j { all.push(Link { a: i, b: j, height: metric.between(x.row(i), x.row(j)) }) } } }
+        let (names, kept): (Names, Vec<Link>) = (Names.new(n), [])
+        for t in sanguine.stats.argsort([l.height for l in all]) {
+            let (a, b) = (names.find(all[t].a), names.find(all[t].b))
+            if a == b { continue }
+            names.above[a] = b
+            kept.push(Link { a: all[t].a, b: all[t].b, height: all[t].height })
+        }
+        let out = name_links(kept, n, false)
+        out.parts = parts
+        return out
+    }
+    let total = 2 * n - stop
+    let out = Merges { pairs: [], heights: [], parts, leaves: n }
+    let (mass, sums): (Vec<f64>, Vec<f64>) = (Vec.filled(total, 0.0), if linkage == .Ward { x.data.clone() } else { [] })
+    let waiting = Waiting { links: [] }
+    // Neighbours of each cluster that was not merged yet, with their distance.
+    let lists: Vec<Vec<(u64, f64)>> = []
+    for i in 0..n {
+        mass[i] = 1.0
+        let own: Vec<(u64, f64)> = []
+        for j in near[i] {
+            let d = if linkage == .Ward { square_between(x.row(i), x.row(j)) * 0.5 } else { metric.between(x.row(i), x.row(j)) }
+            own.push((j, d))
+            if j < i { waiting.push(Link { a: i, b: j, height: d }) }
+        }
+        lists.push(own)
+    }
+    let seen: Vec<u64> = Vec.filled(total, 0)
+    for k in n..total {
+        let link = waiting.pop()
+        while mass[link.a] == 0.0 || mass[link.b] == 0.0 { link = waiting.pop() }
+        out.pairs.push((link.b, link.a))
+        out.heights.push(if linkage == .Ward { (2.0 * link.height).sqrt() } else { link.height })
+        let (wa, wb) = (mass[link.a], mass[link.b])
+        mass[link.a] = 0.0
+        mass[link.b] = 0.0
+        mass[k] = wa + wb
+        if linkage == .Ward { for j in 0..p { sums.push(sums[link.a * p + j] + sums[link.b * p + j]) } }
+        let own: Vec<(u64, f64)> = []
+        for (side, from) in [(0u64, link.a), (1, link.b)] {
+            for (j, d) in lists[from] {
+                if mass[j] == 0.0 { continue }
+                if seen[j] == 0 {
+                    own.push((j, d))
+                    seen[j] = own.len()
+                } else if side == 1 {
+                    let old = own[seen[j] - 1].1
+                    own[seen[j] - 1].1 = if linkage == .Average { (wa * old + wb * d) / (wa + wb) } else { std.f64.max(old, d) }
+                }
+            }
+        }
+        lists[link.a] = []
+        lists[link.b] = []
+        for t in 0..own.len() {
+            let j = own[t].0
+            seen[j] = 0
+            if linkage == .Ward {
+                let square: f64 = 0.0
+                for c in 0..p {
+                    let gap = sums[k * p + c] / mass[k] - sums[j * p + c] / mass[j]
+                    square += gap * gap
+                }
+                own[t].1 = square * mass[k] * mass[j] / (mass[k] + mass[j])
+            }
+            lists[j].push((k, own[t].1))
+            waiting.push(Link { a: k, b: j, height: own[t].1 })
+        }
+        lists.push(own)
+    }
+    out
+}
+
+/// Merges the two clusters that add the least to the squared distances to the cluster means, each time.
+/// With `links`, only clusters with a nonzero entry between their rows are merged.
+/// sklearn: cluster.ward_tree
+pub fn ward_tree(x: sanguine.Matrix, links: Option<sanguine.Sparse>) -> Merges needs { std.tasks.Tasks } fails { sanguine.Error } { merge_all(x, links, .Ward, .Euclidean, 1)? }
+
+/// `stop` is the number of clusters to stop at with `links`. Without them, all merges are made.
+priv fn merge_all(x: sanguine.Matrix, links: Option<sanguine.Sparse>, linkage: Linkage, metric: sanguine.distance.Metric, stop: u64) -> Merges needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    x.check_finite()?
+    if metric == .Cosine { for v in sizes_of(x) { if v == 0.0 { fail .InvalidParameter { name: "metric" } } } }
+    if links is .Some(graph) { return merge_linked(x, graph, linkage, metric, stop)? }
+    if linkage == .Single { return name_links(link_closest(x, metric)?, x.rows, false) }
+    let d = sanguine.metrics.pairwise_distances(x, x, if linkage == .Ward { .SquaredEuclidean } else { metric })?
+    name_links(follow(mut d.data, x.rows, linkage), x.rows, true)
+}

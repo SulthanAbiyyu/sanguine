@@ -84,3 +84,9 @@ fn affinity_propagation(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.
     for v in mut s.data { v = -v }
     c.run() { sanguine.cluster.affinity_propagation(s, [], 0.5, 0)?.labels.clone() }?
 }
+
+fn ward_tree(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let x = clumps(3000, 10, 8)
+    c.run() { let m = sanguine.cluster.ward_tree(x, .None)?
+ m.heights.clone() }?
+}

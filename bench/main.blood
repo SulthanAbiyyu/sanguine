@@ -333,6 +333,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "mean_shift" => mean_shift(mut c)?
             "AffinityPropagation" => AffinityPropagation(mut c)?
             "affinity_propagation" => affinity_propagation(mut c)?
+            "ward_tree" => ward_tree(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

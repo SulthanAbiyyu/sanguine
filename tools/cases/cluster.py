@@ -69,3 +69,8 @@ def affinity_propagation():
     x = clumps(1500, 3, 8)
     s = -np.abs(x[:, None] - x[None]).sum(axis=2)
     return lambda: cluster.affinity_propagation(s, random_state=0)[1]
+
+@case("3000 rows, 10 columns", features=['cluster.ward_tree'], tolerance=1e-9)
+def ward_tree():
+    x = clumps(3000, 10, 8)
+    return lambda: cluster.ward_tree(x, return_distance=True)[4]
