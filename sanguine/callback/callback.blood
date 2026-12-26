@@ -267,3 +267,14 @@ impl FitCallback for ScoringMonitor {
         m.logs[last].held.sort_by({ a, b => earlier(a, b) })
     }
 }
+
+/// Runs `work` as the task `root`. `work` hands back its error as a value, as `try { .. }` does. However it ends, the callback is torn down.
+/// sklearn: callback.with_callbacks
+pub fn with_callbacks<C: FitCallback, T>(mut c: C, root: Task, work: (mut C) -> Result<T, sanguine.Error>) -> T fails { sanguine.Error } {
+    c.setup(root)?
+    c.begin(root)
+    let result = work(mut c)
+    if result.is_ok() { c.end(root) }
+    c.teardown(root)?
+    result?
+}

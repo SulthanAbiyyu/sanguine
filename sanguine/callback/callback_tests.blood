@@ -113,3 +113,15 @@ test "ScoringMonitor keeps a log for each fit" {
     let empty = ScoringMonitor { names: [] }
     assert (try empty.setup(root)).is_err()
 }
+
+test "with_callbacks tears down after a failure too" {
+    let root = Task { model: "Model", name: "fit" }
+    let c = Counter {}
+    let got = with_callbacks<Counter, u64>(mut c, root) { mut k =>
+        k.begin(root.part("round", 0, .Some(0)))
+        .Ok(7)
+    }?
+    assert got == 7 && c.setups == 1 && c.begins == 2 && c.ends == 1 && c.teardowns == 1
+    let bad = try with_callbacks<Counter, u64>(mut c, root) { mut _ => .Err(.Empty) }
+    assert bad == .Err(.Empty) && c.setups == 2 && c.ends == 1 && c.teardowns == 2
+}

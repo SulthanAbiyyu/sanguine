@@ -111,3 +111,22 @@ def monitored():
 def ScoringMonitor():
     steps = 100
     return lambda: monitored()
+
+class Idle(callback.CallbackSupportMixin):
+    @callback.with_callbacks
+    def fit(self, i):
+        context = self._init_callback_context().call_on_fit_task_begin(estimator=self)
+        context.call_on_fit_task_end(estimator=self, X=i, y=0, reconstruction_attributes=dict)
+        return self
+
+def managed():
+    monitor = callback.ScoringMonitor(scoring_train=lambda model, x, y: float(x))
+    model = Idle().set_callbacks(monitor)
+    for i in range(1_000):
+        model.fit(i)
+    return np.array([log.train_scores[0]["score"] for log in monitor.get_logs("all")])
+
+@case("1000 fits that only record a score", features=['callback.with_callbacks'], tolerance=1e-12)
+def with_callbacks():
+    steps = 100
+    return lambda: managed()

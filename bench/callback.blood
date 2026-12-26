@@ -99,3 +99,18 @@ fn ScoringMonitor(mut c: Case) fails { sanguine.Error } {
  m.teardown(root)?
  m.latest()?.path(0, true) }?
 }
+
+fn with_callbacks(mut c: Case) fails { sanguine.Error } {
+    let steps: u64 = 100
+    c.run() { let m = sanguine.callback.ScoringMonitor { names: ["score"] }
+ let root = sanguine.callback.Task { model: "Model", name: "fit" }
+ for i in 0..10 * steps {
+     sanguine.callback.with_callbacks<sanguine.callback.ScoringMonitor, bool>(mut m, root) { mut k =>
+         try {
+             k.record(root, [i.to_f64()], true)?
+             true
+         }
+     }?
+ }
+ [l.train[0].scores[0] for l in m.logs] }?
+}
