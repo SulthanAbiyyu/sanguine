@@ -129,3 +129,9 @@ fn sparse_encode(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks 
     let (x, words) = worded(2_000, 64, 50)
     c.run() { sanguine.decomposition.sparse_encode(x, words, sanguine.linear_model.CodeOptions { alpha: .Some(0.1) })?.data.clone() }?
 }
+
+fn SparseCoder(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, words) = worded(5_000, 64, 50)
+    c.run() { let m = sanguine.decomposition.SparseCoder { dictionary: words.clone() }
+ m.transform(x)?.data.clone() }?
+}

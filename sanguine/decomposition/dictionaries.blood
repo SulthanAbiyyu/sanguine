@@ -9,3 +9,47 @@ pub fn sparse_encode(x: sanguine.Matrix, dictionary: sanguine.Matrix, options: s
     dictionary.check_finite()?
     sanguine.linear_model.encode(x, dictionary, options, [])?
 }
+
+/// Whether negative numbers get columns of their own, as positive numbers.
+@derive(Copy, Eq)
+pub enum Signs { Kept, Split }
+
+priv fn split(code: sanguine.Matrix, signs: Signs) -> sanguine.Matrix {
+    if signs == .Kept { return code.clone() }
+    let out = sanguine.Matrix.zeros(code.rows, 2 * code.cols)
+    for i in 0..code.rows {
+        for j in 0..code.cols {
+            out.set(i, j, code.at(i, j).max(0.0))
+            out.set(i, code.cols + j, (-code.at(i, j)).max(0.0))
+        }
+    }
+    out
+}
+
+/// The rows that a code stands for.
+priv fn decode(code: sanguine.Matrix, dictionary: sanguine.Matrix, signs: Signs) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let k = dictionary.rows
+    let wanted = if signs == .Split { 2 * k } else { k }
+    if code.cols != wanted { fail .Shape { expected: wanted, actual: code.cols } }
+    let whole = if signs == .Kept { code.clone() } else {
+        sanguine.Matrix { rows: code.rows, cols: k, data: [code.at(t / k, t % k) - code.at(t / k, k + t % k) for t in 0..code.rows * k] }
+    }
+    let out = sanguine.Matrix.zeros(code.rows, dictionary.cols)
+    sanguine.linalg.Products.multiply(code.rows, k, out.cols, whole.data, .AsStored, dictionary.data, .AsStored, mut out.data)
+    out
+}
+
+/// `sparse_encode` with a dictionary that is already known. There is nothing to fit.
+/// sklearn: decomposition.SparseCoder
+pub struct SparseCoder {
+    /// One word per row.
+    pub dictionary: sanguine.Matrix
+    pub options: sanguine.linear_model.CodeOptions = sanguine.linear_model.CodeOptions { by: .Pursuit }
+    pub signs: Signs = .Kept
+}
+
+pub fn SparseCoder.transform(m: SparseCoder, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    split(sparse_encode(x, m.dictionary, m.options)?, m.signs)
+}
+
+pub fn SparseCoder.inverse_transform(m: SparseCoder, code: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } { decode(code, m.dictionary, m.signs)? }

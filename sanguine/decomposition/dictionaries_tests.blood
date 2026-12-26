@@ -36,3 +36,13 @@ test "sparse_encode matches scikit-learn for every method" {
         assert (try sparse_encode(words, sanguine.Matrix.zeros(2, 3), sanguine.linear_model.CodeOptions {})).is_err()
     }
 }
+
+test "SparseCoder splits signs like scikit-learn and undoes that" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, words) = worded()
+        let m = SparseCoder { dictionary: words.clone(), options: sanguine.linear_model.CodeOptions { alpha: .Some(0.1) }, signs: .Split }
+        let code = m.transform(x.select_rows([0, 1, 2]))?
+        assert near(code.data, [0.0, 0.0, 0.0, 0.1328325964341835, 0.07695144023893641, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.002455713962028122, 0.003979797866489649, 0.07680660070631819, 0.0, 0.0, 0.0, 0.0, 0.0, 1.1635852369273085, 0.0, 0.5383397246376204], 1e-9) && near(m.inverse_transform(code)?.data, [0.0806986381691386, 0.05412800699595753, 0.0028717671845687196, -0.020303324078728063, 0.007566638019115369, 0.04069226248554468, 0.06120077117969564, 0.00637285740433735, 7.300822664945652e-06, 0.00011911018745233592, 6.164619448027821e-05, -0.0002937079594215083, -0.000232946342299584, -0.0015731455513016779, 0.00010238462711768545, -0.0018402968157258904, -0.41298751349282214, -0.6649595198392667, 0.5300550628765226, -0.30748894357950635, 0.2960370621169517, -0.009278838211597196, 0.2851611395939922, -0.27277350388471516], 1e-9)
+        assert (try m.inverse_transform(words)).is_err()
+    }
+}

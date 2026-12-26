@@ -85,3 +85,8 @@ def worded(rows, cols, count):
 def sparse_encode():
     x, words = worded(2_000, 64, 50)
     return lambda: decomposition.sparse_encode(x, words, algorithm="lasso_lars", alpha=0.1)
+
+@case("5000 rows, 64 columns, 50 words, matching pursuit", features=['decomposition.SparseCoder'], tolerance=1e-8)
+def SparseCoder():
+    x, words = worded(5_000, 64, 50)
+    return lambda: decomposition.SparseCoder(words).transform(x)
