@@ -1,0 +1,15 @@
+namespace sanguine.metrics
+
+const LABELS: [f64; 8] = [0.0, 1.0, 2.0, 2.0, 1.0, 0.0, 2.0, 1.0]
+const GUESSES: [f64; 8] = [0.0, 2.0, 2.0, 1.0, 1.0, 0.0, 2.0, 0.0]
+const LABEL_WEIGHTS: [f64; 8] = [1.0, 2.0, 0.5, 1.5, 1.0, 1.0, 3.0, 0.25]
+const BINARY: [f64; 6] = [0.0, 1.0, 1.0, 0.0, 1.0, 0.0]
+const BINARY_GUESSES: [f64; 6] = [0.0, 1.0, 0.0, 0.0, 1.0, 1.0]
+const BINARY_WEIGHTS: [f64; 6] = [1.0, 2.0, 0.5, 1.5, 1.0, 3.0]
+
+test "confusion_matrix matches scikit-learn" {
+    assert confusion_matrix(LABELS, GUESSES, [], [])?.data == [2.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 1.0, 2.0]
+    assert confusion_matrix(LABELS, GUESSES, [], LABEL_WEIGHTS)?.data == [2.0, 0.0, 0.0, 0.25, 1.0, 2.0, 0.0, 1.5, 3.5]
+    assert confusion_matrix(LABELS, GUESSES, [2.0, 0.0], [])?.data == [2.0, 0.0, 0.0, 2.0]
+    assert try { confusion_matrix([0.0 / 0.0], [1.0], [], [])? } is .Err(.NonFinite)
+}

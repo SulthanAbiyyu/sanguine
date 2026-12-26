@@ -1,0 +1,33 @@
+namespace sanguine.metrics
+
+/// Row `i`, column `j` holds the weight of samples of class `i` that were predicted as class `j`.
+/// Empty `labels` means every label in either input, sorted. Samples with other labels are skipped.
+/// sklearn: metrics.confusion_matrix
+pub fn confusion_matrix(y_true: [f64], y_pred: [f64], labels: [f64], weights: [f64]) -> sanguine.Matrix fails { sanguine.Error } {
+    check_targets(y_true, y_pred, weights)?
+    let classes = if labels.is_empty() { sanguine.labels.distinct_pair(y_true, y_pred)? } else { labels.to_vec() }
+    count_pairs(y_true, y_pred, sanguine.labels.Encoder.new(move classes), weights)
+}
+
+priv fn count_pairs(y_true: [f64], y_pred: [f64], encoder: sanguine.labels.Encoder, weights: [f64]) -> sanguine.Matrix {
+    let k = encoder.classes.len()
+    let counts = sanguine.Matrix.zeros(k, k)
+    for i in 0..y_true.len() {
+        let t = encoder.index(y_true[i])
+        let p = encoder.index(y_pred[i])
+        if t != sanguine.labels.MISSING && p != sanguine.labels.MISSING {
+            counts.data[t.to_u64() * k + p.to_u64()] += if weights.is_empty() { 1.0 } else { weights[i] }
+        }
+    }
+    counts
+}
+
+priv fn row_sums(m: sanguine.Matrix) -> Vec<f64> { [sanguine.kernel.sum(m.row(i)) for i in 0..m.rows] }
+
+priv fn column_sums(m: sanguine.Matrix) -> Vec<f64> {
+    let sums = Vec.filled(m.cols, 0.0)
+    for i in 0..m.rows {
+        for j in 0..m.cols { sums[j] += m.at(i, j) }
+    }
+    sums
+}

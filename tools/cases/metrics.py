@@ -101,3 +101,14 @@ def mean_gamma_deviance():
 def d2_tweedie_score():
     y_true, y_pred = regression_pair(100_000, positive=True)
     return lambda: metrics.d2_tweedie_score(y_true, y_pred, power=1)
+
+def label_pair(n, classes):
+    r = np.random.RandomState(0)
+    y_true = r.randint(0, classes, n)
+    other = r.randint(0, classes, n)
+    return y_true, np.where(r.random_sample(n) < 0.7, y_true, other)
+
+@case("100000 labels in 10 classes", features=['metrics.confusion_matrix'], tolerance=1e-12)
+def confusion_matrix():
+    y_true, y_pred = label_pair(100_000, 10)
+    return lambda: metrics.confusion_matrix(y_true, y_pred)

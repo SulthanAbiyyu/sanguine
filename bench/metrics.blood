@@ -99,3 +99,17 @@ fn d2_tweedie_score(mut c: Case) fails { sanguine.Error } {
     let (y_true, y_pred) = regression_pair(100_000, true)
     c.run() { [sanguine.metrics.d2_tweedie_score(y_true, y_pred, [], 1.0)?] }?
 }
+
+/// Labels in `0..classes`, and predictions that agree with about 70% of them.
+fn label_pair(n: u64, classes: u64) -> (Vec<f64>, Vec<f64>) {
+    let r = sanguine.random.State.seeded(0)
+    let y_true = r.integers(classes, n)
+    let other = r.integers(classes, n)
+    let keep = r.units(n)
+    ([v.to_f64() for v in y_true], [(if keep[i] < 0.7 { y_true[i] } else { other[i] }).to_f64() for i in 0..n])
+}
+
+fn confusion_matrix(mut c: Case) fails { sanguine.Error } {
+    let (y_true, y_pred) = label_pair(100_000, 10)
+    c.run() { sanguine.metrics.confusion_matrix(y_true, y_pred, [], [])?.data }?
+}

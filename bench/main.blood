@@ -68,6 +68,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "mean_poisson_deviance" => mean_poisson_deviance(mut c)?
             "mean_gamma_deviance" => mean_gamma_deviance(mut c)?
             "d2_tweedie_score" => d2_tweedie_score(mut c)?
+            "confusion_matrix" => confusion_matrix(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2
