@@ -438,6 +438,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "f_classif" => f_classif(mut c)?
             "chi2" => chi2(mut c)?
             "r_regression" => r_regression(mut c)?
+            "f_regression" => f_regression(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

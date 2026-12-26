@@ -66,3 +66,20 @@ test "r_regression matches scikit-learn" {
         assert r_regression(x, number, .Means)?[4] == 0.0
     }
 }
+
+test "f_regression matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, _, number) = told()
+        {
+            let got = f_regression(x.select_columns([0, 1, 2, 3]), number, .Means)?
+            assert near(plain(got.scores), [44.94557787675249, 35.042847871606, 0.025713236064737195, 1.0678374859493258], 1e-9) && near(plain(got.chances), [9.187627469378635e-09, 1.848115716214801e-07, 0.8731598235855937, 0.3057240772039753], 1e-9)
+        }
+        {
+            let got = f_regression(x, number, .Zero)?
+            assert near(plain(got.scores), [22.51890159114357, 71.61543400034628, 0.5010975064404657, 20.45379585821543, 25.461159709657544], 1e-9) && near(plain(got.chances), [1.3646317594374552e-05, 9.073580067275906e-12, 0.48180546366436855, 3.0026248289029155e-05, 4.60904484518003e-06], 1e-9)
+        }
+        let own = f_regression(x, x.column(0), .Zero)?
+        assert own.scores[0] > 1e12 && own.chances[0] < 1e-100
+        assert f_regression(x, number, .Means)?.chances[4] == 1.0
+    }
+}
