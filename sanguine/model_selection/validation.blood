@@ -42,3 +42,28 @@ pub fn cross_validate<M, E>(x: sanguine.Matrix, y: [f64], plan: Plan, fit: (sang
     }
     Validation { models, train_scores: sides[0].clone(), test_scores: sides[1].clone() }
 }
+
+/// A prediction for every row from the model that did not learn from it. Fails unless the plan tests
+/// every row exactly once.
+/// sklearn: model_selection.cross_val_predict
+pub fn cross_val_predict<M, E>(x: sanguine.Matrix, y: [f64], plan: Plan, fit: (sanguine.Matrix, Vec<f64>) -> M fails E, predict: (M, sanguine.Matrix) -> Vec<f64> fails E) -> Vec<f64> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.rows, y.len())?
+    let out: Vec<f64> = Vec.filled(x.rows, 0.0)
+    let done = Vec.filled(x.rows, false)
+    let count: u64 = 0
+    for k in 0..plan.len() {
+        let rows = plan.at(k)
+        let model = fit(rows.train.take(x), rows.train.pick(y))?
+        let answers = predict(model, rows.held.take(x))?
+        sanguine.check_paired(rows.held.len(), answers.len())?
+        for i in 0..answers.len() {
+            let row = rows.held.at(i)
+            if done[row] { fail .InvalidParameter { name: "plan" } }
+            done[row] = true
+            out[row] = answers[i]
+            count += 1
+        }
+    }
+    if count != x.rows { fail .InvalidParameter { name: "plan" } }
+    out
+}

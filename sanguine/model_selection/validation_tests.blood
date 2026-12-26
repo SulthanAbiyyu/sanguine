@@ -52,3 +52,14 @@ test "cross_validate matches scikit-learn" {
         assert got.models.len() == 4
     }
 }
+
+test "cross_val_predict matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = table()
+        let mixed_plan = KFold { splits: 4, shuffle: .Some(2) }.split(40)?
+        let got = cross_val_predict<sanguine.linear_model.Ridge, sanguine.Error>(x, y, mixed_plan, { a, b => fitted(1.0, a, b)? }, { m, a => m.predict(a)? })?
+        assert close(got[..5], [3.1518132306918285, 2.5298864321858643, 2.07911203022463, 0.951014039082703, 1.6211883096176682])
+        let partial = ShuffleSplit {}.split(40)?
+        assert try { cross_val_predict<sanguine.linear_model.Ridge, sanguine.Error>(x, y, partial, { a, b => fitted(1.0, a, b)? }, { m, a => m.predict(a)? })? } is .Err(.InvalidParameter { .. })
+    }
+}
