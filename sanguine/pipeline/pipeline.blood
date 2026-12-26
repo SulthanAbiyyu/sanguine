@@ -22,3 +22,39 @@ impl<A: sanguine.Transformer, B: sanguine.Transformer> sanguine.Transformer for 
 
 /// sklearn: pipeline.make_pipeline
 pub fn Pipeline.new<A: sanguine.Transformer, B: sanguine.Transformer>(move first: A, move second: B) -> Pipeline<A, B> { Pipeline { first, second } }
+
+/// Puts the results of two transformers side by side.
+/// sklearn: pipeline.FeatureUnion
+pub struct FeatureUnion<A, B> {
+    pub first: A
+    pub second: B
+}
+
+impl<A: sanguine.Transformer, B: sanguine.Transformer> sanguine.Transformer for FeatureUnion<A, B> {
+    fn fit(mut m: Self, x: sanguine.Matrix) fails { sanguine.Error } {
+        m.first.fit(x)?
+        m.second.fit(x)?
+    }
+
+    fn transform(m: Self, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+        beside([m.first.transform(x)?, m.second.transform(x)?])?
+    }
+}
+
+/// One table from tables with the same rows.
+pub fn beside(tables: [sanguine.Matrix]) -> sanguine.Matrix fails { sanguine.Error } {
+    if tables.is_empty() { fail .Empty }
+    let rows = tables[0].rows
+    let cols: u64 = 0
+    for t in tables {
+        if t.rows != rows { fail .Shape { expected: rows, actual: t.rows } }
+        cols += t.cols
+    }
+    let out = sanguine.Matrix.zeros(rows, cols)
+    let start: u64 = 0
+    for t in tables {
+        for i in 0..rows { sanguine.kernel.place(mut out.data[i * cols + start..][..t.cols], t.row(i)) }
+        start += t.cols
+    }
+    out
+}

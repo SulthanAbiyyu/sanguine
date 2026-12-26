@@ -14,3 +14,10 @@ fn new_pipeline(mut c: Case) fails { sanguine.Error } {
     c.run() { { let both = sanguine.pipeline.Pipeline.new(sanguine.preprocessing.StandardScaler {}, sanguine.preprocessing.MinMaxScaler {})
  sanguine.fit_transform(mut both, x)?.data } }?
 }
+
+fn FeatureUnion(mut c: Case) fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 50_000, cols: 10, data: r.normals(500_000) }
+    c.run() { { let both = sanguine.pipeline.FeatureUnion { first: sanguine.preprocessing.StandardScaler {}, second: sanguine.preprocessing.MinMaxScaler {} }
+ sanguine.fit_transform(mut both, x)?.data } }?
+}
