@@ -33,3 +33,9 @@ fn KNNImputer(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
  m.fit(x)?
  m.transform(x)?.data }?
 }
+
+fn IterativeImputer(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = holed(10_000, 20)
+    c.run() { let m = sanguine.impute.IterativeImputer {}
+ m.fit_transform(x)?.data }?
+}

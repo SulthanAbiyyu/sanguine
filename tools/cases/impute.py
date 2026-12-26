@@ -25,3 +25,8 @@ def SimpleImputer():
 def KNNImputer():
     x = holed(5000, 20)
     return lambda: impute.KNNImputer().fit(x).transform(x)
+
+@case("10000 rows, 20 columns, a tenth missing", features=['impute.IterativeImputer'], tolerance=1e-6)
+def IterativeImputer():
+    x = holed(10_000, 20)
+    return lambda: impute.IterativeImputer().fit_transform(x)
