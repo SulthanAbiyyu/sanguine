@@ -31,3 +31,8 @@ def minmax_scale():
 def max_abs_scaler():
     x = samples(20_000, 20)
     return lambda: preprocessing.MaxAbsScaler().fit_transform(x)
+
+@case("20000 rows, 20 columns", features=['preprocessing.maxabs_scale'], tolerance=1e-12)
+def maxabs_scale():
+    x = samples(20_000, 20)
+    return lambda: preprocessing.maxabs_scale(x)

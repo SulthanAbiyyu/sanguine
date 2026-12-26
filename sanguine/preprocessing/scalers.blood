@@ -255,3 +255,10 @@ pub fn MaxAbsScaler.inverse_transform(m: MaxAbsScaler, x: sanguine.Matrix) -> sa
     check_table(x, m.max_abs.len())?
     rescale(x, Vec.filled(x.cols, 0.0f64), [usable(v) for v in m.max_abs], false)
 }
+
+/// `MaxAbsScaler` for one table.
+/// sklearn: preprocessing.maxabs_scale
+pub fn maxabs_scale(x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    let scaler = MaxAbsScaler {}
+    sanguine.fit_transform(mut scaler, x)?
+}

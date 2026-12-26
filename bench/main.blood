@@ -154,6 +154,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "min_max_scaler" => min_max_scaler(mut c)?
             "minmax_scale" => minmax_scale(mut c)?
             "max_abs_scaler" => max_abs_scaler(mut c)?
+            "maxabs_scale" => maxabs_scale(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

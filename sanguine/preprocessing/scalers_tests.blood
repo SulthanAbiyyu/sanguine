@@ -93,3 +93,7 @@ test "MaxAbsScaler matches scikit-learn and skips missing values" {
     scaler.partial_fit(sanguine.Matrix { rows: 1, cols: 3, data: [-8.0, 0.0, 0.0] })?
     assert scaler.max_abs == [8.0, 5.0, 3.0]
 }
+
+test "maxabs_scale keeps zeros" {
+    assert maxabs_scale(sanguine.Matrix { rows: 3, cols: 1, data: [0.0, -4.0, 2.0] })?.data == [0.0, -1.0, 0.5]
+}
