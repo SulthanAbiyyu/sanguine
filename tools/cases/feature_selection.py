@@ -75,3 +75,8 @@ def GenericUnivariateSelect():
 def SelectPercentile():
     x, y = kinds(20_000, 100)
     return lambda: feature_selection.SelectPercentile().fit(x, y).get_support(indices=True)
+
+@case("20000 rows, 100 columns, 4 classes", features=['feature_selection.SelectKBest'], tolerance=0)
+def SelectKBest():
+    x, y = kinds(20_000, 100)
+    return lambda: feature_selection.SelectKBest().fit(x, y).get_support(indices=True)
