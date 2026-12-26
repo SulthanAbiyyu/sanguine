@@ -132,3 +132,32 @@ pub fn davies_bouldin_score(x: sanguine.Matrix, labels: [f64]) -> f64 fails { sa
     }
     sum / k.to_f64()
 }
+
+/// Biclusters of one matrix. Row `i` of `rows` and of `cols` holds 1 for each matrix row and column in
+/// the `i`th bicluster, and 0 elsewhere.
+pub struct Biclusters {
+    pub rows: sanguine.Matrix
+    pub cols: sanguine.Matrix
+}
+
+/// Similarity of two sets of biclusters: pairs them up to share as many cells as possible, then averages the Jaccard index over the larger set.
+/// sklearn: metrics.consensus_score
+pub fn consensus_score(a: Biclusters, b: Biclusters) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } {
+    sanguine.check_paired(a.rows.rows, a.cols.rows)?
+    sanguine.check_paired(b.rows.rows, b.cols.rows)?
+    sanguine.check_paired(a.rows.cols, b.rows.cols)?
+    sanguine.check_paired(a.cols.cols, b.cols.cols)?
+    let missed = pairwise_kernels(a.rows, b.rows, .Linear)?
+    let shared_cols = pairwise_kernels(a.cols, b.cols, .Linear)?
+    let sizes_a = [sanguine.kernel.sum(a.rows.row(i)) * sanguine.kernel.sum(a.cols.row(i)) for i in 0..a.rows.rows]
+    let sizes_b = [sanguine.kernel.sum(b.rows.row(j)) * sanguine.kernel.sum(b.cols.row(j)) for j in 0..b.rows.rows]
+    for i in 0..missed.rows {
+        for j in 0..missed.cols {
+            let shared = missed.at(i, j) * shared_cols.at(i, j)
+            missed.set(i, j, 1.0 - shared / (sizes_a[i] + sizes_b[j] - shared))
+        }
+    }
+    let sum = 0.0
+    for (i, j) in sanguine.assignment.minimize(missed) { sum += 1.0 - missed.at(i, j) }
+    sum / std.num.max(missed.rows, missed.cols).to_f64()
+}

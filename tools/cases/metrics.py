@@ -528,3 +528,10 @@ def calinski_harabasz_score():
 def davies_bouldin_score():
     x, labels = labelled_points(20_000, 10, 5)
     return lambda: metrics.davies_bouldin_score(x, labels)
+
+@case("Two sets of 20 biclusters of a 300 by 200 matrix", features=['metrics.consensus_score'], tolerance=1e-12)
+def consensus_score():
+    r = np.random.RandomState(0)
+    a_rows, a_cols, b_rows, b_cols = [r.random_sample((20, cols)) < 0.2 for cols in (300, 200, 300, 200)]
+    a, b = (a_rows, a_cols), (b_rows, b_cols)
+    return lambda: metrics.consensus_score(a, b)

@@ -591,3 +591,11 @@ fn davies_bouldin_score(mut c: Case) fails { sanguine.Error } {
     let (x, labels) = labelled_points(20_000, 10, 5)
     c.run() { [sanguine.metrics.davies_bouldin_score(x, labels)?] }?
 }
+
+fn consensus_score(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let sets = [sanguine.Matrix { rows: 20, cols, data: [if v < 0.2 { 1.0 } else { 0.0 } for v in r.units(20 * cols)] } for cols in [300u64, 200, 300, 200]]
+    let a = sanguine.metrics.Biclusters { rows: sets[0].clone(), cols: sets[1].clone() }
+    let b = sanguine.metrics.Biclusters { rows: sets[2].clone(), cols: sets[3].clone() }
+    c.run() { [sanguine.metrics.consensus_score(a, b)?] }?
+}
