@@ -24,3 +24,8 @@ def MultinomialNB():
 def ComplementNB():
     x, y = groups(50_000, 20, 5)
     return lambda: naive_bayes.ComplementNB().fit(x, y).predict_proba(x)
+
+@case("50000 rows, 20 columns, 5 classes", features=['naive_bayes.BernoulliNB'], tolerance=1e-10)
+def BernoulliNB():
+    x, y = groups(50_000, 20, 5)
+    return lambda: naive_bayes.BernoulliNB().fit(x, y).predict_proba(x)

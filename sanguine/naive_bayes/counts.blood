@@ -182,3 +182,77 @@ pub fn ComplementNB.predict_log_proba(m: ComplementNB, x: sanguine.Matrix) -> sa
     sanguine.scores.to_log_shares(mut out)
     out
 }
+
+/// Classes that differ in which columns are switched on.
+/// sklearn: naive_bayes.BernoulliNB
+pub struct BernoulliNB {
+    pub alpha: f64 = 1.0
+    /// Values above this count as on. `.None` takes them as they are, which should be 0 or 1.
+    pub threshold: Option<f64> = .Some(0.0)
+    pub priors: Priors = .Learned
+    pub tally: Tally = Tally {}
+}
+
+/// Learns from more rows. The first call needs all `classes` that will ever come.
+pub fn BernoulliNB.partial_fit(mut m: BernoulliNB, x: sanguine.Matrix, y: [f64], weights: [f64], classes: [f64]) fails { sanguine.Error } {
+    check_alpha(m.alpha)?
+    x.check_finite()?
+    let places = m.tally.open(x, y, weights, classes)?
+    if m.threshold is .Some(limit) { m.tally.count(switched(x, limit), places, weights) } else { m.tally.count(x, places, weights) }
+}
+
+/// 1 where a value is above the limit, and 0 elsewhere.
+priv fn switched(x: sanguine.Matrix, limit: f64) -> sanguine.Matrix {
+    let data = [if v > limit { 1.0 } else { 0.0 } for v in x.data]
+    sanguine.Matrix { rows: x.rows, cols: x.cols, data }
+}
+
+/// Logarithm of the chance that each column is on within each class, with a row per class.
+pub fn BernoulliNB.feature_log_prob(m: BernoulliNB) -> sanguine.Matrix {
+    let sums = m.tally.sums
+    let out = sanguine.Matrix.zeros(sums.rows, sums.cols)
+    for g in 0..sums.rows {
+        let total = (m.tally.mass[g] + 2.0 * m.alpha).ln()
+        for j in 0..sums.cols { out.set(g, j, (sums.at(g, j) + m.alpha).ln() - total) }
+    }
+    out
+}
+
+/// Logarithm of the chance of each row together with each class.
+pub fn BernoulliNB.predict_joint_log_proba(m: BernoulliNB, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if m.tally.classes.is_empty() { fail .NotFitted }
+    x.check_finite()?
+    let on = m.feature_log_prob()
+    let base = prior_logs(m.priors, m.tally.mass)?
+    for g in 0..on.rows {
+        for j in 0..on.cols {
+            let off = (1.0 - on.at(g, j).exp()).ln()
+            base[g] += off
+            on.set(g, j, on.at(g, j) - off)
+        }
+    }
+    if m.threshold is .Some(limit) { weigh(switched(x, limit), on, base)? } else { weigh(x, on, base)? }
+}
+
+/// `weights` may be empty, for equal ones.
+pub fn BernoulliNB.fit(mut m: BernoulliNB, x: sanguine.Matrix, y: [f64], weights: [f64]) fails { sanguine.Error } {
+    m.tally = Tally {}
+    m.partial_fit(x, y, weights, y)?
+}
+
+pub fn BernoulliNB.predict(m: BernoulliNB, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    sanguine.scores.leaders(m.predict_joint_log_proba(x)?, m.tally.classes)
+}
+
+/// The chance of each class, with a row per sample.
+pub fn BernoulliNB.predict_proba(m: BernoulliNB, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let out = m.predict_joint_log_proba(x)?
+    sanguine.scores.to_shares(mut out)
+    out
+}
+
+pub fn BernoulliNB.predict_log_proba(m: BernoulliNB, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let out = m.predict_joint_log_proba(x)?
+    sanguine.scores.to_log_shares(mut out)
+    out
+}
