@@ -413,3 +413,108 @@ priv fn corner(x: sanguine.Matrix, y: [f64], place: [f64]) -> Option<Vec<f64>> n
 }
 
 pub fn QuantileRegressor.predict(m: QuantileRegressor, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
+
+/// How to measure the error of a row.
+@derive(std.Eq)
+pub enum RowLoss { Absolute, Squared }
+
+/// Fits lines through a few random rows each, and keeps the one that most rows agree with. The final line is
+/// `LinearRegression` on those rows. Tries the same rows as scikit-learn for the same seed.
+/// sklearn: linear_model.RANSACRegressor
+pub struct RANSACRegressor {
+    /// Rows for each trial. 0 stands for one more than there are columns.
+    pub sample: u64 = 0
+    /// Rows with a larger loss disagree with a line. NaN stands for the median distance of the targets from
+    /// their median.
+    pub threshold: f64 = std.f64.NAN
+    pub loss: RowLoss = .Absolute
+    pub max_trials: u64 = 100
+    /// Gives up after this many lines that hardly any row agrees with.
+    pub max_skips: u64 = std.u64.MAX
+    /// Stops once this many rows agree,
+    pub stop_count: u64 = std.u64.MAX
+    /// or once `r2_score` of those rows is this good,
+    pub stop_score: f64 = std.f64.INFINITY
+    /// or once this sure that some trial had no outlier.
+    pub stop_probability: f64 = 0.99
+    pub seed: u64 = 0
+    pub best: LinearRegression = LinearRegression {}
+    /// The rows that agree with the line.
+    pub inliers: Vec<bool> = []
+    pub trials: u64 = 0
+    pub skipped: u64 = 0
+}
+
+pub fn RANSACRegressor.fit(mut m: RANSACRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    sanguine.check_paired(x.rows, y.len())?
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    x.check_finite()?
+    if !sanguine.kernel.all_finite(y) { fail .NonFinite }
+    check_weights(x.rows, weights)?
+    let size = if m.sample == 0 { x.cols + 1 } else { m.sample }
+    if size > x.rows { fail .InvalidParameter { name: "sample" } }
+    if !(m.stop_probability >= 0.0 && m.stop_probability <= 1.0) { fail .InvalidParameter { name: "stop_probability" } }
+    let limit = m.threshold
+    if limit.is_nan() {
+        let middle = sanguine.stats.median(y.to_vec())?
+        limit = sanguine.stats.median([(v - middle).abs() for v in y])?
+    }
+    let r = sanguine.random.State.seeded(m.seed)
+    let (most, best_score) = (1u64, -std.f64.INFINITY)
+    let best_rows: Vec<u64> = []
+    let trials = m.max_trials.to_f64()
+    m.trials = 0
+    m.skipped = 0
+    while m.trials.to_f64() < trials {
+        m.trials += 1
+        if m.skipped > m.max_skips { break }
+        let rows = sanguine.utils.draw(mut r, x.rows, size)?
+        let (part, part_y, part_weights) = pick_rows(x, y, weights, rows)
+        let model = LinearRegression {}
+        model.fit(part, part_y, part_weights)?
+        let rest = y.to_vec()
+        for v in mut rest { v = v - model.intercept }
+        sanguine.kernel.add_lines(mut rest, x.data, [-v for v in model.coef])
+        let agree: u64 = 0
+        for v in rest {
+            let loss = if m.loss == .Absolute { v.abs() } else { v * v }
+            agree += if loss <= limit { 1 } else { 0 }
+        }
+        if agree < most {
+            m.skipped += 1
+            continue
+        }
+        let near = [i for i in 0..x.rows if (if m.loss == .Absolute { rest[i].abs() } else { rest[i] * rest[i] }) <= limit]
+        let (_, near_y, near_weights) = pick_rows(sanguine.Matrix.zeros(x.rows, 0), y, weights, near)
+        let score = sanguine.metrics.r2_score(near_y, [y[i] - rest[i] for i in near], near_weights)?
+        if agree == most && score < best_score { continue }
+        most = agree
+        best_score = score
+        best_rows = near
+        trials = std.f64.min(trials, enough(most.to_f64() / x.rows.to_f64(), size, m.stop_probability))
+        if most >= m.stop_count || score >= m.stop_score { break }
+    }
+    // No line had two rows that agree with it.
+    if best_rows.is_empty() { fail .InvalidParameter { name: "threshold" } }
+    let (part, part_y, part_weights) = pick_rows(x, y, weights, best_rows)
+    m.best = LinearRegression {}
+    m.best.fit(part, part_y, part_weights)?
+    m.inliers = Vec.filled(x.rows, false)
+    for i in best_rows { m.inliers[i] = true }
+}
+
+/// Trials needed to be this sure that one of them drew only inliers.
+priv fn enough(share: f64, size: u64, sure: f64) -> f64 {
+    let miss = std.f64.max(std.f64.EPSILON, 1.0 - sure)
+    let spoiled = std.f64.max(std.f64.EPSILON, 1.0 - share.pow(size.to_f64()))
+    if miss == 1.0 { return 0.0 }
+    if spoiled == 1.0 { return std.f64.INFINITY }
+    (miss.ln() / spoiled.ln()).ceil().abs()
+}
+
+/// These rows of all three. `weights` may be empty.
+priv fn pick_rows(x: sanguine.Matrix, y: [f64], weights: [f64], rows: [u64]) -> (sanguine.Matrix, Vec<f64>, Vec<f64>) {
+    (x.select_rows(rows), [y[i] for i in rows], if weights.is_empty() { [] } else { [weights[i] for i in rows] })
+}
+
+pub fn RANSACRegressor.predict(m: RANSACRegressor, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { m.best.predict(x)? }

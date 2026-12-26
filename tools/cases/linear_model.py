@@ -187,3 +187,8 @@ def HuberRegressor():
 def QuantileRegressor():
     x, y = regression(2_000, 10)
     return lambda: linear_model.QuantileRegressor(quantile=0.3, alpha=0.01).fit(x, y).coef_
+
+@case("20000 rows, 5 columns", features=['linear_model.RANSACRegressor'], tolerance=1e-9)
+def RANSACRegressor():
+    x, y = regression(20_000, 5)
+    return lambda: linear_model.RANSACRegressor(random_state=0).fit(x, y).estimator_.coef_

@@ -71,3 +71,21 @@ test "QuantileRegressor accepts equal targets" {
         assert close(model.predict(x)?, y, 1e-9)
     }
 }
+
+test "RANSACRegressor matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = spiked()
+        let model = RANSACRegressor { seed: 3 }
+        model.fit(x, y, [])?
+        assert close(model.best.coef, [1.0410038844577287, -1.9126452947517965, 0.03901010257828195], 1e-9) && close([model.best.intercept, model.trials.to_f64(), model.skipped.to_f64()], [2.9890373506857264, 8.0, 4.0], 1e-9)
+        let other = RANSACRegressor { seed: 1, loss: .Squared, threshold: 0.05, sample: 6 }
+        other.fit(x, y, [1.0 + (i % 3).to_f64() for i in 0..40])?
+        assert close(other.predict(x)?, [4.266201347451837, 2.673292493906758, 3.123878172170672, 4.778771115064977, 1.3926175346256535, 0.35372343027968745, 0.16802287184950027, 3.629970375694435, 2.768061560933658, 2.601775659735217, 4.965409864871638, 3.0076523753745104, 0.7980517076129203, 5.145507803827455, 2.4880915093159754, 2.348244769940234, 2.948239118507586, 5.527429282812745, 0.31116911806809266, 4.20023712372484, 0.7721260722997849, 1.1128651658333344, 4.131107507702346, 7.33565679526429, 5.576679224044404, -0.054517479292799376, 2.988375043711658, 2.0885808439369136, 2.097237895808453, 4.078633119782927, 5.091388663429033, 3.40608635783961, 3.440163739045068, 2.113388589000369, 0.06747559094942535, 5.806454194926857, 0.4017262535168724, 0.9951994574200089, 2.68526246964382, 8.008563196801568], 1e-9)
+        let inliers: Vec<f64> = [if v { 1.0 } else { 0.0 } for v in other.inliers]
+        assert close(inliers, [0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0], 0.0)
+        let too_many = RANSACRegressor { sample: 41 }
+        assert try { too_many.fit(x, y, [])? } is .Err(.InvalidParameter { .. })
+        let unreachable = RANSACRegressor { threshold: -1.0 }
+        assert try { unreachable.fit(x, y, [])? } is .Err(.InvalidParameter { .. })
+    }
+}
