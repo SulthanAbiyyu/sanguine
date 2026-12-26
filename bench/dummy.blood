@@ -1,0 +1,15 @@
+namespace bench
+
+/// Whole numbers below 5.
+fn labels(rows: u64) -> Vec<f64> {
+    let r = sanguine.random.State.seeded(0)
+    [v.to_f64() for v in r.integers(5, rows)]
+}
+
+fn dummy_classifier(mut c: Case) fails { sanguine.Error } {
+    let y = labels(100_000)
+    let x = sanguine.Matrix.zeros(100_000, 1)
+    c.run() { { let model = sanguine.dummy.Classifier { strategy: .Stratified }
+ model.fit(x, y, [])?
+ model.predict(x)? } }?
+}

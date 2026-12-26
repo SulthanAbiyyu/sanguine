@@ -178,6 +178,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "power_transform" => power_transform(mut c)?
             "spline_transformer" => spline_transformer(mut c)?
             "target_encoder" => target_encoder(mut c)?
+            "dummy_classifier" => dummy_classifier(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

@@ -1,0 +1,35 @@
+namespace sanguine.dummy
+
+const Y: [f64; 6] = [2.0, 1.0, 2.0, 3.0, 2.0, 1.0]
+
+fn rows(n: u64) -> sanguine.Matrix { sanguine.Matrix.zeros(n, 1) }
+
+test "DummyClassifier guesses in every way" {
+    let model = Classifier {}
+    model.fit(rows(6), Y, [])?
+    assert model.predict(rows(2))? == [2.0, 2.0]
+    assert model.predict_proba(rows(1))?.data == [2.0 / 6.0, 0.5, 1.0 / 6.0]
+    model.strategy = .MostFrequent
+    assert model.predict_proba(rows(1))?.data == [0.0, 1.0, 0.0]
+    model.strategy = .Constant(3.0)
+    assert model.predict(rows(1))? == [3.0] && model.predict_proba(rows(1))?.data == [0.0, 0.0, 1.0]
+    model.strategy = .Uniform
+    assert model.predict_proba(rows(1))?.data == [1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0]
+    model.strategy = .Constant(7.0)
+    assert try { model.fit(rows(6), Y, [])? } is .Err(.InvalidTarget)
+}
+
+test "DummyClassifier draws the same classes as scikit-learn" {
+    let model = Classifier { strategy: .Stratified }
+    model.fit(rows(6), Y, [])?
+    assert model.predict(rows(12))? == [2.0, 2.0, 2.0, 3.0, 1.0, 3.0, 2.0, 1.0, 2.0, 3.0, 1.0, 1.0]
+    model.strategy = .Uniform
+    assert model.predict(rows(12))? == [1.0, 2.0, 1.0, 2.0, 2.0, 3.0, 1.0, 3.0, 1.0, 1.0, 1.0, 3.0]
+}
+
+test "DummyClassifier counts weights" {
+    let model = Classifier {}
+    model.fit(rows(6), Y, [0.0, 0.0, 0.0, 9.0, 0.0, 1.0])?
+    assert model.predict(rows(1))? == [3.0]
+    assert try { Classifier {}.predict(rows(1))? } is .Err(.NotFitted)
+}
