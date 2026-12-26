@@ -9,3 +9,8 @@ from cases.dummy import labels
 def compute_class_weight():
     y = labels(100_000)
     return lambda: utils.class_weight.compute_class_weight("balanced", classes=np.arange(5.0), y=y)
+
+@case("100000 labels, 5 classes", features=['utils.class_weight.compute_sample_weight'], tolerance=1e-12)
+def compute_sample_weight():
+    y = labels(100_000)
+    return lambda: utils.class_weight.compute_sample_weight("balanced", y)

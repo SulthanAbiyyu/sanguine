@@ -42,3 +42,12 @@ pub fn compute_class_weight(weighting: ClassWeight, classes: [f64], y: [f64], we
         }
     }
 }
+
+/// The class weight of every sample.
+/// sklearn: utils.class_weight.compute_sample_weight
+pub fn compute_sample_weight(weighting: ClassWeight, y: [f64]) -> Vec<f64> fails { sanguine.Error } {
+    if y.is_empty() { fail .Empty }
+    let encoder = sanguine.labels.Encoder.new(sanguine.labels.distinct(y)?)
+    let weights = compute_class_weight(weighting, encoder.classes, y, [])?
+    [weights[encoder.index(v).to_u64()] for v in y]
+}
