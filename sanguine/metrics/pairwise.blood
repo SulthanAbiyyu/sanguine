@@ -176,3 +176,9 @@ pub fn pairwise_kernels(x: sanguine.Matrix, y: sanguine.Matrix, kernel: sanguine
     }
     out
 }
+
+/// `x . y` for every pair of rows.
+/// sklearn: metrics.pairwise.linear_kernel
+pub fn linear_kernel(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    pairwise_kernels(x, y, .Linear)?
+}

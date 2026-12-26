@@ -457,3 +457,8 @@ def distance_metrics():
 def pairwise_kernels():
     x, y = two_samples(1_000, 20)
     return lambda: metrics.pairwise.pairwise_kernels(x, y, metric="rbf", gamma=0.1)
+
+@case("1000 by 1000 rows, 20 columns", features=['metrics.pairwise.linear_kernel'], tolerance=1e-12)
+def linear_kernel():
+    x, y = two_samples(1_000, 20)
+    return lambda: metrics.pairwise.linear_kernel(x, y)

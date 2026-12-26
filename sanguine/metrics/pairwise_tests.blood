@@ -155,3 +155,9 @@ test "pairwise_kernels matches scikit-learn" {
         ])
     }
 }
+
+test "linear_kernel matches scikit-learn" {
+    provide { std.tasks.PoolTasks } {
+        assert close_all(linear_kernel(left_rows(), right_rows())?.data, [2.0, -1.0, 8.0, 3.0, 0.0, -3.5])
+    }
+}
