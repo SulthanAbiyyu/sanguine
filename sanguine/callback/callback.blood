@@ -88,3 +88,106 @@ impl<C: FitCallback> FitCallback for Nested<C> {
 
     fn teardown(mut c: Self, root: Task) fails { sanguine.Error } { c.inner.teardown(root)? }
 }
+
+/// A task as `ProgressBar` knows it.
+priv struct Bar {
+    title: str
+    id: u64
+    steps: Option<u64>
+    is_done: bool = false
+    /// Places of the tasks inside.
+    inside: Vec<u64> = []
+}
+
+/// How far a fit is, with a line for every task that holds others. It keeps the state and `text` shows it. Printing is
+/// up to the program.
+/// sklearn: callback.ProgressBar
+pub struct ProgressBar {
+    /// Letters in a full bar.
+    pub width: u64 = 40
+    priv bars: Vec<Bar> = []
+}
+
+pub fn ProgressBar.new(width: u64) -> ProgressBar { ProgressBar { width } }
+
+/// The task at a path, or the closest one around it, and whether it is the task itself.
+priv fn ProgressBar.find(b: ProgressBar, path: [u64]) -> (u64, bool) {
+    let at: u64 = 0
+    for id in path[1..] {
+        let next: Option<u64> = .None
+        // The latest one is nearly always the one.
+        let k = b.bars[at].inside.len()
+        while k > 0 {
+            k -= 1
+            let i = b.bars[at].inside[k]
+            if b.bars[i].id == id {
+                next = .Some(i)
+                break
+            }
+        }
+        if next is .Some(i) { at = i } else { return (at, false) }
+    }
+    (at, true)
+}
+
+/// Between 0 and 1.
+priv fn ProgressBar.share(b: ProgressBar, at: u64) -> f64 {
+    let own = b.bars[at]
+    if own.is_done { return 1.0 }
+    if own.steps is .Some(steps) {
+        if steps == 0 { return 0.0 }
+        let sum: f64 = 0.0
+        for i in own.inside { sum += b.share(i) }
+        return (sum / steps.to_f64()).min(1.0)
+    }
+    0.0
+}
+
+/// How much of everything is done, between 0 and 1.
+pub fn ProgressBar.progress(b: ProgressBar) -> f64 { if b.bars.is_empty() { 0.0 } else { b.share(0) } }
+
+priv fn ProgressBar.draw(b: ProgressBar, at: u64, level: u64, mut out: str) {
+    let own = b.bars[at]
+    let share = b.share(at)
+    let full = (share * b.width.to_f64()).to_u64()
+    for _ in 0..level { out.push("  ") }
+    out.push(own.title)
+    out.push(" ")
+    for k in 0..b.width { out.push(if k < full { "━" } else { " " }) }
+    out.push(" ${(share * 100.0).round().to_u64()}%\n")
+    for i in own.inside { if b.bars[i].steps != .Some(0) { b.draw(i, level + 1, mut out) } }
+}
+
+/// A line per task that holds others, inner ones further in.
+pub fn ProgressBar.text(b: ProgressBar) -> str {
+    let out = ""
+    if !b.bars.is_empty() { b.draw(0, 0, mut out) }
+    out
+}
+
+impl FitCallback for ProgressBar {
+    fn setup(mut b: Self, root: Task) fails { sanguine.Error } { b.bars = [Bar { title: "${root.model} - ${root.name}", id: 0, steps: root.steps }] }
+
+    fn begin(mut b: Self, t: Task) {
+        if b.bars.is_empty() || t.path.is_empty() { return }
+        let (at, is_known) = b.find(t.path)
+        // A model that takes over a task tells more about it.
+        if is_known {
+            b.bars[at].steps = t.steps
+            return
+        }
+        let id = t.path[t.path.len() - 1]
+        b.bars.push(Bar { title: "${t.model} - ${t.name} #${id}", id, steps: t.steps })
+        let place = b.bars.len() - 1
+        b.bars[at].inside.push(place)
+    }
+
+    fn end(mut b: Self, t: Task) -> bool {
+        if b.bars.is_empty() || t.path.is_empty() { return false }
+        let (at, is_known) = b.find(t.path)
+        if is_known { b.bars[at].is_done = true }
+        false
+    }
+
+    fn teardown(mut b: Self, _: Task) fails { sanguine.Error } { }
+}

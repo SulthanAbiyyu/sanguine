@@ -64,3 +64,21 @@ fn AutoPropagatedCallbackMixin(mut c: Case) {
  }
  [heard.inner.ends.to_f64()] }
 }
+
+fn ProgressBar(mut c: Case) fails { sanguine.Error } {
+    let steps: u64 = 100
+    c.run() { let root = sanguine.callback.Task { model: "Model", name: "fit", steps: .Some(steps) }
+ let heard = sanguine.callback.ProgressBar.new(40)
+ heard.setup(root)?
+ for i in 0..steps {
+     let outer = root.part("outer", i, .Some(steps))
+     heard.begin(outer)
+     for j in 0..steps {
+         let inner = outer.part("inner", j, .Some(0))
+         heard.begin(inner)
+         heard.end(inner)
+     }
+     heard.end(outer)
+ }
+ [heard.progress()] }?
+}

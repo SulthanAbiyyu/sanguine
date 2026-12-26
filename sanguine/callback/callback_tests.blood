@@ -60,3 +60,31 @@ test "AutoPropagatedCallbackMixin becomes a limit on the depth" {
     }
     assert counts == [1, 2, 3, 3]
 }
+
+test "ProgressBar adds up the shares of tasks inside tasks" {
+    let root = Task { model: "Grid", name: "fit", steps: .Some(2) }
+    let b = ProgressBar { width: 4 }
+    assert b.progress() == 0.0 && b.text() == ""
+    b.end(root)
+    b.setup(root)?
+    b.begin(root)
+    let one = root.part("candidate", 0, .None)
+    b.begin(one)
+    assert b.progress() == 0.0
+    let inner = one.handed_to("Ridge", .Some(4))
+    b.begin(inner)
+    for i in 0u64..3 {
+        let step = inner.part("round", i, .Some(0))
+        b.begin(step)
+        b.end(step)
+    }
+    // Three quarters of the first half.
+    assert b.progress() == 0.375 && b.text() == "Grid - fit ━    38%\n  Grid - candidate #0 ━━━  75%\n"
+    b.end(one)
+    // A task that never began does not count.
+    b.end(root.part("candidate", 9, .None))
+    assert b.progress() == 0.5
+    b.end(root)
+    assert b.progress() == 1.0
+    b.teardown(root)?
+}

@@ -62,3 +62,29 @@ class Nested(callback.AutoPropagatedCallbackMixin, Counter):
 def AutoPropagatedCallbackMixin():
     steps = 100
     return lambda: walk(Nested()).ends
+
+class Screen:
+    # Stands in for rich, which only draws.
+    def add_task(self, description, total):
+        return 0
+
+from sklearn.callback import _progressbar
+
+def progress():
+    screen = Screen()
+    info = lambda name, i, n: dict(task_name=name, task_id=i, max_subtasks=n, estimator_name="Model", source_estimator_name=None, source_task_name=None)
+    root = _progressbar.RichTask(screen, info("fit", 0, 100), depth=0)
+    for i in range(100):
+        root.get_descendants([0, i])[-2].children[i] = _progressbar.RichTask(screen, info("outer", i, 100), depth=1)
+        for j in range(100):
+            # As in scikit-learn, tasks that hold no others are only noted when they end.
+            *around, _ = root.get_descendants([0, i, j])
+            around[-1].children[j] = _progressbar.RichTask(screen, {}, depth=2)
+        done = root.get_descendants([0, i])[-1]
+        done.completed = done.total
+    return np.array([root.progress])
+
+@case("100 tasks with 100 tasks inside each; no drawing on either side", features=['callback.ProgressBar'], tolerance=1e-12)
+def ProgressBar():
+    steps = 100
+    return lambda: progress()
