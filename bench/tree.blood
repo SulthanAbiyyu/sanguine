@@ -1,0 +1,71 @@
+namespace bench
+
+/// Points and a wavy target.
+fn hills(rows: u64, cols: u64) -> (sanguine.Matrix, Vec<f64>) {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows, cols, data: r.normals(rows * cols) }
+    let noise = r.normals(rows)
+    let y = [x.at(i, 0) * x.at(i, 1) + 2.0 * x.at(i, 2).max(0.0) + 0.3 * noise[i] for i in 0..rows]
+    (x, y)
+}
+
+/// The same points in three classes.
+fn valleys(rows: u64, cols: u64) -> (sanguine.Matrix, Vec<f64>) {
+    let (x, y) = hills(rows, cols)
+    let classes: Vec<f64> = [if v < 0.0 { 0.0 } else if v < 1.0 { 1.0 } else { 2.0 } for v in y]
+    (x, classes)
+}
+
+fn DecisionTreeRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = hills(20_000, 20)
+    c.run() { let m = sanguine.tree.DecisionTreeRegressor { limits: sanguine.tree.Limits { min_leaf: 5 } }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn DecisionTreeClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = valleys(20_000, 20)
+    c.run() { let m = sanguine.tree.DecisionTreeClassifier {}
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}
+
+fn ExtraTreeRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = hills(50_000, 20)
+    c.run() { let m = sanguine.tree.ExtraTreeRegressor { limits: sanguine.tree.Limits { min_leaf: 5 } }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn ExtraTreeClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = valleys(50_000, 20)
+    c.run() { let m = sanguine.tree.ExtraTreeClassifier { limits: sanguine.tree.Limits { max_features: .Some(4) } }
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}
+
+fn export_text(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = hills(20_000, 20)
+    let m = sanguine.tree.DecisionTreeRegressor { limits: sanguine.tree.Limits { min_leaf: 20 } }
+    m.fit(x, y, [])?
+    c.run() { let text = sanguine.tree.export_text(m.nodes, [], sanguine.tree.TextStyle { max_depth: 100 })?
+ let bytes: [u8] = text
+ [b.to_f64() for b in bytes] }?
+}
+
+fn export_graphviz(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = hills(20_000, 20)
+    let m = sanguine.tree.DecisionTreeRegressor { limits: sanguine.tree.Limits { min_leaf: 20 } }
+    m.fit(x, y, [])?
+    c.run() { let text = sanguine.tree.export_graphviz(m.nodes, m.criterion, sanguine.tree.GraphStyle { node: sanguine.tree.NodeStyle { filled: true } })?
+ let bytes: [u8] = text
+ [b.to_f64() for b in bytes] }?
+}
+
+fn plot_tree(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = hills(5_000, 20)
+    let m = sanguine.tree.DecisionTreeRegressor { limits: sanguine.tree.Limits { min_leaf: 20 } }
+    m.fit(x, y, [])?
+    c.run() { let p = sanguine.tree.plot_tree(m.nodes, m.criterion, sanguine.tree.NodeStyle {})?
+ [b.x for b in p.boxes] }?
+}

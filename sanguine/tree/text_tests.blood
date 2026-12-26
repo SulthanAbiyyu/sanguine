@@ -1,0 +1,28 @@
+namespace sanguine.tree
+
+/// 150 rows, a number for each, a class for each, and one class of 24 for each.
+priv fn few() -> (sanguine.Matrix, Vec<f64>, Vec<f64>, Vec<f64>) {
+    let (x, y, classes, _) = sample()
+    let many: Vec<f64> = [(i % 24).to_f64() for i in 0u64..150]
+    (x, y, classes, many)
+}
+
+priv fn short(depth: u64) -> Limits { Limits { max_depth: .Some(depth) } }
+
+test "export_text writes the rules of scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y, classes, many) = few()
+        let numbers = DecisionTreeRegressor { limits: short(3) }
+        numbers.fit(x, y, [])?
+        assert export_text(numbers.nodes, [], TextStyle {})? == "|--- feature_2 <= 0.15\n|   |--- feature_2 <= -1.28\n|   |   |--- feature_0 <= -1.96\n|   |   |   |--- value: [0.73]\n|   |   |--- feature_0 >  -1.96\n|   |   |   |--- value: [2.91]\n|   |--- feature_2 >  -1.28\n|   |   |--- feature_0 <= 0.63\n|   |   |   |--- value: [4.63]\n|   |   |--- feature_0 >  0.63\n|   |   |   |--- value: [3.53]\n|--- feature_2 >  0.15\n|   |--- feature_0 <= 2.88\n|   |   |--- feature_2 <= 1.28\n|   |   |   |--- value: [5.72]\n|   |   |--- feature_2 >  1.28\n|   |   |   |--- value: [6.89]\n|   |--- feature_0 >  2.88\n|   |   |--- feature_3 <= -1.21\n|   |   |   |--- value: [9.90]\n|   |   |--- feature_3 >  -1.21\n|   |   |   |--- value: [9.98]\n"
+        assert export_text(numbers.nodes, [], TextStyle { feature_names: ["a", "b", "c", "d"], max_depth: 1, spacing: 1, decimals: 4 })? == "|- c <= 0.1485\n| |- c <= -1.2754\n| | |- truncated branch of depth 2\n| |- c >  -1.2754\n| | |- truncated branch of depth 2\n|- c >  0.1485\n| |- a <= 2.8835\n| | |- truncated branch of depth 2\n| |- a >  2.8835\n| | |- truncated branch of depth 2\n"
+        let m = DecisionTreeClassifier { limits: short(3) }
+        m.fit(x, classes, [])?
+        assert export_text(m.nodes, m.classes, TextStyle { show_weights: true })? == "|--- feature_2 <= 0.55\n|   |--- feature_2 <= -0.46\n|   |   |--- feature_2 <= -0.72\n|   |   |   |--- weights: [34.00, 2.00, 0.00] class: 1.0\n|   |   |--- feature_2 >  -0.72\n|   |   |   |--- weights: [8.00, 5.00, 0.00] class: 1.0\n|   |--- feature_2 >  -0.46\n|   |   |--- feature_1 <= 1.04\n|   |   |   |--- weights: [7.00, 32.00, 9.00] class: 2.0\n|   |   |--- feature_1 >  1.04\n|   |   |   |--- weights: [5.00, 0.00, 0.00] class: 1.0\n|--- feature_2 >  0.55\n|   |--- feature_2 <= 1.03\n|   |   |--- feature_3 <= -0.56\n|   |   |   |--- weights: [0.00, 4.00, 2.00] class: 2.0\n|   |   |--- feature_3 >  -0.56\n|   |   |   |--- weights: [0.00, 2.00, 16.00] class: 5.0\n|   |--- feature_2 >  1.03\n|   |   |--- weights: [0.00, 0.00, 24.00] class: 5.0\n"
+        assert export_text(m.nodes, m.classes, TextStyle { class_names: ["low", "mid", "high"], max_depth: 0 })? == "|--- feature_2 <= 0.55\n|   |--- truncated branch of depth 3\n|--- feature_2 >  0.55\n|   |--- truncated branch of depth 3\n"
+        m.fit(x, many, [])?
+        assert export_text(m.nodes, m.classes, TextStyle {})? == "|--- feature_3 <= -2.04\n|   |--- feature_1 <= -0.23\n|   |   |--- class: 11.0\n|   |--- feature_1 >  -0.23\n|   |   |--- class: 0.0\n|--- feature_3 >  -2.04\n|   |--- feature_3 <= -1.46\n|   |   |--- feature_1 <= -1.09\n|   |   |   |--- class: 19.0\n|   |   |--- feature_1 >  -1.09\n|   |   |   |--- class: 5.0\n|   |--- feature_3 >  -1.46\n|   |   |--- feature_1 <= 2.22\n|   |   |   |--- class: 1.0\n|   |   |--- feature_1 >  2.22\n|   |   |   |--- class: 2.0\n"
+        assert try { export_text(m.nodes, m.classes, TextStyle { feature_names: ["a"] })? } is .Err(.Shape)
+        assert try { export_text(Nodes {}, [], TextStyle {})? } is .Err(.NotFitted)
+    }
+}

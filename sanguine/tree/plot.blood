@@ -1,0 +1,196 @@
+namespace sanguine.tree
+
+/// One box of a drawn tree. The picture goes from 0 to 1 in both directions, and up is up.
+pub struct Box {
+    pub node: u64
+    /// The box above, by its place in the list. The first box has none.
+    pub parent: Option<u64>
+    /// The middle of the box.
+    pub x: f64
+    pub y: f64
+    pub text: str
+    /// The color inside, such as `#ffffff`.
+    pub fill: str
+}
+
+/// A drawn tree.
+pub struct Picture {
+    /// Parents come before their children, and left before right.
+    pub boxes: Vec<Box>
+    pub is_rounded: bool
+    /// How many boxes fit next to each other, and how many levels there are.
+    pub wide: f64
+    pub high: f64
+}
+
+/// Boxes under each other, by their place in a list where parents come first.
+priv struct Layout {
+    /// The left and the right child, or `NONE`.
+    left: Vec<u32>
+    right: Vec<u32>
+    level: Vec<u64>
+    x: Vec<f64>
+    /// How far everything below a box moves along with it.
+    shift: Vec<f64>
+    /// Where the outline goes on below a box without children.
+    thread: Vec<u32>
+}
+
+/// The next box down the left or the right outline, or `NONE`.
+priv fn Layout.next(l: Layout, side: [u32], i: u64) -> u32 { if l.thread[i] != NONE { l.thread[i] } else { side[i] } }
+
+/// Pushes `right` and everything below it away until its outline is clear of `left`.
+priv fn Layout.separate(mut l: Layout, left: u64, right: u64) {
+    // The outlines that face each other, the two outer ones, and how far each has moved.
+    let (inner_left, inner_right, outer_left, outer_right) = (left, right, left, right)
+    let (a, b, c, d) = (l.shift[left], l.shift[right], l.shift[left], l.shift[right])
+    loop {
+        let (p, q) = (l.next(l.right, inner_left), l.next(l.left, inner_right))
+        if p == NONE || q == NONE { break }
+        inner_left = p.to_u64()
+        inner_right = q.to_u64()
+        outer_left = l.next(l.left, outer_left).to_u64()
+        outer_right = l.next(l.right, outer_right).to_u64()
+        let gap = l.x[inner_left] + a - (l.x[inner_right] + b) + 1.0
+        if gap > 0.0 {
+            l.x[right] += gap
+            l.shift[right] += gap
+            b += gap
+            d += gap
+        }
+        a += l.shift[inner_left]
+        b += l.shift[inner_right]
+        c += l.shift[outer_left]
+        d += l.shift[outer_right]
+    }
+    let (p, q) = (l.next(l.right, inner_left), l.next(l.left, inner_right))
+    if p != NONE && l.next(l.right, outer_right) == NONE {
+        l.thread[outer_right] = p
+        l.shift[outer_right] += a - d
+    } else if q != NONE && l.next(l.left, outer_left) == NONE {
+        l.thread[outer_left] = q
+        l.shift[outer_left] += b - c
+    }
+}
+
+/// Places the boxes like Buchheim, Junger and Leipert: parents in the middle, subtrees as close as they get.
+priv fn Layout.settle(mut l: Layout) {
+    // Left subtree, right subtree, box.
+    let order: Vec<u32> = []
+    let open: Vec<u32> = [0]
+    while !open.is_empty() {
+        let i = open[open.len() - 1]
+        open.truncate(open.len() - 1)
+        order.push(i)
+        if l.left[i.to_u64()] != NONE {
+            open.push(l.left[i.to_u64()])
+            open.push(l.right[i.to_u64()])
+        }
+    }
+    // The left sibling of every right child.
+    let brother = Vec.filled(l.x.len(), NONE)
+    for i in 0..l.x.len() { if l.left[i] != NONE { brother[l.right[i].to_u64()] = l.left[i] } }
+    for k in 0..order.len() {
+        let i = order[order.len() - 1 - k].to_u64()
+        let is_right = brother[i] != NONE
+        let beside = if is_right { l.x[brother[i].to_u64()] + 1.0 } else { 0.0 }
+        if l.left[i] == NONE {
+            l.x[i] = beside
+            continue
+        }
+        let (a, b) = (l.left[i].to_u64(), l.right[i].to_u64())
+        l.separate(a, b)
+        let middle = (l.x[a] + l.x[b]) / 2.0
+        l.x[i] = if is_right { beside } else { middle }
+        if is_right { l.shift[i] = beside - middle }
+    }
+    // What every box moves by is the sum over the boxes above.
+    let moved: Vec<f64> = Vec.filled(l.x.len(), 0.0)
+    let least: f64 = 0.0
+    for i in 0..l.x.len() {
+        l.x[i] += moved[i]
+        least = least.min(l.x[i])
+        if l.left[i] != NONE { for c in [l.left[i], l.right[i]] { moved[c.to_u64()] = moved[i] + l.shift[i] } }
+    }
+    for x in mut l.x { x -= least }
+}
+
+/// Draws a tree. `Picture.to_svg` turns the result into a file that any browser shows.
+/// sklearn: tree.plot_tree
+pub fn plot_tree(t: Nodes, criterion: Criterion, style: NodeStyle) -> Picture fails { sanguine.Error } {
+    check_style(t, style)?
+    let marks = Marks { number: "#", open: "[", close: "]", at_most: "<=", line: "\n", start: "", end: "", escapes: false }
+    let limit = style.max_depth.unwrap_or(t.len())
+    let paint = paint_of(t, style)
+    let l = Layout { left: [], right: [], level: [], x: [], shift: [], thread: [] }
+    let boxes: Vec<Box> = []
+    let open: Vec<(u64, u64, Option<u64>)> = [(0, 0, .None)]
+    let deepest: u64 = 0
+    while !open.is_empty() {
+        let (node, level, parent) = open[open.len() - 1]
+        open.truncate(open.len() - 1)
+        let here = boxes.len()
+        if parent is .Some(p) { if l.left[p] == NONE { l.left[p] = here.to_u32() } else { l.right[p] = here.to_u32() } }
+        l.left.push(NONE)
+        l.right.push(NONE)
+        l.level.push(level)
+        deepest = std.num.max(deepest, level)
+        let is_cut = level > limit
+        let text = std.text.Builder.new()
+        if is_cut { text.push_str("(...)") } else { write_label(mut text, t, node, criterion, style, marks) }
+        let fill = if is_cut { "#808080" } else if style.filled { color_of(paint, t, node) } else { "#ffffff" }
+        boxes.push(Box { node, parent, x: 0.0, y: 0.0, text: text.finish(), fill })
+        if !is_cut && !t.is_leaf(node) {
+            open.push((t.right[node].to_u64(), level + 1, .Some(here)))
+            open.push((t.left[node].to_u64(), level + 1, .Some(here)))
+        }
+    }
+    l.x = Vec.filled(boxes.len(), 0.0)
+    l.shift = Vec.filled(boxes.len(), 0.0)
+    l.thread = Vec.filled(boxes.len(), NONE)
+    l.settle()
+    let widest: f64 = 0.0
+    for x in l.x { widest = widest.max(x) }
+    let (wide, high) = (widest + 1.0, deepest.to_f64() + 1.0)
+    for i in 0..boxes.len() {
+        boxes[i].x = (l.x[i] + 0.5) / wide
+        boxes[i].y = (high - l.level[i].to_f64() - 0.5) / high
+    }
+    Picture { boxes, is_rounded: style.rounded, wide, high }
+}
+
+priv fn show(v: f64) -> str { std.text.fmt_f64_fixed(v, 2) }
+
+/// Text that is safe inside XML.
+priv fn escaped(s: str) -> str { std.text.replace(std.text.replace(std.text.replace(s, "&", "&amp;"), "<", "&lt;"), ">", "&gt;") }
+
+/// The picture as an SVG file, with text as large as the boxes allow.
+pub fn Picture.to_svg(p: Picture, width: f64, height: f64) -> str requires width > 0.0 && height > 0.0 {
+    let (letters, lines) = (1u64, 1u64)
+    for b in p.boxes {
+        let rows = std.text.lines(b.text)
+        lines = std.num.max(lines, rows.len())
+        for r in rows { letters = std.num.max(letters, std.text.char_count(r)) }
+    }
+    // A letter is 0.6 wide and a line 1.2 high. A tenth of the room stays free between boxes.
+    let size = (0.9 * width / p.wide / (0.6 * letters.to_f64() + 1.0)).min(0.8 * height / p.high / (1.2 * lines.to_f64() + 0.6))
+    let out = std.text.Builder.with_capacity(400 * p.boxes.len())
+    out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${show(width)}\" height=\"${show(height)}\" font-family=\"monospace\" font-size=\"${show(size)}\" text-anchor=\"middle\">\n")
+    for b in p.boxes {
+        if b.parent is .Some(i) {
+            let a = p.boxes[i]
+            out.push_str("<line x1=\"${show(a.x * width)}\" y1=\"${show((1.0 - a.y) * height)}\" x2=\"${show(b.x * width)}\" y2=\"${show((1.0 - b.y) * height)}\" stroke=\"black\"/>\n")
+        }
+    }
+    for b in p.boxes {
+        let rows = std.text.lines(b.text)
+        let longest: u64 = 0
+        for r in rows { longest = std.num.max(longest, std.text.char_count(r)) }
+        let (w, h) = (size * (0.6 * longest.to_f64() + 1.0), size * (1.2 * rows.len().to_f64() + 0.6))
+        let (x, top) = (b.x * width, (1.0 - b.y) * height - h / 2.0)
+        out.push_str("<rect x=\"${show(x - w / 2.0)}\" y=\"${show(top)}\" width=\"${show(w)}\" height=\"${show(h)}\" rx=\"${show(if p.is_rounded { size / 2.0 } else { 0.0 })}\" fill=\"${b.fill}\" stroke=\"black\"/>\n")
+        for k in 0..rows.len() { out.push_str("<text x=\"${show(x)}\" y=\"${show(top + size * (1.2 * k.to_f64() + 1.2))}\">${escaped(rows[k])}</text>\n") }
+    }
+    out.push_str("</svg>\n")
+    out.finish()
+}

@@ -366,6 +366,13 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "GraphicalLassoCV" => GraphicalLassoCV(mut c)?
             "MinCovDet" => MinCovDet(mut c)?
             "EllipticEnvelope" => EllipticEnvelope(mut c)?
+            "DecisionTreeRegressor" => DecisionTreeRegressor(mut c)?
+            "DecisionTreeClassifier" => DecisionTreeClassifier(mut c)?
+            "ExtraTreeRegressor" => ExtraTreeRegressor(mut c)?
+            "ExtraTreeClassifier" => ExtraTreeClassifier(mut c)?
+            "export_text" => export_text(mut c)?
+            "export_graphviz" => export_graphviz(mut c)?
+            "plot_tree" => plot_tree(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

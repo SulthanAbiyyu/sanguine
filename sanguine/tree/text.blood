@@ -1,0 +1,99 @@
+namespace sanguine.tree
+
+/// How `export_text` writes a tree.
+pub struct TextStyle {
+    /// Empty for `feature_0` and so on.
+    pub feature_names: Vec<str> = []
+    /// Empty for the classes themselves.
+    pub class_names: Vec<str> = []
+    /// Branches below this many splits are cut short.
+    pub max_depth: u64 = 10
+    /// The width of one level.
+    pub spacing: u64 = 3
+    pub decimals: u64 = 2
+    /// Whether leaves tell the weight of each class.
+    pub show_weights: bool = false
+}
+
+/// The number of levels below a node, itself included.
+priv fn Nodes.levels(t: Nodes, node: u64) -> u64 {
+    let deepest: u64 = 0
+    let open: Vec<(u64, u64)> = [(node, 1)]
+    let at: u64 = 0
+    while at < open.len() {
+        let (i, level) = open[at]
+        deepest = std.num.max(deepest, level)
+        if !t.is_leaf(i) {
+            open.push((t.left[i].to_u64(), level + 1))
+            open.push((t.right[i].to_u64(), level + 1))
+        }
+        at += 1
+    }
+    deepest
+}
+
+/// The rules of a tree as indented text. `classes` is empty for a tree that predicts numbers.
+/// sklearn: tree.export_text
+pub fn export_text(t: Nodes, classes: [f64], style: TextStyle) -> str fails { sanguine.Error } {
+    if t.left.is_empty() { fail .NotFitted }
+    if !style.feature_names.is_empty() && style.feature_names.len() != t.cols { fail .Shape { expected: t.cols, actual: style.feature_names.len() } }
+    if !style.class_names.is_empty() && style.class_names.len() != classes.len() { fail .Shape { expected: classes.len(), actual: style.class_names.len() } }
+    if style.spacing == 0 { fail .InvalidParameter { name: "spacing" } }
+    let columns: Vec<str> = if style.feature_names.is_empty() { ["feature_${j}" for j in 0..t.cols] } else { style.feature_names.clone() }
+    let names: Vec<str> = if style.class_names.is_empty() { ["${v}" for v in classes] } else { style.class_names.clone() }
+    let step = "|${std.text.repeat(" ", style.spacing)}"
+    let dashes = "|${std.text.repeat("-", style.spacing)}"
+    let out = std.text.Builder.with_capacity(48 * t.len())
+    // A node, its level, and the parent when the other half of the split is still to be named.
+    let open: Vec<(u64, u64, Option<u64>)> = [(0, 1, .None)]
+    while !open.is_empty() {
+        let (node, level, parent) = open[open.len() - 1]
+        open.truncate(open.len() - 1)
+        if parent is .Some(p) {
+            for _ in 2..level { out.push_str(step) }
+            out.push_str(dashes)
+            out.push_str(" ${columns[t.feature[p].to_u64()]} >  ${std.text.fmt_f64_fixed_ties_even(t.threshold[p], style.decimals)}\n")
+        }
+        for _ in 1..level { out.push_str(step) }
+        out.push_str(dashes)
+        if t.is_leaf(node) {
+            let shares = t.values.row(node)
+            if classes.is_empty() { out.push_str(" value: [${std.text.fmt_f64_fixed_ties_even(shares[0], style.decimals)}]") }
+            else {
+                if style.show_weights {
+                    let weights = [std.text.fmt_f64_fixed_ties_even(v * t.weight[node], style.decimals) for v in shares]
+                    out.push_str(" weights: [${std.text.join(weights, ", ")}]")
+                }
+                out.push_str(" class: ${names[leader(shares)]}")
+            }
+        } else if level > style.max_depth + 1 { out.push_str(" truncated branch of depth ${t.levels(node)}") }
+        else {
+            out.push_str(" ${columns[t.feature[node].to_u64()]} <= ${std.text.fmt_f64_fixed_ties_even(t.threshold[node], style.decimals)}")
+            open.push((t.right[node].to_u64(), level + 1, .Some(node)))
+            open.push((t.left[node].to_u64(), level + 1, .None))
+        }
+        out.push_str("\n")
+    }
+    out.finish()
+}
+
+const ZERO: u8 = 48
+const POINT: u8 = 46
+
+/// The place of the first largest value.
+priv fn leader(xs: [f64]) -> u64 {
+    let best: u64 = 0
+    for i in 1..xs.len() { if xs[i] > xs[best] { best = i } }
+    best
+}
+
+/// A number rounded like numpy does, with up to `digits` decimals and no zeros at the end but one.
+priv fn plain(v: f64, digits: u64) -> str {
+    let scale: f64 = 1.0
+    for _ in 0..digits { scale *= 10.0 }
+    let text = std.text.fmt_f64_fixed_ties_even((v * scale).round_ties_even() / scale, std.num.max(digits, 1))
+    let bytes: [u8] = text
+    let end = bytes.len()
+    while bytes[end - 1] == ZERO && bytes[end - 2] != POINT { end -= 1 }
+    text[0..end].clone()
+}

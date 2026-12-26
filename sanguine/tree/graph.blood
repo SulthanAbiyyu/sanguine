@@ -1,0 +1,256 @@
+namespace sanguine.tree
+
+/// Which nodes say what their numbers mean.
+@derive(Copy, Eq)
+pub enum Labels { All, Root, None }
+
+/// How a drawing calls the class of a node.
+pub enum ClassNames {
+    /// Not at all.
+    Hidden
+    /// `y[0]` and so on.
+    Numbered
+    Named { names: Vec<str> }
+}
+
+/// What the boxes of a drawn tree show.
+pub struct NodeStyle {
+    /// Nodes further down become `(...)`.
+    pub max_depth: Option<u64> = .None
+    /// Empty for `x[0]` and so on.
+    pub feature_names: Vec<str> = []
+    pub class_names: ClassNames = .Hidden
+    pub labels: Labels = .All
+    /// Whether the color tells the class, or how large the number is.
+    pub filled: bool = false
+    pub impurity: bool = true
+    pub node_ids: bool = false
+    /// Shares instead of numbers of rows.
+    pub proportion: bool = false
+    pub rounded: bool = false
+    /// The most decimals of a number.
+    pub precision: u64 = 3
+    /// One color per class as red, green and blue. Empty for a color wheel.
+    pub fill_colors: Vec<[f64; 3]> = []
+}
+
+/// What a Graphviz file adds to that.
+pub struct GraphStyle {
+    pub node: NodeStyle = NodeStyle {}
+    /// Puts all leaves on one line at the bottom.
+    pub leaves_parallel: bool = false
+    /// Grows from left to right.
+    pub rotate: bool = false
+    /// Uses HTML for the smaller-or-equal sign and for subscripts.
+    pub special_characters: bool = false
+    pub font: str = "helvetica"
+}
+
+/// The parts of a label that depend on the output.
+priv struct Marks {
+    number: str
+    open: str
+    close: str
+    at_most: str
+    line: str
+    start: str
+    end: str
+    /// Whether a quote needs a backslash.
+    escapes: bool
+}
+
+priv fn Criterion.label(c: Criterion) -> str {
+    match c {
+        .Gini => "gini"
+        .Entropy => "entropy"
+        .SquaredError => "squared_error"
+        .AbsoluteError => "absolute_error"
+        .Poisson => "poisson"
+    }
+}
+
+priv fn check_style(t: Nodes, s: NodeStyle) fails { sanguine.Error } {
+    if t.left.is_empty() { fail .NotFitted }
+    if !s.feature_names.is_empty() && s.feature_names.len() != t.cols { fail .Shape { expected: t.cols, actual: s.feature_names.len() } }
+    if !s.fill_colors.is_empty() && s.fill_colors.len() != t.values.cols { fail .Shape { expected: t.values.cols, actual: s.fill_colors.len() } }
+    if s.class_names is .Named { names } { if names.len() != t.values.cols { fail .Shape { expected: t.values.cols, actual: names.len() } } }
+}
+
+priv fn Marks.name(m: Marks, name: str) -> str { if m.escapes { std.text.replace(name, "\"", "\\\"") } else { name.clone() } }
+
+priv fn is_all_whole(xs: [f64]) -> bool {
+    for v in xs { if v.floor() != v { return false } }
+    true
+}
+
+/// The label of one node, written like scikit-learn does.
+priv fn write_label(mut out: std.text.Builder, t: Nodes, node: u64, criterion: Criterion, s: NodeStyle, m: Marks) {
+    let is_labeled = s.labels == .All || (s.labels == .Root && node == 0)
+    let classes = t.values.cols
+    out.push_str(m.start)
+    if s.node_ids { out.push_str("${if is_labeled { "node " } else { "" }}${m.number}${node}${m.line}") }
+    if !t.is_leaf(node) {
+        let j = t.feature[node].to_u64()
+        if s.feature_names.is_empty() { out.push_str("x${m.open}${j}${m.close}") } else { out.push_str(m.name(s.feature_names[j])) }
+        out.push_str(" ${m.at_most} ${plain(t.threshold[node], s.precision)}${m.line}")
+    }
+    if s.impurity {
+        if is_labeled { out.push_str("${criterion.label()} = ") }
+        out.push_str("${plain(t.impurity[node], s.precision)}${m.line}")
+    }
+    if is_labeled { out.push_str("samples = ") }
+    if s.proportion { out.push_str("${plain(100.0 * t.samples[node].to_f64() / t.samples[0].to_f64(), 1)}%${m.line}") }
+    else { out.push_str("${t.samples[node]}${m.line}") }
+    if is_labeled { out.push_str("value = ") }
+    if classes == 1 {
+        out.push_str(plain(t.values.at(node, 0), s.precision))
+        out.push_str(m.end)
+        return
+    }
+    let scale = if s.proportion { 1.0 } else { t.weight[node] }
+    let shares: Vec<f64> = [v * scale for v in t.values.row(node)]
+    let is_whole = !s.proportion && is_all_whole(shares)
+    out.push_str("[")
+    // Like numpy, which starts a new line after 74 characters, counting three for the quotes of each number.
+    let used: u64 = 1
+    for c in 0..classes {
+        let text = if is_whole { "${shares[c].to_i64()}" } else { plain(shares[c], s.precision) }
+        let wide = text.len() + 3
+        if used + wide > 74 && used > 1 {
+            out.push_str(m.line)
+            used = 1
+        } else if c > 0 { out.push_str(", ") }
+        out.push_str(text)
+        used += wide + 1
+    }
+    out.push_str("]")
+    match s.class_names {
+        .Hidden => {}
+        .Numbered => out.push_str("${m.line}${if is_labeled { "class = " } else { "" }}y${m.open}${leader(shares)}${m.close}")
+        .Named { names } => out.push_str("${m.line}${if is_labeled { "class = " } else { "" }}${m.name(names[leader(shares)])}")
+    }
+    out.push_str(m.end)
+}
+
+/// The colors of the nodes.
+priv struct Paint {
+    wheel: Vec<[f64; 3]>
+    /// The range of the numbers.
+    least: f64
+    most: f64
+}
+
+/// Colors at equal steps around the wheel.
+priv fn wheel_of(n: u64) -> Vec<[f64; 3]> {
+    let chroma: f64 = 0.75 * 0.9
+    let low: f64 = 0.9 - chroma
+    let step = 25.0 + 360.0 / n.to_f64() - 25.0
+    let colors: Vec<[f64; 3]> = []
+    for i in 0..n {
+        let turn = (25.0 + i.to_f64() * step).floor() / 60.0
+        let other = chroma * (1.0 - (turn - 2.0 * (turn / 2.0).floor() - 1.0).abs())
+        let rgb: [f64; 3] = match turn.to_u64() {
+            0 => [chroma, other, 0.0]
+            1 => [other, chroma, 0.0]
+            2 => [0.0, chroma, other]
+            3 => [0.0, other, chroma]
+            4 => [other, 0.0, chroma]
+            5 => [chroma, 0.0, other]
+            _ => [chroma, other, 0.0]
+        }
+        colors.push([(255.0 * (rgb[0] + low)).floor(), (255.0 * (rgb[1] + low)).floor(), (255.0 * (rgb[2] + low)).floor()])
+    }
+    colors
+}
+
+priv fn paint_of(t: Nodes, s: NodeStyle) -> Paint {
+    let wheel = if s.fill_colors.is_empty() { wheel_of(t.values.cols) } else { s.fill_colors.clone() }
+    let (least, most) = (std.f64.INFINITY, -std.f64.INFINITY)
+    for v in t.values.data {
+        least = least.min(v)
+        most = most.max(v)
+    }
+    Paint { wheel, least, most }
+}
+
+/// The color of a node: the surer about the class or the larger the number, the stronger.
+priv fn color_of(p: Paint, t: Nodes, node: u64) -> str {
+    let values = t.values.row(node)
+    let (best, alpha) = (0u64, 0.0f64)
+    if values.len() > 1 {
+        best = leader(values)
+        let second: f64 = 0.0
+        for c in 0..values.len() { if c != best { second = second.max(values[c]) } }
+        alpha = (values[best] - second) / (1.0 - second)
+    } else if p.most > p.least { alpha = (values[0] - p.least) / (p.most - p.least) }
+    let out = std.text.Builder.with_capacity(7)
+    out.push_str("#")
+    for c in p.wheel[best] { out.push_hex((alpha * c + (1.0 - alpha) * 255.0).round_ties_even().to_u64(), 2, .Lower) }
+    out.finish()
+}
+
+/// A tree in the DOT language of Graphviz.
+/// sklearn: tree.export_graphviz
+pub fn export_graphviz(t: Nodes, criterion: Criterion, style: GraphStyle) -> str fails { sanguine.Error } {
+    let s = style.node
+    check_style(t, s)?
+    let marks = if style.special_characters { Marks { number: "&#35;", open: "<SUB>", close: "</SUB>", at_most: "&le;", line: "<br/>", start: "<", end: ">", escapes: true } }
+        else { Marks { number: "#", open: "[", close: "]", at_most: "<=", line: "\\n", start: "\"", end: "\"", escapes: true } }
+    let paint = paint_of(t, s)
+    let out = std.text.Builder.with_capacity(160 * t.len())
+    out.push_str("digraph Tree {\nnode [shape=box")
+    if s.filled || s.rounded { out.push_str(", style=\"${if !s.rounded { "filled" } else if s.filled { "filled, rounded" } else { "rounded" }}\", color=\"black\"") }
+    out.push_str(", fontname=\"${style.font}\"] ;\n")
+    if style.leaves_parallel { out.push_str("graph [ranksep=equally, splines=polyline] ;\n") }
+    out.push_str("edge [fontname=\"${style.font}\"] ;\n")
+    if style.rotate { out.push_str("rankdir=LR ;\n") }
+    let limit = s.max_depth.unwrap_or(t.len())
+    // The nodes of every level that split, and all others.
+    let ranks: Vec<Vec<u64>> = []
+    let leaves: Vec<u64> = []
+    // A node, its level and its parent.
+    let open: Vec<(u64, u64, u64)> = [(0, 0, 0)]
+    while !open.is_empty() {
+        let (node, level, parent) = open[open.len() - 1]
+        open.truncate(open.len() - 1)
+        let is_cut = level > limit
+        if is_cut { out.push_str("${node} [label=\"(...)\"") }
+        else {
+            out.push_str("${node} [label=")
+            write_label(mut out, t, node, criterion, s, marks)
+        }
+        if s.filled { out.push_str(", fillcolor=\"${if is_cut { "#C0C0C0" } else { color_of(paint, t, node) }}\"") }
+        out.push_str("] ;\n")
+        if node != 0 {
+            out.push_str("${parent} -> ${node}")
+            if parent == 0 && !is_cut {
+                let is_first = node == 1
+                out.push_str(" [labeldistance=2.5, labelangle=${if is_first == style.rotate { "-45" } else { "45" }}, headlabel=\"${if is_first { "True" } else { "False" }}\"]")
+            }
+            out.push_str(" ;\n")
+        }
+        if is_cut || t.is_leaf(node) {
+            leaves.push(node)
+            continue
+        }
+        if ranks.len() == level { ranks.push([]) }
+        ranks[level].push(node)
+        open.push((t.right[node].to_u64(), level + 1, node))
+        open.push((t.left[node].to_u64(), level + 1, node))
+    }
+    if style.leaves_parallel {
+        // In the order of the names, where 10 comes before 2.
+        let names: Vec<str> = ["${i}" for i in 0..ranks.len()]
+        let order: Vec<u64> = [i for i in 0..ranks.len()]
+        order.sort_by({ a, b => std.Ord.cmp(names[a], names[b]) })
+        for i in order { push_rank(mut out, ranks[i]) }
+        push_rank(mut out, leaves)
+    }
+    out.push_str("}")
+    out.finish()
+}
+
+priv fn push_rank(mut out: std.text.Builder, nodes: [u64]) {
+    let names = ["${i}" for i in nodes]
+    out.push_str("{rank=same ; ${std.text.join(names, "; ")}} ;\n")
+}
