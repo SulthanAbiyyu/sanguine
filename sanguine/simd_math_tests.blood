@@ -53,3 +53,34 @@ test "sqrt and abs work lane by lane" {
     assert std.simd.f64x4.to_array(abs(v)) == [4.0, 2.0, 0.0, 1e300]
     assert std.simd.f64x4.to_array(sqrt(abs(v))) == [2.0, 1.4142135623730951, 0.0, 1e150]
 }
+
+fn within_ulps(got: f64, want: f64, ulps: f64) -> bool { (got - want).abs() <= ulps * std.f64.EPSILON * want.abs() }
+
+test "tanh, sin and asin agree with std" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    for scale in [1e-8f64, 0.1, 1.0, 10.0, 1000.0] {
+        let xs: [f64; 4] = [0.0; 4]
+        for j in 0..4 { xs[j] = r.normal() * scale }
+        let v = std.simd.f64x4.from_array(xs)
+        let tanhs = std.simd.f64x4.to_array(tanh(v))
+        let sines = std.simd.f64x4.to_array(sin(v))
+        for j in 0..4 {
+            assert within_ulps(tanhs[j], xs[j].tanh(), 4.0)
+            // Close to a multiple of pi the reduction leaves an absolute error.
+            assert (sines[j] - xs[j].sin()).abs() < 3e-16
+            xs[j] = r.unit() * 2.0 - 1.0
+        }
+        let arcs = std.simd.f64x4.to_array(asin(std.simd.f64x4.from_array(xs)))
+        for j in 0..4 { assert within_ulps(arcs[j], xs[j].asin(), 4.0) }
+    }
+}
+
+test "tanh, sin and asin at their limits" {
+    let inf = 1.0 / 0.0
+    let ends = std.simd.f64x4.to_array(tanh(std.simd.f64x4.from_array([-inf, inf, 0.0, 0.0 / 0.0])))
+    assert ends[0] == -1.0 && ends[1] == 1.0 && ends[2] == 0.0 && ends[3].is_nan()
+    let arcs = std.simd.f64x4.to_array(asin(std.simd.f64x4.from_array([-1.0, 1.0, 0.0, 1.5])))
+    assert arcs[0] == -1.5707963267948966 && arcs[1] == 1.5707963267948966 && arcs[2] == 0.0 && arcs[3].is_nan()
+    let far = std.simd.f64x4.to_array(sin(std.simd.f64x4.from_array([1e9, inf, 0.0, 0.0 / 0.0])))
+    assert far[0] == std.f64.sin(1e9) && far[1].is_nan() && far[2] == 0.0 && far[3].is_nan()
+}

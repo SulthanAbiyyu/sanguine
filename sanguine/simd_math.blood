@@ -122,3 +122,81 @@ pub fn abs(v: simd<f64, 4>) -> simd<f64, 4> {
     let xs = std.simd.f64x4.to_array(v)
     std.simd.f64x4.from_array([xs[0].abs(), xs[1].abs(), xs[2].abs(), xs[3].abs()])
 }
+
+@inline(always)
+priv fn round(v: simd<f64, 4>) -> simd<f64, 4> { (v + splat(ROUNDER)) - splat(ROUNDER) }
+
+/// Hyperbolic tangent, within 3 units in the last place.
+@inline(always)
+pub fn tanh(v: simd<f64, 4>) -> simd<f64, 4> {
+    let size = abs(v)
+    // Past 20 the result rounds to 1.
+    let e = exp(std.simd.f64x4.min(size, splat(20.0)) * splat(2.0))
+    let large = splat(1.0) - splat(2.0) / (e + splat(1.0))
+    // The Cephes rational function, where `large` would lose digits.
+    let z = v * v
+    let p = fma(z, splat(-0.9643991794250523), -99.28772310019185)
+    p = fma(p, z, -1614.6876844170845)
+    let q = fma(z, splat(1.0), 112.81167849163293)
+    q = fma(q, z, 2235.4883906010045)
+    q = fma(q, z, 4844.063053251255)
+    let small = std.simd.f64x4.fma(v * z, p / q, v)
+    let signed = std.simd.f64x4.select(v < splat(0.0), -large, large)
+    let bounded = std.simd.f64x4.select(size < splat(0.625), small, signed)
+    std.simd.f64x4.select(v == v, bounded, v)
+}
+
+/// Sine, within 2 units in the last place. Lanes beyond 100000 use `std.f64.sin`.
+@inline(always)
+pub fn sin(v: simd<f64, 4>) -> simd<f64, 4> {
+    let limit = splat(100000.0)
+    if !((v < limit) & (v > -limit)).all() { return each_lane(v) { x => x.sin() } }
+    // Subtract the nearest multiple of pi/2, in two parts, then use the fdlibm polynomials.
+    let k = round(v * splat(0.6366197723675814))
+    let r = std.simd.f64x4.fma(-k, splat(1.5707963267948966), v)
+    r = std.simd.f64x4.fma(-k, splat(6.123233995736766e-17), r)
+    let z = r * r
+    let p = fma(z, splat(1.58969099521155e-10), -2.5050760253406863e-8)
+    p = fma(p, z, 2.7557313707070068e-6)
+    p = fma(p, z, -1.984126982985795e-4)
+    p = fma(p, z, 8.33333333332249e-3)
+    p = fma(p, z, -0.16666666666666632)
+    let sine = std.simd.f64x4.fma(r * z, p, r)
+    let q = fma(z, splat(-1.1359647557788195e-11), 2.087572321298175e-9)
+    q = fma(q, z, -2.7557314351390663e-7)
+    q = fma(q, z, 2.480158728947673e-5)
+    q = fma(q, z, -1.388888888887411e-3)
+    q = fma(q, z, 4.1666666666666602e-2)
+    let half_square = splat(0.5) * z
+    let w = splat(1.0) - half_square
+    let cosine = w + (((splat(1.0) - w) - half_square) + z * z * q)
+    // The quarter turn, from -2 to 2. Odd quarters use the cosine, and -1 and +-2 flip the sign.
+    let quarter = k - splat(4.0) * round(k * splat(0.25))
+    let odd = (quarter == splat(1.0)) | (quarter == splat(-1.0))
+    let flip = (quarter == splat(-1.0)) | (quarter == splat(2.0)) | (quarter == splat(-2.0))
+    let value = std.simd.f64x4.select(odd, cosine, sine)
+    std.simd.f64x4.select(flip, -value, value)
+}
+
+/// Arc sine, within 2 units in the last place. NaN outside -1 to 1.
+@inline(always)
+pub fn asin(v: simd<f64, 4>) -> simd<f64, 4> {
+    let size = abs(v)
+    let near = size < splat(0.5)
+    // Near 1, asin(x) = pi/2 - 2 asin(sqrt((1 - x) / 2)).
+    let z = std.simd.f64x4.select(near, v * v, (splat(1.0) - size) * splat(0.5))
+    let s = std.simd.f64x4.select(near, size, sqrt(z))
+    let p = fma(z, splat(3.479331075960212e-5), 7.915349942898145e-4)
+    p = fma(p, z, -0.04005553450067941)
+    p = fma(p, z, 0.20121253213486293)
+    p = fma(p, z, -0.3255658186224009)
+    p = fma(p, z, 0.16666666666666666)
+    let q = fma(z, splat(0.07703815055590194), -0.6882839716054533)
+    q = fma(q, z, 2.0209457602335057)
+    q = fma(q, z, -2.403394911734414)
+    q = fma(q, z, 1.0)
+    let base = std.simd.f64x4.fma(s, z * p / q, s)
+    let far = splat(1.5707963267948966) - (splat(2.0) * base - splat(6.123233995736766e-17))
+    let value = std.simd.f64x4.select(near, base, far)
+    std.simd.f64x4.select(v < splat(0.0), -value, value)
+}
