@@ -260,3 +260,25 @@ pub fn jaccard_score(y_true: [f64], y_pred: [f64], weights: [f64], average: Aver
         ratio(c.true_positive, c.true_positive + c.false_positive + c.false_negative)
     }?
 }
+
+/// How much a prediction shifts the odds of the positive class.
+@derive(Copy, Eq)
+pub struct LikelihoodRatios {
+    /// For a positive prediction, 1 or more when it helps. NaN without false positives.
+    pub positive: f64
+    /// For a negative prediction, 1 or less when it helps. NaN without true negatives.
+    pub negative: f64
+}
+
+/// Likelihood ratios for two classes. The larger label is the positive one.
+/// sklearn: metrics.class_likelihood_ratios
+pub fn class_likelihood_ratios(y_true: [f64], y_pred: [f64], weights: [f64]) -> LikelihoodRatios fails { sanguine.Error } {
+    let counts = confusion_matrix(y_true, y_pred, [], weights)?
+    if counts.rows != 2 { fail .InvalidTarget }
+    let negatives = counts.at(0, 0) + counts.at(0, 1)
+    let positives = counts.at(1, 0) + counts.at(1, 1)
+    LikelihoodRatios {
+        positive: if counts.at(0, 1) == 0.0 || positives == 0.0 { std.f64.NAN } else { counts.at(1, 1) * negatives / (counts.at(0, 1) * positives) }
+        negative: if counts.at(0, 0) == 0.0 || positives == 0.0 { std.f64.NAN } else { counts.at(1, 0) * negatives / (counts.at(0, 0) * positives) }
+    }
+}

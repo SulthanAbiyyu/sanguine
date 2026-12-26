@@ -197,3 +197,8 @@ fn jaccard_score(mut c: Case) fails { sanguine.Error } {
     let (y_true, y_pred) = label_pair(100_000, 10)
     c.run() { [sanguine.metrics.jaccard_score(y_true, y_pred, [], .Macro)?] }?
 }
+
+fn class_likelihood_ratios(mut c: Case) fails { sanguine.Error } {
+    let (y_true, y_pred) = label_pair(100_000, 2)
+    c.run() { let r = sanguine.metrics.class_likelihood_ratios(y_true, y_pred, [])?; [r.positive, r.negative] }?
+}

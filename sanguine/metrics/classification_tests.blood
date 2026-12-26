@@ -113,3 +113,12 @@ test "jaccard_score matches scikit-learn" {
     assert close(jaccard_score(LABELS, GUESSES, [], .Macro)?, 0.47222222222222215)
     assert close(jaccard_score(LABELS, GUESSES, [], .Weighted)?, 0.44791666666666663)
 }
+
+test "class_likelihood_ratios matches scikit-learn" {
+    let plain = class_likelihood_ratios(BINARY, BINARY_GUESSES, [])?
+    assert close(plain.positive, 2.0) && close(plain.negative, 0.5)
+    let weighted = class_likelihood_ratios(BINARY, BINARY_GUESSES, BINARY_WEIGHTS)?
+    assert close(weighted.positive, 1.5714285714285714) && close(weighted.negative, 0.3142857142857143)
+    assert class_likelihood_ratios([0.0, 1.0], [0.0, 1.0], [])?.positive.is_nan()
+    assert try { class_likelihood_ratios(LABELS, GUESSES, [])? } is .Err(.InvalidTarget)
+}
