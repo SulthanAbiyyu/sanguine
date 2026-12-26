@@ -461,6 +461,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "SkewedChi2Sampler" => SkewedChi2Sampler(mut c)?
             "AdditiveChi2Sampler" => AdditiveChi2Sampler(mut c)?
             "PolynomialCountSketch" => PolynomialCountSketch(mut c)?
+            "MissingIndicator" => MissingIndicator(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

@@ -1,0 +1,17 @@
+import numpy as np
+from sklearn import impute
+
+from cases import case
+
+
+def holed(rows, cols):
+    r = np.random.RandomState(0)
+    x = r.standard_normal((rows, cols))
+    x += r.standard_normal((rows, 1))
+    x[r.random_sample((rows, cols)) < 0.1] = np.nan
+    return x
+
+@case("100000 rows, 20 columns, a tenth missing", features=['impute.MissingIndicator'], tolerance=0)
+def MissingIndicator():
+    x = holed(100_000, 20)
+    return lambda: impute.MissingIndicator().fit(x).transform(x).astype(float)

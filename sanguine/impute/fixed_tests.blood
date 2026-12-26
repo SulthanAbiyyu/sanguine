@@ -1,0 +1,49 @@
+namespace sanguine.impute
+
+/// Every value within `slack`. -9 stands for NaN.
+fn near(a: [f64], b: [f64], slack: f64) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if !(((if a[i].is_nan() { -9.0 } else { a[i] }) - b[i]).abs() <= slack * (1.0 + b[i].abs())) { return false } }
+    true
+}
+
+/// A table with holes, and the first rows of another one.
+fn holes() -> (sanguine.Matrix, sanguine.Matrix) {
+    let r = sanguine.random.State.seeded(6)
+    let x = sanguine.Matrix { rows: 30, cols: 5, data: r.normals(150) }
+    let u = r.units(150)
+    for i in 0..30 {
+        x.set(i, 1, x.at(i, 0) * 2.0 + 0.3 * x.at(i, 1))
+        // Halves do not come up, so this rounds like numpy.
+        x.set(i, 3, x.at(i, 3).round())
+        x.set(i, 4, x.at(i, 4) - x.at(i, 2))
+    }
+    for t in 0..150 { if u[t] < 0.15 { x.data[t] = std.f64.NAN } }
+    (x, sanguine.Matrix { rows: 6, cols: 5, data: [v * 0.5 + 0.1 for v in x.data[..30]] })
+}
+
+/// `x` without any value in the third column.
+fn hollow_one(x: sanguine.Matrix) -> sanguine.Matrix {
+    let out = x.clone()
+    for i in 0..x.rows { out.set(i, 2, std.f64.NAN) }
+    out
+}
+
+test "MissingIndicator says what is missing" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = sanguine.Matrix { rows: 2, cols: 3, data: [1.0, std.f64.NAN, 3.0, 4.0, 5.0, 6.0] }
+        let y = sanguine.Matrix { rows: 1, cols: 3, data: [std.f64.NAN, std.f64.NAN, 0.0] }
+        let m = MissingIndicator {}
+        assert (try m.transform(x)).is_err()
+        m.fit(x)?
+        assert m.places == [1] && m.transform(x)?.data == [1.0, 0.0]
+        // The first column had no missing value.
+        assert (try m.transform(y)).is_err()
+        m.surprise = .Ignore
+        assert m.transform(y)?.data == [1.0]
+        let all = MissingIndicator { missing: 4.0, which: .All }
+        all.fit(sanguine.Matrix { rows: 1, cols: 3, data: [4.0, 1.0, 4.0] })?
+        assert all.transform(sanguine.Matrix { rows: 1, cols: 3, data: [1.0, 4.0, 4.0] })?.data == [0.0, 1.0, 1.0]
+        assert (try all.transform(x)).is_err()
+    }
+}
