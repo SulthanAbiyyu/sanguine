@@ -202,3 +202,8 @@ def TheilSenRegressor():
 def BayesianRidge():
     x, y = regression(20_000, 50)
     return lambda: linear_model.BayesianRidge().fit(x, y).coef_
+
+@case("20000 rows, 50 columns", features=['linear_model.ARDRegression'], tolerance=1e-8)
+def ARDRegression():
+    x, y = regression(20_000, 50)
+    return lambda: linear_model.ARDRegression().fit(x, y).coef_

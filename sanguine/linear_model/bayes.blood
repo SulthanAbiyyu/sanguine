@@ -166,3 +166,102 @@ priv fn deviations_of(x: sanguine.Matrix, center: [f64], covariance: sanguine.Ma
     sanguine.linalg.Products.multiply(x.rows, x.cols, x.cols, near.data, .AsStored, covariance.data, .AsStored, mut spread.data)
     [(sanguine.kernel.dot(spread.row(i), near.row(i)) + 1.0 / noise).sqrt() for i in 0..x.rows]
 }
+
+/// Like `BayesianRidge` with a penalty for every column, which drops the columns that do not help.
+/// sklearn: linear_model.ARDRegression
+pub struct ARDRegression {
+    pub fit_intercept: bool = true
+    /// Total change of the coefficients at which `fit` stops.
+    pub tolerance: f64 = 1e-3
+    pub max_rounds: u64 = 300
+    pub priors: Priors = Priors {}
+    /// Columns with a larger penalty are dropped.
+    pub drop_above: f64 = 1e4
+    pub coef: Vec<f64> = []
+    pub intercept: f64 = 0.0
+    /// One over the variance of the noise.
+    pub noise_precision: f64 = 0.0
+    /// The penalty of every column.
+    pub coef_precisions: Vec<f64> = []
+    /// The columns that are left.
+    pub kept: Vec<u64> = []
+    /// Covariance of their coefficients.
+    pub covariance: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub x_mean: Vec<f64> = []
+    pub rounds: u64 = 0
+}
+
+pub fn ARDRegression.fit(mut m: ARDRegression, x: sanguine.Matrix, y: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    m.priors.check()?
+    if x.cols == 0 || x.rows < 2 { fail .Empty }
+    let errors = Errors.new(x, y, [], m.fit_intercept)?
+    let p = x.cols
+    let noise = 1.0 / (variance(y, []) + std.f64.EPSILON)
+    let penalties: Vec<f64> = Vec.filled(p, 1.0)
+    let kept = [j for j in 0..p]
+    let coef: Vec<f64> = Vec.filled(p, 0.0)
+    let before: Vec<f64> = []
+    m.rounds = 0
+    while m.rounds < m.max_rounds && !kept.is_empty() {
+        let (found, roots) = weigh_columns(errors.moments, kept, penalties, noise)?
+        for k in 0..kept.len() { coef[kept[k]] = found[k] }
+        let error = errors.at(coef)
+        let decided: f64 = 0.0
+        let count = kept.len()
+        let variances: Vec<f64> = Vec.filled(count, 0.0)
+        for i in 0..count {
+            for k in 0..i + 1 { variances[k] += roots[i * count + k] * roots[i * count + k] }
+        }
+        for k in 0..count {
+            let j = kept[k]
+            let share = 1.0 - penalties[j] * variances[k]
+            decided += share
+            penalties[j] = (share + 2.0 * m.priors.coef_shape) / (coef[j] * coef[j] + 2.0 * m.priors.coef_rate)
+        }
+        noise = (x.rows.to_f64() - decided + 2.0 * m.priors.noise_shape) / (error + 2.0 * m.priors.noise_rate)
+        kept = [j for j in kept if penalties[j] < m.drop_above]
+        for j in 0..p { if !(penalties[j] < m.drop_above) { coef[j] = 0.0 } }
+        m.rounds += 1
+        if m.rounds > 1 {
+            let change: f64 = 0.0
+            for j in 0..p { change += (before[j] - coef[j]).abs() }
+            if change < m.tolerance { break }
+        }
+        before = coef.clone()
+    }
+    let count = kept.len()
+    m.covariance = sanguine.Matrix.zeros(count, count)
+    if count > 0 {
+        let (found, roots) = weigh_columns(errors.moments, kept, penalties, noise)?
+        for k in 0..count { coef[kept[k]] = found[k] }
+        sanguine.linalg.Products.multiply(count, count, count, roots, .Flipped, roots, .AsStored, mut m.covariance.data)
+    }
+    if !sanguine.kernel.all_finite(coef) { fail .NonFinite }
+    m.noise_precision = noise
+    m.coef_precisions = penalties
+    m.kept = kept
+    m.intercept = errors.moments.y_mean[0] - sanguine.kernel.dot(errors.moments.x_mean, coef)
+    m.x_mean = errors.moments.x_mean.clone()
+    m.coef = coef
+}
+
+/// The most likely coefficients of the columns `kept`, and a root of their covariance.
+priv fn weigh_columns(moments: Moments, kept: [u64], penalties: [f64], noise: f64) -> (Vec<f64>, Vec<f64>) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (count, p) = (kept.len(), penalties.len())
+    let system = Vec.with_capacity<f64>(count * count)
+    for a in kept {
+        for b in kept { system.push(noise * moments.gram[a * p + b] + (if a == b { penalties[a] } else { 0.0 })) }
+    }
+    let factor = sanguine.linalg.Cholesky.new(system, count)?
+    let coef = [noise * moments.products[0][j] for j in kept]
+    factor.solve(mut coef)
+    (coef, factor.inverse_factor())
+}
+
+pub fn ARDRegression.predict(m: ARDRegression, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
+
+/// Standard deviation of the target of each row, from the noise and from what is unknown about the line.
+pub fn ARDRegression.deviations(m: ARDRegression, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if x.cols != m.coef.len() { fail .Shape { expected: m.coef.len(), actual: x.cols } }
+    deviations_of(x.select_columns(m.kept), [m.x_mean[j] for j in m.kept], m.covariance, m.noise_precision)
+}
