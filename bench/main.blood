@@ -394,6 +394,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "check_symmetric" => check_symmetric(mut c)?
             "type_of_target" => type_of_target(mut c)?
             "is_multilabel" => is_multilabel(mut c)
+            "unique_labels" => unique_labels(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

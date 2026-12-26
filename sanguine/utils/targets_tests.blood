@@ -22,3 +22,12 @@ test "is_multilabel wants several columns of up to two whole numbers" {
         assert !is_multilabel(pairs([std.f64.NAN, 0.0]))
     }
 }
+
+test "unique_labels matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        assert unique_labels([column([3.0, 5.0, 5.0]), column([7.0, 1.0, 3.0])])? == [1.0, 3.0, 5.0, 7.0]
+        assert unique_labels([pairs([1.0, 0.0]), pairs([0.0, 0.0])])? == [0.0, 1.0]
+        assert (try unique_labels([])) == .Err(.Empty) && (try unique_labels([column([0.5])])) == .Err(.InvalidTarget)
+        assert (try unique_labels([pairs([1.0, 0.0]), column([1.0])])) == .Err(.InvalidTarget)
+    }
+}

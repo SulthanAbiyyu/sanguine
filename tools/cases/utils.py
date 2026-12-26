@@ -128,3 +128,8 @@ def type_of_target():
 def is_multilabel():
     y = (labels(1_000_000) > 2.0).astype(float).reshape(100_000, 10)
     return lambda: [float(multiclass.is_multilabel(y))]
+
+@case("1000000 labels, 5 classes", features=['utils.multiclass.unique_labels'], tolerance=0)
+def unique_labels():
+    y = labels(1_000_000)
+    return lambda: multiclass.unique_labels(y)
