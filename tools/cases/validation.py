@@ -54,3 +54,8 @@ def HalvingGridSearchCV():
 def HalvingRandomSearchCV():
     x, y = regression(20_000, 20)
     return lambda: model_selection.HalvingRandomSearchCV(linear_model.Ridge(), {"alpha": [0.01, 0.1, 0.5, 1.0, 5.0, 10.0, 50.0, 100.0, 1_000.0]}, min_resources=2_000, random_state=0).fit(x, y).cv_results_["mean_test_score"][-1:]
+
+@case("20000 rows, 20 columns, 2 classes, ridge", features=['model_selection.FixedThresholdClassifier'], tolerance=1e-12)
+def FixedThresholdClassifier():
+    x, y = classification(20_000, 20, 2)
+    return lambda: model_selection.FixedThresholdClassifier(linear_model.RidgeClassifier(), threshold=0.2).fit(x, y).predict(x)

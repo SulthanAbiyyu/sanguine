@@ -191,3 +191,15 @@ fn HalvingRandomSearchCV(mut c: Case) needs { sanguine.linalg.Products } fails {
  let got = sanguine.model_selection.HalvingRandomSearchCV { grid, halving: sanguine.model_selection.Halving { first_rows: .Some(2_000) } }.search<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { s, a, b => fitted(s.get("alpha")?, a, b)? }, { m, a, b => r2(m, a, b)? })?
  got.mean_scores[got.rounds.len() - 1..].to_vec() } }?
 }
+
+fn fitted_classes(x: sanguine.Matrix, y: [f64]) -> sanguine.linear_model.RidgeClassifier needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let model = sanguine.linear_model.RidgeClassifier {}
+    model.fit(x, y, [])?
+    model
+}
+
+fn FixedThresholdClassifier(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = classification(20_000, 20, 2)
+    c.run() { { let model = fitted_classes(x, y)?
+ sanguine.model_selection.FixedThresholdClassifier { threshold: 0.2 }.predict(model.decision_function(x)?.data) } }?
+}

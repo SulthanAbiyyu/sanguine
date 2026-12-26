@@ -1,0 +1,16 @@
+/// Deciding between two classes at a chosen score.
+namespace sanguine.model_selection
+
+/// Picks the second class when a score reaches `threshold`.
+/// sklearn: model_selection.FixedThresholdClassifier
+pub struct FixedThresholdClassifier {
+    /// 0.5 suits probabilities and 0 suits distances.
+    pub threshold: f64
+    /// The class below the threshold, and the one from there on.
+    pub below: f64 = 0.0
+    pub above: f64 = 1.0
+}
+
+pub fn FixedThresholdClassifier.predict(m: FixedThresholdClassifier, scores: [f64]) -> Vec<f64> {
+    [if s >= m.threshold { m.above } else { m.below } for s in scores]
+}
