@@ -1,0 +1,61 @@
+namespace sanguine
+
+/// Dense row-major `f64` matrix: element `(i, j)` lives at `i * cols + j`.
+@derive(Eq)
+pub struct Matrix {
+    pub rows: u64 = 0
+    pub cols: u64 = 0
+    pub data: Vec<f64> = []
+}
+
+pub fn Matrix.zeros(rows: u64, cols: u64) -> Matrix {
+    Matrix { rows, cols, data: Vec.filled(rows * cols, 0.0) }
+}
+
+/// Takes row-major values, which must fill `rows * cols` exactly.
+pub fn Matrix.from_vec(rows: u64, cols: u64, move data: Vec<f64>) -> Matrix fails { Error } {
+    if data.len() != rows * cols { fail .Shape { expected: rows * cols, actual: data.len() } }
+    Matrix { rows, cols, data }
+}
+
+pub fn Matrix.identity(n: u64) -> Matrix {
+    let m = Matrix.zeros(n, n)
+    for i in 0..n { m.data[i * n + i] = 1.0 }
+    m
+}
+
+@inline
+pub fn Matrix.at(m: Matrix, i: u64, j: u64) -> f64 { m.data[i * m.cols + j] }
+
+@inline
+pub fn Matrix.set(mut m: Matrix, i: u64, j: u64, value: f64) { m.data[i * m.cols + j] = value }
+
+@inline
+pub fn Matrix.row(m: Matrix, i: u64) -> [f64] from { m } { m.data[i * m.cols..(i + 1) * m.cols] }
+
+pub fn Matrix.column(m: Matrix, j: u64) -> Vec<f64> { [m.data[i * m.cols + j] for i in 0..m.rows] }
+
+pub fn Matrix.transpose(m: Matrix) -> Matrix {
+    let t = Matrix.zeros(m.cols, m.rows)
+    for i in 0..m.rows {
+        for j in 0..m.cols { t.data[j * m.rows + i] = m.data[i * m.cols + j] }
+    }
+    t
+}
+
+/// The given rows, in the given order. Repeats are allowed.
+pub fn Matrix.select_rows(m: Matrix, indices: [u64]) -> Matrix {
+    let data = Vec.with_capacity<f64>(indices.len() * m.cols)
+    for i in indices {
+        for v in m.row(i) { data.push(v) }
+    }
+    Matrix { rows: indices.len(), cols: m.cols, data }
+}
+
+/// Fails when the matrix is empty or holds a NaN or an infinity.
+pub fn Matrix.check_finite(m: Matrix) fails { Error } {
+    if m.rows == 0 || m.cols == 0 { fail .Empty }
+    for v in m.data {
+        if !v.is_finite() { fail .NonFinite }
+    }
+}

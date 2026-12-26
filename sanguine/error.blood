@@ -1,0 +1,26 @@
+namespace sanguine
+
+/// Why a call failed.
+@derive(Eq, Show)
+pub enum Error {
+    /// Two inputs disagree on a length.
+    Shape { expected: u64, actual: u64 }
+    /// The input has no rows, or no usable rows.
+    Empty
+    /// `predict` or `transform` ran before `fit`.
+    NotFitted
+    /// A parameter is outside its allowed range.
+    InvalidParameter { name: str }
+    /// The input holds a NaN or an infinity.
+    NonFinite
+    /// The matrix has no usable inverse or factorization.
+    Singular
+    /// The targets do not suit the call, such as one class where two are needed.
+    InvalidTarget
+}
+
+/// Fails unless both lengths match and are not zero.
+pub fn check_paired(expected: u64, actual: u64) fails { Error } {
+    if expected != actual { fail .Shape { expected, actual } }
+    if expected == 0 { fail .Empty }
+}

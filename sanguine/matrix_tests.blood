@@ -1,0 +1,36 @@
+namespace sanguine
+
+test "from_vec rejects a wrong length" {
+    let bad = try { Matrix.from_vec(2, 2, [1.0, 2.0, 3.0])? }
+    assert bad is .Err(.Shape { expected: 4, actual: 3 })
+}
+
+test "rows, columns and cells follow row-major order" {
+    let m = Matrix.from_vec(2, 3, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0])?
+    assert m.at(1, 0) == 4.0
+    assert m.row(1)[2] == 6.0
+    assert m.column(1) == [2.0, 5.0]
+    m.set(0, 2, 9.0)
+    assert m.data[2] == 9.0
+}
+
+test "transposing twice returns the original" (seed: u64) {
+    let r = random.State.seeded(seed)
+    let rows = 1 + r.below(6)
+    let cols = 1 + r.below(6)
+    let m = Matrix { rows, cols, data: r.normals(rows * cols) }
+    assert m.transpose().transpose() == m
+}
+
+test "select_rows keeps order and repeats" {
+    let m = Matrix.from_vec(3, 1, [1.0, 2.0, 3.0])?
+    assert m.select_rows([2, 0, 2]).data == [3.0, 1.0, 3.0]
+    assert Matrix.identity(2).data == [1.0, 0.0, 0.0, 1.0]
+}
+
+test "check_finite rejects NaN, infinity and empty input" {
+    let nan = Matrix.from_vec(1, 1, [0.0 / 0.0])?
+    assert try { nan.check_finite()? } is .Err(.NonFinite)
+    assert try { Matrix.zeros(0, 3).check_finite()? } is .Err(.Empty)
+    Matrix.identity(3).check_finite()?
+}
