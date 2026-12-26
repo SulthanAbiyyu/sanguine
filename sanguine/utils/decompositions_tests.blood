@@ -37,3 +37,18 @@ fn low_rank(seed: u64) -> sanguine.Matrix {
     }
     out
 }
+
+test "randomized_svd agrees with svd on low-rank matrices" (seed: u64) {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for x in [low_rank(seed), low_rank(seed).transpose()] {
+            let fast = randomized_svd(x, 3, 0)?
+            let full = sanguine.linalg.svd(x)?
+            full.fix_signs(false)
+            for k in 0u64..3 {
+                assert (fast.s[k] - full.s[k]).abs() < 1e-9
+                for j in 0..x.cols { assert (fast.vt.at(k, j) - full.vt.at(k, j)).abs() < 1e-7 }
+            }
+        }
+        assert try { randomized_svd(low_rank(seed), 9, 0)? } is .Err(.InvalidParameter { .. })
+    }
+}

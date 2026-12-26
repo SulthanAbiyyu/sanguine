@@ -75,3 +75,8 @@ def fast_logdet():
 def randomized_range_finder():
     x = np.random.RandomState(0).randn(2_000, 200)
     return lambda: np.array([np.sum((utils.extmath.randomized_range_finder(x, size=20, n_iter=4, random_state=0).T @ x[:, 0]) ** 2)])
+
+@case("2000 rows, 200 columns", features=['utils.extmath.randomized_svd'], tolerance=1e-9)
+def randomized_svd():
+    x = np.random.RandomState(0).randn(2_000, 200)
+    return lambda: utils.extmath.randomized_svd(x, 10, random_state=0)[1]

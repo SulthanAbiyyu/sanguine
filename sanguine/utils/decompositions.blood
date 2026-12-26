@@ -34,3 +34,29 @@ pub fn randomized_range_finder(x: sanguine.Matrix, size: u64, rounds: u64, seed:
     sanguine.linalg.Products.multiply(rows, cols, kept, x.data, .AsStored, q, .AsStored, mut ahead)
     sanguine.linalg.orthonormal(ahead, rows, kept)
 }
+
+/// The `count` largest singular values and their vectors, much faster than a full decomposition.
+/// sklearn: utils.extmath.randomized_svd
+pub fn randomized_svd(x: sanguine.Matrix, count: u64, seed: u64) -> sanguine.linalg.Svd needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let short = std.num.min(x.rows, x.cols)
+    if count == 0 || count > short { fail .InvalidParameter { name: "count" } }
+    let turned = x.rows < x.cols
+    let work = if turned { x.transpose() } else { x.clone() }
+    let rounds: u64 = if count.to_f64() < 0.1 * short.to_f64() { 7 } else { 4 }
+    let q = randomized_range_finder(work, std.num.min(count + 10, short), rounds, seed)?
+    let small = sanguine.Matrix.zeros(q.cols, work.cols)
+    sanguine.linalg.Products.multiply(q.cols, work.rows, work.cols, q.data, .Flipped, work.data, .AsStored, mut small.data)
+    let parts = sanguine.linalg.svd(small)?
+    let u = sanguine.Matrix.zeros(work.rows, parts.s.len())
+    sanguine.linalg.Products.multiply(work.rows, q.cols, u.cols, q.data, .AsStored, parts.u.data, .AsStored, mut u.data)
+    let whole = sanguine.linalg.Svd { u, s: parts.s.clone(), vt: parts.vt.clone() }
+    whole.fix_signs(turned)
+    let left = first_columns(whole.u, count)
+    let right = whole.vt.select_rows([k for k in 0..count])
+    let s = [whole.s[k] for k in 0..count]
+    if turned { sanguine.linalg.Svd { u: right.transpose(), s, vt: left.transpose() } } else { sanguine.linalg.Svd { u: left, s, vt: right } }
+}
+
+priv fn first_columns(x: sanguine.Matrix, count: u64) -> sanguine.Matrix {
+    sanguine.Matrix { rows: x.rows, cols: count, data: [x.at(i / count, i % count) for i in 0..x.rows * count] }
+}
