@@ -230,3 +230,10 @@ fn TweedieRegressor(mut c: Case) needs { sanguine.linalg.Products } fails { sang
  model.fit(x, y, [])?
  model.coef.clone() } }?
 }
+
+fn LogisticRegression(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = classification(20_000, 20, 2)
+    c.run() { { let model = sanguine.linear_model.LogisticRegression { tolerance: 1e-8 }
+ model.fit(x, y, [])?
+ model.coef.data.clone() } }?
+}

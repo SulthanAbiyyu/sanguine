@@ -162,3 +162,8 @@ def GammaRegressor():
 def TweedieRegressor():
     x, y = counts(20_000, 20)
     return lambda: linear_model.TweedieRegressor(power=1.5, alpha=0.1, tol=1e-8).fit(x, y).coef_
+
+@case("20000 rows, 20 columns, 2 classes, tolerance 1e-8", features=['linear_model.LogisticRegression'], tolerance=1e-5)
+def LogisticRegression():
+    x, y = classification(20_000, 20, 2)
+    return lambda: linear_model.LogisticRegression(tol=1e-8).fit(x, y).coef_
