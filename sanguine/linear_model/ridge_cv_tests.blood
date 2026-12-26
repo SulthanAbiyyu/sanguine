@@ -36,3 +36,18 @@ test "RidgeCV finds the error of leaving out each row" (seed: u64) {
         assert close(model.errors, [sum / x.rows.to_f64()], 1e-9)
     }
 }
+
+test "RidgeClassifierCV matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = sparse_line(30)
+        let three: Vec<f64> = [if v > 5.0 { 2.0 } else if v > 3.0 { 1.0 } else { 0.0 } for v in y]
+        let model = RidgeClassifierCV { alphas: [0.01, 0.3, 1.0, 20.0] }
+        model.fit(x, three, [])?
+        assert close(model.best.coef.data, [-0.39820004550787025, 0.16650217551254154, -0.06994291635596807, -0.0664310060544176, -0.11532330956738282, -0.08223678625640769, -0.009020232360184783, 0.030898385835628137, 0.07131251242422071, 0.13840982703254628, 0.1401622995838474, 0.04345623833960473, 0.40722027786805515, -0.19740056134816972, -0.001369596068252683, -0.07197882097812863, -0.024838990016464595, 0.038780547916802896], 1e-10) && close(model.best.intercept, [-0.2701804755713497, -0.6014355052118583, -0.1283840192167919], 1e-10) && model.best.alpha == 20.0
+        assert close(model.predict(x)?, [2.0, 2.0, 2.0, 2.0, 2.0, 0.0, 0.0, 2.0, 2.0, 2.0, 2.0, 0.0, 0.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 0.0, 2.0, 2.0, 0.0, 0.0, 0.0, 2.0, 0.0, 2.0, 0.0, 0.0], 0.0)
+        let two: Vec<f64> = [if v > 3.0 { 1.0 } else { 0.0 } for v in y]
+        let other = RidgeClassifierCV { class_weight: .Balanced }
+        other.fit(x, two, [])?
+        assert close(other.best.coef.data, [0.6948089189984457, -0.19871607547245135, 0.08290678492835069, 0.17694921482313355, 0.20041513842655467, 0.04423076214545721], 1e-10) && other.best.alpha == 1.0
+    }
+}

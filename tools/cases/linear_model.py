@@ -212,3 +212,8 @@ def ARDRegression():
 def RidgeCV():
     x, y = regression(20_000, 50)
     return lambda: linear_model.RidgeCV(alphas=[0.01, 0.1, 1, 10, 100]).fit(x, y).coef_
+
+@case("20000 rows, 50 columns, 4 classes, 5 penalties", features=['linear_model.RidgeClassifierCV'], tolerance=1e-9)
+def RidgeClassifierCV():
+    x, y = classification(20_000, 50, 4)
+    return lambda: linear_model.RidgeClassifierCV(alphas=[0.01, 0.1, 1, 10, 100]).fit(x, y).coef_

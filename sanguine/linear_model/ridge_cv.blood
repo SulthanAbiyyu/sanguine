@@ -109,3 +109,28 @@ pub fn RidgeCV.fit(mut m: RidgeCV, x: sanguine.Matrix, y: [f64], weights: [f64])
 }
 
 pub fn RidgeCV.predict(m: RidgeCV, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
+
+/// `RidgeClassifier` with the penalty that predicts best when each row in turn is left out.
+/// sklearn: linear_model.RidgeClassifierCV
+pub struct RidgeClassifierCV {
+    pub alphas: Vec<f64> = [0.1, 1.0, 10.0]
+    pub fit_intercept: bool = true
+    pub class_weight: sanguine.utils.ClassWeight = .Equal
+    /// Mean squared error on rows left out, for every penalty.
+    pub errors: Vec<f64> = []
+    /// The model with the chosen penalty.
+    pub best: RidgeClassifier = RidgeClassifier {}
+}
+
+pub fn RidgeClassifierCV.fit(mut m: RidgeClassifierCV, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (classes, targets, share) = class_targets(x.rows, y, weights, m.class_weight)?
+    let found = weigh_penalties(x, targets, share, m.alphas, m.fit_intercept)?
+    let coef = sanguine.Matrix { rows: found.coefs.len(), cols: x.cols, data: Vec.with_capacity<f64>(found.coefs.len() * x.cols) }
+    for part in found.coefs {
+        for v in part { coef.data.push(v) }
+    }
+    m.errors = found.errors.clone()
+    m.best = RidgeClassifier { alpha: m.alphas[found.best], fit_intercept: m.fit_intercept, class_weight: m.class_weight.clone(), classes, coef, intercept: found.intercepts.clone() }
+}
+
+pub fn RidgeClassifierCV.predict(m: RidgeClassifierCV, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } { m.best.predict(x)? }
