@@ -10,7 +10,7 @@ fn Hyperparameter(mut c: Case) {
  out }
 }
 
-fn ConstantKernel(mut c: Case) needs { std.tasks.Tasks } {
+fn ConstantKernel(mut c: Case) {
     let r = sanguine.random.State.seeded(0)
     let x = sanguine.Matrix { rows: 1000, cols: 5, data: r.normals(5000) }
     c.run() { let k = sanguine.gaussian_process.ConstantKernel { constant_value: 2.5 }
