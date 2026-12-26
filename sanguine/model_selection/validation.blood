@@ -67,3 +67,45 @@ pub fn cross_val_predict<M, E>(x: sanguine.Matrix, y: [f64], plan: Plan, fit: (s
     if count != x.rows { fail .InvalidParameter { name: "plan" } }
     out
 }
+
+/// Scores with a row for every setting that was tried and a column for every division.
+pub struct Curve {
+    pub train_scores: sanguine.Matrix
+    pub test_scores: sanguine.Matrix
+}
+
+/// How the scores change as the model sees more rows. `sizes` counts train rows.
+/// sklearn: model_selection.learning_curve
+pub fn learning_curve<M, E>(x: sanguine.Matrix, y: [f64], plan: Plan, sizes: [u64], fit: (sanguine.Matrix, Vec<f64>) -> M fails E, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> Curve fails { sanguine.Error, E } {
+    sanguine.check_paired(x.rows, y.len())?
+    let sides = [sanguine.Matrix.zeros(sizes.len(), plan.len()), sanguine.Matrix.zeros(sizes.len(), plan.len())]
+    for k in 0..plan.len() {
+        let rows = plan.at(k)
+        let (x_train, y_train) = (rows.train.take(x), rows.train.pick(y))
+        let (x_held, y_held) = (rows.held.take(x), rows.held.pick(y))
+        for s in 0..sizes.len() {
+            if sizes[s] == 0 || sizes[s] > x_train.rows { fail .InvalidParameter { name: "sizes" } }
+            let first = Rows.Runs([(0, sizes[s])])
+            let (x_part, y_part) = (first.take(x_train), first.pick(y_train))
+            let model = fit(x_part, y_part)?
+            for side in 0u64..2 {
+                sides[side].set(s, k, if side == 0 { score(model, x_part, y_part)? } else { score(model, x_held, y_held)? })
+            }
+        }
+    }
+    Curve { train_scores: sides[0].clone(), test_scores: sides[1].clone() }
+}
+
+/// Turns shares of the train rows into counts for `learning_curve`, in rising order without repeats.
+pub fn train_counts(plan: Plan, shares: [f64]) -> Vec<u64> fails { sanguine.Error } {
+    if plan.len() == 0 { fail .Empty }
+    let most = plan.at(0).train.len()
+    let out: Vec<u64> = []
+    for share in shares {
+        if !(share > 0.0 && share <= 1.0) { fail .InvalidParameter { name: "shares" } }
+        out.push(std.num.max(1, (share * most.to_f64()).to_u64()))
+    }
+    out.sort_unstable()
+    out.dedup()
+    out
+}

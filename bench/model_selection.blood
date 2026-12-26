@@ -141,3 +141,9 @@ fn cross_val_predict(mut c: Case) needs { sanguine.linalg.Products } fails { san
     let plan = sanguine.model_selection.KFold {}.split(20_000)?
     c.run() { sanguine.model_selection.cross_val_predict<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => fitted(1.0, a, b)? }, { m, a => m.predict(a)? })? }?
 }
+
+fn learning_curve(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = regression(20_000, 20)
+    let plan = sanguine.model_selection.KFold {}.split(20_000)?
+    c.run() { sanguine.model_selection.learning_curve<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, [1_600, 5_200, 8_800, 12_400, 16_000], { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })?.test_scores.data }?
+}

@@ -63,3 +63,16 @@ test "cross_val_predict matches scikit-learn" {
         assert try { cross_val_predict<sanguine.linear_model.Ridge, sanguine.Error>(x, y, partial, { a, b => fitted(1.0, a, b)? }, { m, a => m.predict(a)? })? } is .Err(.InvalidParameter { .. })
     }
 }
+
+test "learning_curve matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = table()
+        let plan = KFold { splits: 4 }.split(40)?
+        let sizes = train_counts(plan, [0.5, 0.2, 1.0, 0.5])?
+        assert sizes == [6u64, 15, 30]
+        let got = learning_curve<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, sizes, { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })?
+        assert close(got.train_scores.data, [0.9813973490276101, 0.8106022074196741, 0.8106022074196741, 0.8106022074196741, 0.9254334360599727, 0.9099454194073124, 0.9419104396819415, 0.9419104396819415, 0.876901358985103, 0.8719812416602065, 0.9098631680664374, 0.89290302736618]) && close(got.test_scores.data, [0.6749669009740552, 0.7076652840573892, 0.6268433202885251, 0.6688000809046608, 0.8252624584683542, 0.9139221810592093, 0.8097764317003243, 0.8477137061623272, 0.8349728453420632, 0.9276139573159357, 0.8104103691552484, 0.8664593673872625])
+        assert try { train_counts(plan, [1.5])? } is .Err(.InvalidParameter { .. })
+        assert try { learning_curve<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, [31], { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })? } is .Err(.InvalidParameter { .. })
+    }
+}
