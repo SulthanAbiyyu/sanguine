@@ -127,3 +127,9 @@ def LassoLarsIC():
 def orthogonal_mp():
     x, y = regression(20_000, 100)
     return lambda: linear_model.orthogonal_mp(x, y, n_nonzero_coefs=20)
+
+@case("100 columns, 20 used", features=['linear_model.orthogonal_mp_gram'], tolerance=1e-12)
+def orthogonal_mp_gram():
+    x, y = regression(1_000, 100)
+    gram, products = x.T @ x, x.T @ y
+    return lambda: linear_model.orthogonal_mp_gram(gram, products, n_nonzero_coefs=20)

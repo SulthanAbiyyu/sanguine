@@ -176,3 +176,14 @@ fn orthogonal_mp(mut c: Case) needs { sanguine.linalg.Products } fails { sanguin
     let (x, y) = regression(20_000, 100)
     c.run() { sanguine.linear_model.orthogonal_mp(x, y, .Columns(20))? }?
 }
+
+fn orthogonal_mp_gram(mut c: Case) fails { sanguine.Error } {
+    let (x, y) = regression(1_000, 100)
+    let gram = sanguine.Matrix.zeros(100, 100)
+    let products: Vec<f64> = Vec.filled(100, 0.0)
+    for i in 0u64..1_000 {
+        sanguine.kernel.add_scaled(mut products, y[i], x.row(i))
+        for j in 0u64..100 { sanguine.kernel.add_scaled(mut gram.data[j * 100..][..100], x.at(i, j), x.row(i)) }
+    }
+    c.run() { sanguine.linear_model.orthogonal_mp_gram(gram, products, 0.0, .Columns(20))? }?
+}

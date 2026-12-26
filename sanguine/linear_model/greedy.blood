@@ -509,3 +509,10 @@ pub fn orthogonal_mp(x: sanguine.Matrix, y: [f64], until: Until) -> Vec<f64> nee
     let path = pursue(describe(x, [y.to_vec()], [], false)?, until)?
     path.row(path.rows - 1).to_vec()
 }
+
+/// `orthogonal_mp` from `x^T x`, `x^T y` and `y^T y`. The last only matters for `.Error`.
+/// sklearn: linear_model.orthogonal_mp_gram
+pub fn orthogonal_mp_gram(gram: sanguine.Matrix, products: [f64], y_square: f64, until: Until) -> Vec<f64> fails { sanguine.Error } {
+    let path = pursue(describe_gram(gram, products, y_square, 1)?, until)?
+    path.row(path.rows - 1).to_vec()
+}

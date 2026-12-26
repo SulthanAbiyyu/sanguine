@@ -139,3 +139,13 @@ test "orthogonal_mp matches scikit-learn" {
         assert try { orthogonal_mp(x, y, .Error(-1.0))? } is .Err(.InvalidParameter { .. })
     }
 }
+
+test "orthogonal_mp_gram agrees with orthogonal_mp" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = tangled(20)
+        let (gram, products) = gram_of(x, y)?
+        let square = sanguine.kernel.dot(y, y)
+        assert orthogonal_mp_gram(gram, products, square, .Columns(3))? == orthogonal_mp(x, y, .Columns(3))?
+        assert close(orthogonal_mp_gram(gram, products, square, .Error(20.0))?, [0.0, -1.5612892508795417, 0.9574534543792207, 0.8980731474139882, 0.0, 0.6060709445307594, 0.0, -0.2325277553672709], 1e-9)
+    }
+}
