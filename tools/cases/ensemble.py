@@ -93,3 +93,10 @@ def StackingClassifier():
     from sklearn.linear_model import LogisticRegression
     x, y = valleys(20_000, 20)
     return lambda: ensemble.StackingClassifier(kinds(), LogisticRegression(tol=1e-10, max_iter=1000)).fit(x, y).predict(x)
+
+@case("20000 rows, 20 columns, ridge regression and a tree, 5 splits", features=['ensemble.StackingRegressor'], tolerance=1e-9)
+def StackingRegressor():
+    from sklearn.linear_model import Ridge
+    x, y = hills(20_000, 20)
+    y = stepped(y)
+    return lambda: ensemble.StackingRegressor(numbers(), Ridge()).fit(x, y).predict(x)

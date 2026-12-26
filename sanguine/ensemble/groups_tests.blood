@@ -261,3 +261,18 @@ test "StackingClassifier matches scikit-learn" {
         assert two.predict<Sorter, Sorter, sanguine.Error>(t.q, { m, a => m.chances(a)? }, { m, a => m.classes(a)?.data.clone() })? == [0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0]
     }
 }
+
+test "StackingRegressor matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let t = groups()
+        let m = StackingRegressor {}
+        let plan = sanguine.model_selection.KFold { splits: 4 }.split(60)?
+        let got = m.train<Counter, sanguine.linear_model.Ridge, sanguine.Error>(t.x, t.z, [], 2, plan, { k, a, b, w => counter(k, a, b, w)? }, { m, a => sanguine.Matrix { rows: a.rows, cols: 1, data: m.numbers(a)? } }, { a, b, w =>
+            let last = sanguine.linear_model.Ridge { alpha: 0.5 }
+            last.fit(a, b, w)?
+            last
+        })?
+        assert near(got.transform<Counter, sanguine.linear_model.Ridge, sanguine.Error>(t.q, { m, a => sanguine.Matrix { rows: a.rows, cols: 1, data: m.numbers(a)? } })?.data, [-0.5584088030618989, 0.8432765151515151, 1.2301934604136653, 0.8432765151515151, 3.7476762380209574, 4.375, 1.8965010269538962, 0.8432765151515151, 1.0596496728578488, 0.8432765151515151, -1.281776587041576, 0.8432765151515151, 0.01910290436588913, 0.8432765151515151, 2.3175297351634603, 0.8432765151515151, -2.7707460815384484, -2.576171875], 1e-10)
+        assert near(got.predict<Counter, sanguine.linear_model.Ridge, sanguine.Error>(t.q, { m, a => sanguine.Matrix { rows: a.rows, cols: 1, data: m.numbers(a)? } }, { m, a => m.predict(a)? })?, [-0.0748202517221539, 0.9918262027087156, 3.662550364004936, 1.389183747157729, 0.8901211282847681, -0.5062060873478611, 0.26958321220009973, 1.640267393866687, -2.526392697769577], 1e-10)
+    }
+}

@@ -175,3 +175,12 @@ fn StackingClassifier(mut c: Case) needs { sanguine.linalg.Products, std.tasks.T
  let got = m.train<Sorter, Sorter, sanguine.Error>(x, y, [], 3, plan, { k, a, b, w => sorter(k, a, b, w)? }, { m, a => m.chances(a)? }, { a, b, w => sorter(0, a, b, w)? })?
  got.predict<Sorter, Sorter, sanguine.Error>(x, { m, a => m.chances(a)? }, { m, a => m.classes(a)?.data.clone() })? }?
 }
+
+fn StackingRegressor(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, raw) = hills(20_000, 20)
+    let y = stepped(raw)
+    let plan = sanguine.model_selection.KFold {}.split(x.rows)?
+    c.run() { let m = sanguine.ensemble.StackingRegressor {}
+ let got = m.train<Counter, sanguine.linear_model.Ridge, sanguine.Error>(x, y, [], 2, plan, { k, a, b, w => counter(k, a, b, w)? }, { m, a => sanguine.Matrix { rows: a.rows, cols: 1, data: m.numbers(a)? } }, { a, b, _ => fitted(1.0, a, b)? })?
+ got.predict<Counter, sanguine.linear_model.Ridge, sanguine.Error>(x, { m, a => sanguine.Matrix { rows: a.rows, cols: 1, data: m.numbers(a)? } }, { m, a => m.predict(a)? })? }?
+}

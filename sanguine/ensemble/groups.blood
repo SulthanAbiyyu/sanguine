@@ -610,3 +610,13 @@ pub struct StackingClassifier {
 /// enum for `M` to mix kinds. `tell` gives chances, decisions or classes in columns. `finish` trains the last
 /// model on what the others say about rows that `plan` held back from them.
 pub fn StackingClassifier.train<M, F, E>(m: StackingClassifier, x: sanguine.Matrix, y: [f64], weights: [f64], count: u64, plan: sanguine.model_selection.Plan, fit: (u64, sanguine.Matrix, Vec<f64>, Vec<f64>) -> M fails E, tell: (M, sanguine.Matrix) -> sanguine.Matrix fails E, finish: (sanguine.Matrix, Vec<f64>, Vec<f64>) -> F fails E) -> Stacked<M, F> fails { sanguine.Error, E } { stack<M, F, E>(x, y, weights, sanguine.labels.distinct(y)?, m.passthrough, count, plan, fit, tell, finish)? }
+
+/// Lets a last model predict a number from what models of different kinds predict.
+/// sklearn: ensemble.StackingRegressor
+pub struct StackingRegressor {
+    /// Whether the last model sees the rows as well.
+    pub passthrough: bool = false
+}
+
+/// Like `StackingClassifier.train`, but `tell` gives a single column of numbers.
+pub fn StackingRegressor.train<M, F, E>(m: StackingRegressor, x: sanguine.Matrix, y: [f64], weights: [f64], count: u64, plan: sanguine.model_selection.Plan, fit: (u64, sanguine.Matrix, Vec<f64>, Vec<f64>) -> M fails E, tell: (M, sanguine.Matrix) -> sanguine.Matrix fails E, finish: (sanguine.Matrix, Vec<f64>, Vec<f64>) -> F fails E) -> Stacked<M, F> fails { sanguine.Error, E } { stack<M, F, E>(x, y, weights, [], m.passthrough, count, plan, fit, tell, finish)? }
