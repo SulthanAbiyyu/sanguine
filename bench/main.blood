@@ -234,6 +234,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "HalvingRandomSearchCV" => HalvingRandomSearchCV(mut c)?
             "FixedThresholdClassifier" => FixedThresholdClassifier(mut c)?
             "TunedThresholdClassifierCV" => TunedThresholdClassifierCV(mut c)?
+            "Pipeline" => Pipeline(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

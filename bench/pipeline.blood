@@ -1,0 +1,9 @@
+namespace bench
+
+fn Pipeline(mut c: Case) fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 50_000, cols: 10, data: r.normals(500_000) }
+    c.run() { { let both = sanguine.pipeline.Pipeline { first: sanguine.preprocessing.StandardScaler {}, second: sanguine.preprocessing.MinMaxScaler {} }
+ both.fit(x)?
+ both.transform(x)?.data } }?
+}

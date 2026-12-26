@@ -1,0 +1,21 @@
+/// Joining transformers into one.
+namespace sanguine.pipeline
+
+/// Runs one transformer after another. Put a pipeline inside a pipeline for more than two steps, and give
+/// its result to a model at the end.
+/// sklearn: pipeline.Pipeline
+pub struct Pipeline<A, B> {
+    pub first: A
+    pub second: B
+}
+
+impl<A: sanguine.Transformer, B: sanguine.Transformer> sanguine.Transformer for Pipeline<A, B> {
+    fn fit(mut m: Self, x: sanguine.Matrix) fails { sanguine.Error } {
+        m.first.fit(x)?
+        m.second.fit(m.first.transform(x)?)?
+    }
+
+    fn transform(m: Self, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+        m.second.transform(m.first.transform(x)?)?
+    }
+}

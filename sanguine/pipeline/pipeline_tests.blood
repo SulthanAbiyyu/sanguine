@@ -1,0 +1,21 @@
+namespace sanguine.pipeline
+
+fn table() -> sanguine.Matrix {
+    sanguine.Matrix { rows: 4, cols: 2, data: [1.0, 5.0, 2.0, 3.0, 4.0, 9.0, 9.0, 1.0] }
+}
+
+fn close(a: [f64], b: [f64]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if !((a[i] - b[i]).abs() < 1e-12) { return false }
+    }
+    true
+}
+
+test "Pipeline runs its steps in order" {
+    let both = Pipeline { first: sanguine.preprocessing.PolynomialFeatures {}, second: sanguine.preprocessing.MinMaxScaler {} }
+    assert try { both.transform(table())? } is .Err(.NotFitted)
+    let got = sanguine.fit_transform(mut both, table())?
+    assert got.cols == 6 && close(got.data, [0.0, 0.0, 0.5, 0.0, 0.0, 0.3, 0.0, 0.125, 0.25, 0.037500000000000006, 0.03225806451612903, 0.1, 0.0, 0.375, 1.0, 0.1875, 0.9999999999999999, 1.0, 0.0, 1.0, 0.0, 1.0, 0.1290322580645161, 0.0])
+    assert close(both.transform(table())?.data, got.data)
+}
