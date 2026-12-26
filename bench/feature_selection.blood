@@ -67,3 +67,10 @@ fn GenericUnivariateSelect(mut c: Case) needs { std.tasks.Tasks } fails { sangui
  m.fit(x, y)?
  [j.to_f64() for j in m.selection.places()] }?
 }
+
+fn SelectPercentile(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = kinds(20_000, 100)
+    c.run() { let m = sanguine.feature_selection.SelectPercentile {}
+ m.fit(x, y)?
+ [j.to_f64() for j in m.selection.places()] }?
+}

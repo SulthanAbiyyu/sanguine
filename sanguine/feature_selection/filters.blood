@@ -186,3 +186,19 @@ pub fn GenericUnivariateSelect.fit(mut m: GenericUnivariateSelect, x: sanguine.M
 }
 
 pub fn GenericUnivariateSelect.transform(m: GenericUnivariateSelect, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } { m.selection.transform(x)? }
+
+/// Keeps a share of the columns, those with the highest scores.
+/// sklearn: feature_selection.SelectPercentile
+pub struct SelectPercentile {
+    pub rating: Rating = .Classes
+    pub percentile: f64 = 10.0
+    pub rated: Rated = Rated {}
+    pub selection: SelectorMixin = SelectorMixin {}
+}
+
+pub fn SelectPercentile.fit(mut m: SelectPercentile, x: sanguine.Matrix, y: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    m.rated = m.rating.rate(x, y)?
+    m.selection = Rule.Percentile(m.percentile).apply(m.rated)?
+}
+
+pub fn SelectPercentile.transform(m: SelectPercentile, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } { m.selection.transform(x)? }
