@@ -11,33 +11,54 @@ priv fn check_table(x: sanguine.Matrix, cols: u64) fails { sanguine.Error } {
     }
 }
 
-/// Every value of `x` combined with the entries of `a` and `b` for its column.
-priv fn by_column(x: sanguine.Matrix, a: [f64], b: [f64], term: (simd<f64, 4>, simd<f64, 4>, simd<f64, 4>) -> simd<f64, 4>) -> sanguine.Matrix
-    requires a.len() == x.cols && b.len() == x.cols
+/// `(x - first) / second`, with one of each per column.
+priv fn divided(x: sanguine.Matrix, first: [f64], second: [f64]) -> sanguine.Matrix
+    requires first.len() == x.cols && second.len() == x.cols
 {
     let data: Vec<f64> = Vec.filled(x.data.len(), 0.0)
     let wide = x.cols & ~3
-    for i in 0..x.rows {
-        let row = x.row(i)
-        let start = i * x.cols
+    let start: u64 = 0
+    while start < x.data.len() {
+        let row = x.data[start..][..x.cols]
         let j: u64 = 0
         while j < wide {
-            std.simd.f64x4.store_slice(term(std.simd.f64x4.load_slice(row, j), std.simd.f64x4.load_slice(a, j), std.simd.f64x4.load_slice(b, j)), mut data, start + j)
+            let v = std.simd.f64x4.load_slice(row, j)
+            let (a, b) = (std.simd.f64x4.load_slice(first, j), std.simd.f64x4.load_slice(second, j))
+            std.simd.f64x4.store_slice((v - a) / b, mut data, start + j)
             j += 4
         }
         while j < x.cols {
-            data[start + j] = std.simd.f64x4.to_array(term(std.simd.f64x4.splat(row[j]), std.simd.f64x4.splat(a[j]), std.simd.f64x4.splat(b[j])))[0]
+            data[start + j] = (row[j] - first[j]) / second[j]
             j += 1
         }
+        start += x.cols
     }
     sanguine.Matrix { rows: x.rows, cols: x.cols, data }
 }
 
-/// `(x - shift) * factor`, or `(x - shift) / factor` if `divide`, with one of each per column.
-priv fn rescale(x: sanguine.Matrix, shift: [f64], factor: [f64], divide: bool) -> sanguine.Matrix
-    requires shift.len() == x.cols && factor.len() == x.cols
+/// `x * first + second`, with one of each per column.
+priv fn stretched(x: sanguine.Matrix, first: [f64], second: [f64]) -> sanguine.Matrix
+    requires first.len() == x.cols && second.len() == x.cols
 {
-    if divide { by_column(x, shift, factor) { v, a, b => (v - a) / b } } else { by_column(x, shift, factor) { v, a, b => (v - a) * b } }
+    let data: Vec<f64> = Vec.filled(x.data.len(), 0.0)
+    let wide = x.cols & ~3
+    let start: u64 = 0
+    while start < x.data.len() {
+        let row = x.data[start..][..x.cols]
+        let j: u64 = 0
+        while j < wide {
+            let v = std.simd.f64x4.load_slice(row, j)
+            let (a, b) = (std.simd.f64x4.load_slice(first, j), std.simd.f64x4.load_slice(second, j))
+            std.simd.f64x4.store_slice(v * a + b, mut data, start + j)
+            j += 4
+        }
+        while j < x.cols {
+            data[start + j] = row[j] * first[j] + second[j]
+            j += 1
+        }
+        start += x.cols
+    }
+    sanguine.Matrix { rows: x.rows, cols: x.cols, data }
 }
 
 /// Subtracts each column's mean and divides by its standard deviation.
@@ -127,7 +148,7 @@ impl sanguine.Transformer for StandardScaler {
     fn transform(m: Self, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
         if m.mean.is_empty() { fail .NotFitted }
         check_table(x, m.mean.len())?
-        rescale(x, m.shift(), m.scale, true)
+        divided(x, m.shift(), m.scale)
     }
 }
 
@@ -136,7 +157,7 @@ pub fn StandardScaler.inverse_transform(m: StandardScaler, x: sanguine.Matrix) -
     if m.mean.is_empty() { fail .NotFitted }
     check_table(x, m.mean.len())?
     let shift = m.shift()
-    rescale(x, [-shift[j] / m.scale[j] for j in 0..shift.len()], m.scale, false)
+    stretched(x, m.scale, shift)
 }
 
 /// `StandardScaler` for one table.
@@ -227,7 +248,7 @@ impl sanguine.Transformer for MinMaxScaler {
     fn transform(m: Self, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
         if m.scale.is_empty() { fail .NotFitted }
         check_table(x, m.scale.len())?
-        let out = by_column(x, m.scale, m.offset) { v, scale, offset => v * scale + offset }
+        let out = stretched(x, m.scale, m.offset)
         if m.clip { clip(mut out.data, m.low, m.high) }
         out
     }
@@ -237,7 +258,7 @@ impl sanguine.Transformer for MinMaxScaler {
 pub fn MinMaxScaler.inverse_transform(m: MinMaxScaler, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
     if m.scale.is_empty() { fail .NotFitted }
     check_table(x, m.scale.len())?
-    rescale(x, m.offset, m.scale, true)
+    divided(x, m.offset, m.scale)
 }
 
 /// `MinMaxScaler` for one table.
@@ -275,7 +296,7 @@ impl sanguine.Transformer for MaxAbsScaler {
     fn transform(m: Self, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
         if m.max_abs.is_empty() { fail .NotFitted }
         check_table(x, m.max_abs.len())?
-        let out = rescale(x, Vec.filled(x.cols, 0.0f64), [usable(v) for v in m.max_abs], true)
+        let out = divided(x, Vec.filled(x.cols, 0.0f64), [usable(v) for v in m.max_abs])
         if m.clip { clip(mut out.data, -1.0, 1.0) }
         out
     }
@@ -285,7 +306,7 @@ impl sanguine.Transformer for MaxAbsScaler {
 pub fn MaxAbsScaler.inverse_transform(m: MaxAbsScaler, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
     if m.max_abs.is_empty() { fail .NotFitted }
     check_table(x, m.max_abs.len())?
-    rescale(x, Vec.filled(x.cols, 0.0f64), [usable(v) for v in m.max_abs], false)
+    stretched(x, [usable(v) for v in m.max_abs], Vec.filled(x.cols, 0.0f64))
 }
 
 /// `MaxAbsScaler` for one table.
@@ -346,7 +367,7 @@ impl sanguine.Transformer for RobustScaler {
     fn transform(m: Self, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
         if m.scale.is_empty() { fail .NotFitted }
         check_table(x, m.scale.len())?
-        rescale(x, m.center, m.scale, true)
+        divided(x, m.center, m.scale)
     }
 }
 
@@ -354,7 +375,7 @@ impl sanguine.Transformer for RobustScaler {
 pub fn RobustScaler.inverse_transform(m: RobustScaler, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
     if m.scale.is_empty() { fail .NotFitted }
     check_table(x, m.scale.len())?
-    rescale(x, [-m.center[j] / m.scale[j] for j in 0..x.cols], m.scale, false)
+    stretched(x, m.scale, m.center)
 }
 
 /// `RobustScaler` for one table.
