@@ -173,3 +173,8 @@ def inplace_csr_row_normalize_l1():
 def inplace_csr_row_normalize_l2():
     x = scattered(100_000)
     return lambda: (sparsefuncs_fast.inplace_csr_row_normalize_l2(x), x.data[:1_980_000:99])[1]
+
+@case("100000 rows with 20 values each, 1000 columns", features=['utils.sparsefuncs.inplace_swap_row'], tolerance=0)
+def inplace_swap_row():
+    x = scattered(100_000)
+    return lambda: (sparsefuncs.inplace_swap_row(x, 7, 99_000), x.data[:1_980_000:99])[1]

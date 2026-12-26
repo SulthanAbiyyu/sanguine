@@ -198,3 +198,9 @@ fn inplace_csr_row_normalize_l2(mut c: Case) needs { std.tasks.Tasks } {
     c.run() { sanguine.utils.inplace_csr_row_normalize_l2(mut x)
  [x.values[k * 99] for k in 0u64..20_000] }
 }
+
+fn inplace_swap_row(mut c: Case) {
+    let x = scattered(100_000)
+    c.run() { sanguine.utils.inplace_swap_row(mut x, 7, 99_000)
+ [x.values[k * 99] for k in 0u64..20_000] }
+}

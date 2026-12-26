@@ -74,3 +74,16 @@ test "inplace_csr_row_normalize_l2 makes rows one long" {
         assert alike(x.values, [0.6, -0.8, 0.0])
     }
 }
+
+test "inplace_swap_row swaps rows of different lengths" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for a in 0u64..4 {
+            for b in 0u64..4 {
+                let x = holes()
+                let wanted = x.to_dense().select_rows([if i == a { b } else if i == b { a } else { i } for i in 0u64..4])
+                inplace_swap_row(mut x, a, b)
+                assert alike(x.to_dense().data, wanted.data) && x.starts[4] == 6
+            }
+        }
+    }
+}

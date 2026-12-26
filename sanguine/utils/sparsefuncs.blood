@@ -164,3 +164,34 @@ pub fn inplace_csr_row_normalize_l1(mut x: sanguine.Sparse) needs { std.tasks.Ta
 /// Divides every row by its length. Rows of zeros stay.
 /// sklearn: utils.sparsefuncs_fast.inplace_csr_row_normalize_l2
 pub fn inplace_csr_row_normalize_l2(mut x: sanguine.Sparse) needs { std.tasks.Tasks } { normalize(mut x, true) }
+
+/// Swaps two rows.
+/// sklearn: utils.sparsefuncs.inplace_swap_row
+pub fn inplace_swap_row(mut x: sanguine.Sparse, a: u64, b: u64) requires a < x.rows && b < x.rows {
+    let (first, last) = (std.num.min(a, b), std.num.max(a, b))
+    if first == last { return }
+    if x.starts[first + 1] - x.starts[first] == x.starts[last + 1] - x.starts[last] {
+        for k in 0..x.starts[first + 1] - x.starts[first] {
+            let (p, q) = (x.starts[first] + k, x.starts[last] + k)
+            let (place, value) = (x.places[p], x.values[p])
+            x.places[p] = x.places[q]
+            x.values[p] = x.values[q]
+            x.places[q] = place
+            x.values[q] = value
+        }
+        return
+    }
+    let (from, to) = (x.starts[first], x.starts[last + 1])
+    let (places, values) = (x.places[from..to].to_vec(), x.values[from..to].to_vec())
+    let (short, long) = (x.starts[first + 1] - from, to - x.starts[last])
+    // The last row, what is in between, the first row.
+    let at = from
+    for (start, end) in [(x.starts[last], to), (x.starts[first + 1], x.starts[last]), (from, x.starts[first + 1])] {
+        for k in start..end {
+            x.places[at] = places[k - from]
+            x.values[at] = values[k - from]
+            at += 1
+        }
+    }
+    for i in first + 1..last + 1 { x.starts[i] = x.starts[i] + long - short }
+}
