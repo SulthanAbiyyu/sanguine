@@ -27,3 +27,8 @@ def make_regression():
 def make_low_rank_matrix():
     pass
     return lambda: datasets.make_low_rank_matrix(1000, 200, random_state=0)
+
+@case("100000 rows, 20 columns", features=['datasets.make_classification'], tolerance=1e-9)
+def make_classification():
+    pass
+    return lambda: datasets.make_classification(100_000, random_state=0)[0]

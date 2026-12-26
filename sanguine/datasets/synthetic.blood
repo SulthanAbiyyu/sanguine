@@ -190,3 +190,115 @@ pub fn low_rank_matrix(rows: u64, cols: u64, rank: u64, tail: f64, seed: u64) ->
     let r = sanguine.random.State.seeded(seed)
     low_rank(rows, cols, rank, tail, mut r)?
 }
+
+pub struct Clusters {
+    pub rows: u64 = 100
+    pub cols: u64 = 20
+    /// Columns that tell the classes apart.
+    pub useful: u64 = 2
+    /// Mixtures of the useful columns.
+    pub redundant: u64 = 2
+    /// Copies of the columns so far.
+    pub repeated: u64 = 0
+    pub classes: u64 = 2
+    pub clusters_per_class: u64 = 2
+    /// Share of each class. Empty stands for equal ones.
+    pub shares: Vec<f64> = []
+    /// Share of the rows that get a random class.
+    pub flipped: f64 = 0.01
+    /// Half the distance between clusters.
+    pub distance: f64 = 1.0
+    /// Whether the clusters sit on the corners of a cube, or of a random box.
+    pub cube: bool = true
+    pub shift: f64 = 0.0
+    pub scale: f64 = 1.0
+    pub mix: bool = true
+    pub seed: u64 = 0
+}
+
+/// Classes of several clusters each, hidden among columns that do not help.
+/// sklearn: datasets.make_classification
+pub fn classification(m: Clusters) -> Sample needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let clusters = m.classes * m.clusters_per_class
+    if m.useful + m.redundant + m.repeated > m.cols { fail .InvalidParameter { name: "cols" } }
+    if m.useful == 0 || clusters == 0 || (m.useful < 64 && clusters > 1 << m.useful) { fail .InvalidParameter { name: "useful" } }
+    if !m.shares.is_empty() && m.shares.len() != m.classes { fail .InvalidParameter { name: "shares" } }
+    let r = sanguine.random.State.seeded(m.seed)
+    let (n, p, k) = (m.rows, m.cols, m.useful)
+    let sizes: Vec<u64> = []
+    let placed: u64 = 0
+    for c in 0..clusters {
+        let share = if m.shares.is_empty() { 1.0 / m.classes.to_f64() } else { m.shares[c % m.classes] }
+        sizes.push((n.to_f64() * share / m.clusters_per_class.to_f64()).to_u64())
+        placed += sizes[c]
+    }
+    if placed > n { fail .InvalidParameter { name: "shares" } }
+    for i in 0..n - placed { sizes[i % clusters] += 1 }
+    let centers = [2.0 * m.distance * v - m.distance for v in corners(clusters, k, mut r)?]
+    if !m.cube {
+        for scales in [(clusters, 1u64), (1u64, k)] {
+            let (rows, cols) = scales
+            let sizes_of = r.units(rows * cols)
+            for i in 0..clusters * k { centers[i] *= if cols == 1 { sizes_of[i / k] } else { sizes_of[i % k] } }
+        }
+    }
+    let raw = r.normals(n * k)
+    let good: Vec<f64> = Vec.filled(n * k, 0.0)
+    let y = Vec.with_capacity<f64>(n)
+    let start: u64 = 0
+    for c in 0..clusters {
+        let turn = [2.0 * u - 1.0 for u in r.units(k * k)]
+        let size = sizes[c]
+        sanguine.linalg.Products.multiply(size, k, k, raw[start * k..][..size * k], .AsStored, turn, .AsStored, mut good[start * k..][..size * k])
+        for i in start..start + size {
+            sanguine.kernel.add_scaled(mut good[i * k..][..k], 1.0, centers[c * k..][..k])
+            y.push((c % m.classes).to_f64())
+        }
+        start += size
+    }
+    let extra: Vec<f64> = Vec.filled(n * m.redundant, 0.0)
+    if m.redundant > 0 {
+        let blend = [2.0 * u - 1.0 for u in r.units(k * m.redundant)]
+        sanguine.linalg.Products.multiply(n, k, m.redundant, good, .AsStored, blend, .AsStored, mut extra)
+    }
+    let known = k + m.redundant
+    let copies = [((known - 1).to_f64() * u + 0.5).to_u64() for u in r.units(m.repeated)]
+    let idle = p - known - m.repeated
+    let rest = r.normals(n * idle)
+    if m.flipped >= 0.0 {
+        let chosen = [u < m.flipped for u in r.units(n)]
+        for i in 0..n { if chosen[i] { y[i] = r.below(m.classes).to_f64() } }
+    }
+    let order = if m.mix { r.permutation(n) } else { [i for i in 0..n] }
+    let places = if m.mix { r.permutation(p) } else { [j for j in 0..p] }
+    let data = Vec.with_capacity<f64>(n * p)
+    let row: Vec<f64> = Vec.filled(p, 0.0)
+    for i in order {
+        for j in 0..k { row[j] = good[i * k + j] }
+        for j in 0..m.redundant { row[k + j] = extra[i * m.redundant + j] }
+        for j in 0..m.repeated { row[known + j] = row[copies[j]] }
+        for j in 0..idle { row[known + m.repeated + j] = rest[i * idle + j] }
+        for j in places { data.push((row[j] + m.shift) * m.scale) }
+    }
+    Sample { x: sanguine.Matrix { rows: n, cols: p, data }, y: [y[i] for i in order] }
+}
+
+/// Different corners of a cube with `dims` dimensions, one row of zeros and ones for each.
+priv fn corners(count: u64, dims: u64, mut r: sanguine.random.State) -> Vec<f64> fails { sanguine.Error } {
+    if dims > 30 {
+        let first = r.integers(2, count * (dims - 30))
+        let last = corners(count, 30, mut r)?
+        let out = Vec.with_capacity<f64>(count * dims)
+        for i in 0..count {
+            for v in first[i * (dims - 30)..][..dims - 30] { out.push(v.to_f64()) }
+            for v in last[i * 30..][..30] { out.push(v) }
+        }
+        return out
+    }
+    let picks = sanguine.utils.draw(mut r, 1 << dims, count)?
+    let out = Vec.with_capacity<f64>(count * dims)
+    for v in picks {
+        for j in 0..dims { out.push(((v >> (dims - 1 - j)) & 1).to_f64()) }
+    }
+    out
+}

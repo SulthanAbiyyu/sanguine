@@ -21,3 +21,8 @@ fn made_regression(mut c: Case) needs { sanguine.linalg.Products } fails { sangu
 fn made_low_rank_matrix(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     c.run() { sanguine.datasets.low_rank_matrix(1000, 200, 10, 0.5, 0)?.data.clone() }?
 }
+
+fn made_classification(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    c.run() { let s = sanguine.datasets.classification(sanguine.datasets.Clusters { rows: 100_000 })?
+ s.x.data.clone() }?
+}
