@@ -281,3 +281,13 @@ pub fn State.gammas(mut r: State, shape: f64, scale: f64, n: u64) -> Vec<f64> re
     }
     out
 }
+
+/// Uniform in `0..n` by scaling a draw instead of throwing many away (Lemire). libsvm and liblinear shuffle with it.
+pub fn State.scaled(mut r: State, n: u32) -> u32 requires n > 0 {
+    let bound = n.to_u64()
+    let edge = (0x1_0000_0000 - bound) % bound
+    loop {
+        let wide = r.next_u32().to_u64() * bound
+        if wide & 0xffff_ffff >= edge { return (wide >> 32).to_u32() }
+    }
+}
