@@ -13,3 +13,12 @@ fn dummy_classifier(mut c: Case) fails { sanguine.Error } {
  model.fit(x, y, [])?
  model.predict(x)? } }?
 }
+
+fn dummy_regressor(mut c: Case) fails { sanguine.Error } {
+    let x = sanguine.Matrix.zeros(100_000, 1)
+    let r = sanguine.random.State.seeded(0)
+    let y = r.normals(100_000)
+    c.run() { { let model = sanguine.dummy.Regressor { strategy: .Median }
+ model.fit(x, y, [])?
+ model.predict(x)? } }?
+}

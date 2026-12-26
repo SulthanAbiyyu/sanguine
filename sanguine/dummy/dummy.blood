@@ -105,3 +105,37 @@ priv fn most(xs: [f64]) -> u64 {
     }
     best
 }
+
+/// What `Regressor` always predicts.
+@derive(Copy, Eq)
+pub enum Level {
+    Mean
+    Median
+    /// The value this share of the targets stay below, from 0 to 1.
+    Quantile(f64)
+    Constant(f64)
+}
+
+/// sklearn: dummy.DummyRegressor
+pub struct Regressor {
+    pub strategy: Level = .Mean
+    pub value: Option<f64> = .None
+}
+
+pub fn Regressor.fit(mut m: Regressor, x: sanguine.Matrix, y: [f64], weights: [f64]) fails { sanguine.Error } {
+    sanguine.check_paired(x.rows, y.len())?
+    if !weights.is_empty() { sanguine.check_paired(y.len(), weights.len())? }
+    if !sanguine.kernel.all_finite(y) { fail .NonFinite }
+    let value = match m.strategy {
+        .Mean => sanguine.kernel.mean(y, weights)
+        .Median => if weights.is_empty() { sanguine.stats.median(y.to_vec())? } else { sanguine.stats.quantile(y, weights, 0.5)? }
+        .Quantile(share) => if weights.is_empty() { sanguine.stats.interpolated(y, share)? } else { sanguine.stats.quantile(y, weights, share)? }
+        .Constant(value) => value
+    }
+    m.value = .Some(value)
+}
+
+pub fn Regressor.predict(m: Regressor, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } {
+    if m.value is .Some(value) { return Vec.filled(x.rows, value) }
+    fail .NotFitted
+}

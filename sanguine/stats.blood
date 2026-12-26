@@ -118,3 +118,20 @@ priv fn equal_weight_quantile(xs: [f64], fraction: f64) -> f64 {
     for i in at + 1..n { next = std.f64.min(next, ordered[i]) }
     (value + next) / 2.0
 }
+
+/// Value at `fraction` of the way through the sorted values, on a straight line between neighbors.
+/// The same as NumPy's default `quantile`.
+pub fn interpolated(xs: [f64], fraction: f64) -> f64 fails { sanguine.Error } {
+    if xs.is_empty() { fail .Empty }
+    if !sanguine.kernel.all_finite(xs) { fail .NonFinite }
+    if !(fraction >= 0.0 && fraction <= 1.0) { fail .InvalidParameter { name: "fraction" } }
+    let place = fraction * (xs.len() - 1).to_f64()
+    let below = std.num.min(place.to_u64(), xs.len() - 1)
+    let share = place - below.to_f64()
+    let ordered = xs.to_vec()
+    let low = select(mut ordered, below)
+    if share == 0.0 { return low }
+    let high = std.f64.INFINITY
+    for v in ordered[below + 1..] { high = std.f64.min(high, v) }
+    if share >= 0.5 { high - (high - low) * (1.0 - share) } else { low + (high - low) * share }
+}

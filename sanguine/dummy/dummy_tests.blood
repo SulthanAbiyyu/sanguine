@@ -33,3 +33,16 @@ test "DummyClassifier counts weights" {
     assert model.predict(rows(1))? == [3.0]
     assert try { Classifier {}.predict(rows(1))? } is .Err(.NotFitted)
 }
+
+test "DummyRegressor predicts one number" {
+    let y: Vec<f64> = [1.0, 2.0, 3.0, 10.0]
+    let cases: Vec<(Level, f64)> = [(.Mean, 4.0), (.Median, 2.5), (.Quantile(0.25), 1.75), (.Constant(9.0), 9.0)]
+    for (strategy, want) in cases {
+        let model = Regressor { strategy }
+        model.fit(rows(4), y, [])?
+        assert model.predict(rows(2))? == [want, want]
+    }
+    let model = Regressor { strategy: .Quantile(2.0) }
+    assert try { model.fit(rows(4), y, [])? } is .Err(.InvalidParameter { .. })
+    assert try { Regressor {}.predict(rows(1))? } is .Err(.NotFitted)
+}

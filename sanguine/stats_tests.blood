@@ -41,3 +41,10 @@ test "equal weights and no weights agree" (seed: u64) {
         assert quantile(xs, ones, fraction)? == quantile(xs, [], fraction)?
     }
 }
+
+test "interpolated matches NumPy's quantile" {
+    let xs: Vec<f64> = [5.0, 1.0, 2.0, 10.0]
+    assert interpolated(xs, 0.0)? == 1.0 && interpolated(xs, 1.0)? == 10.0 && interpolated(xs, 0.5)? == 3.5
+    assert (interpolated(xs, 0.9)? - 8.5).abs() < 1e-14
+    assert try { interpolated([], 0.5)? } is .Err(.Empty)
+}
