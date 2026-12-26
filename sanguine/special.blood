@@ -136,3 +136,21 @@ priv fn fraction_above(a: f64, x: f64) -> f64 {
     }
     out * scale
 }
+
+/// The modified Bessel function of the second kind, of any real order, for `x > 0`.
+pub fn bessel_k(order: f64, x: f64) -> f64 {
+    // The integral of exp(-x cosh t) cosh(order t) over t >= 0. Adding up points that are this close gives
+    // it to the last digits, as everything about it is smooth and fades out at the end.
+    let gap = std.f64.min(0.2, 0.7 / x.sqrt())
+    let sum: f64 = 0.5
+    let k: f64 = 1.0
+    while true {
+        let t = k * gap
+        let half = (t / 2.0).sinh()
+        let term = (order.abs() * t - 2.0 * x * half * half).exp() * (1.0 + (-2.0 * order.abs() * t).exp()) / 2.0
+        sum += term
+        if term < 1e-17 * sum { return sum * gap * (-x).exp() }
+        k += 1.0
+    }
+    sum
+}
