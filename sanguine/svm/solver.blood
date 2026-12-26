@@ -1,0 +1,593 @@
+/// Support vector machines: lines and curves that keep as far as possible from the rows they part.
+namespace sanguine.svm
+
+/// How wide a kernel reaches.
+@derive(Copy, Eq)
+pub enum Gamma {
+    /// 1 over the number of columns and the variance of all values.
+    Scale
+    /// 1 over the number of columns.
+    Auto
+    Fixed(f64)
+}
+
+/// How alike two rows are.
+@derive(Copy, Eq)
+pub enum Kernel {
+    Linear
+    /// `(gamma a . b + coef0)^degree`
+    Polynomial { degree: u64, gamma: Gamma, coef0: f64 }
+    /// `exp(-gamma |a - b|^2)`
+    Rbf(Gamma)
+    /// `tanh(gamma a . b + coef0)`
+    Sigmoid { gamma: Gamma, coef0: f64 }
+    Other(sanguine.similarity.Kernel)
+    /// The rows hold similarities to every training row instead of columns.
+    Precomputed
+}
+
+priv fn Gamma.value(g: Gamma, x: sanguine.Matrix) -> f64 {
+    match g {
+        .Scale => {
+            let middle = std.simd.f64x4.splat(sanguine.kernel.mean(x.data, []))
+            let spread = sanguine.kernel.sum_pairs(x.data, x.data, []) { v, _ => (v - middle) * (v - middle) } / x.data.len().to_f64()
+            if spread != 0.0 { 1.0 / (x.cols.to_f64() * spread) } else { 1.0 }
+        }
+        .Auto => 1.0 / x.cols.to_f64()
+        .Fixed(v) => v
+    }
+}
+
+/// The kernel with its numbers filled in, or nothing when the similarities are given.
+priv fn settled_kernel(k: Kernel, x: sanguine.Matrix) -> Option<sanguine.similarity.Kernel> fails { sanguine.Error } {
+    let out: Option<sanguine.similarity.Kernel> = match k {
+        .Linear => .Some(.Linear)
+        .Polynomial { degree, gamma, coef0 } => .Some(.Polynomial { degree, gamma: .Some(gamma.value(x)), coef0 })
+        .Rbf(gamma) => .Some(.Rbf(.Some(gamma.value(x))))
+        .Sigmoid { gamma, coef0 } => .Some(.Sigmoid { gamma: .Some(gamma.value(x)), coef0 })
+        .Other(other) => .Some(other)
+        .Precomputed => .None
+    }
+    if k is .Polynomial { gamma: .Fixed(v), .. } | .Rbf(.Fixed(v)) | .Sigmoid { gamma: .Fixed(v), .. } {
+        if !(v >= 0.0 && v < std.f64.INFINITY) { fail .InvalidParameter { name: "gamma" } }
+    }
+    out
+}
+
+/// Rows are looked at eight values at a time.
+const LANES: u64 = 8
+const NOWHERE: u64 = 0xffff_ffff_ffff_ffff
+/// Stands in for a curvature that is not positive.
+const FLAT: f64 = 1e-12
+
+/// Where the similarities of the training rows come from.
+priv enum Source {
+    Worked(sanguine.similarity.Reference, sanguine.Matrix)
+    /// A table for all rows, and the ones that take part.
+    Given(sanguine.Matrix, Vec<u64>)
+}
+
+/// Rows of the table of similarities. They are worked out when asked for and kept while there is room.
+priv struct Shelf {
+    source: Source
+    size: u64
+    kept: Vec<Vec<f64>>
+    /// The row in each place of `kept`, and when it was last asked for.
+    owner: Vec<u64>
+    used: Vec<u64>
+    /// The place of each row.
+    place: Vec<u64>
+    limit: u64
+    clock: u64
+}
+
+/// `rows` of `x` take part, and `room` bytes may be used.
+priv fn shelf_of(x: sanguine.Matrix, rows: [u64], kernel: Option<sanguine.similarity.Kernel>, room: u64) -> Shelf fails { sanguine.Error } {
+    let source: Source = .Given(sanguine.Matrix.zeros(0, 0), [])
+    if kernel is .Some(k) {
+        let own = x.select_rows(rows)
+        source = .Worked(sanguine.similarity.Reference.new(own, k)?, own)
+    } else { source = .Given(x.clone(), rows.to_vec()) }
+    let size = rows.len()
+    let limit = std.num.min(std.num.max(room / (8 * (size + 1)), 4), std.num.max(size, 4))
+    Shelf { source, size, kept: [], owner: [], used: [], place: Vec.filled(size, NOWHERE), limit, clock: 0 }
+}
+
+priv fn Source.fill(s: Source, i: u64, mut out: [f64]) {
+    match s {
+        .Worked(reference, x) => reference.evaluate(x, i, 1, mut out)
+        .Given(table, rows) => {
+            let row = table.row(rows[i])
+            for k in 0..out.len() { out[k] = row[rows[k]] }
+        }
+    }
+}
+
+/// How alike each row is to itself.
+priv fn Source.own(s: Source, size: u64) -> Vec<f64> {
+    match s {
+        .Given(table, rows) => [table.at(r, r) for r in rows]
+        .Worked(reference, x) => {
+            let squares = [sanguine.kernel.dot(x.row(i), x.row(i)) for i in 0..size]
+            let even = 1.0 / x.cols.to_f64()
+            match reference.kernel {
+                .Linear => squares
+                .Polynomial { degree, gamma, coef0 } => [(gamma.unwrap_or(even) * v + coef0).pow(degree.to_f64()) for v in squares]
+                .Sigmoid { gamma, coef0 } => [(gamma.unwrap_or(even) * v + coef0).tanh() for v in squares]
+                .AdditiveChi2 => Vec.filled(size, 0.0)
+                _ => Vec.filled(size, 1.0)
+            }
+        }
+    }
+}
+
+/// The place in `kept` of the similarities to row `i`. The rest of the last eight values are zeros.
+priv fn Shelf.fetch(mut s: Shelf, i: u64) -> u64 {
+    s.clock += 1
+    let at = s.place[i]
+    if at == NOWHERE {
+        at = s.kept.len()
+        if at < s.limit {
+            s.kept.push(Vec.filled((s.size + LANES - 1) / LANES * LANES, 0.0))
+            s.owner.push(i)
+            s.used.push(0)
+        } else {
+            at = 0
+            for k in 1..s.used.len() { if s.used[k] < s.used[at] { at = k } }
+            s.place[s.owner[at]] = NOWHERE
+            s.owner[at] = i
+        }
+        s.place[i] = at
+        let size = s.size
+        s.source.fill(i, mut s.kept[at][..size])
+    }
+    s.used[at] = s.clock
+    at
+}
+
+/// A problem in one signed number per variable: raise some and lower others by the same amount, within bounds.
+/// Variable `k` stands for row `k` modulo the number of rows.
+priv struct Task {
+    /// How much is gained by raising each variable when all are zero.
+    pull: Vec<f64>
+    at: Vec<f64>
+    low: Vec<f64>
+    high: Vec<f64>
+    /// Variables only trade with others of their side. Where the sides end.
+    ends: Vec<u64>
+}
+
+/// When to stop, and how much memory to use.
+@derive(Copy)
+priv struct Effort { tolerance: f64, max_steps: u64, is_shrinking: bool, room: u64 }
+
+priv struct Answer {
+    at: Vec<f64>
+    /// For each side, the gain at which its variables rest, with the sign turned.
+    levels: Vec<f64>
+    steps: u64
+    is_settled: bool
+}
+
+/// The variables still in play, in groups of eight.
+priv struct Board {
+    ids: Vec<u64>
+    rows: Vec<u64>
+    gain: Vec<f64>
+    at: Vec<f64>
+    /// Zero for variables that can go up, and -infinity for the others.
+    up: Vec<f64>
+    /// Zero for variables that can go down, and infinity for the others.
+    down: Vec<f64>
+    own: Vec<f64>
+    ends: Vec<u64>
+    /// Whether variables are rows, in order.
+    is_plain: bool
+}
+
+priv fn Board.new(t: Task, gain: [f64], own: [f64], keeps: [bool]) -> Board {
+    let size = own.len()
+    let b = Board { ids: [], rows: [], gain: [], at: [], up: [], down: [], own: [], ends: [], is_plain: t.at.len() == size && t.ends.len() == 1 }
+    let start: u64 = 0
+    for end in t.ends {
+        for k in start..end {
+            if !keeps[k] {
+                b.is_plain = false
+                continue
+            }
+            b.ids.push(k)
+            b.rows.push(k % size)
+            b.gain.push(gain[k])
+            b.at.push(t.at[k])
+            b.up.push(if t.at[k] < t.high[k] { 0.0 } else { -std.f64.INFINITY })
+            b.down.push(if t.at[k] > t.low[k] { 0.0 } else { std.f64.INFINITY })
+            b.own.push(own[k % size])
+        }
+        while b.ids.len() % LANES != 0 {
+            b.ids.push(NOWHERE)
+            b.rows.push(0)
+            b.gain.push(0.0)
+            b.at.push(0.0)
+            b.up.push(-std.f64.INFINITY)
+            b.down.push(std.f64.INFINITY)
+            b.own.push(1.0)
+        }
+        b.ends.push(b.ids.len())
+        start = end
+    }
+    b
+}
+
+@inline(always)
+priv fn top_of(a: simd<f64, 4>, b: simd<f64, 4>, at_a: simd<f64, 4>, at_b: simd<f64, 4>) -> (f64, u64) {
+    let best = -std.f64.INFINITY
+    let at: f64 = 0.0
+    for side in 0..2 {
+        let values: [f64; 4] = std.simd.f64x4.to_array(if side == 0 { a } else { b })
+        let places: [f64; 4] = std.simd.f64x4.to_array(if side == 0 { at_a } else { at_b })
+        for k in 0u64..4 {
+            if values[k] > best || values[k] == best && places[k] > at {
+                best = values[k]
+                at = places[k]
+            }
+        }
+    }
+    (best, at.to_u64())
+}
+
+/// Moves the gains by `step` times the difference of two rows, and finds the largest gain among variables
+/// that can go up. The last one wins a draw.
+priv fn advance(mut gain: [f64], up: [f64], first: [f64], second: [f64], step: f64) -> (f64, u64) {
+    let least = std.simd.f64x4.splat(-std.f64.INFINITY)
+    let (a, b, at_a, at_b) = (least, least, std.simd.f64x4.splat(0.0), std.simd.f64x4.splat(0.0))
+    let here = std.simd.f64x4.from_array([0.0f64, 1.0, 2.0, 3.0])
+    let (four, by) = (std.simd.f64x4.splat(4.0), std.simd.f64x4.splat(step))
+    let i: u64 = 0
+    while i + LANES <= gain.len() {
+        for group in 0..2 {
+            let k = i + group * 4
+            let next = std.simd.f64x4.fma(std.simd.f64x4.load_slice(second, k) - std.simd.f64x4.load_slice(first, k), by, std.simd.f64x4.load_slice(gain, k))
+            std.simd.f64x4.store_slice(next, mut gain, k)
+            let v = next + std.simd.f64x4.load_slice(up, k)
+            let wins = v >= a
+            let (best, at) = (std.simd.f64x4.select(wins, v, a), std.simd.f64x4.select(wins, here, at_a))
+            a = b
+            at_a = at_b
+            b = best
+            at_b = at
+            here = here + four
+        }
+        i += LANES
+    }
+    top_of(a, b, at_a, at_b)
+}
+
+/// The partner that gains most when a variable with gain `top` goes up and it goes down, that improvement,
+/// and the smallest gain among variables that can go down.
+priv fn partner(gain: [f64], down: [f64], own: [f64], row: [f64], top: f64, bend: f64) -> (f64, u64, f64) {
+    let least = std.simd.f64x4.splat(-std.f64.INFINITY)
+    let (a, b, at_a, at_b) = (least, least, std.simd.f64x4.splat(0.0), std.simd.f64x4.splat(0.0))
+    let (low_a, low_b) = (-least, -least)
+    let here = std.simd.f64x4.from_array([0.0f64, 1.0, 2.0, 3.0])
+    let (four, zero, flat) = (std.simd.f64x4.splat(4.0), std.simd.f64x4.splat(0.0), std.simd.f64x4.splat(FLAT))
+    let (peak, base, two) = (std.simd.f64x4.splat(top), std.simd.f64x4.splat(bend), std.simd.f64x4.splat(-2.0))
+    let i: u64 = 0
+    while i + LANES <= gain.len() {
+        for group in 0..2 {
+            let k = i + group * 4
+            let v = std.simd.f64x4.load_slice(gain, k) + std.simd.f64x4.load_slice(down, k)
+            let low = std.simd.f64x4.min(v, low_a)
+            low_a = low_b
+            low_b = low
+            let gap = peak - v
+            let curve = std.simd.f64x4.fma(std.simd.f64x4.load_slice(row, k), two, base + std.simd.f64x4.load_slice(own, k))
+            let better = std.simd.f64x4.select(gap > zero, gap * gap / std.simd.f64x4.select(curve > zero, curve, flat), least)
+            let wins = better >= a
+            let (best, at) = (std.simd.f64x4.select(wins, better, a), std.simd.f64x4.select(wins, here, at_a))
+            a = b
+            at_a = at_b
+            b = best
+            at_b = at
+            here = here + four
+        }
+        i += LANES
+    }
+    let (best, at) = top_of(a, b, at_a, at_b)
+    (best, at, std.simd.f64x4.reduce_min(std.simd.f64x4.min(low_a, low_b)))
+}
+
+/// The gains of all variables, from scratch.
+priv fn gains(t: Task, mut shelf: Shelf) -> Vec<f64> {
+    let size = shelf.size
+    let sum: Vec<f64> = Vec.filled(size, 0.0)
+    let spare: Vec<f64> = Vec.filled(size, 0.0)
+    for r in 0..size {
+        let weight = t.at[r]
+        if t.at.len() > size { weight += t.at[r + size] }
+        if weight == 0.0 { continue }
+        if shelf.place[r] != NOWHERE || shelf.kept.len() < shelf.limit {
+            let at = shelf.fetch(r)
+            sanguine.kernel.add_scaled(mut sum, -weight, shelf.kept[at][..size])
+        } else {
+            shelf.source.fill(r, mut spare)
+            sanguine.kernel.add_scaled(mut sum, -weight, spare)
+        }
+    }
+    [t.pull[k] + sum[k % size] for k in 0..t.at.len()]
+}
+
+/// Which variables can still change, given the largest gain of those that can go up and the smallest of those
+/// that can go down on their side.
+priv fn Board.keeps(b: Board, mut keeps: [bool], bests: [(f64, f64)]) -> u64 {
+    let left: u64 = 0
+    let start: u64 = 0
+    for side in 0..b.ends.len() {
+        let (top, low) = bests[side]
+        for p in start..b.ends[side] {
+            if b.ids[p] == NOWHERE { continue }
+            let (can_rise, can_fall) = (b.up[p] == 0.0, b.down[p] == 0.0)
+            let stays = can_rise && can_fall || can_rise && b.gain[p] >= low || can_fall && b.gain[p] <= top
+            keeps[b.ids[p]] = stays
+            if stays { left += 1 }
+        }
+        start = b.ends[side]
+    }
+    left
+}
+
+priv fn Board.extremes(b: Board) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    let start: u64 = 0
+    for end in b.ends {
+        let top = -std.f64.INFINITY
+        let low = std.f64.INFINITY
+        for p in start..end {
+            top = std.num.max(top, b.gain[p] + b.up[p])
+            low = std.num.min(low, b.gain[p] + b.down[p])
+        }
+        out.push((top, low))
+        start = end
+    }
+    out
+}
+
+/// Copies the values of the variables in play back into the task.
+priv fn Board.save(b: Board, mut at: [f64]) {
+    for p in 0..b.ids.len() { if b.ids[p] != NOWHERE { at[b.ids[p]] = b.at[p] } }
+}
+
+/// The part of row `row` that concerns the variables in play.
+priv fn spread(row: [f64], rows: [u64], mut out: [f64]) requires rows.len() == out.len() {
+    for p in 0..rows.len() { out[p] = row[rows[p]] }
+}
+
+/// Sequential minimal optimization with second-order choice of pairs (Fan, Chen and Lin), as in libsvm.
+priv fn solve(move t: Task, mut shelf: Shelf, effort: Effort) -> Answer {
+    let own = shelf.source.own(shelf.size)
+    let count = t.at.len()
+    let keeps: Vec<bool> = Vec.filled(count, true)
+    let board = Board.new(t, gains(t, mut shelf), own, keeps)
+    let sides = board.ends.len()
+    let (rises, falls): (Vec<Vec<f64>>, Vec<f64>) = ([Vec.filled(board.ids.len(), 0.0) for _ in 0..sides], Vec.filled(board.ids.len(), 0.0))
+    let pause = std.num.min(count, 1000)
+    let left = pause + 1
+    let is_reopened = false
+    let is_settled = false
+    let steps: u64 = 0
+    let tops: Vec<(f64, u64)> = Vec.filled(sides, (0.0, 0))
+    let is_fresh = true
+    while steps < effort.max_steps {
+        left -= 1
+        if left == 0 {
+            left = pause
+            if effort.is_shrinking {
+                let bests = board.extremes()
+                let worst = -std.f64.INFINITY
+                for b in bests { worst = std.num.max(worst, b.0 - b.1) }
+                if !is_reopened && worst <= effort.tolerance * 10.0 {
+                    is_reopened = true
+                    if board.ids.len() < count {
+                        board.save(mut t.at)
+                        for v in mut keeps { v = true }
+                        board = Board.new(t, gains(t, mut shelf), own, keeps)
+                    }
+                }
+                let wanted = keeps.clone()
+                // Small gains are not worth the bother.
+                if board.keeps(mut wanted, bests) * 5 < board.ids.len() * 4 {
+                    board.save(mut t.at)
+                    let gain: Vec<f64> = Vec.filled(count, 0.0)
+                    board_gains(board, mut gain)
+                    keeps = wanted
+                    board = Board.new(t, gain, own, keeps)
+                }
+                is_fresh = true
+            }
+        }
+        if is_fresh {
+            let start: u64 = 0
+            for side in 0..sides {
+                let end = board.ends[side]
+                tops[side] = advance(mut board.gain[start..end], board.up[start..end], falls[start..end], falls[start..end], 0.0)
+                start = end
+            }
+            is_fresh = false
+        }
+        let gap = -std.f64.INFINITY
+        let best = -std.f64.INFINITY
+        let (side, i, j, slot): (u64, u64, u64, u64) = (0, 0, 0, 0)
+        let start: u64 = 0
+        for s in 0..sides {
+            let end = board.ends[s]
+            let (top, place) = tops[s]
+            if top > -std.f64.INFINITY {
+                let rise = start + place
+                let own_slot = shelf.fetch(board.rows[rise])
+                if !board.is_plain { spread(shelf.kept[own_slot], board.rows, mut rises[s][..board.rows.len()]) }
+                let row: [f64] = if board.is_plain { shelf.kept[own_slot] } else { rises[s] }
+                let (better, partner_place, low) = partner(board.gain[start..end], board.down[start..end], board.own[start..end], row[start..end], top, board.own[rise])
+                gap = std.num.max(gap, top - low)
+                if better > -std.f64.INFINITY && better >= best {
+                    best = better
+                    side = s
+                    i = rise
+                    j = start + partner_place
+                    slot = own_slot
+                }
+            }
+            start = end
+        }
+        if gap < effort.tolerance || best == -std.f64.INFINITY {
+            let is_whole = true
+            for k in keeps { if !k { is_whole = false } }
+            if is_whole {
+                is_settled = true
+                break
+            }
+            board.save(mut t.at)
+            for v in mut keeps { v = true }
+            board = Board.new(t, gains(t, mut shelf), own, keeps)
+            is_fresh = true
+            left = 2
+            continue
+        }
+        steps += 1
+        let other = shelf.fetch(board.rows[j])
+        if !board.is_plain { spread(shelf.kept[other], board.rows, mut falls[..board.rows.len()]) }
+        let first: [f64] = if board.is_plain { shelf.kept[slot] } else { rises[side] }
+        let second: [f64] = if board.is_plain { shelf.kept[other] } else { falls }
+        let curve = board.own[i] + board.own[j] - 2.0 * first[j]
+        let step = (board.gain[i] - board.gain[j]) / (if curve > 0.0 { curve } else { FLAT })
+        let (vi, vj) = (board.ids[i], board.ids[j])
+        let (above, below) = (t.high[vi] - board.at[i], board.at[j] - t.low[vj])
+        if step < above && step < below {
+            board.at[i] += step
+            board.at[j] -= step
+        } else if above <= below {
+            step = above
+            board.at[i] = t.high[vi]
+            board.at[j] = if above == below { t.low[vj] } else { board.at[j] - above }
+        } else {
+            step = below
+            board.at[i] += below
+            board.at[j] = t.low[vj]
+        }
+        for p in [i, j] {
+            let k = board.ids[p]
+            board.up[p] = if board.at[p] < t.high[k] { 0.0 } else { -std.f64.INFINITY }
+            board.down[p] = if board.at[p] > t.low[k] { 0.0 } else { std.f64.INFINITY }
+        }
+        start = 0
+        for s in 0..sides {
+            let end = board.ends[s]
+            tops[s] = advance(mut board.gain[start..end], board.up[start..end], first[start..end], second[start..end], step)
+            start = end
+        }
+    }
+    board.save(mut t.at)
+    let levels = board.levels()
+    Answer { at: std.mem.take(mut t.at), levels, steps, is_settled }
+}
+
+/// Copies the gains of the variables in play.
+priv fn board_gains(b: Board, mut gain: [f64]) {
+    for p in 0..b.ids.len() { if b.ids[p] != NOWHERE { gain[b.ids[p]] = b.gain[p] } }
+}
+
+/// The mean over variables that can go both ways, or the middle of what the others allow.
+priv fn Board.levels(b: Board) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let start: u64 = 0
+    for end in b.ends {
+        let (sum, free): (f64, f64) = (0.0, 0.0)
+        let (least, most) = (-std.f64.INFINITY, std.f64.INFINITY)
+        for p in start..end {
+            let (can_rise, can_fall) = (b.up[p] == 0.0, b.down[p] == 0.0)
+            if can_rise && can_fall {
+                sum -= b.gain[p]
+                free += 1.0
+            } else if can_rise { most = std.num.min(most, -b.gain[p]) } else if can_fall { least = std.num.max(least, -b.gain[p]) }
+        }
+        out.push(if free > 0.0 { sum / free } else { (least + most) / 2.0 })
+        start = end
+    }
+    out
+}
+
+/// What a machine learned: a number per row, and what to take off the sum.
+priv struct Machine { coef: Vec<f64>, offset: f64, steps: u64, is_settled: bool }
+
+priv fn check_effort(tolerance: f64) fails { sanguine.Error } {
+    if !(tolerance > 0.0) { fail .InvalidParameter { name: "tolerance" } }
+}
+
+/// Fails unless `weights` can go with the rows, and gives the rows that count.
+priv fn counted(x: sanguine.Matrix, weights: [f64], kernel: Kernel) -> Vec<u64> fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    x.check_finite()?
+    if kernel == .Precomputed && x.rows != x.cols { fail .Shape { expected: x.rows, actual: x.cols } }
+    sanguine.linear_model.check_weights(x.rows, weights)?
+    [i for i in 0..x.rows if weights.is_empty() || weights[i] > 0.0]
+}
+
+/// Training rows that matter, ready to be compared with others.
+pub struct Support {
+    /// Nothing when the similarities are given.
+    pub kernel: Option<sanguine.similarity.Kernel> = .None
+    pub rows: Vec<u64> = []
+    pub vectors: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// Columns that new rows must have.
+    pub cols: u64 = 0
+}
+
+priv fn support_of(x: sanguine.Matrix, move rows: Vec<u64>, kernel: Option<sanguine.similarity.Kernel>) -> Support {
+    let vectors = if kernel is .Some(_) { x.select_rows(rows) } else { sanguine.Matrix.zeros(0, 0) }
+    Support { kernel, rows, vectors, cols: x.cols }
+}
+
+/// For every row of `x` and every row of `coef`, the sum of similarities to the support vectors times `coef`.
+priv fn scores_of(s: Support, x: sanguine.Matrix, coef: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if x.cols != s.cols { fail .Shape { expected: s.cols, actual: x.cols } }
+    x.check_finite()?
+    let wide = coef.rows
+    let count = s.rows.len()
+    let out = sanguine.Matrix.zeros(x.rows, wide)
+    if count == 0 || x.rows == 0 || wide == 0 { return out }
+    if s.kernel is .Some(.Linear) {
+        // One line stands in for all support vectors.
+        let lines = lines_of(s, coef)
+        let rows = sanguine.parallel.block_rows(x.cols * wide)
+        std.tasks.par_for_chunks_mut(mut out.data, rows * wide) { index, mut block =>
+            for i in 0..block.len() / wide { sanguine.kernel.dot_rows(mut block[i * wide..][..wide], lines.data, x.cols, x.row(index * rows + i)) }
+        }
+        return out
+    }
+    let rows = std.num.min(sanguine.parallel.block_rows((x.cols + wide) * count), 64)
+    if s.kernel is .Some(k) {
+        let reference = sanguine.similarity.Reference.new(s.vectors, k)?
+        reference.check(x)?
+        std.tasks.par_for_chunks_mut(mut out.data, rows * wide) { index, mut block =>
+            let height = block.len() / wide
+            let near: Vec<f64> = Vec.filled(height * count, 0.0)
+            reference.evaluate(x, index * rows, height, mut near)
+            for i in 0..height { sanguine.kernel.dot_rows(mut block[i * wide..][..wide], coef.data, count, near[i * count..][..count]) }
+        }
+        return out
+    }
+    std.tasks.par_for_chunks_mut(mut out.data, rows * wide) { index, mut block =>
+        for i in 0..block.len() / wide {
+            let row = x.row(index * rows + i)
+            let near: Vec<f64> = [row[r] for r in s.rows]
+            sanguine.kernel.dot_rows(mut block[i * wide..][..wide], coef.data, count, near)
+        }
+    }
+    out
+}
+
+/// The line that a linear kernel amounts to, for every row of `coef`.
+priv fn lines_of(s: Support, coef: sanguine.Matrix) -> sanguine.Matrix {
+    let out = sanguine.Matrix.zeros(coef.rows, s.vectors.cols)
+    let cols = s.vectors.cols
+    for k in 0..coef.rows { if cols > 0 { sanguine.kernel.add_rows(mut out.data[k * cols..][..cols], s.vectors.data, coef.row(k)) } }
+    out
+}
