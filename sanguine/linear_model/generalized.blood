@@ -340,3 +340,45 @@ pub fn GammaRegressor.fit(mut m: GammaRegressor, x: sanguine.Matrix, y: [f64], w
 }
 
 pub fn GammaRegressor.predict(m: GammaRegressor, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { grow(x, m.coef, m.intercept)? }
+
+/// What the line stands for.
+@derive(Copy, Eq)
+pub enum Link {
+    /// `Direct` for a power of zero or less, `Log` otherwise.
+    Auto
+    /// The mean.
+    Direct
+    /// The logarithm of the mean.
+    Log
+}
+
+/// For targets whose variance grows with a power of the mean: 0 for a normal spread, 1 for counts, 2 for
+/// amounts, and in between for sums of amounts that are often zero.
+/// sklearn: linear_model.TweedieRegressor
+pub struct TweedieRegressor {
+    pub power: f64 = 0.0
+    pub link: Link = .Auto
+    /// Weight of `|coef|^2 / 2` against the mean loss.
+    pub alpha: f64 = 1.0
+    pub fit_intercept: bool = true
+    /// Largest slope of the objective at which `fit` stops.
+    pub tolerance: f64 = 1e-4
+    pub max_rounds: u64 = 100
+    pub coef: Vec<f64> = []
+    pub intercept: f64 = 0.0
+    pub rounds: u64 = 0
+}
+
+priv fn TweedieRegressor.logs(m: TweedieRegressor) -> bool { m.link == .Log || (m.link == .Auto && m.power > 0.0) }
+
+pub fn TweedieRegressor.fit(mut m: TweedieRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    check_spread(y, m.power)?
+    let found = fit_curve(x, y, weights, if m.logs() { .Log(m.power) } else { .Direct(m.power) }, m.alpha, 0.0, m.fit_intercept, [], sanguine.optimize.Goal { tolerance: m.tolerance, max_rounds: m.max_rounds })?
+    m.coef = found.coef.clone()
+    m.intercept = found.intercept
+    m.rounds = found.rounds
+}
+
+pub fn TweedieRegressor.predict(m: TweedieRegressor, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } {
+    if m.logs() { grow(x, m.coef, m.intercept)? } else { line(x, m.coef, m.intercept)? }
+}
