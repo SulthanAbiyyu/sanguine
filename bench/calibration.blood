@@ -17,3 +17,13 @@ fn CalibratedClassifierCV(mut c: Case) needs { sanguine.linalg.Products } fails 
     c.run() { let m = sanguine.calibration.CalibratedClassifierCV.fit<sanguine.linear_model.LogisticRegression, sanguine.Error>(x, y, [], plan, sanguine.calibration.Setup { told: .Chances }, { a, b, _ => logit(a, b)? }, { m, a => m.predict_proba(a)? })?
  m.predict_proba<sanguine.linear_model.LogisticRegression, sanguine.Error>(x, { m, a => m.predict_proba(a)? })?.data }?
 }
+
+fn CalibrationDisplay(mut c: Case) fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let (t, u) = (r.units(1_000_000), r.units(1_000_000))
+    let y = [if u[i] < t[i] { 1.0f64 } else { 0.0 } for i in 0u64..1_000_000]
+    c.run() { let d = sanguine.calibration.Display.from_predictions(y, t, 1.0, 20, .Even, "")?
+ let out = d.curves[0].shares.clone()
+ out.append_copy(d.curves[0].chances)
+ out }?
+}

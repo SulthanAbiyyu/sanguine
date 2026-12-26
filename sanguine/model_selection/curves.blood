@@ -1,0 +1,86 @@
+/// Learning and validation curves as charts.
+namespace sanguine.model_selection
+
+/// Which scores a chart shows.
+@derive(Copy, Eq)
+pub enum ShownScores {
+    Both
+    Train
+    Test
+}
+
+/// The mean and the standard deviation of every row.
+priv fn means_of(m: sanguine.Matrix) -> (Vec<f64>, Vec<f64>) {
+    ([sanguine.kernel.sum(m.row(i)) / m.cols.to_f64() for i in 0..m.rows], [spread(m.row(i)) for i in 0..m.rows])
+}
+
+/// Means over the columns with a band of one standard deviation around them.
+priv fn curve_chart(x: [f64], train: sanguine.Matrix, held: sanguine.Matrix, shown: ShownScores, title: str, score: str) -> sanguine.plot.Chart {
+    let marks: Vec<sanguine.plot.Mark> = []
+    let all: Vec<f64> = []
+    for k in 0u64..2 {
+        if (k == 0 && shown == .Test) || (k == 1 && shown == .Train) { continue }
+        let (mean, off) = if k == 0 { means_of(train) } else { means_of(held) }
+        let (low, high) = ([mean[i] - off[i] for i in 0..mean.len()], [mean[i] + off[i] for i in 0..mean.len()])
+        all.append_copy(low)
+        all.append_copy(high)
+        marks.push(.Band { x: x.to_vec(), low, high, color: sanguine.plot.color(k) })
+        marks.push(.Line { x: x.to_vec(), y: mean, color: sanguine.plot.color(k), dashed: false, name: if k == 0 { "Train" } else { "Test" } })
+    }
+    let across = sanguine.plot.Axis.around(title, x)
+    // Values that grow by factors get an axis that does so too.
+    if x.len() > 2 {
+        let sorted = x.to_vec()
+        sorted.sort_by({ a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+        let (least, most) = (std.f64.INFINITY, 0.0f64)
+        for i in 1..sorted.len() {
+            least = least.min(sorted[i] - sorted[i - 1])
+            most = most.max(sorted[i] - sorted[i - 1])
+        }
+        if sorted[0] > 0.0 && most > 5.0 * least {
+            across.spread = .Log
+            across.low = sorted[0] / 1.1
+            across.high = sorted[sorted.len() - 1] * 1.1
+        }
+    }
+    sanguine.plot.Chart { x: across, y: sanguine.plot.Axis.around(score, all), marks }
+}
+
+/// Scores against the number of train rows as a chart.
+/// sklearn: model_selection.LearningCurveDisplay
+pub struct LearningCurveDisplay {
+    /// How many rows the models saw.
+    pub sizes: Vec<u64>
+    pub curve: Curve
+    pub score_name: str = "Score"
+    pub shown: ShownScores = .Both
+}
+
+/// Fits models on more and more rows, like `learning_curve`.
+pub fn LearningCurveDisplay.from_model<M, E>(x: sanguine.Matrix, y: [f64], plan: Plan, sizes: [u64], fit: (sanguine.Matrix, Vec<f64>) -> M fails E, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> LearningCurveDisplay fails { sanguine.Error, E } {
+    LearningCurveDisplay { sizes: sizes.to_vec(), curve: learning_curve<M, E>(x, y, plan, sizes, fit, score)? }
+}
+
+pub fn LearningCurveDisplay.chart(d: LearningCurveDisplay) -> sanguine.plot.Chart {
+    curve_chart([n.to_f64() for n in d.sizes], d.curve.train_scores, d.curve.test_scores, d.shown, "Number of samples in the training set", d.score_name)
+}
+
+/// Scores against the values of a setting as a chart.
+/// sklearn: model_selection.ValidationCurveDisplay
+pub struct ValidationCurveDisplay {
+    /// What the setting is called.
+    pub name: str
+    pub values: Vec<f64>
+    pub curve: Curve
+    pub score_name: str = "Score"
+    pub shown: ShownScores = .Both
+}
+
+/// Fits models with every value, like `validation_curve`.
+pub fn ValidationCurveDisplay.from_model<M, E>(x: sanguine.Matrix, y: [f64], plan: Plan, name: str, values: [f64], fit: (f64, sanguine.Matrix, Vec<f64>) -> M fails E, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> ValidationCurveDisplay fails { sanguine.Error, E } {
+    ValidationCurveDisplay { name: name.clone(), values: values.to_vec(), curve: validation_curve<M, E>(x, y, plan, values, fit, score)? }
+}
+
+pub fn ValidationCurveDisplay.chart(d: ValidationCurveDisplay) -> sanguine.plot.Chart {
+    curve_chart(d.values, d.curve.train_scores, d.curve.test_scores, d.shown, d.name, d.score_name)
+}

@@ -11,10 +11,24 @@ priv fn check_like(x: sanguine.Matrix, nodes: Nodes) fails { sanguine.Error } {
 /// What the leaf of each row predicts.
 priv fn Nodes.predict(t: Nodes, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     check_like(x, t)?
-    let leaves = t.apply(x)
     let wide = t.values.cols
-    let out = Vec.with_capacity<f64>(x.rows * wide)
-    for leaf in leaves { for v in t.values.row(leaf.to_u64()) { out.push(v) } }
+    let w = t.walker()
+    let out: Vec<f64> = Vec.filled(x.rows * wide, 0.0)
+    if wide == 0 { return sanguine.Matrix { rows: x.rows, cols: 0, data: out } }
+    let block = sanguine.parallel.block_rows(4 * (t.depth + 1))
+    std.tasks.par_for_chunks_mut(mut out, block * wide) { index, mut part =>
+        let rows = part.len() / wide
+        let leaves: Vec<u32> = Vec.filled(rows, 0)
+        w.walk(x.data[index * block * x.cols..], mut leaves)
+        if wide == 1 {
+            for i in 0..rows { part[i] = t.values.data[leaves[i].to_u64()] }
+        } else {
+            for i in 0..rows {
+                let from = leaves[i].to_u64() * wide
+                for k in 0..wide { part[i * wide + k] = t.values.data[from + k] }
+            }
+        }
+    }
     sanguine.Matrix { rows: x.rows, cols: wide, data: out }
 }
 

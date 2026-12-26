@@ -64,3 +64,22 @@ def FixedThresholdClassifier():
 def TunedThresholdClassifierCV():
     x, y = classification(20_000, 20, 2)
     return lambda: (lambda m: np.array([m.best_threshold_, m.best_score_]))(model_selection.TunedThresholdClassifierCV(linear_model.RidgeClassifier()).fit(x, y))
+
+def learning_display(x, y):
+    sizes, train, test = model_selection.learning_curve(linear_model.Ridge(), x, y, train_sizes=[1_600, 5_200, 8_800, 12_400, 16_000])
+    return model_selection.LearningCurveDisplay(train_sizes=sizes, train_scores=train, test_scores=test).test_scores
+
+@case("Ridge on 20000 rows, 20 columns, 5 divisions; no drawing on either side", features=['model_selection.LearningCurveDisplay'], tolerance=1e-9)
+def LearningCurveDisplay():
+    x, y = regression(20_000, 20)
+    return lambda: learning_display(x, y)
+
+def validation_display(x, y):
+    values = [0.1, 1.0, 10.0]
+    train, test = model_selection.validation_curve(linear_model.Ridge(), x, y, param_name='alpha', param_range=values)
+    return model_selection.ValidationCurveDisplay(param_name='alpha', param_range=values, train_scores=train, test_scores=test).test_scores
+
+@case("Ridge on 20000 rows, 20 columns, 5 divisions; no drawing on either side", features=['model_selection.ValidationCurveDisplay'], tolerance=1e-9)
+def ValidationCurveDisplay():
+    x, y = regression(20_000, 20)
+    return lambda: validation_display(x, y)

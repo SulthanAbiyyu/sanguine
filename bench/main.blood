@@ -543,6 +543,16 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "grid_to_graph" => grid_to_graph(mut c)?
             "permutation_importance" => permutation_importance(mut c)?
             "partial_dependence" => partial_dependence(mut c)?
+            "ConfusionMatrixDisplay" => ConfusionMatrixDisplay(mut c)?
+            "RocCurveDisplay" => RocCurveDisplay(mut c)?
+            "PrecisionRecallDisplay" => PrecisionRecallDisplay(mut c)?
+            "DetCurveDisplay" => DetCurveDisplay(mut c)?
+            "PredictionErrorDisplay" => PredictionErrorDisplay(mut c)?
+            "CalibrationDisplay" => CalibrationDisplay(mut c)?
+            "LearningCurveDisplay" => LearningCurveDisplay(mut c)?
+            "ValidationCurveDisplay" => ValidationCurveDisplay(mut c)?
+            "DecisionBoundaryDisplay" => DecisionBoundaryDisplay(mut c)?
+            "PartialDependenceDisplay" => PartialDependenceDisplay(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

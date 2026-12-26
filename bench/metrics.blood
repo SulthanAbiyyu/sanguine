@@ -659,3 +659,35 @@ fn check_scoring(mut c: Case) fails { sanguine.Error } {
     let labels = sanguine.Matrix { rows: 100_000, cols: 1, data: [if v >= 0.5 { 1.0f64 } else { 0.0 } for v in sure.data] }
     c.run() { sanguine.metrics.check_scoring(["roc_auc", "average_precision", "accuracy", "f1"])?.score<sanguine.Error>(y, [], { kind => if kind == .Predictions { labels.clone() } else { sure.clone() } })? }?
 }
+
+fn ConfusionMatrixDisplay(mut c: Case) fails { sanguine.Error } {
+    let (y_true, y_pred) = label_pair(100_000, 10)
+    c.run() { sanguine.metrics.ConfusionMatrixDisplay.from_predictions(y_true, y_pred, [], [], .OfTrue)?.matrix.data }?
+}
+
+fn RocCurveDisplay(mut c: Case) fails { sanguine.Error } {
+    let (y_true, score) = binary_scores(50_000)
+    c.run() { let d = sanguine.metrics.RocCurveDisplay.from_predictions(y_true, score, 1.0, [], "")?
+ let out = d.areas.clone()
+ out.append_copy(d.curves[0].true_positive_rate)
+ out }?
+}
+
+fn PrecisionRecallDisplay(mut c: Case) fails { sanguine.Error } {
+    let (y_true, score) = binary_scores(50_000)
+    c.run() { let d = sanguine.metrics.PrecisionRecallDisplay.from_predictions(y_true, score, 1.0, [], "")?
+ let out = d.averages.clone()
+ out.append_copy(d.curves[0].precision)
+ out }?
+}
+
+fn DetCurveDisplay(mut c: Case) fails { sanguine.Error } {
+    let (y_true, score) = binary_scores(50_000)
+    c.run() { let d = sanguine.metrics.DetCurveDisplay.from_predictions(y_true, score, 1.0, [], "")?
+ d.curves[0].false_negative_rate.clone() }?
+}
+
+fn PredictionErrorDisplay(mut c: Case) fails { sanguine.Error } {
+    let (y_true, y_pred) = label_pair(100_000, 10)
+    c.run() { sanguine.metrics.PredictionErrorDisplay.from_predictions(y_true, y_pred, .Some(50_000), 0)?.y_pred }?
+}

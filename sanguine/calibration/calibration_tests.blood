@@ -151,3 +151,14 @@ test "CalibratedClassifierCV matches scikit-learn" {
         assert (try CalibratedClassifierCV.fit<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.x, sorted, [], plain, Setup {}, { a, b, w => logit_weighted(a, b, w)? }, { m, a => m.decision_function(a)? })).is_err()
     }
 }
+
+test "CalibrationDisplay draws every curve" {
+    let (y, t) = ([0.0f64, 0.0, 1.0, 1.0, 1.0, 0.0], [0.1f64, 0.3, 0.35, 0.8, 0.9, 0.6])
+    let d = Display.from_predictions(y, t, 1.0, 2, .Even, "model")?
+    assert d.curves[0].shares == calibration_curve(y, t, 1.0, 2, .Even)?.shares
+    d.add(y, t, 1.0, 3, .Even, "")?
+    let s = d.chart().to_svg(300.0, 300.0)
+    assert s.count("<polyline") == 3 && s.contains("Perfectly calibrated") && s.contains(">model<")
+    d.shows_perfect = false
+    assert d.chart().marks.len() == 4 && (try d.add(y, [2.0], 1.0, 3, .Even, "")).is_err()
+}

@@ -1,0 +1,275 @@
+/// The measures of this module as charts. `to_svg` turns a chart into a file that any browser shows.
+namespace sanguine.metrics
+
+/// What the cells of a confusion matrix are divided by.
+@derive(Copy, Eq)
+pub enum CellShare {
+    /// Nothing: the cells are counts.
+    Counts
+    /// The row, so the rows of a true class.
+    OfTrue
+    /// The column, so the rows with the same prediction.
+    OfPredicted
+    OfAll
+}
+
+/// How often each class was taken for each other one, as a chart.
+/// sklearn: metrics.ConfusionMatrixDisplay
+pub struct ConfusionMatrixDisplay {
+    /// A row per true class and a column per prediction.
+    pub matrix: sanguine.Matrix
+    /// What to call the classes. Their numbers if empty.
+    pub names: Vec<str> = []
+}
+
+/// `labels` are the classes to show, or empty for all. `weights` may be empty.
+pub fn ConfusionMatrixDisplay.from_predictions(y_true: [f64], y_pred: [f64], labels: [f64], weights: [f64], share: CellShare) -> ConfusionMatrixDisplay fails { sanguine.Error } {
+    let m = confusion_matrix(y_true, y_pred, labels, weights)?
+    let n = m.rows
+    if share != .Counts {
+        let (rows, cols) = (Vec.filled(n, 0.0f64), Vec.filled(n, 0.0f64))
+        for i in 0..n {
+            for j in 0..n {
+                rows[i] += m.at(i, j)
+                cols[j] += m.at(i, j)
+            }
+        }
+        let all = sanguine.kernel.sum(rows)
+        for i in 0..n {
+            for j in 0..n {
+                let total = if share == .OfTrue { rows[i] } else if share == .OfPredicted { cols[j] } else { all }
+                m.data[i * n + j] = if total > 0.0 { m.data[i * n + j] / total } else { 0.0 }
+            }
+        }
+    }
+    let both = y_true.to_vec()
+    both.append_copy(y_pred.to_vec())
+    let shown: Vec<f64> = if labels.is_empty() { sanguine.labels.distinct(both)? } else { labels.to_vec() }
+    ConfusionMatrixDisplay { matrix: m, names: [sanguine.plot.short(v, 3) for v in shown] }
+}
+
+pub fn ConfusionMatrixDisplay.chart(d: ConfusionMatrixDisplay) -> sanguine.plot.Chart {
+    let n = d.matrix.rows
+    let (low, high) = (std.f64.INFINITY, -std.f64.INFINITY)
+    for v in d.matrix.data {
+        low = low.min(v)
+        high = high.max(v)
+    }
+    let share = [if high > low { (v - low) / (high - low) } else { 0.0 } for v in d.matrix.data]
+    // The first true class is on top.
+    let edges = [i.to_f64() - 0.5 for i in 0..n + 1]
+    let marks: Vec<sanguine.plot.Mark> = [.Tiles { x: edges.clone(), y: edges, colors: [sanguine.plot.heat(share[(n - 1 - k / n) * n + k % n]) for k in 0..n * n] }]
+    for i in 0..n {
+        for j in 0..n {
+            let text = sanguine.plot.short(d.matrix.at(i, j), 2)
+            marks.push(.Words { x: j.to_f64(), y: (n - 1 - i).to_f64(), text, color: sanguine.plot.heat(if share[i * n + j] < 0.5 { 1.0 } else { 0.0 }) })
+        }
+    }
+    let names = [if k < d.names.len() { d.names[k].clone() } else { "$k" } for k in 0..n]
+    let (low_edge, high_edge) = (-0.5f64, n.to_f64() - 0.5)
+    sanguine.plot.Chart {
+        x: sanguine.plot.Axis { title: "Predicted label", low: low_edge, high: high_edge, ticks: [sanguine.plot.Tick { at: k.to_f64(), text: names[k].clone() } for k in 0..n] }
+        y: sanguine.plot.Axis { title: "True label", low: low_edge, high: high_edge, ticks: [sanguine.plot.Tick { at: (n - 1 - k).to_f64(), text: names[k].clone() } for k in 0..n] }
+        marks
+    }
+}
+
+/// ROC curves as a chart, with the area under each.
+/// sklearn: metrics.RocCurveDisplay
+pub struct RocCurveDisplay {
+    pub curves: Vec<RocCurve> = []
+    pub areas: Vec<f64> = []
+    pub names: Vec<str> = []
+    /// Whether to show what guessing would give.
+    pub chance: bool = false
+}
+
+pub fn RocCurveDisplay.from_predictions(y_true: [f64], y_score: [f64], positive: f64, weights: [f64], name: str) -> RocCurveDisplay fails { sanguine.Error } {
+    let d = RocCurveDisplay {}
+    d.add(y_true, y_score, positive, weights, name)?
+    d
+}
+
+/// Puts another curve in the same chart, such as that of another model or another part of the data.
+pub fn RocCurveDisplay.add(mut d: RocCurveDisplay, y_true: [f64], y_score: [f64], positive: f64, weights: [f64], name: str) fails { sanguine.Error } {
+    let c = roc_curve(y_true, y_score, positive, weights, true)?
+    d.areas.push(auc(c.false_positive_rate, c.true_positive_rate)?)
+    d.curves.push(c)
+    d.names.push(name.clone())
+}
+
+/// A name with a number behind it for the legend.
+priv fn named(name: str, short: str, value: f64) -> str {
+    let v = std.text.fmt_f64_fixed(value, 2)
+    if name.is_empty() { "${short} = ${v}" } else { "${name} (${short} = ${v})" }
+}
+
+pub fn RocCurveDisplay.chart(d: RocCurveDisplay) -> sanguine.plot.Chart {
+    let marks: Vec<sanguine.plot.Mark> = []
+    if d.chance { marks.push(.Line { x: [0.0, 1.0], y: [0.0, 1.0], color: "black", dashed: true, name: "Chance level (AUC = 0.5)" }) }
+    for k in 0..d.curves.len() {
+        let c = d.curves[k]
+        marks.push(.Line { x: c.false_positive_rate.clone(), y: c.true_positive_rate.clone(), color: sanguine.plot.color(k), dashed: false, name: named(d.names[k], "AUC", d.areas[k]) })
+    }
+    sanguine.plot.Chart {
+        x: sanguine.plot.Axis { title: "False Positive Rate", low: -0.01, high: 1.01 }
+        y: sanguine.plot.Axis { title: "True Positive Rate", low: -0.01, high: 1.01 }
+        marks
+    }
+}
+
+/// Precision against recall as a chart, with the average precision of each curve.
+/// sklearn: metrics.PrecisionRecallDisplay
+pub struct PrecisionRecallDisplay {
+    pub curves: Vec<PrecisionRecallCurve> = []
+    pub averages: Vec<f64> = []
+    /// The share of positive rows, which is the precision of guessing.
+    pub prevalences: Vec<f64> = []
+    pub names: Vec<str> = []
+    pub chance: bool = false
+}
+
+pub fn PrecisionRecallDisplay.from_predictions(y_true: [f64], y_score: [f64], positive: f64, weights: [f64], name: str) -> PrecisionRecallDisplay fails { sanguine.Error } {
+    let d = PrecisionRecallDisplay {}
+    d.add(y_true, y_score, positive, weights, name)?
+    d
+}
+
+/// Puts another curve in the same chart.
+pub fn PrecisionRecallDisplay.add(mut d: PrecisionRecallDisplay, y_true: [f64], y_score: [f64], positive: f64, weights: [f64], name: str) fails { sanguine.Error } {
+    let c = precision_recall_curve(y_true, y_score, positive, weights)?
+    // The curve is all that the average needs: a sum over its steps.
+    let sum: f64 = 0.0
+    for i in 1..c.recall.len() { sum += (c.recall[i - 1] - c.recall[i]) * c.precision[i - 1] }
+    d.averages.push(sum)
+    // Like scikit-learn, this counts rows and does not weigh them.
+    let hits: u64 = 0
+    for v in y_true { if v == positive { hits += 1 } }
+    d.prevalences.push(hits.to_f64() / y_true.len().to_f64())
+    d.curves.push(c)
+    d.names.push(name.clone())
+}
+
+pub fn PrecisionRecallDisplay.chart(d: PrecisionRecallDisplay) -> sanguine.plot.Chart {
+    let marks: Vec<sanguine.plot.Mark> = []
+    for k in 0..d.curves.len() {
+        let color = sanguine.plot.color(k)
+        if d.chance {
+            let p = d.prevalences[k]
+            marks.push(.Line { x: [0.0, 1.0], y: [p, p], color: color.clone(), dashed: true, name: named("Chance level", "AP", p) })
+        }
+        // Precision holds until the next recall, so the line has steps.
+        let c = d.curves[k]
+        let (x, y): (Vec<f64>, Vec<f64>) = ([], [])
+        for i in 0..c.recall.len() {
+            if i > 0 {
+                x.push(c.recall[i])
+                y.push(c.precision[i - 1])
+            }
+            x.push(c.recall[i])
+            y.push(c.precision[i])
+        }
+        marks.push(.Line { x, y, color, dashed: false, name: named(d.names[k], "AP", d.averages[k]) })
+    }
+    sanguine.plot.Chart {
+        x: sanguine.plot.Axis { title: "Recall", low: -0.01, high: 1.01 }
+        y: sanguine.plot.Axis { title: "Precision", low: -0.01, high: 1.01 }
+        marks
+    }
+}
+
+/// Both kinds of errors against each other as a chart. The axes are stretched so that the scores of two normal
+/// distributions give a straight line.
+/// sklearn: metrics.DetCurveDisplay
+pub struct DetCurveDisplay {
+    pub curves: Vec<DetCurve> = []
+    pub names: Vec<str> = []
+}
+
+pub fn DetCurveDisplay.from_predictions(y_true: [f64], y_score: [f64], positive: f64, weights: [f64], name: str) -> DetCurveDisplay fails { sanguine.Error } {
+    let d = DetCurveDisplay {}
+    d.add(y_true, y_score, positive, weights, name)?
+    d
+}
+
+/// Puts another curve in the same chart.
+pub fn DetCurveDisplay.add(mut d: DetCurveDisplay, y_true: [f64], y_score: [f64], positive: f64, weights: [f64], name: str) fails { sanguine.Error } {
+    d.curves.push(det_curve(y_true, y_score, positive, weights)?)
+    d.names.push(name.clone())
+}
+
+/// Shares as places on a stretched axis. 0 and 1 go as far out as numbers allow.
+priv fn stretched(shares: [f64]) -> Vec<f64> { [sanguine.normal.quantile(v.max(std.f64.EPSILON).min(1.0 - std.f64.EPSILON)) for v in shares] }
+
+pub fn DetCurveDisplay.chart(d: DetCurveDisplay) -> sanguine.plot.Chart {
+    let marks: Vec<sanguine.plot.Mark> = []
+    for k in 0..d.curves.len() {
+        let c = d.curves[k]
+        marks.push(.Line { x: stretched(c.false_positive_rate), y: stretched(c.false_negative_rate), color: sanguine.plot.color(k), dashed: false, name: d.names[k].clone() })
+    }
+    let shares = [0.001f64, 0.01, 0.05, 0.2, 0.5, 0.8, 0.95, 0.99, 0.999]
+    let ticks = [sanguine.plot.Tick { at: sanguine.normal.quantile(s), text: "${sanguine.plot.short(100.0 * s, 1)}%" } for s in shares]
+    sanguine.plot.Chart {
+        x: sanguine.plot.Axis { title: "False Positive Rate", low: -3.0, high: 3.0, ticks: ticks.clone() }
+        y: sanguine.plot.Axis { title: "False Negative Rate", low: -3.0, high: 3.0, ticks }
+        marks
+    }
+}
+
+/// What `PredictionErrorDisplay` puts on its axes.
+@derive(Copy, Eq)
+pub enum ErrorView {
+    /// How far off each prediction is.
+    Residuals
+    /// The true values.
+    Actual
+}
+
+/// Predicted numbers against the true ones as a chart.
+/// sklearn: metrics.PredictionErrorDisplay
+pub struct PredictionErrorDisplay {
+    pub y_true: Vec<f64>
+    pub y_pred: Vec<f64>
+    pub view: ErrorView = .Residuals
+}
+
+/// Shows at most `limit` rows, drawn at random, and all without a limit.
+pub fn PredictionErrorDisplay.from_predictions(y_true: [f64], y_pred: [f64], limit: Option<u64>, seed: u64) -> PredictionErrorDisplay fails { sanguine.Error } {
+    sanguine.check_paired(y_true.len(), y_pred.len())?
+    if y_true.is_empty() { fail .Empty }
+    if limit is .Some(count) {
+        if count == 0 { fail .InvalidParameter { name: "limit" } }
+        if count < y_true.len() {
+            let r = sanguine.random.State.seeded(seed)
+            let rows = r.integers(y_true.len(), count)
+            return PredictionErrorDisplay { y_true: [y_true[i] for i in rows], y_pred: [y_pred[i] for i in rows] }
+        }
+    }
+    PredictionErrorDisplay { y_true: y_true.to_vec(), y_pred: y_pred.to_vec() }
+}
+
+pub fn PredictionErrorDisplay.chart(d: PredictionErrorDisplay) -> sanguine.plot.Chart {
+    let (low, high) = (std.f64.INFINITY, -std.f64.INFINITY)
+    for v in d.y_pred {
+        low = low.min(v)
+        high = high.max(v)
+    }
+    let blue = sanguine.plot.color(0)
+    if d.view == .Residuals {
+        let off = [d.y_true[i] - d.y_pred[i] for i in 0..d.y_true.len()]
+        return sanguine.plot.Chart {
+            x: sanguine.plot.Axis.around("Predicted values", d.y_pred)
+            y: sanguine.plot.Axis.around("Residuals (actual - predicted)", off)
+            marks: [.Line { x: [low, high], y: [0.0, 0.0], color: "black", dashed: true, name: "" }, .Dots { x: d.y_pred.clone(), y: off, color: blue, size: 3.0 }]
+        }
+    }
+    for v in d.y_true {
+        low = low.min(v)
+        high = high.max(v)
+    }
+    sanguine.plot.Chart {
+        x: sanguine.plot.Axis.around("Predicted values", [low, high])
+        y: sanguine.plot.Axis.around("Actual values", [low, high])
+        marks: [.Line { x: [low, high], y: [low, high], color: "black", dashed: true, name: "" }, .Dots { x: d.y_pred.clone(), y: d.y_true.clone(), color: blue, size: 3.0 }]
+    }
+}

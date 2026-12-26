@@ -1,0 +1,43 @@
+namespace sanguine.plot
+
+test "numbers are short" {
+    assert short(0.5, 3) == "0.5" && short(2.0, 3) == "2" && short(-0.0001, 2) != "0" && short(0.0, 2) == "0" && short(100.0, 0) == "100" && short(1234.5678, 2) == "1234.57"
+}
+
+test "colors go from dark blue to yellow, and from white to the full color" {
+    assert heat(0.0) == "#440154" && heat(1.0) == "#fde725" && heat(std.f64.NAN) == heat(-3.0) && heat(0.5) == "#21908d"
+    assert tint("#3f90da", 1.0) == "#3f90da" && tint("#3f90da", 0.0) == "#ffffff" && color(10) == color(0)
+}
+
+test "ticks are at round numbers" {
+    let t = ticks_of(Axis { low: -0.05, high: 1.05 })
+    assert t.len() == 6 && t[0].text == "0" && t[1].text == "0.2" && t[5].text == "1"
+    let far = ticks_of(Axis { low: 0.0, high: 47.0 })
+    assert far.len() == 5 && far[4].text == "40"
+    let log = ticks_of(Axis { low: 0.01, high: 100.0, spread: .Log })
+    assert log.len() == 5 && log[0].text == "0.01" && log[4].text == "100"
+    let flat = Axis.around("a", [2.0, 2.0, std.f64.NAN])
+    assert flat.low == 1.5 && flat.high == 2.5 && Axis.around("a", []).high == 1.0
+}
+
+test "a chart draws every mark where it belongs" {
+    let c = Chart {
+        title: "a < b"
+        marks: [
+            .Line { x: [0.0, 1.0, std.f64.NAN, 0.5, 1.0], y: [0.0, 1.0, 0.0, 0.5, 0.0], color: "red", dashed: true, name: "one" }
+            .Dots { x: [0.5], y: [0.5], color: "blue", size: 2.0 }
+            .Band { x: [0.0, 1.0], low: [0.0, 0.0], high: [0.5, 1.0], color: "green" }
+            .Tiles { x: [0.0, 0.5, 1.0], y: [0.0, 0.5, 1.0], colors: ["#111111", "#111111", "#222222", "#333333"] }
+            .Words { x: 0.5, y: 0.5, text: "x & y", color: "black" }
+        ]
+    }
+    let s = c.to_svg(178.0, 170.0)
+    // The room inside is 100 by 100, from 62 and 26 on.
+    assert s.starts_with("<svg ") && s.ends_with("</svg>\n") && s.contains("a &lt; b") && s.contains("x &amp; y")
+    assert s.count("<polyline") == 2 && s.contains("points=\"62.0,126.0 162.0,26.0 \"") && s.contains("cx=\"112.0\" cy=\"76.0\"")
+    assert s.contains("points=\"62.0,126.0 162.0,126.0 162.0,26.0 62.0,76.0 \"")
+    // Two tiles of the same color are one.
+    assert s.count("#111111") == 1 && s.contains("x=\"62.0\" y=\"76.0\" width=\"100.0\" height=\"50.0\" fill=\"#111111\"")
+    let two = to_svg([c.clone(), c], 2, 200.0, 200.0)
+    assert two.contains("width=\"400.0\" height=\"200.0\"") && two.count("<clipPath") == 2 && to_svg([], 0, 1.0, 1.0).contains("</svg>")
+}
