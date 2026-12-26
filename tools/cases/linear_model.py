@@ -172,3 +172,8 @@ def LogisticRegression():
 def logistic_many():
     x, y = classification(20_000, 20, 5)
     return lambda: linear_model.LogisticRegression(tol=1e-6, max_iter=1000).fit(x, y).coef_
+
+@case("5000 rows, 20 columns, 2 classes, 5 splits, 10 penalties, tolerance 1e-6", features=['linear_model.LogisticRegressionCV'], tolerance=1e-3)
+def LogisticRegressionCV():
+    x, y = classification(5_000, 20, 2)
+    return lambda: linear_model.LogisticRegressionCV(tol=1e-6, scoring="accuracy").fit(x, y).coef_

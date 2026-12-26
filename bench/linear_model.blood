@@ -244,3 +244,11 @@ fn logistic_many(mut c: Case) needs { sanguine.linalg.Products } fails { sanguin
  model.fit(x, y, [])?
  model.coef.data.clone() } }?
 }
+
+fn LogisticRegressionCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = classification(5_000, 20, 2)
+    let plan = sanguine.model_selection.StratifiedKFold {}.split(y)?
+    c.run() { { let model = sanguine.linear_model.LogisticRegressionCV { tolerance: 1e-6 }
+ model.fit(x, y, [], plan)?
+ model.best.coef.data.clone() } }?
+}

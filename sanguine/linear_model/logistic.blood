@@ -246,3 +246,81 @@ pub fn LogisticRegression.predict_log_proba(m: LogisticRegression, x: sanguine.M
     for v in mut found.data { v = v.ln() }
     found
 }
+
+/// How to grade a classifier on rows not seen.
+@derive(Copy, Eq)
+pub enum Grade {
+    /// Share of right answers.
+    Accuracy
+    /// Mean of the logarithm of the probability given to the right class.
+    Likelihood
+}
+
+/// `LogisticRegression` that picks its own penalty.
+/// sklearn: linear_model.LogisticRegressionCV
+pub struct LogisticRegressionCV {
+    /// Penalties to try. Without any, ten from 10^4 down to 10^-4.
+    pub alphas: Vec<f64> = []
+    pub l1_ratios: Vec<f64> = [0.0]
+    pub grade: Grade = .Accuracy
+    pub fit_intercept: bool = true
+    pub class_weight: sanguine.utils.ClassWeight = .Equal
+    pub tolerance: f64 = 1e-4
+    pub max_rounds: u64 = 100
+    /// Sum of the grades over the divisions, with a row per penalty and a column per ratio.
+    pub grades: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// Fitted to all rows with the penalty that did best.
+    pub best: LogisticRegression = LogisticRegression {}
+}
+
+pub fn LogisticRegressionCV.fit(mut m: LogisticRegressionCV, x: sanguine.Matrix, y: [f64], weights: [f64], plan: sanguine.model_selection.Plan) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    sanguine.check_paired(x.rows, y.len())?
+    if m.l1_ratios.is_empty() { fail .InvalidParameter { name: "l1_ratios" } }
+    if plan.len() == 0 { fail .Empty }
+    let alphas = if m.alphas.is_empty() { [(10.0f64).pow(4.0 - 8.0 * i.to_f64() / 9.0) for i in 0u64..10] } else { m.alphas.clone() }
+    let share = row_shares(m.class_weight, y, weights)?
+    check_weights(x.rows, share)?
+    let grades = sanguine.Matrix.zeros(alphas.len(), m.l1_ratios.len())
+    let (best, best_ratio, most) = (0u64, 0u64, -std.f64.INFINITY)
+    for k in 0..plan.len() {
+        let rows = plan.at(k)
+        let (seen, held) = (rows.train.take(x), rows.held.take(x))
+        let (y_seen, y_held) = (rows.train.pick(y), rows.held.pick(y))
+        let part: Vec<f64> = if share.is_empty() { [] } else { rows.train.pick(share) }
+        let part_held: Vec<f64> = if share.is_empty() { [] } else { rows.held.pick(share) }
+        for r in 0..m.l1_ratios.len() {
+            let start: Vec<f64> = []
+            for a in 0..alphas.len() {
+                let model = LogisticRegression { alpha: alphas[a], l1_ratio: m.l1_ratios[r], fit_intercept: m.fit_intercept, tolerance: m.tolerance, max_rounds: m.max_rounds }
+                model.fit_from(seen, y_seen, part, start)?
+                start = []
+                for c in 0..model.coef.rows {
+                    for v in model.coef.row(c) { start.push(v) }
+                    start.push(model.intercept[c])
+                }
+                let grade = if m.grade == .Accuracy {
+                    sanguine.metrics.accuracy_score(y_held, model.predict(held)?, part_held)?
+                } else {
+                    -sanguine.metrics.log_loss(y_held, model.predict_proba(held)?, model.classes.clone(), part_held)?
+                }
+                grades.set(a, r, grades.at(a, r) + grade)
+            }
+        }
+    }
+    for a in 0..alphas.len() {
+        for r in 0..m.l1_ratios.len() {
+            if grades.at(a, r) > most {
+                most = grades.at(a, r)
+                best = a
+                best_ratio = r
+            }
+        }
+    }
+    m.grades = grades
+    m.best = LogisticRegression { alpha: alphas[best], l1_ratio: m.l1_ratios[best_ratio], fit_intercept: m.fit_intercept, tolerance: m.tolerance, max_rounds: m.max_rounds }
+    m.best.fit(x, y, share)?
+}
+
+pub fn LogisticRegressionCV.predict(m: LogisticRegressionCV, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } { m.best.predict(x)? }
+
+pub fn LogisticRegressionCV.predict_proba(m: LogisticRegressionCV, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } { m.best.predict_proba(x)? }

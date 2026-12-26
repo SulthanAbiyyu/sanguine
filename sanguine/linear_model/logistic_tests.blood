@@ -66,3 +66,17 @@ test "predict_log_proba is the logarithm of predict_proba" {
         for i in 0..a.data.len() { assert (a.data[i].exp() - b.data[i]).abs() < 1e-15 }
     }
 }
+
+test "LogisticRegressionCV matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = crowd(4)
+        let plan = sanguine.model_selection.StratifiedKFold { splits: 3 }.split(y)?
+        let model = LogisticRegressionCV { tolerance: 1e-9, max_rounds: 1000 }
+        model.fit(x, y, [], plan)?
+        assert close([model.best.alpha], [2.782559402207126], 1e-9) && close(model.best.coef.data, [-0.9310245264887331, 0.12745977015234733, 0.2790366213456317, -0.23518397131080088, -0.0477828808930202, 0.013377094300146558, 0.26046025928739513, -0.01130753924478002, -0.05874340331939196, 0.905748238512139, -0.0683693500145479, -0.23367031232638646], 1e-6)
+        let (x2, y2) = crowd(2)
+        let other = LogisticRegressionCV { l1_ratios: [0.0, 1.0], alphas: [10.0, 1.0, 0.1], grade: .Likelihood, tolerance: 1e-9 }
+        other.fit(x2, y2, [], sanguine.model_selection.StratifiedKFold { splits: 3 }.split(y2)?)?
+        assert close([other.best.alpha, other.best.l1_ratio], [1.0, 0.0], 1e-9) && close(other.best.coef.data, [1.0172904982722737, -0.12727431249653226, -0.35501826430664574], 1e-5)
+    }
+}
