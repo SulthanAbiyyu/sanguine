@@ -79,3 +79,11 @@ test "RepeatedKFold matches scikit-learn" {
 test "RepeatedStratifiedKFold matches scikit-learn" {
     assert flat(RepeatedStratifiedKFold { splits: 2, repeats: 2, seed: 5 }.split(Y)?) == [1, 5, 6, 7, 9, 10, 99, 0, 2, 3, 4, 8, 11, 99, 0, 2, 3, 4, 8, 11, 99, 1, 5, 6, 7, 9, 10, 99, 3, 4, 6, 7, 8, 11, 99, 0, 1, 2, 5, 9, 10, 99, 0, 1, 2, 5, 9, 10, 99, 3, 4, 6, 7, 8, 11, 99]
 }
+
+test "ShuffleSplit matches scikit-learn" {
+    assert flat(ShuffleSplit { splits: 2 }.split(12)?) == [4, 10, 2, 8, 1, 7, 9, 3, 0, 5, 99, 6, 11, 99, 3, 4, 9, 0, 11, 7, 6, 1, 10, 8, 99, 5, 2, 99]
+    assert flat(ShuffleSplit { splits: 2, held: .Share(0.3), train: .Count(4), seed: 7 }.split(12)?) == [0, 1, 11, 8, 99, 7, 10, 2, 5, 99, 11, 9, 0, 4, 99, 1, 5, 2, 3, 99]
+    assert flat(ShuffleSplit { splits: 1, train: .Share(0.5) }.split(5)?) == [3, 4, 99, 2, 0, 1, 99]
+    assert try { ShuffleSplit { held: .Share(1.0) }.split(12)? } is .Err(.InvalidParameter { .. })
+    assert try { ShuffleSplit { held: .Count(7), train: .Count(6) }.split(12)? } is .Err(.InvalidParameter { .. })
+}

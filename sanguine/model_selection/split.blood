@@ -459,3 +459,60 @@ pub fn RepeatedStratifiedKFold.split(m: RepeatedStratifiedKFold, y: [f64]) -> Pl
     for _ in 0..m.repeats { of.push(stratified_parts(y, m.splits, true, mut r)?) }
     Plan { kind: .Parts { of, count: m.splits } }
 }
+
+/// How many rows a part gets.
+@derive(Copy, Eq)
+pub enum Size {
+    Share(f64)
+    Count(u64)
+    /// Whatever the other part leaves.
+    Rest
+}
+
+/// Rows to learn from and to test on. When both sizes are `.Rest`, a share of `usual` is for testing.
+priv fn sizes(rows: u64, train: Size, held: Size, usual: f64) -> (u64, u64) fails { sanguine.Error } {
+    let n = rows.to_f64()
+    let wanted = if train == .Rest && held == .Rest { Size.Share(usual) } else { held }
+    for size in [train, wanted] {
+        let ok = match size {
+            .Share(share) => share > 0.0 && share < 1.0
+            .Count(count) => count > 0 && count < rows
+            .Rest => true
+        }
+        if !ok { fail .InvalidParameter { name: "size" } }
+    }
+    let tested = match wanted {
+        .Share(share) => (share * n).ceil().to_u64()
+        .Count(count) => count
+        .Rest => 0
+    }
+    let learned = match train {
+        .Share(share) => (share * n).floor().to_u64()
+        .Count(count) => count
+        .Rest => rows - tested
+    }
+    if wanted == .Rest { tested = rows - learned }
+    if learned == 0 || learned + tested > rows { fail .InvalidParameter { name: "size" } }
+    (learned, tested)
+}
+
+/// Independent random divisions, so a row may be tested more than once or never.
+/// sklearn: model_selection.ShuffleSplit
+pub struct ShuffleSplit {
+    pub splits: u64 = 10
+    pub held: Size = .Rest
+    pub train: Size = .Rest
+    pub seed: u64 = 0
+}
+
+pub fn ShuffleSplit.split(m: ShuffleSplit, rows: u64) -> Plan fails { sanguine.Error } {
+    let (learned, tested) = sizes(rows, m.train, m.held, 0.1)?
+    if m.splits == 0 { fail .InvalidParameter { name: "splits" } }
+    let r = sanguine.random.State.seeded(m.seed)
+    Plan { kind: .Drawn([mixed(mut r, rows, learned, tested) for _ in 0..m.splits]) }
+}
+
+priv fn mixed(mut r: sanguine.random.State, rows: u64, learned: u64, tested: u64) -> Draw {
+    let order = r.permutation(rows)
+    Draw { train: order[tested..][..learned].to_vec(), held: order[..tested].to_vec() }
+}
