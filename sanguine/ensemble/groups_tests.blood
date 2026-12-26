@@ -35,3 +35,52 @@ test "IsolationForest matches scikit-learn" {
         assert (try m.fit(t.x, [])).is_err() && (try m.predict(t.x)).is_err()
     }
 }
+
+/// A tree for classes, at most `depth` deep.
+fn sort_tree(x: sanguine.Matrix, y: [f64], weights: [f64], depth: Option<u64>, seed: u64) -> sanguine.tree.DecisionTreeClassifier needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let m = sanguine.tree.DecisionTreeClassifier { limits: sanguine.tree.Limits { max_depth: depth }, seed }
+    m.fit(x, y, weights)?
+    m
+}
+
+/// A tree for numbers, at most `depth` deep.
+fn count_tree(x: sanguine.Matrix, y: [f64], weights: [f64], depth: Option<u64>, seed: u64) -> sanguine.tree.DecisionTreeRegressor needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let m = sanguine.tree.DecisionTreeRegressor { limits: sanguine.tree.Limits { max_depth: depth }, seed }
+    m.fit(x, y, weights)?
+    m
+}
+
+test "BaggingClassifier matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let t = groups()
+        {
+            let m = BaggingClassifier { bags: Bags { count: 12, scores_unseen: true, seed: 7 } }
+            let got = m.train<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(t.x, t.y, [], { b => sort_tree(b.x, b.y, b.weights, .None, b.seed)? }, { m, a => m.predict_proba(a)? })?
+            assert near(got.mean<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(t.q, { m, a => m.predict_proba(a)? })?.data, [0.75, 0.0, 0.25, 0.75, 0.25, 0.0, 0.4166666666666667, 0.08333333333333333, 0.5, 0.5833333333333334, 0.4166666666666667, 0.0, 0.6666666666666666, 0.25, 0.08333333333333333, 0.0, 0.0, 1.0, 0.6666666666666666, 0.3333333333333333, 0.0, 0.4166666666666667, 0.16666666666666666, 0.4166666666666667, 0.0, 0.5833333333333334, 0.4166666666666667], 1e-12)
+            assert got.vote<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(t.q, { m, a => m.predict_proba(a)? })? == [0.0, 0.0, 2.0, 0.0, 0.0, 2.0, 0.0, 0.0, 1.0]
+            assert got.unseen_score == .Some(0.6)
+            assert near([if v.is_nan() { -1.0 } else { v } for v in got.unseen.data], [0.25, 0.25, 0.5, 0.75, 0.25, 0.0, 0.0, 0.75, 0.25, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.6, 0.4, 0.0, 0.3333333333333333, 0.16666666666666666, 0.5, 0.0, 0.5, 0.5, 0.42857142857142855, 0.0, 0.5714285714285714, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.5, 0.5, 0.0, 0.5, 0.5, 0.0, 0.0, 0.0, 1.0, 0.16666666666666666, 0.16666666666666666, 0.6666666666666666, 0.6666666666666666, 0.0, 0.3333333333333333, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.6666666666666666, 0.3333333333333333, 0.0, 1.0, 0.0, 0.0, 0.25, 0.75, 0.8571428571428571, 0.14285714285714285, 0.0, 0.7142857142857143, 0.0, 0.2857142857142857, 0.0, 0.0, 1.0, 0.8571428571428571, 0.14285714285714285, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.5, 0.5, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.6666666666666666, 0.0, 0.3333333333333333, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.5, 0.5, 0.0, 0.0, 0.6, 0.4, 0.0, 0.0, 1.0, 0.3333333333333333, 0.6666666666666666, 0.0, 0.0, 0.3333333333333333, 0.6666666666666666, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.5, 0.125, 0.375, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.8333333333333334, 0.16666666666666666, 0.0, 0.25, 0.75, 0.0, 0.0, 0.0, 1.0, 0.5, 0.5, 0.0, 0.0, 1.0, 0.0, 0.6, 0.2, 0.2, 0.25, 0.25, 0.5, 0.0, 1.0, 0.0, 0.5714285714285714, 0.14285714285714285, 0.2857142857142857, 0.0, 1.0, 0.0, 0.0, 0.6666666666666666, 0.3333333333333333, 0.16666666666666666, 0.6666666666666666, 0.16666666666666666], 1e-12)
+        }
+        {
+            let m = BaggingClassifier { bags: Bags { count: 6, sample: .Share(0.5), breadth: .Share(0.7), repeats_rows: false, seed: 7 } }
+            let got = m.train<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(t.x, t.u, [], { b => sort_tree(b.x, b.y, b.weights, .Some(2), b.seed)? }, { m, a => m.predict_proba(a)? })?
+            assert near(got.mean<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(t.q, { m, a => m.predict_proba(a)? })?.data, [0.2333333333333333, 0.05343915343915343, 0.49021164021164026, 0.223015873015873, 0.30902777777777773, 0.2537037037037037, 0.28935185185185186, 0.14791666666666667, 0.28806818181818183, 0.412962962962963, 0.1849747474747475, 0.11399410774410774, 0.38958333333333334, 0.39814814814814814, 0.06712962962962964, 0.1451388888888889, 0.45148809523809524, 0.31243386243386245, 0.06712962962962964, 0.16894841269841274, 0.3595959595959595, 0.029629629629629627, 0.44932659932659935, 0.16144781144781142, 0.3222222222222222, 0.16296296296296298, 0.4055555555555556, 0.10925925925925926, 0.38958333333333334, 0.39814814814814814, 0.06712962962962964, 0.1451388888888889, 0.15555555555555556, 0.11825396825396824, 0.6013227513227514, 0.12486772486772486], 1e-12)
+            assert got.vote<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(t.q, { m, a => m.predict_proba(a)? })? == [2.0, 0.0, 1.0, 1.0, 0.0, 2.0, 2.0, 1.0, 2.0]
+        }
+        {
+            // So few rows that some models do not know all classes.
+            let m = BaggingClassifier { bags: Bags { count: 6, sample: .Rows(9), repeats_columns: true, handing: .Repeated, seed: 7 } }
+            let got = m.train<sanguine.neighbors.KNeighborsClassifier, sanguine.Error>(t.x, t.u, [], { b => near_ones(b.x, b.y)? }, { m, a => m.predict_proba(a)? })?
+            assert near(got.mean<sanguine.neighbors.KNeighborsClassifier, sanguine.Error>(t.q, { m, a => m.predict_proba(a)? })?.data, [0.2222222222222222, 0.1111111111111111, 0.38888888888888884, 0.27777777777777773, 0.5, 0.38888888888888884, 0.05555555555555555, 0.05555555555555555, 0.0, 0.05555555555555555, 0.6666666666666666, 0.27777777777777773, 0.4444444444444444, 0.4444444444444444, 0.1111111111111111, 0.0, 0.4444444444444444, 0.4444444444444444, 0.05555555555555555, 0.05555555555555555, 0.05555555555555555, 0.05555555555555555, 0.6666666666666666, 0.2222222222222222, 0.5, 0.2222222222222222, 0.1111111111111111, 0.16666666666666666, 0.3333333333333333, 0.49999999999999994, 0.05555555555555555, 0.1111111111111111, 0.16666666666666666, 0.1111111111111111, 0.38888888888888884, 0.3333333333333333], 1e-12)
+            assert got.vote<sanguine.neighbors.KNeighborsClassifier, sanguine.Error>(t.q, { m, a => m.predict_proba(a)? })? == [2.0, 0.0, 2.0, 0.0, 0.0, 2.0, 0.0, 1.0, 2.0]
+        }
+        let m = BaggingClassifier { bags: Bags { sample: .Rows(61), repeats_rows: false } }
+        assert (try m.train<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(t.x, t.y, [], { b => sort_tree(b.x, b.y, b.weights, .None, b.seed)? }, { m, a => m.predict_proba(a)? })).is_err()
+    }
+}
+
+fn near_ones(x: sanguine.Matrix, y: [f64]) -> sanguine.neighbors.KNeighborsClassifier fails { sanguine.Error } {
+    let m = sanguine.neighbors.KNeighborsClassifier { count: 3 }
+    m.fit(x, y)?
+    m
+}

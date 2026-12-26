@@ -42,3 +42,164 @@ pub fn IsolationForest.decision_function(m: IsolationForest, x: sanguine.Matrix)
 
 /// -1 for unusual rows and 1 for others.
 pub fn IsolationForest.predict(m: IsolationForest, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { [if v < 0.0 { -1.0 } else { 1.0 } for v in m.decision_function(x)?] }
+
+/// How models get the rows that were drawn for them.
+@derive(Copy, Eq)
+pub enum Handing {
+    /// All rows, weighted by how often each one was drawn. For models that take weights.
+    Weighted
+    /// Only the drawn rows, and those drawn twice are there twice.
+    Repeated
+}
+
+/// What to give each of many models of the same kind.
+pub struct Bags {
+    pub count: u64 = 10
+    /// `.Everything` is the same as `.AsMany` here.
+    pub sample: Sample = .AsMany
+    /// Whether a model can get the same row more than once.
+    pub repeats_rows: bool = true
+    /// Which columns each model gets. `.AsLimited` gives all.
+    pub breadth: Breadth = .AsLimited
+    pub repeats_columns: bool = false
+    pub handing: Handing = .Weighted
+    /// Whether to rate the models with the rows they did not get.
+    pub scores_unseen: bool = false
+    pub seed: u64 = 0
+}
+
+/// What one model learns from. `seed` is for models that are random themselves.
+pub struct Bag {
+    pub x: sanguine.Matrix
+    pub y: Vec<f64>
+    /// Empty for `.Repeated`.
+    pub weights: Vec<f64>
+    pub seed: u64
+}
+
+/// Models that each saw something else.
+pub struct Bagged<M> {
+    pub models: Vec<M> = []
+    /// The columns and the rows that each model got.
+    pub columns: Vec<Vec<u64>> = []
+    pub rows: Vec<Vec<u64>> = []
+    pub classes: Vec<f64> = []
+    /// The places of the classes that each model knows.
+    pub known: Vec<Vec<u64>> = []
+    /// What the models say about the rows they did not get, or NaN if there is no such model.
+    pub unseen: sanguine.Matrix = sanguine.Matrix {}
+    pub unseen_score: Option<f64> = .None
+}
+
+/// The columns, the rows and the seed for each model.
+priv fn Bags.draw(b: Bags, x: sanguine.Matrix, weights: [f64]) -> Vec<(Vec<u64>, Vec<u64>, u64)> fails { sanguine.Error } {
+    if b.count == 0 { fail .InvalidParameter { name: "count" } }
+    if !weights.is_empty() { sanguine.linear_model.check_weights(x.rows, weights)? }
+    let cols = columns_of(b.breadth, x.cols)?
+    let count = rows_to_draw(b.sample, x.rows, weights)? ?? x.rows
+    if count == 0 || (!b.repeats_rows && count > x.rows) { fail .InvalidParameter { name: "sample" } }
+    if b.scores_unseen && !b.repeats_rows { fail .InvalidParameter { name: "scores_unseen" } }
+    let steps = if weights.is_empty() { [] } else { sanguine.random.ladder(weights) }
+    let r = sanguine.random.State.seeded(b.seed)
+    let out: Vec<(Vec<u64>, Vec<u64>, u64)> = []
+    for seed in r.integers(2147483647, b.count) {
+        let own = sanguine.random.State.seeded(seed)
+        let columns = if b.repeats_columns { own.integers(x.cols, cols) } else { sanguine.utils.draw(mut own, x.cols, cols)? }
+        let rows = if !weights.is_empty() {
+            if b.repeats_rows { [sanguine.random.place_on(steps, u) for u in own.units(count)] } else { own.places(weights, count)? }
+        } else if b.repeats_rows { own.integers(x.rows, count) } else { sanguine.utils.draw(mut own, x.rows, count)? }
+        let first = sanguine.random.State.seeded(seed)
+        out.push((columns, rows, first.below(2147483647)))
+    }
+    out
+}
+
+/// Fits a model to each bag. `tell` gives a row per row, with a column per class if there are any.
+priv fn Bags.fit_all<M, E>(b: Bags, x: sanguine.Matrix, y: [f64], weights: [f64], classes: Vec<f64>, fit: (Bag) -> M fails E, tell: (M, sanguine.Matrix) -> sanguine.Matrix fails E) -> Bagged<M> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.rows, y.len())?
+    let out = Bagged<M> { classes: classes.clone() }
+    let wide = std.num.max(classes.len(), 1)
+    let (unseen, asked) = (sanguine.Matrix.zeros(if b.scores_unseen { x.rows } else { 0 }, wide), Vec.filled(x.rows, 0.0f64))
+    // Models with weights that see all columns share one table.
+    let shares_table = b.handing == .Weighted && !b.repeats_columns && columns_of(b.breadth, x.cols)? == x.cols
+    let bag = Bag { x: if shares_table { x.clone() } else { sanguine.Matrix {} }, y: y.to_vec(), weights: [], seed: 0 }
+    for (columns, rows, seed) in b.draw(x, weights)? {
+        let is_whole = columns.len() == x.cols && !b.repeats_columns
+        bag.seed = seed
+        if b.handing == .Weighted {
+            if !shares_table { bag.x = x.select_columns(columns) }
+            bag.weights = Vec.filled(x.rows, 0.0)
+            for i in rows { bag.weights[i] += 1.0 }
+        } else {
+            bag.x = x.select_rows(rows)
+            if !is_whole { bag.x = bag.x.select_columns(columns) }
+            bag.y = [y[i] for i in rows]
+        }
+        let known: Vec<u64> = []
+        if !classes.is_empty() { for c in sanguine.labels.Encoder.new(classes.clone()).encode(sanguine.labels.distinct(bag.y)?)? { known.push(c.to_u64()) } }
+        let model = fit(bag)?
+        if b.scores_unseen {
+            let drawn: Vec<bool> = Vec.filled(x.rows, false)
+            for i in rows { drawn[i] = true }
+            let others = [i for i in 0..x.rows if !drawn[i]]
+            if !others.is_empty() {
+                let asking = x.select_rows(others)
+                if !is_whole { asking = asking.select_columns(columns) }
+                let told = spread_out(tell(model, asking)?, known, wide)?
+                for t in 0..others.len() {
+                    sanguine.kernel.add_scaled(mut unseen.data[others[t] * wide..][..wide], 1.0, told.row(t))
+                    asked[others[t]] += 1.0
+                }
+            }
+        }
+        out.models.push(model)
+        out.columns.push(columns.clone())
+        out.rows.push(rows.clone())
+        out.known.push(known)
+    }
+    for i in 0..unseen.rows { for c in 0..wide { unseen.set(i, c, unseen.at(i, c) / asked[i]) } }
+    out.unseen = unseen
+    out
+}
+
+/// Puts the columns of the classes that a model knows to their places among all.
+priv fn spread_out(told: sanguine.Matrix, known: [u64], wide: u64) -> sanguine.Matrix fails { sanguine.Error } {
+    if told.cols == wide { return told.clone() }
+    if told.cols != known.len() { fail .Shape { expected: wide, actual: told.cols } }
+    let out = sanguine.Matrix.zeros(told.rows, wide)
+    for i in 0..told.rows { for c in 0..known.len() { out.set(i, known[c], told.at(i, c)) } }
+    out
+}
+
+/// The mean of what all models say.
+pub fn Bagged.mean<M, E>(b: Bagged<M>, x: sanguine.Matrix, tell: (M, sanguine.Matrix) -> sanguine.Matrix fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
+    if b.models.is_empty() { fail sanguine.Error.NotFitted }
+    let wide = std.num.max(b.classes.len(), 1)
+    let out = sanguine.Matrix.zeros(x.rows, wide)
+    for t in 0..b.models.len() {
+        for j in b.columns[t] { if j >= x.cols { fail sanguine.Error.Shape { expected: j + 1, actual: x.cols } } }
+        let told = spread_out(tell(b.models[t], x.select_columns(b.columns[t]))?, b.known[t], wide)?
+        sanguine.check_paired(x.rows, told.rows)?
+        sanguine.kernel.add_scaled(mut out.data, 1.0, told.data)
+    }
+    for v in mut out.data { v = v / b.models.len().to_f64() }
+    out
+}
+
+/// Averages the chances from models of the same kind that each saw other rows, and maybe other columns.
+/// sklearn: ensemble.BaggingClassifier
+pub struct BaggingClassifier { pub bags: Bags = Bags {} }
+
+/// `chances` gives a column per class, for the classes that a model knows.
+pub fn BaggingClassifier.train<M, E>(m: BaggingClassifier, x: sanguine.Matrix, y: [f64], weights: [f64], fit: (Bag) -> M fails E, chances: (M, sanguine.Matrix) -> sanguine.Matrix fails E) -> Bagged<M> fails { sanguine.Error, E } {
+    let classes = sanguine.labels.distinct(y)?
+    let out = m.bags.fit_all<M, E>(x, y, weights, classes, fit, chances)?
+    if m.bags.scores_unseen { out.unseen_score = .Some(sanguine.metrics.accuracy_score(y, sanguine.scores.leaders(out.unseen, classes), [])?) }
+    out
+}
+
+/// The most likely class of each row.
+pub fn Bagged.vote<M, E>(b: Bagged<M>, x: sanguine.Matrix, chances: (M, sanguine.Matrix) -> sanguine.Matrix fails E) -> Vec<f64> fails { sanguine.Error, E } { sanguine.scores.leaders(b.mean<M, E>(x, chances)?, b.classes) }
+
+/// How many columns a model gets.
+priv fn columns_of(breadth: Breadth, cols: u64) -> u64 fails { sanguine.Error } { limits_for(sanguine.tree.Limits {}, breadth, cols)?.max_features ?? cols }

@@ -46,3 +46,24 @@ fn IsolationForest(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error
  m.fit(x, [])?
  m.score_samples(x)? }?
 }
+
+/// A tree for classes, at most `depth` deep.
+fn sort_tree(x: sanguine.Matrix, y: [f64], weights: [f64], depth: Option<u64>, seed: u64) -> sanguine.tree.DecisionTreeClassifier needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let m = sanguine.tree.DecisionTreeClassifier { limits: sanguine.tree.Limits { max_depth: depth }, seed }
+    m.fit(x, y, weights)?
+    m
+}
+
+/// A tree for numbers, at most `depth` deep.
+fn count_tree(x: sanguine.Matrix, y: [f64], weights: [f64], depth: Option<u64>, seed: u64) -> sanguine.tree.DecisionTreeRegressor needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let m = sanguine.tree.DecisionTreeRegressor { limits: sanguine.tree.Limits { max_depth: depth }, seed }
+    m.fit(x, y, weights)?
+    m
+}
+
+fn BaggingClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = valleys(20_000, 20)
+    c.run() { let m = sanguine.ensemble.BaggingClassifier {}
+ let got = m.train<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, y, [], { b => sort_tree(b.x, b.y, b.weights, .None, b.seed)? }, { m, a => m.predict_proba(a)? })?
+ got.mean<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, { m, a => m.predict_proba(a)? })?.data.clone() }?
+}

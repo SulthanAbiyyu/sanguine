@@ -39,3 +39,8 @@ def RandomTreesEmbedding():
 def IsolationForest():
     x, _ = hills(50_000, 20)
     return lambda: ensemble.IsolationForest(random_state=0).fit(x).score_samples(x)
+
+@case("20000 rows, 20 columns, 3 classes, 10 trees, fit and predict", features=['ensemble.BaggingClassifier'], tolerance=1e-9)
+def BaggingClassifier():
+    x, y = valleys(20_000, 20)
+    return lambda: ensemble.BaggingClassifier(random_state=0).fit(x, y).predict_proba(x)
