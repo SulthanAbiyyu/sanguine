@@ -168,3 +168,11 @@ pub fn MeanShift.fit(mut m: MeanShift, x: sanguine.Matrix) needs { sanguine.lina
 
 /// The closest centre of each row.
 pub fn MeanShift.predict(m: MeanShift, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { closest(x, m.centers)? }
+
+/// `MeanShift` in one call.
+/// sklearn: cluster.mean_shift
+pub fn mean_shift(x: sanguine.Matrix, bandwidth: f64) -> MeanShift needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let m = MeanShift { bandwidth }
+    m.fit(x)?
+    m
+}

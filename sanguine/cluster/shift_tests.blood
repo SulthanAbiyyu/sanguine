@@ -24,3 +24,12 @@ test "MeanShift matches scikit-learn" {
         assert try { lost.fit(x)? } is .Err(.InvalidParameter { .. })
     }
 }
+
+test "mean_shift is MeanShift in one call" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, _) = lumps(90, 2, 3, 4)
+        let m = MeanShift { bandwidth: 2.0 }
+        m.fit(x)?
+        assert mean_shift(x, 2.0)?.labels == m.labels
+    }
+}

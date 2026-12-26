@@ -65,3 +65,8 @@ fn MeanShift(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fa
  m.fit(x)?
  m.centers.data.clone() }?
 }
+
+fn mean_shift(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = clumps(3000, 3, 8)
+    c.run() { sanguine.cluster.mean_shift(x, 2.0)?.labels.clone() }?
+}

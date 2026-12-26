@@ -53,3 +53,8 @@ def estimate_bandwidth():
 def MeanShift():
     x = clumps(3000, 3, 8)
     return lambda: cluster.MeanShift(bandwidth=2.0).fit(x).cluster_centers_
+
+@case("3000 rows, 3 columns, bandwidth 2", features=['cluster.mean_shift'], tolerance=1e-12)
+def mean_shift():
+    x = clumps(3000, 3, 8)
+    return lambda: cluster.mean_shift(x, bandwidth=2.0)[1]
