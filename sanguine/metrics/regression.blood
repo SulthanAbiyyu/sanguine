@@ -18,7 +18,7 @@ priv fn check_score(score: f64, y_true: [f64], y_pred: [f64]) -> f64 fails { san
 /// sklearn: metrics.mean_absolute_error
 pub fn mean_absolute_error(y_true: [f64], y_pred: [f64], weights: [f64]) -> f64 fails { sanguine.Error } {
     check_targets(y_true, y_pred, weights)?
-    let sum = sanguine.kernel.sum_pairs(y_true, y_pred, weights) { t, p => (t - p).abs() }
+    let sum = sanguine.kernel.sum_pairs(y_true, y_pred, weights) { t, p => sanguine.kernel.magnitude(t - p) }
     check_score(sum / sanguine.kernel.total_weight(y_true.len(), weights), y_true, y_pred)?
 }
 
@@ -41,7 +41,7 @@ pub fn root_mean_squared_error(y_true: [f64], y_pred: [f64], weights: [f64]) -> 
 pub fn mean_absolute_percentage_error(y_true: [f64], y_pred: [f64], weights: [f64]) -> f64 fails { sanguine.Error } {
     check_targets(y_true, y_pred, weights)?
     let sum = sanguine.kernel.sum_pairs(y_true, y_pred, weights) { t, p =>
-        (t - p).abs() / std.simd.f64x4.max(t.abs(), std.simd.f64x4.splat(std.f64.EPSILON))
+        sanguine.kernel.magnitude(t - p) / std.simd.f64x4.max(sanguine.kernel.magnitude(t), std.simd.f64x4.splat(std.f64.EPSILON))
     }
     check_score(sum / sanguine.kernel.total_weight(y_true.len(), weights), y_true, y_pred)?
 }

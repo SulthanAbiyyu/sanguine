@@ -2,47 +2,85 @@
 /// or as long as the data.
 namespace sanguine.kernel
 
-/// Loads `xs[at..at + 4]`. Past the end of `xs`, the lanes hold `pad`.
+/// `|v|` in each lane. `std.simd.f64x4.abs` in Blood 0.0.23 goes through memory lane by lane, which
+/// made `mean_absolute_error` five times slower.
 @inline
-priv fn load_lanes(xs: [f64], at: u64, pad: f64) -> simd<f64, 4> {
-    if at + 4 <= xs.len() { return std.simd.f64x4.load_slice(xs, at) }
+pub fn magnitude(v: simd<f64, 4>) -> simd<f64, 4> { std.simd.f64x4.max(v, -v) }
+
+/// The up to three values after the last full group of four, then `pad`.
+priv fn tail_lanes(xs: [f64], pad: f64) -> [f64; 4] {
     let lanes: [f64; 4] = [pad; 4]
-    for k in at..xs.len() { lanes[k - at] = xs[k] }
-    std.simd.f64x4.from_array(lanes)
+    let full = xs.len() & ~3
+    for k in full..xs.len() { lanes[k - full] = xs[k] }
+    lanes
 }
 
 /// Sum of `term(a[i], b[i]) * weights[i]`. The last, partial group is padded with ones at weight zero.
 ///
-/// The four running sums take turns, so that each addition does not wait for the one before it.
+/// The first pass covers the full groups and the second the padded one, so `term` has one call site
+/// and inlines. The four running sums take turns, so no addition waits for the one before it.
 @inline
 pub fn sum_pairs(a: [f64], b: [f64], weights: [f64], term: (simd<f64, 4>, simd<f64, 4>) -> simd<f64, 4>) -> f64
     requires a.len() == b.len()
     requires weights.len() == 0 || weights.len() == a.len()
 {
     let n = a.len()
+    let full = n & ~3
     let unweighted = weights.is_empty()
+    let tail_a = tail_lanes(a, 1.0)
+    let tail_b = tail_lanes(b, 1.0)
+    let tail_weights = tail_lanes(weights, 0.0)
+    if unweighted {
+        for k in full..n { tail_weights[k - full] = 1.0 }
+    }
     let s0 = std.simd.f64x4.splat(0.0)
     let s1 = s0
     let s2 = s0
     let s3 = s0
-    let i: u64 = 0
-    while i < n {
-        let value = term(load_lanes(a, i, 1.0), load_lanes(b, i, 1.0))
-        if !unweighted {
-            value = value * load_lanes(weights, i, 0.0)
-        } else if i + 4 > n {
-            let used: [f64; 4] = [0.0; 4]
-            for k in i..n { used[k - i] = 1.0 }
-            value = value * std.simd.f64x4.from_array(used)
+    for pass in 0..2 {
+        let is_tail = pass == 1
+        let xs: [f64] = if is_tail { tail_a } else { a[..full] }
+        let ys: [f64] = if is_tail { tail_b } else { b[..full] }
+        let ws: [f64] = if is_tail { tail_weights } else if unweighted { a[..full] } else { weights[..full] }
+        let scale = is_tail || !unweighted
+        let i: u64 = 0
+        while i + 4 <= xs.len() {
+            let value = term(std.simd.f64x4.load_slice(xs, i), std.simd.f64x4.load_slice(ys, i))
+            let next = s0 + (if scale { value * std.simd.f64x4.load_slice(ws, i) } else { value })
+            s0 = s1
+            s1 = s2
+            s2 = s3
+            s3 = next
+            i += 4
         }
-        let next = s0 + value
-        s0 = s1
-        s1 = s2
-        s2 = s3
-        s3 = next
-        i += 4
     }
     std.simd.f64x4.reduce_add((s0 + s1) + (s2 + s3))
+}
+
+/// Largest `term(a[i], b[i])`, or NaN if any term is NaN. `term(1, 1)` must not exceed the answer,
+/// because it pads the last group.
+@inline
+pub fn max_pairs(a: [f64], b: [f64], term: (simd<f64, 4>, simd<f64, 4>) -> simd<f64, 4>) -> f64
+    requires a.len() == b.len()
+{
+    let zero = std.simd.f64x4.splat(0.0)
+    let largest = std.simd.f64x4.splat(-std.f64.INFINITY)
+    let poison = zero
+    let full = a.len() & ~3
+    let tail_a = tail_lanes(a, 1.0)
+    let tail_b = tail_lanes(b, 1.0)
+    for pass in 0..2 {
+        let xs: [f64] = if pass == 1 { tail_a } else { a[..full] }
+        let ys: [f64] = if pass == 1 { tail_b } else { b[..full] }
+        let i: u64 = 0
+        while i + 4 <= xs.len() {
+            let value = term(std.simd.f64x4.load_slice(xs, i), std.simd.f64x4.load_slice(ys, i))
+            largest = std.simd.f64x4.max(value, largest)
+            poison += value * zero
+            i += 4
+        }
+    }
+    if std.simd.f64x4.reduce_add(poison) == 0.0 { std.simd.f64x4.reduce_max(largest) } else { std.f64.NAN }
 }
 
 /// Sum of `term(a[i], b[i]) * weights[i]` for terms that have no SIMD form, such as logarithms.
