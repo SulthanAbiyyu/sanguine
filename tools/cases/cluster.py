@@ -33,3 +33,8 @@ def MiniBatchKMeans():
 def BisectingKMeans():
     x = clumps(100_000, 20, 8)
     return lambda: [cluster.BisectingKMeans(8, random_state=0).fit(x).inertia_]
+
+@case("20000 rows, 3 columns, radius 0.4", features=['cluster.DBSCAN'], tolerance=1e-12)
+def DBSCAN():
+    x = clumps(20_000, 3, 8)
+    return lambda: cluster.DBSCAN(eps=0.4).fit(x).labels_

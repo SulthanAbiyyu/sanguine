@@ -1,0 +1,53 @@
+/// Clusters of any shape, where rows are close together.
+namespace sanguine.cluster
+
+/// Joins rows with enough others nearby. Rows without are noise, unless they are near such a row.
+/// sklearn: cluster.DBSCAN
+pub struct DBSCAN {
+    pub radius: f64 = 0.5
+    /// Weight that must be within `radius`, with the row itself, to grow a cluster.
+    pub least: f64 = 5.0
+    /// Holds the metric.
+    pub finder: sanguine.neighbors.NearestNeighbors = sanguine.neighbors.NearestNeighbors {}
+    /// The cluster of each row, or -1 for noise.
+    pub labels: Vec<f64> = []
+    /// The rows that clusters grow from.
+    pub cores: Vec<u64> = []
+}
+
+/// `weights` may be empty, for a weight of 1 each. A row with a negative weight keeps others from growing.
+pub fn DBSCAN.fit(mut m: DBSCAN, x: sanguine.Matrix, weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if !(m.radius > 0.0) { fail .InvalidParameter { name: "radius" } }
+    m.finder.fit(x)?
+    m.fit_graph(m.finder.radius_neighbors(x, m.radius)?, weights)?
+}
+
+/// Uses the stored entries of each row as its neighbours, whatever their values.
+pub fn DBSCAN.fit_graph(mut m: DBSCAN, near: sanguine.Sparse, weights: [f64]) fails { sanguine.Error } {
+    if !weights.is_empty() { sanguine.check_paired(near.rows, weights.len())? }
+    let core: Vec<bool> = []
+    for i in 0..near.rows {
+        let mass: f64 = if weights.is_empty() { near.row_places(i).len().to_f64() } else { 0.0 }
+        if !weights.is_empty() { for j in near.row_places(i) { mass += weights[j] } }
+        core.push(mass >= m.least)
+    }
+    m.cores = [i for i in 0..near.rows if core[i]]
+    m.labels = Vec.filled(near.rows, -1.0)
+    let next: f64 = 0.0
+    let todo: Vec<u64> = []
+    for i in m.cores {
+        if m.labels[i] >= 0.0 { continue }
+        m.labels[i] = next
+        todo.push(i)
+        while !todo.is_empty() {
+            let own = todo[todo.len() - 1]
+            todo.truncate(todo.len() - 1)
+            for j in near.row_places(own) {
+                if m.labels[j] >= 0.0 { continue }
+                m.labels[j] = next
+                if core[j] { todo.push(j) }
+            }
+        }
+        next += 1.0
+    }
+}
