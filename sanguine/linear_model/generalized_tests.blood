@@ -1,0 +1,49 @@
+namespace sanguine.linear_model
+
+/// Positive targets that grow along the first column and shrink along the second.
+fn growing() -> (sanguine.Matrix, Vec<f64>) {
+    let r = sanguine.random.State.seeded(2)
+    let x = sanguine.Matrix { rows: 30, cols: 3, data: r.normals(90) }
+    let noise = r.normals(30)
+    let y = [(1.0 + x.at(i, 0) - 0.5 * x.at(i, 1) + 0.3 * noise[i]).exp() for i in 0u64..30]
+    (x, y)
+}
+
+fn thirds() -> Vec<f64> { [(i % 3).to_f64() for i in 0u64..30] }
+
+test "PoissonRegressor matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = growing()
+        let model = PoissonRegressor { alpha: 0.1, tolerance: 1e-11 }
+        model.fit(x, y, [])?
+        assert close(model.coef, [0.9211473346976538, -0.4843578616996109, -0.03379615000781346], 1e-7) && close([model.intercept], [1.047230379995266], 1e-7) && close(model.predict(x)?, [2.1442363681246426, 31.666961351287405, 8.57952065135054, 0.874005623264008, 4.996572430240946, 1.5962145987830751, 1.4676115202307167, 2.2530311118689994, 2.389474113780838, 1.9094777428833256, 0.819463846691708, 2.523608914146431, 6.810162779765844, 5.326050333432907, 0.2097852025642424, 1.5531624772185124, 1.230207641068261, 2.412499354714737, 2.336843426429452, 4.365246589991062, 2.067644391373378, 10.321311385531546, 3.0116127613715777, 7.481747036470974, 2.015215548523844, 44.61153274879248, 14.5685747023982, 1.7065340407396743, 3.667760654372555, 10.81571022046531], 1e-6)
+        model.fit(x, y, thirds())?
+        assert close(model.coef, [0.8318557521046512, -0.5277056279885098, -0.07374676881685653], 1e-7)
+        model.fit_intercept = false
+        model.fit(x, y, [])?
+        assert close(model.coef, [1.006537948352552, -0.897169357697707, -0.10824182903461023], 1e-7) && model.intercept == 0.0
+        y[0] = -1.0
+        assert try { model.fit(x, y, [])? } is .Err(.InvalidTarget)
+    }
+}
+
+test "bend is the slope of the loss" (seed: u64) {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let r = sanguine.random.State.seeded(seed)
+        let line = [0.5 + u for u in r.units(9)]
+        let y = r.units(9)
+        let step = 1e-5f64
+        let curves: Vec<Curve> = [.Odds, .Log(0.0), .Log(1.0), .Log(1.5), .Log(2.0), .Log(3.0), .Direct(0.0), .Direct(1.0), .Direct(3.0)]
+        for curve in curves {
+            let (a, b) = (Vec.filled(9, 0.0f64), Vec.filled(9, 0.0f64))
+            let (up, down, turn) = (Vec.filled(9, 0.0f64), Vec.filled(9, 0.0f64), Vec.filled(9, 0.0f64))
+            bend(curve, [v + step for v in line], y, mut up, mut a)
+            bend(curve, [v - step for v in line], y, mut down, mut b)
+            bend(curve, line, y, mut a, mut turn)
+            for i in 0u64..9 {
+                let rate = (up[i] - down[i]) / (2.0 * step)
+                assert turn[i] > 0.0 && (rate <= 0.0 || (rate - turn[i]).abs() < 1e-5 * (1.0 + rate))
+            }
+        }
+    }
+}

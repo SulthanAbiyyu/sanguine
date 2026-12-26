@@ -202,3 +202,17 @@ fn OrthogonalMatchingPursuitCV(mut c: Case) needs { sanguine.linalg.Products } f
  model.fit(x, y, plan)?
  model.coef.clone() } }?
 }
+
+/// Targets above zero that grow with the columns.
+fn counts(rows: u64, cols: u64) -> (sanguine.Matrix, Vec<f64>) {
+    let (x, y) = regression(rows, cols)
+    let size = 2.0 * cols.to_f64()
+    (x, [(v / size).exp() for v in y])
+}
+
+fn PoissonRegressor(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = counts(20_000, 20)
+    c.run() { { let model = sanguine.linear_model.PoissonRegressor { alpha: 0.1, tolerance: 1e-8 }
+ model.fit(x, y, [])?
+ model.coef.clone() } }?
+}

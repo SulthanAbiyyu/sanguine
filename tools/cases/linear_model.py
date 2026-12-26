@@ -143,3 +143,12 @@ def OrthogonalMatchingPursuit():
 def OrthogonalMatchingPursuitCV():
     x, y = regression(5_000, 50)
     return lambda: linear_model.OrthogonalMatchingPursuitCV(max_iter=20).fit(x, y).coef_
+
+def counts(rows, cols):
+    x, y = regression(rows, cols)
+    return x, np.exp(y / (2 * cols))
+
+@case("20000 rows, 20 columns, tolerance 1e-8", features=['linear_model.PoissonRegressor'], tolerance=1e-5)
+def PoissonRegressor():
+    x, y = counts(20_000, 20)
+    return lambda: linear_model.PoissonRegressor(alpha=0.1, tol=1e-8).fit(x, y).coef_

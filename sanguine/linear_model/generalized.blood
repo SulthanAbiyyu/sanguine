@@ -1,0 +1,318 @@
+/// Linear models whose target is not spread evenly around a line.
+namespace sanguine.linear_model
+
+/// How the target depends on the line, up to a loss that measures the misfit.
+priv enum Curve {
+    /// The log odds of 1 against 0.
+    Odds
+    /// The logarithm of the mean, for a target whose variance grows with this power of the mean.
+    Log(f64)
+    /// The mean itself, with the same kind of variance.
+    Direct(f64)
+}
+
+/// First and second derivative of each row's loss by the value of the line. The second is never negative.
+/// Values the curve does not allow give NaN.
+priv fn bend(curve: Curve, line: [f64], y: [f64], mut slope: [f64], mut turn: [f64])
+    requires y.len() == line.len() && slope.len() == line.len() && turn.len() == line.len()
+{
+    match curve {
+        .Odds => {
+            let one = std.simd.f64x4.splat(1.0)
+            for i in 0..line.len() { turn[i] = -line[i] }
+            sanguine.kernel.exp_all(mut turn)
+            sanguine.kernel.blend(mut turn, line) { e, _ => one / (one + e) }
+            std.slice.copy_from(mut slope, turn)
+            sanguine.kernel.blend(mut slope, y) { p, want => p - want }
+            sanguine.kernel.blend(mut turn, line) { p, _ => p * (one - p) }
+        }
+        .Log(power) => {
+            let zero = std.simd.f64x4.splat(0.0)
+            if power == 1.0 {
+                std.slice.copy_from(mut turn, line)
+                sanguine.kernel.exp_all(mut turn)
+                std.slice.copy_from(mut slope, turn)
+                sanguine.kernel.blend(mut slope, y) { mean, want => mean - want }
+                return
+            }
+            if power == 2.0 {
+                let one = std.simd.f64x4.splat(1.0)
+                for i in 0..line.len() { turn[i] = -line[i] }
+                sanguine.kernel.exp_all(mut turn)
+                sanguine.kernel.blend(mut turn, y) { e, want => e * want }
+                std.slice.copy_from(mut slope, turn)
+                sanguine.kernel.blend(mut slope, y) { share, _ => one - share }
+                return
+            }
+            // The two terms of the slope: `y mean^(1 - power)` and `mean^(2 - power)`.
+            for i in 0..line.len() { slope[i] = (1.0 - power) * line[i] }
+            sanguine.kernel.exp_all(mut slope)
+            let one = std.simd.f64x4.splat(1.0)
+            if power == 1.5 {
+                sanguine.kernel.blend(mut turn, slope) { _, e => one / e }
+            } else {
+                for i in 0..line.len() { turn[i] = (2.0 - power) * line[i] }
+                sanguine.kernel.exp_all(mut turn)
+            }
+            sanguine.kernel.blend(mut slope, y) { e, want => e * want }
+            let (first, second) = (std.simd.f64x4.splat(1.0 - power), std.simd.f64x4.splat(2.0 - power))
+            sanguine.kernel.blend(mut slope, turn) { a, b => b - a }
+            // With `a = b - slope`. The expected curvature stands in where the loss curves the wrong way.
+            sanguine.kernel.blend(mut turn, slope) { b, rise =>
+                let exact = second * b - first * (b - rise)
+                std.simd.f64x4.select(exact > zero, exact, b)
+            }
+        }
+        .Direct(power) => {
+            for i in 0..line.len() {
+                let mean = if power > 0.0 && line[i] <= 0.0 { std.f64.NAN } else { line[i] }
+                let share = if power == 0.0 { 1.0 } else { mean.pow(-power) }
+                slope[i] = share * (mean - y[i])
+                let exact = if power == 0.0 { 1.0 } else { share * (1.0 + power * (y[i] - mean) / mean) }
+                turn[i] = if exact > 0.0 { exact } else { share }
+            }
+        }
+    }
+}
+
+priv struct Bent {
+    coef: Vec<f64>
+    intercept: f64
+    rounds: u64
+}
+
+/// The curvature of an objective, ready to turn a slope into a step.
+priv struct Bowl {
+    /// The full picture, or nothing when there are too many columns.
+    factor: Option<sanguine.linalg.Cholesky>
+    /// Curvature along each column alone, in place of `factor`.
+    widths: Vec<f64>
+    /// Mean of every column, with rows weighted by their curvature.
+    center: Vec<f64>
+    /// Curvature along the intercept.
+    size: f64
+    intercept: bool
+}
+
+/// Measures the curvature from the size it has at each row, or from an even sample of the rows when there
+/// are plenty and it need not be exact.
+priv fn carve(x: sanguine.Matrix, sizes: [f64], l2: f64, intercept: bool, careful: bool) -> Bowl needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let size = sanguine.kernel.sum(sizes)
+    let p = x.cols
+    let factor: Option<sanguine.linalg.Cholesky> = .None
+    let widths: Vec<f64> = []
+    let center: Vec<f64> = []
+    if p > std.num.min(x.rows, 1000) {
+        // Too many columns to compare each with each.
+        center = if intercept { column_means(x, sizes) } else { Vec.filled(p, 0.0) }
+        widths = Vec.filled(p, l2)
+        for i in 0..x.rows {
+            let row = x.row(i)
+            for j in 0..p { widths[j] += sizes[i] * (row[j] - center[j]) * (row[j] - center[j]) }
+        }
+        let most = 0.0f64
+        for v in widths { most = std.f64.max(most, v) }
+        for v in mut widths { v = std.f64.max(v, 1e-12 * most) }
+    } else {
+        let stride = if careful { 1 } else { std.num.max(x.rows / std.num.max(100 * p, 2000), 1) }
+        let m = if stride == 1 {
+            measure(x, [], sizes, intercept)?
+        } else {
+            let rows = [i for i in 0..x.rows if i % stride == 0]
+            let some = [sizes[i] for i in rows]
+            let scale = size / sanguine.kernel.sum(some)
+            measure(x.select_rows(rows), [], [v * scale for v in some], intercept)?
+        }
+        let trace: f64 = 0.0
+        for j in 0..p { trace += m.gram[j * p + j] }
+        // A trace of its own size keeps columns that depend on each other from having no curvature.
+        for j in 0..p { m.gram[j * p + j] += l2 + 1e-12 * trace + std.f64.MIN_POSITIVE }
+        factor = .Some(sanguine.linalg.Cholesky.new(m.gram, p)?)
+        center = m.x_mean.clone()
+    }
+    Bowl { factor, widths, center, size, intercept }
+}
+
+/// Turns slopes, the one along the intercept last, into a step.
+priv fn climb(bowl: Bowl, slope: [f64]) -> Vec<f64> {
+    let p = bowl.center.len()
+    let base = slope[p]
+    let out = [slope[j] - bowl.center[j] * base for j in 0..p]
+    if bowl.factor is .Some(c) {
+        c.solve(mut out)
+    } else {
+        for j in 0..p { out[j] = out[j] / bowl.widths[j] }
+    }
+    let last = if bowl.intercept { base / bowl.size - sanguine.kernel.dot(bowl.center, out) } else { 0.0 }
+    out.push(last)
+    out
+}
+
+/// Minimizes the weighted mean loss plus `l1 |coef| + l2 |coef|^2 / 2` with Newton's method: each round
+/// solves a penalized least squares problem that has the same slope and curvature.
+priv fn fit_sharp(x: sanguine.Matrix, y: [f64], share: [f64], curve: Curve, l2: f64, l1: f64, intercept: bool, start: Vec<f64>, goal: sanguine.optimize.Goal) -> Bent needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let coef = start[..x.cols].to_vec()
+    let base = start[x.cols]
+    let height: Vec<f64> = Vec.filled(x.rows, base)
+    sanguine.kernel.add_lines(mut height, x.data, coef)
+    let (slope, turn) = (Vec.filled(x.rows, 0.0f64), Vec.filled(x.rows, 0.0f64))
+    bend(curve, height, y, mut slope, mut turn)
+    if !sanguine.kernel.all_finite(slope) { fail .NonFinite }
+    let rounds: u64 = 0
+    let (pull, lift) = (Vec.filled(x.rows, 0.0f64), Vec.filled(x.rows, 0.0f64))
+    while rounds < goal.max_rounds {
+        for i in 0..x.rows { pull[i] = share[i] * slope[i] }
+        let push = sanguine.linalg.times_flipped(x, pull)
+        sanguine.kernel.add_scaled(mut push, l2, coef)
+        let push_base = if intercept { sanguine.kernel.sum(pull) } else { 0.0 }
+        let worst = push_base.abs()
+        for j in 0..x.cols {
+            let s = push[j]
+            let left = if coef[j] > 0.0 { (s + l1).abs() } else if coef[j] < 0.0 { (s - l1).abs() } else { std.f64.max(s.abs() - l1, 0.0) }
+            worst = std.f64.max(worst, left)
+        }
+        if worst <= goal.tolerance { break }
+        rounds += 1
+        // Rows far out on the curve have almost no curvature left. This keeps their pull finite.
+        for i in 0..x.rows { turn[i] = std.f64.max(turn[i], 1e-12) }
+        let sizes = [share[i] * turn[i] for i in 0..x.rows]
+        let aims = [height[i] - slope[i] / turn[i] for i in 0..x.rows]
+        let scale = x.rows.to_f64() / sanguine.kernel.sum(sizes)
+        let q = describe(x, [aims], sizes, intercept)?
+        let way = descend(q, coef, l1 * scale, l2 * scale, Limits { tolerance: 0.01 * goal.tolerance, rounds: 1000, positive: false })
+        let way_base = q.y_mean[0] - sanguine.kernel.dot(q.x_mean, way) - base
+        for j in 0..x.cols { way[j] -= coef[j] }
+        for v in mut lift { v = way_base }
+        sanguine.kernel.add_lines(mut lift, x.data, way)
+        for i in 0..x.rows { pull[i] = share[i] * lift[i] }
+        // The change of the objective along the way, at the start and after each try.
+        let fall = sanguine.kernel.dot(slope, pull) + l2 * sanguine.kernel.dot(coef, way) + l1 * lengthening(coef, way, true)
+        if !(fall < 0.0) { break }
+        let part = 1.0f64
+        let tries: u64 = 0
+        sanguine.kernel.add_scaled(mut height, 1.0, lift)
+        while true {
+            bend(curve, height, y, mut slope, mut turn)
+            let trial = [coef[j] + part * way[j] for j in 0..x.cols]
+            let still = sanguine.kernel.dot(slope, pull) + l2 * sanguine.kernel.dot(trial, way) + l1 * lengthening(trial, way, false)
+            // Falling, or as good as flat: not past the lowest point by much.
+            if still <= 0.1 * -fall || tries == 40 {
+                coef = trial
+                base += part * way_base
+                break
+            }
+            tries += 1
+            part *= 0.5
+            sanguine.kernel.add_scaled(mut height, -part, lift)
+        }
+        if !sanguine.kernel.all_finite(slope) { fail .NonFinite }
+    }
+    Bent { coef, intercept: base, rounds }
+}
+
+/// Minimizes the weighted mean loss plus `l1 |coef| + l2 |coef|^2 / 2`. `start` holds the coefficients and
+/// the intercept to begin with, or nothing.
+priv fn fit_curve(x: sanguine.Matrix, y: [f64], weights: [f64], curve: Curve, l2: f64, l1: f64, intercept: bool, start: [f64], goal: sanguine.optimize.Goal) -> Bent needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    sanguine.check_paired(x.rows, y.len())?
+    if x.cols == 0 { fail .Empty }
+    if !sanguine.kernel.all_finite(y) { fail .NonFinite }
+    x.check_finite()?
+    check_weights(x.rows, weights)?
+    check_penalty(l2, 0.0, goal.tolerance)?
+    check_penalty(l1, 0.0, goal.tolerance)?
+    let total = sanguine.kernel.total_weight(x.rows, weights)
+    let share: Vec<f64> = if weights.is_empty() { Vec.filled(x.rows, 1.0 / total) } else { [w / total for w in weights] }
+    let first: Vec<f64> = Vec.filled(x.cols + 1, 0.0)
+    if start.len() == x.cols + 1 {
+        first = start.to_vec()
+    } else if intercept {
+        let mean = sanguine.kernel.dot(share, y)
+        let base = match curve {
+            .Odds => (mean / (1.0 - mean)).ln()
+            .Log(_) => mean.ln()
+            .Direct(_) => mean
+        }
+        if !base.is_finite() { fail .InvalidTarget }
+        first[x.cols] = base
+    }
+    if l1 > 0.0 { return fit_sharp(x, y, share, curve, l2, l1, intercept, first, goal)? }
+    let p = x.cols
+    let block = std.num.max(8_000 / p, 64) & ~3
+    let height: Vec<f64> = Vec.filled(block, 0.0)
+    let (slope, turn) = (Vec.filled(block, 0.0f64), Vec.filled(block, 0.0f64))
+    let found = sanguine.optimize.settle<Bowl, sanguine.Error>(first, goal, { w =>
+        let out: Vec<f64> = Vec.filled(p + 1, 0.0)
+        let at: u64 = 0
+        // Few enough rows at a time that they stay in the fastest cache for the second product.
+        while at < x.rows {
+            let count = std.num.min(block, x.rows - at)
+            let rows = x.data[at * p..][..count * p]
+            for v in mut height { v = w[p] }
+            sanguine.kernel.add_lines(mut height[..count], rows, w[..p])
+            bend(curve, height[..count], y[at..][..count], mut slope[..count], mut turn[..count])
+            for i in 0..count { slope[i] = slope[i] * share[at + i] }
+            sanguine.kernel.add_rows(mut out[..p], rows, slope[..count])
+            if intercept { out[p] += sanguine.kernel.sum(slope[..count]) }
+            at += count
+        }
+        sanguine.kernel.add_scaled(mut out[..p], l2, w[..p])
+        out
+    }, { w, careful =>
+        let line: Vec<f64> = Vec.filled(x.rows, w[p])
+        sanguine.kernel.add_lines(mut line, x.data, w[..p])
+        let (rise, sizes) = (Vec.filled(x.rows, 0.0f64), Vec.filled(x.rows, 0.0f64))
+        bend(curve, line, y, mut rise, mut sizes)
+        // Rows far out on the curve have almost no curvature left. This keeps the total above zero.
+        for i in 0..x.rows { sizes[i] = share[i] * std.f64.max(sizes[i], 1e-12) }
+        carve(x, sizes, l2, intercept, careful)?
+    }, { bowl, v => climb(bowl, v) })?
+    if !sanguine.kernel.all_finite(found.at) { fail .NonFinite }
+    Bent { coef: found.at[..p].to_vec(), intercept: found.at[p], rounds: found.rounds }
+}
+
+/// How fast `|at|` grows along `way`, ahead of the point or behind it.
+priv fn lengthening(at: [f64], way: [f64], ahead: bool) -> f64 requires way.len() == at.len() {
+    let sum: f64 = 0.0
+    for j in 0..at.len() {
+        sum += if at[j] > 0.0 { way[j] } else if at[j] < 0.0 { -way[j] } else if ahead { way[j].abs() } else { -way[j].abs() }
+    }
+    sum
+}
+
+/// Checks that targets suit a variance that grows with this power of the mean.
+priv fn check_spread(y: [f64], power: f64) fails { sanguine.Error } {
+    if !power.is_finite() || (power > 0.0 && power < 1.0) { fail .InvalidParameter { name: "power" } }
+    for v in y {
+        if (power >= 1.0 && v < 0.0) || (power >= 2.0 && v == 0.0) { fail .InvalidTarget }
+    }
+}
+
+priv fn grow(x: sanguine.Matrix, coef: [f64], intercept: f64) -> Vec<f64> fails { sanguine.Error } {
+    let out = line(x, coef, intercept)?
+    sanguine.kernel.exp_all(mut out)
+    out
+}
+
+/// For counts: the logarithm of the expected count is a line.
+/// sklearn: linear_model.PoissonRegressor
+pub struct PoissonRegressor {
+    /// Weight of `|coef|^2 / 2` against the mean loss.
+    pub alpha: f64 = 1.0
+    pub fit_intercept: bool = true
+    /// Largest slope of the objective at which `fit` stops.
+    pub tolerance: f64 = 1e-4
+    pub max_rounds: u64 = 100
+    pub coef: Vec<f64> = []
+    pub intercept: f64 = 0.0
+    pub rounds: u64 = 0
+}
+
+pub fn PoissonRegressor.fit(mut m: PoissonRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    check_spread(y, 1.0)?
+    let found = fit_curve(x, y, weights, .Log(1.0), m.alpha, 0.0, m.fit_intercept, [], sanguine.optimize.Goal { tolerance: m.tolerance, max_rounds: m.max_rounds })?
+    m.coef = found.coef.clone()
+    m.intercept = found.intercept
+    m.rounds = found.rounds
+}
+
+pub fn PoissonRegressor.predict(m: PoissonRegressor, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { grow(x, m.coef, m.intercept)? }
