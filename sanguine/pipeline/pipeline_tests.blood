@@ -31,3 +31,8 @@ test "FeatureUnion puts results side by side" {
     assert close(sanguine.fit_transform(mut both, table())?.data, [-0.9733285267845753, 0.1690308509457033, 0.0, 0.5, -0.6488856845230502, -0.50709255283711, 0.125, 0.25, 0.0, 1.52127765851133, 0.375, 1.0, 1.6222142113076254, -1.1832159566199232, 1.0, 0.0])
     assert try { beside([table(), sanguine.Matrix.zeros(1, 1)])? } is .Err(.Shape { .. })
 }
+
+test "make_union is a FeatureUnion" {
+    let both = FeatureUnion.new(sanguine.preprocessing.StandardScaler {}, sanguine.preprocessing.MinMaxScaler {})
+    assert close(sanguine.fit_transform(mut both, table())?.data, [-0.9733285267845753, 0.1690308509457033, 0.0, 0.5, -0.6488856845230502, -0.50709255283711, 0.125, 0.25, 0.0, 1.52127765851133, 0.375, 1.0, 1.6222142113076254, -1.1832159566199232, 1.0, 0.0])
+}

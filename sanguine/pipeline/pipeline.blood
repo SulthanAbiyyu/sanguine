@@ -58,3 +58,6 @@ pub fn beside(tables: [sanguine.Matrix]) -> sanguine.Matrix fails { sanguine.Err
     }
     out
 }
+
+/// sklearn: pipeline.make_union
+pub fn FeatureUnion.new<A: sanguine.Transformer, B: sanguine.Transformer>(move first: A, move second: B) -> FeatureUnion<A, B> { FeatureUnion { first, second } }
