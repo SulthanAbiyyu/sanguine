@@ -406,3 +406,8 @@ def nan_euclidean_distances():
     x, y = two_samples(1_000, 20)
     x.flat[::7] = np.nan
     return lambda: metrics.pairwise.nan_euclidean_distances(x, y)
+
+@case("1000 by 1000 positions", features=['metrics.pairwise.haversine_distances'], tolerance=1e-12)
+def haversine_distances():
+    x, y = two_samples(1_000, 2)
+    return lambda: metrics.pairwise.haversine_distances(x, y)

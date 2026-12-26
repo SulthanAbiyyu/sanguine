@@ -123,6 +123,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "manhattan_distances" => manhattan_distances(mut c)?
             "cosine_distances" => cosine_distances(mut c)?
             "nan_euclidean_distances" => nan_euclidean_distances(mut c)?
+            "haversine_distances" => haversine_distances(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

@@ -35,3 +35,9 @@ pub fn cosine_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matr
 pub fn nan_euclidean_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
     pairwise_distances(x, y, .NanEuclidean)?
 }
+
+/// Great-circle distances on a unit sphere between latitudes and longitudes in radians.
+/// sklearn: metrics.pairwise.haversine_distances
+pub fn haversine_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    pairwise_distances(x, y, .Haversine)?
+}

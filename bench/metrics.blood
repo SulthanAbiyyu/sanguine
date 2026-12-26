@@ -445,3 +445,8 @@ fn nan_euclidean_distances(mut c: Case) fails { sanguine.Error } {
     for i in 0..x.data.len() { if i % 7 == 0 { x.data[i] = 0.0 / 0.0 } }
     c.run() { sanguine.metrics.nan_euclidean_distances(x, y)?.data }?
 }
+
+fn haversine_distances(mut c: Case) fails { sanguine.Error } {
+    let (x, y) = two_samples(1_000, 2)
+    c.run() { sanguine.metrics.haversine_distances(x, y)?.data }?
+}

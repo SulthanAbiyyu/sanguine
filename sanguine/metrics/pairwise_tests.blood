@@ -44,3 +44,9 @@ test "nan_euclidean_distances matches scikit-learn" {
     x.data[1] = 0.0 / 0.0
     assert nan_euclidean_distances(x, right_rows())?.data[0].is_nan()
 }
+
+test "haversine_distances matches scikit-learn" {
+    assert close_all(haversine_distances(left_rows(), right_rows())?.data, [
+        1.2745557823062943, 1.1461678890689115, 0.8715212348676054, 1.7122369591882582, 2.328731544121796, 1.7280287613276233,
+    ])
+}
