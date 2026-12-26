@@ -103,3 +103,40 @@ pub fn DecisionTreeRegressor.importances(m: DecisionTreeRegressor) -> Vec<f64> {
 
 /// The coefficient of determination.
 pub fn DecisionTreeRegressor.score(m: DecisionTreeRegressor, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.r2_score(y, m.predict(x)?, [])? }
+
+/// Predicts classes by asking one question about one column at a time.
+/// sklearn: tree.DecisionTreeClassifier
+pub struct DecisionTreeClassifier {
+    /// `Gini` or `Entropy`.
+    pub criterion: Criterion = .Gini
+    pub splitter: Splitter = .Best
+    pub limits: Limits = Limits { }
+    pub class_weight: sanguine.utils.ClassWeight = .Equal
+    pub seed: u64 = 0
+    pub classes: Vec<f64> = []
+    pub nodes: Nodes = Nodes {}
+}
+
+/// `weights` may be empty. NaN stands for a missing value.
+pub fn DecisionTreeClassifier.fit(mut m: DecisionTreeClassifier, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (classes, nodes) = grow_classes(x, y, weights, m.class_weight, m.criterion, m.limits, m.splitter, m.seed)?
+    m.classes = classes
+    m.nodes = nodes
+}
+
+/// The share of each class among the training rows of the same leaf.
+pub fn DecisionTreeClassifier.predict_proba(m: DecisionTreeClassifier, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.nodes.predict(x)? }
+
+pub fn DecisionTreeClassifier.predict(m: DecisionTreeClassifier, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.scores.leaders(m.predict_proba(x)?, m.classes) }
+
+/// The leaf that each row ends up in.
+pub fn DecisionTreeClassifier.apply(m: DecisionTreeClassifier, x: sanguine.Matrix) -> Vec<u32> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    check_like(x, m.nodes)?
+    m.nodes.apply(x)
+}
+
+/// How much each column lowered the impurity. Adds up to 1.
+pub fn DecisionTreeClassifier.importances(m: DecisionTreeClassifier) -> Vec<f64> { m.nodes.importances(true) }
+
+/// The share of rows whose class is right.
+pub fn DecisionTreeClassifier.score(m: DecisionTreeClassifier, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.accuracy_score(y, m.predict(x)?, [])? }

@@ -22,3 +22,10 @@ fn DecisionTreeRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine
  m.fit(x, y, [])?
  m.predict(x)? }?
 }
+
+fn DecisionTreeClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = valleys(20_000, 20)
+    c.run() { let m = sanguine.tree.DecisionTreeClassifier {}
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}

@@ -367,6 +367,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "MinCovDet" => MinCovDet(mut c)?
             "EllipticEnvelope" => EllipticEnvelope(mut c)?
             "DecisionTreeRegressor" => DecisionTreeRegressor(mut c)?
+            "DecisionTreeClassifier" => DecisionTreeClassifier(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

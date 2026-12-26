@@ -19,3 +19,8 @@ def valleys(rows, cols):
 def DecisionTreeRegressor():
     x, y = hills(20_000, 20)
     return lambda: tree.DecisionTreeRegressor(min_samples_leaf=5, random_state=0).fit(x, y).predict(x)
+
+@case("20000 rows, 20 columns, 3 classes, fully grown, fit and predict", features=['tree.DecisionTreeClassifier'], tolerance=1e-6)
+def DecisionTreeClassifier():
+    x, y = valleys(20_000, 20)
+    return lambda: tree.DecisionTreeClassifier(random_state=0).fit(x, y).predict_proba(x)
