@@ -54,3 +54,12 @@ test "column_or_1d takes one column only" {
         assert (try column_or_1d(sanguine.Matrix { rows: 1, cols: 2, data: [1.0, 2.0] })) == .Err(.Shape { expected: 1, actual: 2 })
     }
 }
+
+test "check_scalar knows open and closed ranges" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        assert check_scalar(0.0, "alpha", .At(0.0), .None)? == 0.0 && check_scalar(1.0, "alpha", .None, .At(1.0))? == 1.0
+        assert (try check_scalar(0.0, "alpha", .Beyond(0.0), .None)) == .Err(.InvalidParameter { name: "alpha" })
+        assert (try check_scalar(1.0, "alpha", .At(0.0), .Beyond(1.0))).is_err() && (try check_scalar(1.5, "alpha", .None, .At(1.0))).is_err()
+        for edge in [Edge.None, Edge.At(0.0), Edge.Beyond(0.0)] { assert (try check_scalar(std.f64.NAN, "alpha", edge, .None)).is_err() }
+    }
+}

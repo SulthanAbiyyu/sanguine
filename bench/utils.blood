@@ -122,3 +122,7 @@ fn column_or_1d(mut c: Case) fails { sanguine.Error } {
     let x = sanguine.Matrix { rows: 1_000_000, cols: 1, data: r.units(1_000_000) }
     c.run() { sanguine.utils.column_or_1d(x)? }?
 }
+
+fn check_scalar(mut c: Case) fails { sanguine.Error } {
+    c.run() { [sanguine.utils.check_scalar((i.to_f64() / 1000.0).black_box(), "alpha", .At(0.0), .Beyond(1.0))? for i in 0u64..1000] }?
+}

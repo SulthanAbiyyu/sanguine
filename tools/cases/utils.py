@@ -108,3 +108,8 @@ from sklearn.utils import graph, multiclass, sparsefuncs, sparsefuncs_fast, vali
 def column_or_1d():
     x = np.random.RandomState(0).random_sample((1_000_000, 1))
     return lambda: validation.column_or_1d(x).copy()
+
+@case("1000 numbers, one at a time", features=['utils.check_scalar'], tolerance=0)
+def check_scalar():
+    pass
+    return lambda: [utils.check_scalar(i / 1000.0, "alpha", float, min_val=0.0, max_val=1.0, include_boundaries="left") for i in range(1000)]

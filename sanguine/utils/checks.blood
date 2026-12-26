@@ -56,3 +56,30 @@ pub fn column_or_1d(x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } {
     if x.cols != 1 { fail .Shape { expected: 1, actual: x.cols } }
     x.data.clone()
 }
+
+/// One end of a range.
+@derive(Copy, Eq)
+pub enum Edge {
+    None
+    /// This number is still fine.
+    At(f64)
+    /// This number is not.
+    Beyond(f64)
+}
+
+/// Gives the number back, or fails with `InvalidParameter` when it is NaN or outside the range.
+/// sklearn: utils.check_scalar
+pub fn check_scalar(value: f64, name: str, least: Edge, most: Edge) -> f64 fails { sanguine.Error } {
+    let is_above = match least {
+        .None => value == value
+        .At(v) => value >= v
+        .Beyond(v) => value > v
+    }
+    let is_below = match most {
+        .None => true
+        .At(v) => value <= v
+        .Beyond(v) => value < v
+    }
+    if !is_above || !is_below { fail .InvalidParameter { name: name.clone() } }
+    value
+}

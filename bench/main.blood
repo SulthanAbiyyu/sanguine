@@ -390,6 +390,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "check_array" => check_array(mut c)?
             "check_x_y" => check_x_y(mut c)?
             "column_or_1d" => column_or_1d(mut c)?
+            "check_scalar" => check_scalar(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2
