@@ -1,0 +1,78 @@
+namespace bench
+
+
+fn SVC(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 4000, cols: 10, data: r.normals(40_000) }
+    let e = r.normals(4000)
+    let y: Vec<f64> = [if x.at(i, 0) * x.at(i, 1) + x.at(i, 2) + 0.5 * e[i] > 0.7 { 2.0 } else if x.at(i, 3) + 0.5 * e[i] > 0.0 { 1.0 } else { 0.0 } for i in 0u64..4000]
+    c.run() { let m = sanguine.svm.SVC {}
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn NuSVC(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 4000, cols: 10, data: r.normals(40_000) }
+    let e = r.normals(4000)
+    let y: Vec<f64> = [if x.at(i, 0) * x.at(i, 1) + x.at(i, 2) + 0.5 * e[i] > 0.7 { 2.0 } else if x.at(i, 3) + 0.5 * e[i] > 0.0 { 1.0 } else { 0.0 } for i in 0u64..4000]
+    c.run() { let m = sanguine.svm.NuSVC {}
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn SVR(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 4000, cols: 10, data: r.normals(40_000) }
+    let e = r.normals(4000)
+    let y = [(((x.at(i, 0) * 1.5).sin() + x.at(i, 1) * x.at(i, 2) + 0.2 * e[i]) * 1024.0).floor() / 1024.0 for i in 0u64..4000]
+    c.run() { let m = sanguine.svm.SVR {}
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn NuSVR(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 4000, cols: 10, data: r.normals(40_000) }
+    let e = r.normals(4000)
+    let y = [(((x.at(i, 0) * 1.5).sin() + x.at(i, 1) * x.at(i, 2) + 0.2 * e[i]) * 1024.0).floor() / 1024.0 for i in 0u64..4000]
+    c.run() { let m = sanguine.svm.NuSVR {}
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn OneClassSVM(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 4000, cols: 10, data: r.normals(40_000) }
+    c.run() { let m = sanguine.svm.OneClassSVM { nu: 0.1 }
+ m.fit(x, [])?
+ m.score_samples(x)? }?
+}
+
+fn LinearSVC(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 20_000, cols: 50, data: r.normals(1_000_000) }
+    let e = r.normals(20_000)
+    let y: Vec<f64> = [if x.at(i, 0) + x.at(i, 1) + 0.5 * e[i] > 0.7 { 2.0 } else if x.at(i, 3) + 0.5 * e[i] > 0.0 { 1.0 } else { 0.0 } for i in 0u64..20_000]
+    c.run() { let m = sanguine.svm.LinearSVC {}
+ m.fit(x, y, [])?
+ m.coef.data.clone() }?
+}
+
+fn LinearSVR(mut c: Case) fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 20_000, cols: 50, data: r.normals(1_000_000) }
+    let e = r.normals(20_000)
+    let y = [((x.at(i, 0) - 2.0 * x.at(i, 1) + 0.5 * x.at(i, 2) + 0.3 * e[i]) * 1024.0).floor() / 1024.0 for i in 0u64..20_000]
+    c.run() { let m = sanguine.svm.LinearSVR { seed: 1 }
+ m.fit(x, y, [])?
+ m.coef.clone() }?
+}
+
+fn l1_min_c(mut c: Case) fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 20_000, cols: 50, data: r.normals(1_000_000) }
+    let e = r.normals(20_000)
+    let y: Vec<f64> = [if x.at(i, 0) + 0.5 * e[i] > 0.7 { 2.0 } else if x.at(i, 3) > 0.0 { 1.0 } else { 0.0 } for i in 0u64..20_000]
+    c.run() { [sanguine.svm.l1_min_c(x, y, .SquaredHinge, .Some(1.0))?] }?
+}

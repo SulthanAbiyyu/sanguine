@@ -1,0 +1,48 @@
+namespace sanguine.svm
+
+fn near(a: [f64], b: [f64], slack: f64) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if !((a[i] - b[i]).abs() <= slack * (1.0 + b[i].abs())) { return false } }
+    true
+}
+
+/// Sixty rows with a target `y`, three classes `c`, two classes `b` and weights `w`, and seven new rows `q`.
+struct Dots { x: sanguine.Matrix, q: sanguine.Matrix, y: Vec<f64>, c: Vec<f64>, b: Vec<f64>, w: Vec<f64> }
+
+fn dots() -> Dots {
+    let r = sanguine.random.State.seeded(9)
+    let x = sanguine.Matrix { rows: 60, cols: 3, data: r.normals(180) }
+    let e = r.normals(60)
+    let q = sanguine.Matrix { rows: 7, cols: 3, data: r.normals(21) }
+    let w = [(v + 1).to_f64() * 0.5 for v in r.integers(3, 60)]
+    let y = [(((2.0 * x.at(i, 0)).sin() + x.at(i, 1) + 0.3 * e[i]) * 1024.0).floor() / 1024.0 for i in 0u64..60]
+    let c: Vec<f64> = [if x.at(i, 0) + 0.5 * e[i] > 0.5 { 2.0 } else if x.at(i, 1) - 0.5 * e[i] > 0.0 { 1.0 } else { 0.0 } for i in 0u64..60]
+    let b: Vec<f64> = [if v > 0.0 { 1.0 } else { 0.0 } for v in c]
+    Dots { x, q, y, c, b, w }
+}
+
+/// Every row of `a` times every row of `b`.
+fn products(a: sanguine.Matrix, b: sanguine.Matrix) -> sanguine.Matrix {
+    sanguine.Matrix { rows: a.rows, cols: b.rows, data: [sanguine.kernel.dot(a.row(k / b.rows), b.row(k % b.rows)) for k in 0..a.rows * b.rows] }
+}
+
+/// Twelve rows on a line. The first six pull up and the others down, at most 1 each.
+fn halves(limit: u64) -> Answer fails { sanguine.Error } {
+    let x = sanguine.Matrix { rows: 12, cols: 1, data: [i.to_f64() * 0.5 - 2.75 for i in 0u64..12] }
+    let shelf = shelf_of(x, [0u64 + i for i in 0..12], .Some(.Linear), 1)?
+    shelf.limit = limit
+    let t = Task { pull: [if i < 6 { 1.0 } else { -1.0 } for i in 0u64..12], at: Vec.filled(12, 0.0), low: [if i < 6 { 0.0 } else { -1.0 } for i in 0u64..12], high: [if i < 6 { 1.0 } else { 0.0 } for i in 0u64..12], ends: [12] }
+    solve(t, mut shelf, Effort { tolerance: 1e-10, max_steps: 1000, is_shrinking: true, room: 1 })
+}
+
+test "solve balances both sides with room for all rows or only four" {
+    for limit in [12u64, 4] {
+        let found = halves(limit)?
+        let slope: f64 = 0.0
+        for i in 0u64..12 { slope += found.at[i] * (i.to_f64() * 0.5 - 2.75) }
+        // The widest margin touches the rows at -0.25 and 0.25 unless that costs too much.
+        assert found.is_settled && sanguine.kernel.sum(found.at).abs() < 1e-12 && found.levels[0].abs() < 1e-9
+        for i in 0u64..6 { assert (found.at[i] + found.at[11 - i]).abs() < 1e-9 }
+        assert slope < 0.0
+    }
+}
