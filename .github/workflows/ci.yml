@@ -48,6 +48,10 @@ jobs:
 
   # Shared runners are too noisy for timing, so this only checks that outputs match scikit-learn.
   parity:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/4, 2/4, 3/4, 4/4]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -57,4 +61,4 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libopenblas-dev
       - uses: astral-sh/setup-uv@v5
       - run: blood pkg fetch
-      - run: uv run --project tools python tools/bench.py run --all --parity-only
+      - run: uv run --project tools python tools/bench.py run --all --parity-only --shard ${{ matrix.shard }}
