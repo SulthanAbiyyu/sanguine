@@ -164,3 +164,10 @@ fn LassoLarsCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.
  model.fit(x, y, plan)?
  model.coef.clone() } }?
 }
+
+fn LassoLarsIC(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = regression(20_000, 100)
+    c.run() { { let model = sanguine.linear_model.LassoLarsIC {}
+ model.fit(x, y)?
+ model.coef.clone() } }?
+}

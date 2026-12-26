@@ -404,3 +404,57 @@ pub fn LassoLarsCV.fit(mut m: LassoLarsCV, x: sanguine.Matrix, y: [f64], plan: s
 }
 
 pub fn LassoLarsCV.predict(m: LassoLarsCV, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
+
+/// How much every column in use has to earn.
+@derive(Copy, Eq)
+pub enum Criterion {
+    Akaike
+    /// Asks for more when there are more rows.
+    Bayes
+}
+
+/// `LassoLars` that picks its penalty by weighing the error against the number of columns in use, without
+/// setting rows aside.
+/// sklearn: linear_model.LassoLarsIC
+pub struct LassoLarsIC {
+    pub criterion: Criterion = .Akaike
+    pub fit_intercept: bool = true
+    pub positive: bool = false
+    pub max_steps: u64 = 500
+    /// Variance of the noise in the target. Without it, estimated by least squares.
+    pub noise: Option<f64> = .None
+    pub alpha: f64 = 0.0
+    pub coef: Vec<f64> = []
+    pub intercept: f64 = 0.0
+    pub alphas: Vec<f64> = []
+    /// The value of the criterion for every penalty. Smaller is better.
+    pub values: Vec<f64> = []
+}
+
+pub fn LassoLarsIC.fit(mut m: LassoLarsIC, x: sanguine.Matrix, y: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let q = describe(x, [y.to_vec()], [], m.fit_intercept)?
+    let path = angles(q, AngleOptions { crossing: .Leave, max_steps: m.max_steps, positive: m.positive })?
+    let noise = m.noise ?? 0.0
+    if m.noise is .None {
+        let used = x.cols + (if m.fit_intercept { 1u64 } else { 0 })
+        if x.rows <= used { fail .Shape { expected: used + 1, actual: x.rows } }
+        let model = LinearRegression { fit_intercept: m.fit_intercept }
+        model.fit(x, y, [])?
+        noise = mean_error(q, model.coef, q) * q.rows / (x.rows - used).to_f64()
+    }
+    let price = if m.criterion == .Akaike { 2.0 } else { q.rows.ln() }
+    m.values = []
+    for a in 0..path.coefs.rows {
+        let coef = path.coefs.row(a)
+        let used: f64 = 0.0
+        for v in coef { used += if v.abs() > std.f64.EPSILON { 1.0 } else { 0.0 } }
+        m.values.push(q.rows * (2.0 * std.f64.PI * noise).ln() + mean_error(q, coef, q) * q.rows / noise + price * used)
+    }
+    let best = sanguine.kernel.min_index(m.values)
+    m.alphas = path.alphas.clone()
+    m.alpha = path.alphas[best]
+    m.coef = path.coefs.row(best).to_vec()
+    m.intercept = q.y_mean[0] - sanguine.kernel.dot(q.x_mean, m.coef)
+}
+
+pub fn LassoLarsIC.predict(m: LassoLarsIC, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
