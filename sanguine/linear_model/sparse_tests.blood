@@ -146,3 +146,13 @@ test "MultiTaskLassoCV matches scikit-learn" {
         assert close([model.alpha], [0.07848740568338566], 1e-9) && close(model.coef.data, [1.9741528445962544, -0.9950552115071372, -0.05710435172248793, -0.0, -0.0, -1.9761927793417722, 1.0056045731773664, 0.9568248370219737, -0.0, 0.0], 1e-6)
     }
 }
+
+test "descend does not depend on where it starts" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let limits = Limits { tolerance: 1e-14, rounds: 10_000, positive: false }
+        let (x, y) = noisy(5)
+        let q = describe(x, [y], [], true)?
+        let a = descend(q, [0.0f64; 5], 3.0, 1.0, limits)
+        assert close(a, descend(q, [5.0f64, -1.0, 0.0, 2.0, 9.0], 3.0, 1.0, limits), 1e-9)
+    }
+}

@@ -522,3 +522,15 @@ pub fn MultiTaskLassoCV.fit(mut m: MultiTaskLassoCV, x: sanguine.Matrix, y: sang
 pub fn MultiTaskLassoCV.predict(m: MultiTaskLassoCV, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     scores(x, m.coef, m.intercept)?
 }
+
+/// Coefficients for one target that minimize the same objective as `Descent.run`, found from `start`.
+priv fn descend(q: Quadratic, start: [f64], l1: f64, l2: f64, limits: Limits) -> Vec<f64> {
+    let d = Descent.start(q)
+    for j in 0..start.len() {
+        if start[j] == 0.0 { continue }
+        d.coef[j] = start[j]
+        sanguine.kernel.add_scaled(mut d.left[0], -start[j], q.lines[j * q.len..][..q.len])
+    }
+    d.run(q, l1, l2, limits)
+    d.coef.clone()
+}
