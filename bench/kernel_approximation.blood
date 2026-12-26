@@ -31,3 +31,11 @@ fn AdditiveChi2Sampler(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.E
     for v in mut x.data { v = v.abs() }
     c.run() { sanguine.kernel_approximation.AdditiveChi2Sampler {}.transform(x)?.data }?
 }
+
+fn PolynomialCountSketch(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 5000, cols: 300, data: r.normals(1500000) }
+    c.run() { let m = sanguine.kernel_approximation.PolynomialCountSketch { count: 500, gamma: 0.01, coef0: 1.0 }
+ m.fit(x)?
+ m.transform(x)?.data }?
+}

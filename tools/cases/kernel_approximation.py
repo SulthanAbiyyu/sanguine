@@ -24,3 +24,8 @@ def AdditiveChi2Sampler():
     x = np.random.RandomState(0).standard_normal((20000, 50))
     x = np.abs(x)
     return lambda: kernel_approximation.AdditiveChi2Sampler().fit(x).transform(x)
+
+@case("5000 rows, 300 columns to 500, degree 2", features=['kernel_approximation.PolynomialCountSketch'], tolerance=1e-9)
+def PolynomialCountSketch():
+    x = np.random.RandomState(0).standard_normal((5000, 300))
+    return lambda: kernel_approximation.PolynomialCountSketch(n_components=500, gamma=0.01, coef0=1.0, random_state=0).fit(x).transform(x)

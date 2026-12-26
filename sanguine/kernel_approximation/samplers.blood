@@ -148,3 +148,71 @@ priv fn wave(v: simd<f64, 4>, size: simd<f64, 4>, turn: simd<f64, 4>, shift: sim
     let some = std.simd.f64x4.select(v == zero, std.simd.f64x4.splat(1.0), v)
     std.simd.f64x4.select(v == zero, zero, size * sanguine.simd_math.sqrt(some) * sanguine.simd_math.sin(turn * sanguine.simd_math.ln(some) + shift))
 }
+
+/// Comes close to the polynomial kernel `(gamma a . b + coef0)^degree` by adding columns together at random,
+/// once per degree, and convolving the results.
+/// sklearn: kernel_approximation.PolynomialCountSketch
+pub struct PolynomialCountSketch {
+    pub gamma: f64 = 1.0
+    pub degree: u64 = 2
+    pub coef0: f64 = 0.0
+    /// How many columns to make.
+    pub count: u64 = 100
+    pub seed: u64 = 0
+    /// Where each column goes and its sign, a row per degree. The last column is `coef0`, unless that is 0.
+    pub places: Vec<u64> = []
+    pub signs: Vec<f64> = []
+    pub cols: u64 = 0
+}
+
+pub fn PolynomialCountSketch.fit(mut m: PolynomialCountSketch, x: sanguine.Matrix) fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    if m.count == 0 { fail .InvalidParameter { name: "count" } }
+    if m.degree == 0 { fail .InvalidParameter { name: "degree" } }
+    if !(m.gamma >= 0.0) { fail .InvalidParameter { name: "gamma" } }
+    if !(m.coef0 >= 0.0) { fail .InvalidParameter { name: "coef0" } }
+    x.check_finite()?
+    let wide = x.cols + (if m.coef0 == 0.0 { 0 } else { 1 })
+    let r = sanguine.random.State.seeded(m.seed)
+    m.places = r.integers(m.count, m.degree * wide)
+    m.signs = [if v == 1 { 1.0 } else { -1.0 } for v in r.integers(2, m.degree * wide)]
+    m.cols = x.cols
+}
+
+/// Up to this many products per output, adding them up beats the Fourier transform.
+const FEW: u64 = 192
+
+pub fn PolynomialCountSketch.transform(m: PolynomialCountSketch, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if m.cols == 0 { fail .NotFitted }
+    if x.cols != m.cols { fail .Shape { expected: m.cols, actual: x.cols } }
+    let (k, wide) = (m.count, m.places.len() / m.degree)
+    let (scale, own) = (m.gamma.sqrt(), m.coef0.sqrt())
+    let waves: Option<sanguine.fourier.Waves> = if std.num.min(k, wide) > FEW { .Some(sanguine.fourier.Waves.at_least(2 * k - 1)) } else { .None }
+    let out = sanguine.Matrix.zeros(x.rows, k)
+    std.tasks.par_for_chunks_mut(mut out.data, 32 * k) { index, mut part =>
+        let (one, twice): (Vec<f64>, Vec<f64>) = (Vec.filled(k, 0.0), Vec.filled(2 * k, 0.0))
+        for i in 0..part.len() / k {
+            let (row, line) = (x.row(index * 32 + i), i * k)
+            for d in 0..m.degree {
+                for v in mut one { v = 0.0 }
+                for j in 0..wide { one[m.places[d * wide + j]] += m.signs[d * wide + j] * (if j < x.cols { row[j] * scale } else { own }) }
+                if d == 0 {
+                    for t in 0..k { part[line + t] = one[t] }
+                    continue
+                }
+                if waves is .Some(w) {
+                    w.convolve(mut part[line..][..k], one)
+                    continue
+                }
+                // Every turn of what is there is a stretch of two copies of it.
+                for t in 0..k {
+                    twice[t] = part[line + t]
+                    twice[k + t] = part[line + t]
+                    part[line + t] = 0.0
+                }
+                for t in 0..k { if one[t] != 0.0 { sanguine.kernel.add_scaled(mut part[line..][..k], one[t], twice[k - t..][..k]) } }
+            }
+        }
+    }
+    out
+}
