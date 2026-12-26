@@ -424,6 +424,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "HDBSCAN" => HDBSCAN(mut c)?
             "spectral_embedding" => spectral_embedding(mut c)?
             "SpectralEmbedding" => SpectralEmbedding(mut c)?
+            "SpectralClustering" => SpectralClustering(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

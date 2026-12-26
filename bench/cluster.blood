@@ -155,3 +155,10 @@ fn HDBSCAN(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fail
  m.fit(x)?
  m.labels.clone() }?
 }
+
+fn SpectralClustering(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = clumps(2000, 3, 5)
+    c.run() { let m = sanguine.cluster.SpectralClustering { count: 5, affinity: .Kernel(.Rbf(.Some(0.2))) }
+ m.fit(x)?
+ m.labels.clone() }?
+}

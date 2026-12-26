@@ -121,3 +121,8 @@ def OPTICS():
 def HDBSCAN():
     x = clumps(10_000, 5, 8)
     return lambda: cluster.HDBSCAN(copy=True).fit(x).labels_
+
+@case("2000 rows, 3 columns, 5 clusters", features=['cluster.SpectralClustering'], tolerance=0)
+def SpectralClustering():
+    x = clumps(2000, 3, 5)
+    return lambda: cluster.SpectralClustering(5, gamma=0.2, random_state=0).fit(x).labels_

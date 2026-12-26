@@ -342,13 +342,18 @@ pub struct KMeans {
 
 /// The weights in `given` may be empty, for equal ones.
 pub fn KMeans.fit(mut m: KMeans, x: sanguine.Matrix, given: [f64]) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(m.seed)
+    fit_from(mut m, x, given, mut r)?
+}
+
+/// `KMeans.fit` that goes on drawing from `r`.
+priv fn fit_from(mut m: KMeans, x: sanguine.Matrix, given: [f64], mut r: sanguine.random.State) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let weights = full_weights(x, given)?
     if m.count == 0 || m.count > x.rows { fail .InvalidParameter { name: "count" } }
     if m.max_rounds == 0 { fail .InvalidParameter { name: "max_rounds" } }
     let (moved, mean) = centered(x)
     let sizes = sizes_of(moved)
     let tolerance = m.tolerance * sanguine.kernel.sum(sizes) / (x.rows * x.cols).to_f64()
-    let r = sanguine.random.State.seeded(m.seed)
     let best = Run { places: [], inertia: std.f64.INFINITY, centers: sanguine.Matrix.zeros(0, 0), rounds: 0 }
     let tries = if m.seeding is .Given(_) { 1 } else if m.tries > 0 { m.tries } else if m.seeding is .Random { 10 } else { 1 }
     for _ in 0..tries {

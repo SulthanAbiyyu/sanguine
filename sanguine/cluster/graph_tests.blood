@@ -1,0 +1,33 @@
+namespace sanguine.cluster
+
+fn three_clumps() -> sanguine.Matrix {
+    let r = sanguine.random.State.seeded(8)
+    let (centers, noise) = (r.units(6), r.normals(90))
+    sanguine.Matrix { rows: 45, cols: 2, data: [centers[t / 2 % 3 * 2 + t % 2] * 6.0 + noise[t] for t in 0u64..90] }
+}
+
+test "SpectralClustering matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = three_clumps()
+        let kmeans = SpectralClustering { count: 3, naming: .Means }
+        kmeans.fit(x)?
+        assert kmeans.labels == [1.0, 1.0, 1.0, 0.0, 1.0, 2.0, 1.0, 1.0, 2.0, 1.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 1.0, 1.0, 2.0, 0.0, 1.0, 2.0, 1.0, 1.0, 2.0, 1.0, 1.0, 2.0, 0.0, 1.0, 2.0, 1.0, 1.0, 2.0, 1.0, 1.0, 2.0, 1.0, 1.0, 2.0, 1.0, 1.0, 2.0]
+        let kmeans_near = SpectralClustering { count: 4, width: 3, naming: .Means, affinity: .Neighbors(7) }
+        kmeans_near.fit(x)?
+        assert kmeans_near.labels == [0.0, 0.0, 3.0, 2.0, 0.0, 1.0, 0.0, 3.0, 1.0, 2.0, 3.0, 1.0, 2.0, 3.0, 1.0, 2.0, 3.0, 1.0, 2.0, 3.0, 1.0, 2.0, 0.0, 1.0, 0.0, 3.0, 1.0, 0.0, 0.0, 1.0, 2.0, 3.0, 1.0, 2.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 3.0, 1.0, 0.0, 3.0, 1.0]
+        let discretize = SpectralClustering { count: 3, naming: .Turning }
+        discretize.fit(x)?
+        assert discretize.labels == [2.0, 2.0, 0.0, 1.0, 2.0, 0.0, 2.0, 2.0, 0.0, 2.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 2.0, 2.0, 0.0, 2.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 2.0, 2.0, 0.0, 2.0, 2.0, 0.0, 2.0, 2.0, 0.0]
+        let discretize_near = SpectralClustering { count: 4, width: 3, naming: .Turning, affinity: .Neighbors(7) }
+        discretize_near.fit(x)?
+        assert discretize_near.labels == [2.0, 2.0, 2.0, 1.0, 1.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 1.0, 0.0, 2.0, 2.0, 0.0, 2.0, 1.0, 0.0, 1.0, 2.0, 0.0, 1.0, 1.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0]
+        let cluster_qr = SpectralClustering { count: 3, naming: .Corners }
+        cluster_qr.fit(x)?
+        assert cluster_qr.labels == [2.0, 2.0, 1.0, 0.0, 0.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 2.0, 2.0, 1.0, 2.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 2.0, 2.0, 1.0, 0.0, 2.0, 1.0, 2.0, 2.0, 1.0]
+        let cluster_qr_near = SpectralClustering { count: 4, width: 3, naming: .Corners, affinity: .Neighbors(7) }
+        cluster_qr_near.fit(x)?
+        assert cluster_qr_near.labels == [0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 1.0, 2.0, 0.0, 0.0, 2.0, 0.0, 1.0, 2.0, 1.0, 0.0, 2.0, 1.0, 1.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0, 1.0, 0.0, 2.0]
+        let none = SpectralClustering { count: 0 }
+        assert (try none.fit(x)).is_err()
+    }
+}
