@@ -111,3 +111,9 @@ def GradientBoostingRegressor():
 def GradientBoostingClassifier():
     x, y = valleys(10_000, 20)
     return lambda: ensemble.GradientBoostingClassifier(random_state=0).fit(x, y).predict_proba(x)
+
+@case("100000 rows, 20 columns, 100 trees with 31 leaves, fit and predict", features=['ensemble.HistGradientBoostingRegressor'], tolerance=1e-6)
+def HistGradientBoostingRegressor():
+    x, y = hills(100_000, 20)
+    y = stepped(y)
+    return lambda: ensemble.HistGradientBoostingRegressor(random_state=0).fit(x, y).predict(x)

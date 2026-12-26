@@ -199,3 +199,11 @@ fn GradientBoostingClassifier(mut c: Case) needs { std.tasks.Tasks } fails { san
  m.fit(x, y, [])?
  m.predict_proba(x)?.data.clone() }?
 }
+
+fn HistGradientBoostingRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, raw) = hills(100_000, 20)
+    let y = stepped(raw)
+    c.run() { let m = sanguine.ensemble.HistGradientBoostingRegressor {}
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
