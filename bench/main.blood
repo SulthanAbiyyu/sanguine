@@ -283,6 +283,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "SGDOneClassSVM" => SGDOneClassSVM(mut c)?
             "make_blobs" => made_blobs(mut c)?
             "make_circles" => made_circles(mut c)
+            "make_moons" => made_moons(mut c)
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

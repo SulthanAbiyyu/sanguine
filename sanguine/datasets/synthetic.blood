@@ -104,3 +104,21 @@ pub fn circles(rows: u64, factor: f64, noise: f64, mix: bool, seed: u64) -> Samp
     }
     curves(x, y, outer, mix, noise, seed)
 }
+
+/// Two half circles that reach into each other.
+/// sklearn: datasets.make_moons
+pub fn moons(rows: u64, noise: f64, mix: bool, seed: u64) -> Sample {
+    let outer = rows / 2
+    let angles = Vec.with_capacity<f64>(rows)
+    for count in [outer, rows - outer] {
+        let step = 3.141592653589793 / (std.num.max(count, 2) - 1).to_f64()
+        for i in 0..count { angles.push(i.to_f64() * step) }
+    }
+    let (x, y) = (Vec.filled(rows, 0.0f64), Vec.filled(rows, 0.0f64))
+    arc(angles, mut x, mut y)
+    for i in outer..rows {
+        x[i] = 1.0 - x[i]
+        y[i] = 0.5 - y[i]
+    }
+    curves(x, y, outer, mix, noise, seed)
+}

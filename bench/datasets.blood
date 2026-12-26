@@ -8,3 +8,7 @@ fn made_blobs(mut c: Case) fails { sanguine.Error } {
 fn made_circles(mut c: Case) {
     c.run() { sanguine.datasets.circles(1_000_000, 0.8, 0.1, true, 0).x.data.clone() }
 }
+
+fn made_moons(mut c: Case) {
+    c.run() { sanguine.datasets.moons(1_000_000, 0.1, true, 0).x.data.clone() }
+}
