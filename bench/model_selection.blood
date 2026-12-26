@@ -99,3 +99,9 @@ fn train_test_split(mut c: Case) fails { sanguine.Error } {
     c.run() { { let parts = sanguine.model_selection.train_test_split(x, x.column(0), .Rest, .Rest, .Shuffled(0))?
  parts.x_test.data.clone() } }?
 }
+
+fn ParameterGrid(mut c: Case) fails { sanguine.Error } {
+    let steps = [i.to_f64() for i in 0u64..20]
+    c.run() { { let grid = sanguine.model_selection.ParameterGrid { axes: [("a", steps.clone()), ("b", steps.clone()), ("c", steps.clone())] }
+ [s.get("a")? + 100.0 * s.get("b")? + 10_000.0 * s.get("c")? for s in grid.all()] } }?
+}

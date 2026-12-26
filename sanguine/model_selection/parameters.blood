@@ -1,0 +1,40 @@
+namespace sanguine.model_selection
+
+/// Named settings, sorted by name.
+@derive(Eq)
+pub struct Settings { pub pairs: Vec<(str, f64)> }
+
+pub fn Settings.get(s: Settings, name: str) -> f64 fails { sanguine.Error } {
+    for (key, value) in s.pairs {
+        if key == name { return value }
+    }
+    fail .InvalidParameter { name: "settings" }
+}
+
+/// Every combination of the listed values.
+/// sklearn: model_selection.ParameterGrid
+pub struct ParameterGrid { pub axes: Vec<(str, Vec<f64>)> }
+
+pub fn ParameterGrid.len(g: ParameterGrid) -> u64 {
+    let out: u64 = 1
+    for (_, values) in g.axes { out *= values.len() }
+    out
+}
+
+/// The combination at `index`. The value of the last name changes fastest.
+pub fn ParameterGrid.at(g: ParameterGrid, index: u64) -> Settings requires index < g.len() {
+    let order = [i for i in 0..g.axes.len()]
+    order.sort_unstable_by { a, b => g.axes[a].0.cmp(g.axes[b].0) }
+    order.reverse()
+    let pairs = Vec.with_capacity<(str, f64)>(order.len())
+    let rest = index
+    for i in order {
+        let count = g.axes[i].1.len()
+        pairs.push((g.axes[i].0.clone(), g.axes[i].1[rest % count]))
+        rest /= count
+    }
+    pairs.reverse()
+    Settings { pairs }
+}
+
+pub fn ParameterGrid.all(g: ParameterGrid) -> Vec<Settings> { [g.at(i) for i in 0..g.len()] }

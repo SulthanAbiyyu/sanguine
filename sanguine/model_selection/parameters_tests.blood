@@ -1,0 +1,13 @@
+namespace sanguine.model_selection
+
+test "ParameterGrid lists combinations like scikit-learn" {
+    let grid = ParameterGrid { axes: [("b", [1.0, 2.0]), ("a", [5.0, 6.0, 7.0])] }
+    assert grid.len() == 6
+    let seen: Vec<f64> = []
+    for s in grid.all() {
+        seen.push(s.get("a")?)
+        seen.push(s.get("b")?)
+    }
+    assert seen == [5.0, 1.0, 5.0, 2.0, 6.0, 1.0, 6.0, 2.0, 7.0, 1.0, 7.0, 2.0]
+    assert try { grid.at(0).get("c")? } is .Err(.InvalidParameter { .. })
+}

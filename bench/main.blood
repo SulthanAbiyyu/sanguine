@@ -220,6 +220,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "TimeSeriesSplit" => TimeSeriesSplit(mut c)?
             "check_cv" => check_cv(mut c)?
             "train_test_split" => train_test_split(mut c)?
+            "ParameterGrid" => ParameterGrid(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

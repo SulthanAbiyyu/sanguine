@@ -97,3 +97,8 @@ def check_cv():
 def train_test_split():
     x = np.random.RandomState(0).randn(100_000, 10)
     return lambda: model_selection.train_test_split(x, x[:, 0], random_state=0)[1]
+
+@case("8000 combinations of 3 settings", features=['model_selection.ParameterGrid'], tolerance=1e-12)
+def ParameterGrid():
+    steps = np.arange(20.0)
+    return lambda: np.array([p["a"] + 100.0 * p["b"] + 10_000.0 * p["c"] for p in model_selection.ParameterGrid({"a": steps, "b": steps, "c": steps})])
