@@ -143,3 +143,8 @@ def board(rows, cols):
 def SpectralCoclustering():
     x = board(2000, 400)
     return lambda: cluster.SpectralCoclustering(4, random_state=0).fit(x).row_labels_
+
+@case("1000 rows, 200 columns, 5 by 4 clusters", features=['cluster.SpectralBiclustering'], tolerance=0)
+def SpectralBiclustering():
+    x = board(1000, 200)
+    return lambda: cluster.SpectralBiclustering((5, 4), random_state=0).fit(x).row_labels_

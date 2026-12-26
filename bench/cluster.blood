@@ -182,3 +182,10 @@ fn SpectralCoclustering(mut c: Case) needs { sanguine.linalg.Products, std.tasks
  m.fit(x)?
  m.row_labels.clone() }?
 }
+
+fn SpectralBiclustering(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = board(1000, 200)
+    c.run() { let m = sanguine.cluster.SpectralBiclustering { row_count: 5, column_count: 4 }
+ m.fit(x)?
+ m.row_labels.clone() }?
+}
