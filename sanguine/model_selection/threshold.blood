@@ -14,3 +14,83 @@ pub struct FixedThresholdClassifier {
 pub fn FixedThresholdClassifier.predict(m: FixedThresholdClassifier, scores: [f64]) -> Vec<f64> {
     [if s >= m.threshold { m.above } else { m.below } for s in scores]
 }
+
+/// Finds the threshold with the best score on rows that the model has not seen.
+/// sklearn: model_selection.TunedThresholdClassifierCV
+pub struct TunedThresholdClassifierCV {
+    /// How many thresholds to try, evenly spaced over the scores.
+    pub count: u64 = 100
+}
+
+pub struct Tuned<M> {
+    /// The model fitted to all rows.
+    pub model: M
+    pub decision: FixedThresholdClassifier
+    pub best_score: f64
+    pub thresholds: Vec<f64>
+    /// Mean score at every threshold.
+    pub scores: Vec<f64>
+}
+
+/// `rate` scores rows, and `measure` compares true classes with predicted ones.
+pub fn TunedThresholdClassifierCV.search<M, E>(m: TunedThresholdClassifierCV, x: sanguine.Matrix, y: [f64], plan: Plan, fit: (sanguine.Matrix, Vec<f64>) -> M fails E, rate: (M, sanguine.Matrix) -> Vec<f64> fails E, measure: (Vec<f64>, Vec<f64>) -> f64 fails E) -> Tuned<M> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.rows, y.len())?
+    let distinct = sanguine.labels.distinct(y)?
+    if distinct.len() != 2 { fail .InvalidTarget }
+    if m.count < 2 { fail .InvalidParameter { name: "count" } }
+    if plan.len() == 0 { fail .Empty }
+    let (below, above) = (distinct[0], distinct[1])
+    let places: Vec<Vec<f64>> = []
+    let values: Vec<Vec<f64>> = []
+    let (low, high) = (std.f64.INFINITY, -std.f64.INFINITY)
+    for k in 0..plan.len() {
+        let rows = plan.at(k)
+        let model = fit(rows.train.take(x), rows.train.pick(y))?
+        let truth = rows.held.pick(y)
+        let ratings = rate(model, rows.held.take(x))?
+        sanguine.check_paired(truth.len(), ratings.len())?
+        if !sanguine.kernel.all_finite(ratings) { fail .NonFinite }
+        let (least, most) = (std.f64.INFINITY, -std.f64.INFINITY)
+        for v in ratings {
+            least = std.f64.min(least, v)
+            most = std.f64.max(most, v)
+        }
+        // Equal scores for all rows leave nothing to tune.
+        if (most - least).abs() <= 1e-8 + 1e-5 * most.abs() { fail .InvalidTarget }
+        let steps = evenly(least, most, m.count)
+        let found = Vec.with_capacity<f64>(m.count)
+        for threshold in steps { found.push(measure(truth, FixedThresholdClassifier { threshold, below, above }.predict(ratings))?) }
+        low = std.f64.min(low, least)
+        high = std.f64.max(high, most)
+        places.push(steps)
+        values.push(found)
+    }
+    let thresholds = evenly(low, high, m.count)
+    let scores: Vec<f64> = Vec.filled(m.count, 0.0)
+    for k in 0..places.len() {
+        let line = blend(places[k], values[k], thresholds)
+        for i in 0..m.count { scores[i] += line[i] / places.len().to_f64() }
+    }
+    let best = highest(scores)
+    let model = fit(x.clone(), y.to_vec())?
+    Tuned { model, decision: FixedThresholdClassifier { threshold: thresholds[best], below, above }, best_score: scores[best], thresholds, scores }
+}
+
+/// `count` values from `from` to `to` with equal steps.
+priv fn evenly(from: f64, to: f64, count: u64) -> Vec<f64> {
+    let step = (to - from) / (count - 1).to_f64()
+    [if i + 1 == count { to } else { from + step * i.to_f64() } for i in 0..count]
+}
+
+/// Values at `asked`, both rising, on the line through the points `x` and `y`. Beyond the ends the line
+/// stays flat.
+priv fn blend(x: [f64], y: [f64], asked: [f64]) -> Vec<f64> {
+    let out = Vec.with_capacity<f64>(asked.len())
+    let i: u64 = 0
+    let last = x.len() - 1
+    for v in asked {
+        while i < last && x[i + 1] <= v { i += 1 }
+        out.push(if v <= x[0] { y[0] } else if i == last { y[last] } else { y[i] + (y[i + 1] - y[i]) / (x[i + 1] - x[i]) * (v - x[i]) })
+    }
+    out
+}

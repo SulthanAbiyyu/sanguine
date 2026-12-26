@@ -59,3 +59,8 @@ def HalvingRandomSearchCV():
 def FixedThresholdClassifier():
     x, y = classification(20_000, 20, 2)
     return lambda: model_selection.FixedThresholdClassifier(linear_model.RidgeClassifier(), threshold=0.2).fit(x, y).predict(x)
+
+@case("20000 rows, 20 columns, 2 classes, ridge", features=['model_selection.TunedThresholdClassifierCV'], tolerance=1e-9)
+def TunedThresholdClassifierCV():
+    x, y = classification(20_000, 20, 2)
+    return lambda: (lambda m: np.array([m.best_threshold_, m.best_score_]))(model_selection.TunedThresholdClassifierCV(linear_model.RidgeClassifier()).fit(x, y))
