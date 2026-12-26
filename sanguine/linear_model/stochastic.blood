@@ -1,0 +1,404 @@
+/// Linear models that learn from one row at a time.
+namespace sanguine.linear_model
+
+/// What a wrong prediction costs. The first four are for classes, where the target is 1 or -1.
+@derive(Copy, Eq)
+pub enum StepLoss {
+    /// How far a row is from being right by this margin.
+    Hinge(f64)
+    SquaredHinge
+    /// Squared near the border and straight far off. Knows probabilities.
+    ModifiedHuber
+    /// The loss of `LogisticRegression`. Knows probabilities.
+    Logistic
+    Squared
+    /// Squared up to this distance, and straight beyond.
+    Huber(f64)
+    /// Free up to this distance.
+    Band(f64)
+    SquaredBand(f64)
+}
+
+/// The loss of predicting `p` for `y`, and how fast it grows with `p`.
+@inline
+priv fn StepLoss.at(l: StepLoss, y: f64, p: f64) -> (f64, f64) {
+    match l {
+        .Hinge(margin) => {
+            let z = p * y
+            if z <= margin { (margin - z, -y) } else { (0.0, 0.0) }
+        }
+        .SquaredHinge => {
+            let z = 1.0 - p * y
+            if z > 0.0 { (z * z, -2.0 * y * z) } else { (0.0, 0.0) }
+        }
+        .ModifiedHuber => {
+            let z = p * y
+            if z >= 1.0 { (0.0, 0.0) } else if z >= -1.0 { ((1.0 - z) * (1.0 - z), -2.0 * (1.0 - z) * y) } else { (-4.0 * z, -4.0 * y) }
+        }
+        .Logistic => {
+            let z = p * y
+            let small = (-z.abs()).exp()
+            let loss = small.log1p() + (if z < 0.0 { -z } else { 0.0 })
+            (loss, -y * (if z < 0.0 { 1.0 / (1.0 + small) } else { small / (1.0 + small) }))
+        }
+        .Squared => (0.5 * (p - y) * (p - y), p - y)
+        .Huber(far) => {
+            let r = p - y
+            if r.abs() <= far { (0.5 * r * r, r) } else { (far * (r.abs() - 0.5 * far), if r > 0.0 { far } else { -far }) }
+        }
+        .Band(free) => {
+            let r = p - y
+            if r.abs() > free { (r.abs() - free, if r > 0.0 { 1.0 } else { -1.0 }) } else { (0.0, 0.0) }
+        }
+        .SquaredBand(free) => {
+            let r = p - y
+            let over = r.abs() - free
+            if over > 0.0 { (over * over, if r > 0.0 { 2.0 * over } else { -2.0 * over }) } else { (0.0, 0.0) }
+        }
+    }
+}
+
+/// What large coefficients cost.
+@derive(Copy, Eq)
+pub enum Penalty {
+    Nothing
+    /// Half their squares.
+    L2
+    /// Their sizes.
+    L1
+    /// This share of `L1`, and the rest of `L2`.
+    Mixed(f64)
+}
+
+/// How long a step to take.
+@derive(Copy, Eq)
+pub enum Pace {
+    Constant
+    /// `1 / (alpha (t + a))` at row number t, with a guess for `a`.
+    Optimal
+    /// `start / t^power`
+    Inverse(f64)
+    /// `start` until learning stalls, then a fifth of that, and so on.
+    Adaptive
+    /// Just far enough to have no loss on the row, but at most `start`.
+    Passive
+    /// The same with a soft limit.
+    SoftPassive
+}
+
+/// How to walk through the rows, and when to stop.
+pub struct Steps {
+    pub pace: Pace = .Optimal
+    pub start: f64 = 0.01
+    pub max_rounds: u64 = 1000
+    /// Stops when the mean objective stops falling by this much. Negative infinity never stops early.
+    pub tolerance: f64 = 1e-3
+    /// after this many rounds without progress.
+    pub patience: u64 = 5
+    /// Whether each round takes the rows in another order.
+    pub mix: bool = true
+    /// Share of the rows to hold back. When it is not 0, their score decides when to stop.
+    pub held: f64 = 0.0
+    /// The coefficients are the average over all steps from this one on. 0 stands for the last ones.
+    pub average_from: u64 = 0
+}
+
+priv fn Steps.copied(s: Steps) -> Steps { Steps { pace: s.pace, start: s.start, max_rounds: s.max_rounds, tolerance: s.tolerance, patience: s.patience, mix: s.mix, held: s.held, average_from: s.average_from } }
+
+/// Where a model is on its way. Kept between calls of `partial_fit`.
+pub struct Walk {
+    coef: Vec<f64>
+    base: f64
+    mean_coef: Vec<f64>
+    mean_base: f64
+    /// Number of the next step, counted from 1.
+    step: f64
+    rounds: u64
+}
+
+priv fn Walk.new(cols: u64, base: f64) -> Walk { Walk { coef: Vec.filled(cols, 0.0), base, mean_coef: Vec.filled(cols, 0.0), mean_base: 0.0, step: 1.0, rounds: 0 } }
+
+/// The coefficients and the intercept to use.
+priv fn Walk.result(w: Walk, steps: Steps) -> (Vec<f64>, f64) {
+    if steps.average_from > 0 && steps.average_from.to_f64() <= w.step - 1.0 { return (w.mean_coef.clone(), w.mean_base) }
+    (w.coef.clone(), w.base)
+}
+
+priv struct Course {
+    loss: StepLoss
+    penalty: Penalty
+    alpha: f64
+    intercept: bool
+    steps: Steps
+    /// Weights of rows with positive targets and of the others.
+    up: f64
+    down: f64
+    /// Whether the intercept is penalized too, as one-class models need.
+    pull_base: bool
+}
+
+priv fn Course.check(c: Course) fails { sanguine.Error } {
+    if !(c.alpha >= 0.0 && c.alpha < std.f64.INFINITY) || (c.steps.pace == .Optimal && c.alpha == 0.0) { fail .InvalidParameter { name: "alpha" } }
+    if c.penalty is .Mixed(share) { if !(share >= 0.0 && share <= 1.0) { fail .InvalidParameter { name: "penalty" } } }
+    if !(c.steps.start > 0.0) { fail .InvalidParameter { name: "start" } }
+    if c.steps.max_rounds == 0 || c.steps.patience == 0 { fail .InvalidParameter { name: "steps" } }
+    if !(c.steps.held >= 0.0 && c.steps.held < 1.0) { fail .InvalidParameter { name: "held" } }
+}
+
+/// Moves `w` by `scale x`, and gives the sums of its squares and sizes after that.
+priv fn move_by(mut w: [f64], scale: f64, x: [f64]) -> (f64, f64) requires x.len() == w.len() {
+    let full = w.len() & ~3
+    let by = std.simd.f64x4.splat(scale)
+    let (squares, sizes) = (std.simd.f64x4.splat(0.0), std.simd.f64x4.splat(0.0))
+    let i: u64 = 0
+    while i < full {
+        let v = std.simd.f64x4.fma(by, std.simd.f64x4.load_slice(x, i), std.simd.f64x4.load_slice(w, i))
+        std.simd.f64x4.store_slice(v, mut w, i)
+        squares = std.simd.f64x4.fma(v, v, squares)
+        sizes = sizes + std.simd.f64x4.max(v, -v)
+        i += 4
+    }
+    let (a, b) = (std.simd.f64x4.to_array(squares), std.simd.f64x4.to_array(sizes))
+    let (square, size) = (a[0] + a[1] + (a[2] + a[3]), b[0] + b[1] + (b[2] + b[3]))
+    for k in full..w.len() {
+        let v = w[k] + scale * x[k]
+        w[k] = v
+        square += v * v
+        size += v.abs()
+    }
+    (square, size)
+}
+
+/// `w . x`. Rows are short here, so there is no time for the general `kernel.dot`.
+@inline
+priv fn across(w: [f64], x: [f64]) -> f64 requires x.len() == w.len() {
+    let full = w.len() & ~3
+    let sum = std.simd.f64x4.splat(0.0)
+    let i: u64 = 0
+    while i < full {
+        sum = std.simd.f64x4.fma(std.simd.f64x4.load_slice(w, i), std.simd.f64x4.load_slice(x, i), sum)
+        i += 4
+    }
+    let a = std.simd.f64x4.to_array(sum)
+    let out = a[0] + a[1] + (a[2] + a[3])
+    for k in full..w.len() { out += w[k] * x[k] }
+    out
+}
+
+/// Walks through the rows until the objective, or the score on the `held` rows, no longer improves. False
+/// when the numbers grew without bound. The coefficients are `scale` times what is stored, so that
+/// shrinking all of them costs nothing.
+priv fn stroll(x: sanguine.Matrix, y: [f64], weights: [f64], held: [bool], score: ([f64], f64) -> f64, seed: u32, c: Course, max_rounds: u64, mut w: Walk) -> bool requires y.len() == x.rows {
+    let (n, p) = (x.rows, x.cols)
+    let (steps, alpha) = (c.steps.copied(), c.alpha)
+    let l1_share = match c.penalty {
+        .L1 => 1.0
+        .Mixed(share) => share
+        _ => 0.0
+    }
+    let (shrinks, clips) = (c.penalty == .L2 || c.penalty is .Mixed(_), c.penalty == .L1 || c.penalty is .Mixed(_))
+    let passive = steps.pace == .Passive || steps.pace == .SoftPassive
+    let scale = 1.0f64
+    // The average is `(mean_coef + tilt coef) / share` in stored numbers.
+    let (tilt, share) = (0.0f64, 1.0f64)
+    let nothing: Vec<f64> = Vec.filled(p, 0.0)
+    let (square, size) = move_by(mut w.coef, 0.0, nothing)
+    // L1 owed so far, and paid by each coefficient.
+    let owed = 0.0f64
+    let paid: Vec<f64> = Vec.filled(if clips { p } else { 0 }, 0.0)
+    let eta = steps.start
+    let usual = (1.0 / alpha.sqrt()).sqrt()
+    let (_, first_slope) = c.loss.at(1.0, -usual)
+    let offset = 1.0 / (usual / std.f64.max(1.0, first_slope) * alpha)
+    let average_from = steps.average_from.to_f64()
+    let learned: u64 = 0
+    for i in 0..n { if held.is_empty() || !held[i] { learned += 1 } }
+    let order = [i for i in 0..n]
+    let (best, stalled) = (std.f64.INFINITY, 0u64)
+    for _ in 0..max_rounds {
+        w.rounds += 1
+        let total: f64 = 0.0
+        if steps.mix {
+            let r = sanguine.random.XorShift.seeded(seed)
+            for i in 0..std.num.max(n, 1) - 1 { order.swap(i, i + r.below((n - i).to_u32()).to_u64()) }
+        }
+        for i in order {
+            if !held.is_empty() && held[i] { continue }
+            let row = x.row(i)
+            let aim = y[i]
+            let guess = across(w.coef, row) * scale + w.base
+            if steps.pace == .Optimal {
+                eta = 1.0 / (alpha * (offset + w.step - 1.0))
+            } else if steps.pace is .Inverse(power) {
+                eta = steps.start / (if power == 0.25 { w.step.sqrt().sqrt() } else { w.step.pow(power) })
+            }
+            let (loss, slope) = c.loss.at(aim, guess)
+            total += loss
+            if !passive {
+                if c.penalty != .Nothing { total += alpha * ((1.0 - l1_share) * 0.5 * square + l1_share * size) }
+                if c.pull_base { total += w.base * alpha }
+            }
+            let update = -eta * std.f64.max(std.f64.min(slope, 1e12), -1e12)
+            if passive {
+                let long = sanguine.kernel.dot(row, row)
+                if steps.pace == .Passive {
+                    if long == 0.0 { continue }
+                    update = std.f64.min(steps.start, loss / long)
+                } else {
+                    update = loss / (long + 0.5 / steps.start)
+                }
+                if slope > 0.0 { update = -update }
+            }
+            update *= (if aim > 0.0 { c.up } else { c.down }) * (if weights.is_empty() { 1.0 } else { weights[i] })
+            if shrinks {
+                let factor = std.f64.max(0.0, 1.0 - (1.0 - l1_share) * eta * alpha)
+                scale *= factor
+                square *= factor * factor
+                size *= factor
+                if scale < 1e-9 {
+                    settle_scale(mut w, scale, tilt, share, average_from > 0.0)
+                    scale = 1.0
+                    tilt = 0.0
+                    share = 1.0
+                }
+            }
+            if update != 0.0 {
+                let (squares, sizes) = move_by(mut w.coef, update / scale, row)
+                square = squares * scale * scale
+                size = sizes * scale
+            }
+            if c.intercept { w.base += update - (if c.pull_base { eta * alpha } else { 0.0 }) }
+            if average_from > 0.0 && average_from <= w.step {
+                let count = w.step - average_from + 1.0
+                sanguine.kernel.add_scaled(mut w.mean_coef, -tilt * update / scale, row)
+                if count > 1.0 { share = share / (1.0 - 1.0 / count) }
+                tilt += share * scale / count
+                w.mean_base += (w.base - w.mean_base) / count
+            }
+            if clips {
+                owed += l1_share * eta * alpha
+                for j in 0..p {
+                    let old = w.coef[j]
+                    let new = if old > 0.0 { std.f64.max(0.0, old - (owed + paid[j]) / scale) } else if old < 0.0 { std.f64.min(0.0, old + (owed - paid[j]) / scale) } else { old }
+                    w.coef[j] = new
+                    paid[j] += scale * (new - old)
+                }
+            }
+            w.step += 1.0
+        }
+        if !(w.base.abs() < std.f64.INFINITY) || !sanguine.kernel.all_finite(w.coef) { return false }
+        // Smaller is better.
+        let now = if held.is_empty() { total / learned.to_f64() } else { -score([v * scale for v in w.coef], w.base) }
+        // Only a held score may stand still without counting as a stall.
+        let stall = if held.is_empty() { now > best - steps.tolerance } else { -now < -best + steps.tolerance }
+        stalled = if steps.tolerance > -std.f64.INFINITY && stall { stalled + 1 } else { 0 }
+        best = std.f64.min(best, now)
+        if stalled >= steps.patience {
+            if !(steps.pace == .Adaptive && eta > 1e-6) { break }
+            eta = eta / 5.0
+            stalled = 0
+        }
+    }
+    settle_scale(mut w, scale, tilt, share, average_from > 0.0)
+    true
+}
+
+/// Makes the stored numbers the real ones.
+priv fn settle_scale(mut w: Walk, scale: f64, tilt: f64, share: f64, averages: bool) {
+    if averages {
+        for j in 0..w.coef.len() { w.mean_coef[j] = (w.mean_coef[j] + tilt * w.coef[j]) / share }
+    }
+    for v in mut w.coef { v = v * scale }
+}
+
+/// Which rows to hold back. Empty when `steps.held` is 0. `classes` keeps every class equally common.
+priv fn hold_back(steps: Steps, y: [f64], weights: [f64], seed: u64, classes: bool) -> Vec<bool> fails { sanguine.Error } {
+    if steps.held == 0.0 { return [] }
+    let plan = if classes {
+        sanguine.model_selection.StratifiedShuffleSplit { splits: 1, held: .Share(steps.held), seed }.split(y)?
+    } else {
+        sanguine.model_selection.ShuffleSplit { splits: 1, held: .Share(steps.held), seed }.split(y.len())?
+    }
+    let out: Vec<bool> = Vec.filled(y.len(), false)
+    let total: f64 = 0.0
+    for i in plan.at(0).held.list() {
+        out[i] = true
+        total += if weights.is_empty() { 1.0 } else { weights[i] }
+    }
+    if total == 0.0 { fail .InvalidParameter { name: "weights" } }
+    out
+}
+
+priv fn check_rows(x: sanguine.Matrix, y: [f64], weights: [f64]) fails { sanguine.Error } {
+    sanguine.check_paired(x.rows, y.len())?
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    x.check_finite()?
+    if !sanguine.kernel.all_finite(y) { fail .NonFinite }
+    check_weights(x.rows, weights)?
+}
+
+/// Rows marked in `held`.
+priv fn marked(held: [bool]) -> Vec<u64> { [i for i in 0..held.len() if held[i]] }
+
+/// A linear model for numbers. Best with columns of similar size, see `StandardScaler`.
+/// sklearn: linear_model.SGDRegressor
+pub struct SGDRegressor {
+    /// `.Squared`, `.Huber`, `.Band` or `.SquaredBand`.
+    pub loss: StepLoss = .Squared
+    pub penalty: Penalty = .L2
+    /// Weight of the penalty against the mean loss.
+    pub alpha: f64 = 1e-4
+    pub fit_intercept: bool = true
+    pub steps: Steps = Steps { pace: .Inverse(0.25) }
+    pub seed: u64 = 0
+    pub coef: Vec<f64> = []
+    pub intercept: f64 = 0.0
+    pub rounds: u64 = 0
+    pub walk: Vec<Walk> = []
+}
+
+pub fn SGDRegressor.fit(mut m: SGDRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) fails { sanguine.Error } {
+    m.walk = []
+    m.advance(x, y, weights, m.steps.max_rounds)?
+}
+
+/// Learns from more rows, once each.
+pub fn SGDRegressor.partial_fit(mut m: SGDRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) fails { sanguine.Error } { m.advance(x, y, weights, 1)? }
+
+priv fn SGDRegressor.advance(mut m: SGDRegressor, x: sanguine.Matrix, y: [f64], weights: [f64], max_rounds: u64) fails { sanguine.Error } {
+    let course = Course { loss: m.loss, penalty: m.penalty, alpha: m.alpha, intercept: m.fit_intercept, steps: m.steps.copied(), up: 1.0, down: 1.0, pull_base: false }
+    course.check()?
+    check_rows(x, y, weights)?
+    if m.walk.is_empty() { m.walk.push(Walk.new(x.cols, 0.0)) }
+    if m.walk[0].coef.len() != x.cols { fail .Shape { expected: m.walk[0].coef.len(), actual: x.cols } }
+    let held = hold_back(m.steps, y, weights, m.seed, false)?
+    let rows = marked(held)
+    let (part, part_y, part_weights) = pick_rows(x, y, weights, rows)
+    let r = sanguine.random.State.seeded(m.seed)
+    let seed = r.below(0x7fff_ffff).to_u32()
+    let walk = m.walk[0].clone_walk()
+    walk.rounds = 0
+    let middle = sanguine.kernel.mean(part_y, part_weights)
+    let fine = stroll(x, y, weights, held, { coef, base =>
+        // The coefficient of determination.
+        let (rest, spread) = (0.0f64, 0.0f64)
+        for i in 0..part.rows {
+            let weight = if part_weights.is_empty() { 1.0 } else { part_weights[i] }
+            let miss = part_y[i] - base - sanguine.kernel.dot(part.row(i), coef)
+            rest += weight * miss * miss
+            spread += weight * (part_y[i] - middle) * (part_y[i] - middle)
+        }
+        if spread > 0.0 { 1.0 - rest / spread } else if rest == 0.0 { 1.0 } else { 0.0 }
+    }, seed, course, max_rounds, mut walk)
+    if !fine { fail .NonFinite }
+    walk.step = m.walk[0].step + (walk.rounds * x.rows).to_f64()
+    let (coef, intercept) = walk.result(m.steps)
+    m.coef = coef
+    m.intercept = intercept
+    m.rounds = walk.rounds
+    m.walk = [walk]
+}
+
+priv fn Walk.clone_walk(w: Walk) -> Walk { Walk { coef: w.coef.clone(), base: w.base, mean_coef: w.mean_coef.clone(), mean_base: w.mean_base, step: w.step, rounds: w.rounds } }
+
+pub fn SGDRegressor.predict(m: SGDRegressor, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }

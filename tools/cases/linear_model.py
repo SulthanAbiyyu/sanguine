@@ -217,3 +217,8 @@ def RidgeCV():
 def RidgeClassifierCV():
     x, y = classification(20_000, 50, 4)
     return lambda: linear_model.RidgeClassifierCV(alphas=[0.01, 0.1, 1, 10, 100]).fit(x, y).coef_
+
+@case("20000 rows, 20 columns", features=['linear_model.SGDRegressor'], tolerance=1e-9)
+def SGDRegressor():
+    x, y = regression(20_000, 20)
+    return lambda: linear_model.SGDRegressor(random_state=0).fit(x, y).coef_

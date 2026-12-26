@@ -1,0 +1,48 @@
+namespace sanguine.linear_model
+
+fn trail() -> (sanguine.Matrix, Vec<f64>) {
+    let r = sanguine.random.State.seeded(11)
+    let x = sanguine.Matrix { rows: 60, cols: 5, data: r.normals(300) }
+    let noise = r.normals(60)
+    (x, [1.0 + x.at(i, 0) - 2.0 * x.at(i, 1) + 0.3 * noise[i] for i in 0..60])
+}
+
+/// `weights` repeats over the rows.
+fn check_steps(move m: SGDRegressor, weights: [f64; 3], expected: [f64]) fails { sanguine.Error } {
+    let (x, y) = trail()
+    let model = m
+    model.seed = 4
+    model.fit(x, y, [weights[i % 3] for i in 0..60])?
+    let found = model.coef.clone()
+    found.push(model.intercept)
+    found.push(model.rounds.to_f64())
+    assert close(found, expected, 1e-9)
+}
+
+test "SGDRegressor matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        check_steps(SGDRegressor {}, [1.0, 2.0, 3.0], [0.890914223898519, -2.0187645491937123, -0.07018384688577413, 0.020699345476500867, 0.018854484338146713, 1.0137344066166962, 18.0])?
+        check_steps(SGDRegressor { loss: .Huber(0.5), penalty: .L1, alpha: 0.01 }, [1.0, 2.0, 3.0], [0.8761934049942335, -2.0065478758803748, -0.038957221379358246, 0.021523239600780463, 0.0, 1.011074647199095, 45.0])?
+        check_steps(SGDRegressor { loss: .Band(0.1), penalty: .Mixed(0.3), alpha: 0.05, steps: Steps { pace: .Adaptive } }, [1.0, 2.0, 3.0], [0.8740732742747677, -2.049273987764631, -0.03856304868685325, 0.03026740786304531, 0.01452664216059035, 0.983401600000003, 50.0])?
+        check_steps(SGDRegressor { loss: .SquaredBand(0.1), penalty: .Nothing, steps: Steps { pace: .Constant, average_from: 20, mix: false } }, [1.0, 2.0, 3.0], [0.8889164194022303, -1.954489142464106, -0.08613558685824196, 0.03909789393893884, 0.005234854635920268, 0.9949196965417341, 9.0])?
+        check_steps(SGDRegressor { fit_intercept: false, steps: Steps { pace: .Optimal, average_from: 1, max_rounds: 7 }, alpha: 0.1 }, [1.0, 2.0, 3.0], [1626.1420444800115, -1642.4524153058674, 2759.4497165981747, -962.0021327087024, -2709.982144114265, 0.0, 7.0])?
+        check_steps(SGDRegressor { steps: Steps { pace: .Inverse(0.25), held: 0.2, patience: 3 } }, [1.0, 2.0, 3.0], [0.8561081961000002, -2.0240357619120606, -0.0551759574746815, 0.0602557636788768, 0.026569563084495137, 0.9851396983647431, 23.0])?
+        check_steps(SGDRegressor { loss: .Band(0.1), penalty: .Nothing, steps: Steps { pace: .Passive, start: 0.5 } }, [0.5, 1.0, 1.0], [0.9709444470339271, -1.927637668856061, -0.2947141555030893, -0.03291626243849626, 0.08290249849164441, 0.9944565748872366, 14.0])?
+        check_steps(SGDRegressor { loss: .Band(0.1), penalty: .Nothing, steps: Steps { pace: .SoftPassive, start: 0.5 } }, [0.5, 1.0, 1.0], [0.955779852139561, -2.0158021703466584, -0.13662083579103795, -0.09597669488439337, -0.14564861845812163, 0.9602353581996008, 7.0])?
+    }
+}
+
+test "SGDRegressor learns in parts" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = trail()
+        let model = SGDRegressor { seed: 1, steps: Steps { pace: .Inverse(0.25), average_from: 30 } }
+        for k in 0u64..3 {
+            let rows = [i for i in 20 * k..20 * (k + 1)]
+            model.partial_fit(x.select_rows(rows), [y[i] for i in rows], [])?
+        }
+        assert close(model.coef, [0.1976762410163195, -0.31636367000640775, -0.006947583407161743, 0.04240177283011593, -0.06280821107502767], 1e-9) && close([model.intercept], [0.1765418413433919], 1e-9)
+        assert try { model.partial_fit(x.select_columns([0]), y, [])? } is .Err(.Shape { .. })
+        let wild = SGDRegressor { steps: Steps { pace: .Constant, start: 1e300 } }
+        assert try { wild.fit(x, y, [])? } is .Err(.NonFinite)
+    }
+}
