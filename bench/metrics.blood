@@ -143,3 +143,19 @@ fn matthews_corrcoef(mut c: Case) fails { sanguine.Error } {
     let (y_true, y_pred) = label_pair(100_000, 10)
     c.run() { [sanguine.metrics.matthews_corrcoef(y_true, y_pred, [])?] }?
 }
+
+fn multilabel_confusion_matrix(mut c: Case) fails { sanguine.Error } {
+    let (y_true, y_pred) = label_pair(100_000, 10)
+    c.run() { flatten_counts(sanguine.metrics.multilabel_confusion_matrix(y_true, y_pred, [], [])?) }?
+}
+
+fn flatten_counts(counts: Vec<sanguine.metrics.BinaryCounts>) -> Vec<f64> {
+    let out = []
+    for c in counts {
+        out.push(c.true_negative)
+        out.push(c.false_positive)
+        out.push(c.false_negative)
+        out.push(c.true_positive)
+    }
+    out
+}

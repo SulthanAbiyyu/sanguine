@@ -110,3 +110,45 @@ pub fn matthews_corrcoef(y_true: [f64], y_pred: [f64], weights: [f64]) -> f64 fa
     let spread = predicted_spread * actual_spread
     if spread == 0.0 { 0.0 } else { covariance / spread.sqrt() }
 }
+
+/// Weight of samples on each side of one class against the rest.
+@derive(Copy, Eq)
+pub struct BinaryCounts {
+    pub true_negative: f64
+    pub false_positive: f64
+    pub false_negative: f64
+    pub true_positive: f64
+}
+
+/// One count per class, in the order of `labels`, or sorted when `labels` is empty.
+/// sklearn: metrics.multilabel_confusion_matrix
+pub fn multilabel_confusion_matrix(y_true: [f64], y_pred: [f64], labels: [f64], weights: [f64]) -> Vec<BinaryCounts> fails { sanguine.Error } {
+    check_targets(y_true, y_pred, weights)?
+    let present = sanguine.labels.distinct_pair(y_true, y_pred)?
+    let wanted = if labels.is_empty() { present.clone() } else { labels.to_vec() }
+    class_counts(y_true, y_pred, sanguine.labels.Encoder.new(move present), wanted, weights)
+}
+
+priv fn class_counts(y_true: [f64], y_pred: [f64], encoder: sanguine.labels.Encoder, wanted: [f64], weights: [f64]) -> Vec<BinaryCounts> {
+    let counts = count_pairs(y_true, y_pred, encoder, weights)
+    let actual = row_sums(counts)
+    let predicted = column_sums(counts)
+    let total = sanguine.kernel.sum(actual)
+    let out = Vec.with_capacity<BinaryCounts>(wanted.len())
+    for label in wanted {
+        let i = encoder.index(label)
+        if i == sanguine.labels.MISSING {
+            out.push(BinaryCounts { true_negative: total, false_positive: 0.0, false_negative: 0.0, true_positive: 0.0 })
+            continue
+        }
+        let at = i.to_u64()
+        let hits = counts.at(at, at)
+        out.push(BinaryCounts {
+            true_negative: total - actual[at] - predicted[at] + hits
+            false_positive: predicted[at] - hits
+            false_negative: actual[at] - hits
+            true_positive: hits
+        })
+    }
+    out
+}

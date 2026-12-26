@@ -51,3 +51,16 @@ test "matthews_corrcoef matches scikit-learn" {
     assert close(matthews_corrcoef(LABELS, GUESSES, [])?, 0.4523809523809524)
     assert close(matthews_corrcoef(LABELS, GUESSES, LABEL_WEIGHTS)?, 0.4109021004501616)
 }
+
+test "multilabel_confusion_matrix matches scikit-learn" {
+    let counts = multilabel_confusion_matrix(LABELS, GUESSES, [], [])?
+    let want: [[f64; 4]; 3] = [[5.0, 1.0, 0.0, 2.0], [4.0, 1.0, 2.0, 1.0], [4.0, 1.0, 1.0, 2.0]]
+    assert counts.len() == 3
+    for i in 0..3 {
+        let c = counts[i]
+        assert c.true_negative == want[i][0] && c.false_positive == want[i][1]
+        assert c.false_negative == want[i][2] && c.true_positive == want[i][3]
+    }
+    let absent = multilabel_confusion_matrix(LABELS, GUESSES, [9.0], [])?
+    assert absent[0].true_negative == 8.0 && absent[0].true_positive == 0.0
+}

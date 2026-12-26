@@ -142,3 +142,8 @@ def cohen_kappa_score():
 def matthews_corrcoef():
     y_true, y_pred = label_pair(100_000, 10)
     return lambda: metrics.matthews_corrcoef(y_true, y_pred)
+
+@case("100000 labels in 10 classes", features=['metrics.multilabel_confusion_matrix'], tolerance=1e-12)
+def multilabel_confusion_matrix():
+    y_true, y_pred = label_pair(100_000, 10)
+    return lambda: metrics.multilabel_confusion_matrix(y_true, y_pred)
