@@ -34,3 +34,7 @@ fn made_friedman1(mut c: Case) fails { sanguine.Error } {
 fn made_friedman2(mut c: Case) {
     c.run() { sanguine.datasets.friedman2(1_000_000, 1.0, 0).y.clone() }
 }
+
+fn made_friedman3(mut c: Case) {
+    c.run() { sanguine.datasets.friedman3(1_000_000, 1.0, 0).y.clone() }
+}

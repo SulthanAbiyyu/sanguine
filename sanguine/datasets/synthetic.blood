@@ -343,3 +343,7 @@ priv fn circuit(rows: u64, noise: f64, seed: u64, target: (f64, f64) -> f64) -> 
 /// Targets that bend: `sqrt(x0^2 + (x1 x2 - 1 / (x1 x3))^2)`.
 /// sklearn: datasets.make_friedman2
 pub fn friedman2(rows: u64, noise: f64, seed: u64) -> Sample { circuit(rows, noise, seed) { a, b => (a * a + b * b).sqrt() } }
+
+/// Targets that bend: `atan((x1 x2 - 1 / (x1 x3)) / x0)`.
+/// sklearn: datasets.make_friedman3
+pub fn friedman3(rows: u64, noise: f64, seed: u64) -> Sample { circuit(rows, noise, seed) { a, b => (b / a).atan() } }
