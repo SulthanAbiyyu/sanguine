@@ -122,3 +122,46 @@ pub fn RFE.search<M, E>(m: RFE, x: sanguine.Matrix, y: [f64], fit: (sanguine.Mat
     }
     fail sanguine.Error.Empty
 }
+
+/// `RFE` that finds out how many columns to keep: the number with the best score on rows left out.
+/// sklearn: feature_selection.RFECV
+pub struct RFECV {
+    /// Never keeps fewer columns than this.
+    pub least: u64 = 1
+    /// How many to drop at a time.
+    pub step: Portion = .Count(1)
+}
+
+/// What came out of leaving out rows.
+pub struct Weeded<M> {
+    pub best: Selected<M>
+    /// Numbers of columns that were tried, from few to many.
+    pub counts: Vec<u64>
+    /// A row per split of the plan and a column per number of columns.
+    pub scores: sanguine.Matrix
+}
+
+/// `score` says how good a model is on rows it has not seen. Higher is better.
+pub fn RFECV.search<M, E>(m: RFECV, x: sanguine.Matrix, y: [f64], plan: sanguine.model_selection.Plan, fit: (sanguine.Matrix, Vec<f64>) -> M fails E, weigh: M -> sanguine.Matrix, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> Weeded<M> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.rows, y.len())?
+    let (keep, step) = RFE { keep: .Count(std.num.min(m.least, x.cols)), step: m.step }.sizes(x.cols)?
+    let counts: Vec<u64> = [x.cols]
+    while counts[counts.len() - 1] > keep { counts.push(counts[counts.len() - 1] - std.num.min(step, counts[counts.len() - 1] - keep)) }
+    let scores = sanguine.Matrix.zeros(plan.len(), counts.len())
+    for k in 0..plan.len() {
+        let rows = plan.at(k)
+        let (seen, held) = (rows.train.take(x), rows.held.take(x))
+        let (kept, ranking): (Vec<bool>, Vec<u64>) = (Vec.filled(x.cols, true), Vec.filled(x.cols, 1))
+        for t in 0..counts.len() {
+            let places = [j for j in 0..x.cols if kept[j]]
+            let model = fit(seen.select_columns(places), rows.train.pick(y))?
+            scores.set(k, counts.len() - 1 - t, score(model, held.select_columns(places), rows.held.pick(y))?)
+            if t + 1 < counts.len() { weed(weigh(model), places, places.len() - counts[t + 1], mut kept, mut ranking)? }
+        }
+    }
+    counts.reverse()
+    let best: u64 = 0
+    let totals = [sanguine.kernel.sum(scores.column(t)) for t in 0..counts.len()]
+    for t in 1..totals.len() { if totals[t] > totals[best] { best = t } }
+    Weeded { best: RFE { keep: .Count(counts[best]), step: m.step }.search<M, E>(x, y, fit, weigh)?, counts, scores }
+}

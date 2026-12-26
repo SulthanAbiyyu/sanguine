@@ -110,3 +110,8 @@ def SelectFromModel():
 def RFE():
     x, y = leaning(5000, 30)
     return lambda: feature_selection.RFE(linear_model.Ridge(), n_features_to_select=5).fit(x, y).ranking_
+
+@case("5000 rows, 30 columns, Ridge, 5 splits", features=['feature_selection.RFECV'], tolerance=1e-9)
+def RFECV():
+    x, y = leaning(5000, 30)
+    return lambda: (m := feature_selection.RFECV(linear_model.Ridge(), cv=model_selection.KFold(5)).fit(x, y)) and np.ravel([m.cv_results_[f'split{i}_test_score'] for i in range(5)])
