@@ -266,3 +266,20 @@ pub fn add_moments(mut sum: [f64], mut square: [f64], data: [f64], shift: [f64])
         i += count
     }
 }
+
+/// Copies `from` to `to`. Beats a library call when there are only a few values.
+@inline
+pub fn place(mut to: [f64], from: [f64]) requires to.len() == from.len() {
+    let i: u64 = 0
+    while i + 4 <= from.len() {
+        std.simd.f64x4.store_slice(std.simd.f64x4.load_slice(from, i), mut to, i)
+        i += 4
+    }
+    // Written out, because the compiler turns a loop back into a library call.
+    if from.len() & 2 != 0 {
+        to[i] = from[i]
+        to[i + 1] = from[i + 1]
+        i += 2
+    }
+    if from.len() & 1 != 0 { to[i] = from[i] }
+}

@@ -132,3 +132,12 @@ test "add_moments equals a plain loop" (seed: u64) {
         }
     }
 }
+
+test "place copies short and long runs" {
+    for n in [0u64, 3, 32, 33] {
+        let to: Vec<f64> = Vec.filled(n, 0.0)
+        let from = [i.to_f64() for i in 0..n]
+        place(mut to, from)
+        assert to == from
+    }
+}
