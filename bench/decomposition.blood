@@ -54,3 +54,10 @@ fn KernelPCA(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fa
     c.run() { let m = sanguine.decomposition.KernelPCA { count: .Some(5), kernel: .Rbf(.Some(0.01)) }
  m.fit_transform(x)?.data.clone() }?
 }
+
+fn FactorAnalysis(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = driven(5_000, 40)
+    c.run() { let m = sanguine.decomposition.FactorAnalysis { count: .Some(5) }
+ m.fit(x)?
+ m.score_samples(x)? }?
+}

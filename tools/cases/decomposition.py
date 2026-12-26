@@ -39,3 +39,8 @@ def IncrementalPCA():
 def KernelPCA():
     x = driven(1_500, 10)
     return lambda: decomposition.KernelPCA(5, kernel='rbf', gamma=0.01, random_state=0).fit_transform(x)
+
+@case("5000 rows, 40 columns, 5 factors, with the likelihood of all rows", features=['decomposition.FactorAnalysis'], tolerance=1e-6)
+def FactorAnalysis():
+    x = driven(5_000, 40)
+    return lambda: decomposition.FactorAnalysis(5, svd_method='lapack').fit(x).score_samples(x)
