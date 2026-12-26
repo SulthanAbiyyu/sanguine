@@ -1,0 +1,55 @@
+namespace sanguine.metrics
+
+/// The classes behind the columns of `scores`: `labels`, or the sorted labels in `y_true`. A single
+/// column scores the second of two classes.
+priv fn column_classes(y_true: [f64], scores: sanguine.Matrix, labels: [f64], weights: [f64]) -> sanguine.labels.Encoder fails { sanguine.Error } {
+    sanguine.check_paired(y_true.len(), scores.rows)?
+    if !weights.is_empty() { sanguine.check_paired(y_true.len(), weights.len())? }
+    let classes = if labels.is_empty() { sanguine.labels.distinct(y_true)? } else { labels.to_vec() }
+    let expected: u64 = if scores.cols == 1 { 2 } else { scores.cols }
+    if classes.len() != expected { fail .Shape { expected, actual: classes.len() } }
+    sanguine.labels.Encoder.new(move classes)
+}
+
+priv fn check_probabilities(proba: sanguine.Matrix) fails { sanguine.Error } {
+    let zero = std.simd.f64x4.splat(0.0)
+    let one = std.simd.f64x4.splat(1.0)
+    let outside = sanguine.kernel.sum_pairs(proba.data, proba.data, []) { p, _ =>
+        std.simd.f64x4.select((p >= zero) & (p <= one), zero, one)
+    }
+    if outside != 0.0 { fail .InvalidParameter { name: "proba" } }
+}
+
+/// The probability given to the true class of every sample.
+priv fn true_class_probability(codes: [u32], proba: sanguine.Matrix) -> Vec<f64> {
+    if proba.cols == 1 {
+        return [if codes[i] == 1 { proba.data[i] } else { 1.0 - proba.data[i] } for i in 0..codes.len()]
+    }
+    [proba.data[i * proba.cols + codes[i].to_u64()] for i in 0..codes.len()]
+}
+
+/// Weighted sum of `-ln(p)`, with `p` kept away from 0 and 1.
+priv fn log_loss_sum(proba: [f64], weights: [f64]) -> f64 {
+    let low = std.simd.f64x4.splat(std.f64.EPSILON)
+    let high = std.simd.f64x4.splat(1.0 - std.f64.EPSILON)
+    -sanguine.kernel.sum_pairs(proba, proba, weights) { p, _ =>
+        sanguine.simd_math.ln(std.simd.f64x4.min(std.simd.f64x4.max(p, low), high))
+    }
+}
+
+/// Share of the total weight in each class.
+priv fn class_shares(codes: [u32], classes: u64, weights: [f64]) -> Vec<f64> {
+    let shares: Vec<f64> = Vec.filled(classes, 0.0)
+    for i in 0..codes.len() { shares[codes[i].to_u64()] += if weights.is_empty() { 1.0 } else { weights[i] } }
+    let total = sanguine.kernel.sum(shares)
+    [s / total for s in shares]
+}
+
+/// Mean of `-ln(p)`, where `p` is the probability given to the true class. A single column holds the probability of the larger label.
+/// sklearn: metrics.log_loss
+pub fn log_loss(y_true: [f64], proba: sanguine.Matrix, labels: [f64], weights: [f64]) -> f64 fails { sanguine.Error } {
+    let encoder = column_classes(y_true, proba, labels, weights)?
+    check_probabilities(proba)?
+    let chosen = true_class_probability(encoder.encode(y_true)?, proba)
+    log_loss_sum(chosen, weights) / sanguine.kernel.total_weight(y_true.len(), weights)
+}

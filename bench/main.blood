@@ -83,6 +83,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "f1_score" => f1_score(mut c)?
             "jaccard_score" => jaccard_score(mut c)?
             "class_likelihood_ratios" => class_likelihood_ratios(mut c)?
+            "log_loss" => log_loss(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

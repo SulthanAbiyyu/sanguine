@@ -182,3 +182,21 @@ def jaccard_score():
 def class_likelihood_ratios():
     y_true, y_pred = label_pair(100_000, 2)
     return lambda: metrics.class_likelihood_ratios(y_true, y_pred)
+
+def class_probabilities(n, classes):
+    r = np.random.RandomState(0)
+    y_true = r.randint(0, classes, n)
+    proba = r.random_sample((n, classes))
+    proba[np.arange(n), y_true] += 1
+    return y_true, proba / proba.sum(axis=1, keepdims=True)
+
+
+def binary_scores(n):
+    r = np.random.RandomState(0)
+    y_true = r.randint(0, 2, n)
+    return y_true, y_true + r.randn(n)
+
+@case("20000 samples, 5 classes", features=['metrics.log_loss'], tolerance=1e-12)
+def log_loss():
+    y_true, proba = class_probabilities(20_000, 5)
+    return lambda: metrics.log_loss(y_true, proba)

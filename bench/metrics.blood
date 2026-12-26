@@ -202,3 +202,31 @@ fn class_likelihood_ratios(mut c: Case) fails { sanguine.Error } {
     let (y_true, y_pred) = label_pair(100_000, 2)
     c.run() { let r = sanguine.metrics.class_likelihood_ratios(y_true, y_pred, [])?; [r.positive, r.negative] }?
 }
+
+/// Labels, and rows of `classes` probabilities that favour the right one.
+fn class_probabilities(n: u64, classes: u64) -> (Vec<f64>, sanguine.Matrix) {
+    let r = sanguine.random.State.seeded(0)
+    let y_true = r.integers(classes, n)
+    let proba = sanguine.Matrix { rows: n, cols: classes, data: r.units(n * classes) }
+    for i in 0..n {
+        proba.data[i * classes + y_true[i]] += 1.0
+        let total = 0.0
+        for v in proba.row(i) { total += v }
+        for j in 0..classes { proba.data[i * classes + j] /= total }
+    }
+    ([v.to_f64() for v in y_true], proba)
+}
+
+/// Binary labels, and scores that are higher for the positive ones.
+fn binary_scores(n: u64) -> (Vec<f64>, Vec<f64>) {
+    let r = sanguine.random.State.seeded(0)
+    let y_true = [v.to_f64() for v in r.integers(2, n)]
+    let noise = r.normals(n)
+    let score = [y_true[i] + noise[i] for i in 0..n]
+    (y_true, score)
+}
+
+fn log_loss(mut c: Case) fails { sanguine.Error } {
+    let (y_true, proba) = class_probabilities(20_000, 5)
+    c.run() { [sanguine.metrics.log_loss(y_true, proba, [], [])?] }?
+}

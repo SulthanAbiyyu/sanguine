@@ -1,0 +1,26 @@
+namespace sanguine.metrics
+
+const OUTCOMES: [f64; 4] = [0.0, 1.0, 1.0, 2.0]
+const OUTCOME_WEIGHTS: [f64; 4] = [1.0, 2.0, 0.5, 1.5]
+
+fn outcome_probabilities() -> sanguine.Matrix {
+    sanguine.Matrix { rows: 4, cols: 3, data: [0.7, 0.2, 0.1, 0.1, 0.6, 0.3, 0.2, 0.2, 0.6, 0.05, 0.05, 0.9] }
+}
+
+fn binary_probabilities() -> sanguine.Matrix {
+    sanguine.Matrix { rows: 6, cols: 1, data: [0.1, 0.8, 0.4, 0.3, 0.9, 0.6] }
+}
+
+test "log_loss matches scikit-learn" {
+    assert close(log_loss(OUTCOMES, outcome_probabilities(), [], [])?, 0.6455747489491624)
+    assert close(log_loss(OUTCOMES, outcome_probabilities(), [], OUTCOME_WEIGHTS)?, 0.46821718423490066)
+    assert close(log_loss(BINARY, binary_probabilities(), [], [])?, 0.4371868317194841)
+}
+
+test "log_loss stays finite for a confident mistake and rejects bad input" {
+    let wrong = sanguine.Matrix { rows: 2, cols: 1, data: [1.0, 1.0] }
+    assert log_loss([0.0, 1.0], wrong, [], [])?.is_finite()
+    let outside = sanguine.Matrix { rows: 2, cols: 1, data: [1.5, 0.5] }
+    assert try { log_loss([0.0, 1.0], outside, [], [])? } is .Err(.InvalidParameter { .. })
+    assert try { log_loss([0.0, 0.0], wrong, [], [])? } is .Err(.Shape { .. })
+}
