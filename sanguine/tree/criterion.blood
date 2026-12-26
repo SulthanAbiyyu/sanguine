@@ -175,8 +175,8 @@ priv fn score_of(g: Goal, total: Sums, left: Sums, right: Sums, errors: (f64, f6
             let (a, b) = (left.parts[0], right.parts[0])
             if std.f64.min(a, b) <= EPSILON { -std.f64.INFINITY } else { a * log2(a / wl) + b * log2(b / wr) }
         }
-        .AbsoluteError => std.f64.fma(-wl, errors.0 / wl, -(wr * (errors.1 / wr)))
-        .Gini | .Entropy => std.f64.fma(-wl, impurity_of(g, [], [], left), -(wr * impurity_of(g, [], [], right)))
+        .AbsoluteError => std.f64.fma(-wr, errors.1 / wr, -(wl * (errors.0 / wl)))
+        .Gini | .Entropy => std.f64.fma(-wr, impurity_of(g, [], [], right), -(wl * impurity_of(g, [], [], left)))
     }
 }
 
@@ -318,11 +318,11 @@ priv fn advance(g: Goal, way: Way, weights: [f64], entries: [u64], total: Sums, 
 @inline(always)
 priv fn lanes_of(xs: [f64], k: u64) -> simd<f64, 4> { std.simd.f64x4.load_slice(xs, k) }
 
-/// Minus the impurities of both sides, each times its weight. scikit-learn's ARM builds fuse the
-/// second product with the sum, which decides between splits that are equally good.
+/// Minus the impurities of both sides, each times its weight. scikit-learn's ARM builds round the left
+/// product before they subtract the right one, which decides between splits that are equally good.
 @inline(always)
 priv fn weigh(wl: simd<f64, 4>, left: simd<f64, 4>, wr: simd<f64, 4>, right: simd<f64, 4>) -> simd<f64, 4> {
-    std.simd.f64x4.fma(-wl, left, -(wr * right))
+    std.simd.f64x4.fma(-wr, right, -(wl * left))
 }
 
 /// Rates the first `n` splits of the block. A higher score is a better split.
@@ -406,7 +406,7 @@ priv fn rate(g: Goal, way: Way, total: Sums, first: u64, n: u64, mut b: Bench) r
                 let wl = b.weight[i]
                 let wr = total.weight - wl
                 let (left, right) = (b.distances.from_left[at - 1] / wl, b.distances.from_right[at] / wr)
-                b.score[i] = std.f64.fma(-wl, left, -(wr * right))
+                b.score[i] = std.f64.fma(-wr, right, -(wl * left))
             }
         }
     }
