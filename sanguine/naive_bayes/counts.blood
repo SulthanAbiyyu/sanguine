@@ -118,3 +118,67 @@ pub fn MultinomialNB.predict_log_proba(m: MultinomialNB, x: sanguine.Matrix) -> 
     sanguine.scores.to_log_shares(mut out)
     out
 }
+
+/// Like `MultinomialNB`, but looks at how often each column comes up in all other classes, which works better
+/// when some classes are rare.
+/// sklearn: naive_bayes.ComplementNB
+pub struct ComplementNB {
+    pub alpha: f64 = 1.0
+    /// Whether to divide the weights of each class by their sum.
+    pub normalize: bool = false
+    pub tally: Tally = Tally {}
+}
+
+/// Learns from more rows. The first call needs all `classes` that will ever come.
+pub fn ComplementNB.partial_fit(mut m: ComplementNB, x: sanguine.Matrix, y: [f64], weights: [f64], classes: [f64]) fails { sanguine.Error } {
+    check_alpha(m.alpha)?
+    check_counts(x)?
+    let places = m.tally.open(x, y, weights, classes)?
+    m.tally.count(x, places, weights)
+}
+
+/// How much each column speaks for each class, with a row per class.
+pub fn ComplementNB.feature_weights(m: ComplementNB) -> sanguine.Matrix {
+    let sums = m.tally.sums
+    let out = sanguine.Matrix.zeros(sums.rows, sums.cols)
+    let all: Vec<f64> = Vec.filled(sums.cols, m.alpha)
+    for g in 0..sums.rows { sanguine.kernel.add_scaled(mut all, 1.0, sums.row(g)) }
+    for g in 0..sums.rows {
+        let others = [all[j] - sums.at(g, j) for j in 0..sums.cols]
+        let total = sanguine.kernel.sum(others)
+        let logs = [(v / total).ln() for v in others]
+        let scale = if m.normalize { sanguine.kernel.sum(logs) } else { -1.0 }
+        for j in 0..sums.cols { out.set(g, j, logs[j] / scale) }
+    }
+    out
+}
+
+/// Scores of each row for each class. These are no real chances, as the shares of the classes play no role.
+pub fn ComplementNB.predict_joint_log_proba(m: ComplementNB, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if m.tally.classes.is_empty() { fail .NotFitted }
+    x.check_finite()?
+    weigh(x, m.feature_weights(), Vec.filled<f64>(m.tally.classes.len(), 0.0))?
+}
+
+/// `weights` may be empty, for equal ones.
+pub fn ComplementNB.fit(mut m: ComplementNB, x: sanguine.Matrix, y: [f64], weights: [f64]) fails { sanguine.Error } {
+    m.tally = Tally {}
+    m.partial_fit(x, y, weights, y)?
+}
+
+pub fn ComplementNB.predict(m: ComplementNB, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    sanguine.scores.leaders(m.predict_joint_log_proba(x)?, m.tally.classes)
+}
+
+/// The chance of each class, with a row per sample.
+pub fn ComplementNB.predict_proba(m: ComplementNB, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let out = m.predict_joint_log_proba(x)?
+    sanguine.scores.to_shares(mut out)
+    out
+}
+
+pub fn ComplementNB.predict_log_proba(m: ComplementNB, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let out = m.predict_joint_log_proba(x)?
+    sanguine.scores.to_log_shares(mut out)
+    out
+}

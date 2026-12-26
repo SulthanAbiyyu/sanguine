@@ -19,3 +19,8 @@ def GaussianNB():
 def MultinomialNB():
     x, y = groups(50_000, 20, 5)
     return lambda: naive_bayes.MultinomialNB().fit(x, y).predict_proba(x)
+
+@case("50000 rows, 20 columns, 5 classes", features=['naive_bayes.ComplementNB'], tolerance=1e-10)
+def ComplementNB():
+    x, y = groups(50_000, 20, 5)
+    return lambda: naive_bayes.ComplementNB().fit(x, y).predict_proba(x)

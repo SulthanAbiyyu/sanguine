@@ -23,3 +23,19 @@ test "counts can not be negative" {
         assert try { m.fit(x, [0.0, 1.0], [])? } is .Err(.InvalidParameter { .. })
     }
 }
+
+test "ComplementNB matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y, w) = counted(30, 4, 3)
+        let part = x.select_rows([0, 1, 7])
+        let m = ComplementNB {}
+        m.fit(x, y, w)?
+        assert near(m.predict_joint_log_proba(part)?.data, [8.622702594927727, 8.258565247401247, 8.609921328266102, 4.009658912364651, 3.836622337497161, 4.381634608222493, 8.058869171048102, 8.187106283419103, 8.538462364283959], 1e-10)
+        assert near(m.predict_log_proba(part)?.data, [-0.9865985137340498, -1.3507358612605298, -0.9993797803956745, -1.1914055388857134, -1.3644421137532037, -0.8194298430278719, -1.3223528967289155, -1.1941157843579138, -0.8427597034930585], 1e-10)
+        let other = ComplementNB { alpha: 0.5, normalize: true }
+        other.partial_fit(part, [0.0, 2.0, 2.0], [], [0.0, 2.0, 4.0])?
+        other.partial_fit(x, y, [], [])?
+        assert near(other.predict_proba(part)?.data, [0.35622218434542374, 0.3123883732338008, 0.3313894424207755, 0.3302424466321659, 0.3282280174182112, 0.3415295359496229, 0.3154525947618248, 0.3348034394499537, 0.34974396578822126], 1e-10) && other.predict(x)? == [0.0, 4.0, 0.0, 2.0, 4.0, 4.0, 0.0, 4.0, 4.0, 0.0, 0.0, 0.0, 0.0, 4.0, 4.0, 0.0, 2.0, 4.0, 2.0, 2.0, 4.0, 2.0, 0.0, 0.0, 0.0, 4.0, 4.0, 0.0, 4.0, 4.0]
+        assert try { ComplementNB {}.predict(x)? } is .Err(.NotFitted)
+    }
+}

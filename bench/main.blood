@@ -303,6 +303,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "make_sparse_spd_matrix" => made_sparse_spd_matrix(mut c)?
             "GaussianNB" => GaussianNB(mut c)?
             "MultinomialNB" => MultinomialNB(mut c)?
+            "ComplementNB" => ComplementNB(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2
