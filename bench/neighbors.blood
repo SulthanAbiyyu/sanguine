@@ -73,3 +73,10 @@ fn KNeighborsClassifier(mut c: Case) needs { sanguine.linalg.Products, std.tasks
  m.fit(x, y)?
  m.predict_proba(x)?.data.clone() }?
 }
+
+fn KNeighborsRegressor(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = labelled(20_000, 5)
+    c.run() { let m = sanguine.neighbors.KNeighborsRegressor {}
+ m.fit(x, y)?
+ m.predict(x)? }?
+}

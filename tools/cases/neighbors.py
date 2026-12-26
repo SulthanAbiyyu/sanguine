@@ -54,3 +54,8 @@ def labelled(rows, cols):
 def KNeighborsClassifier():
     x, y = labelled(20_000, 5)
     return lambda: neighbors.KNeighborsClassifier().fit(x, y).predict_proba(x)
+
+@case("20000 rows, 5 columns", features=['neighbors.KNeighborsRegressor'], tolerance=1e-12)
+def KNeighborsRegressor():
+    x, y = labelled(20_000, 5)
+    return lambda: neighbors.KNeighborsRegressor().fit(x, y).predict(x)

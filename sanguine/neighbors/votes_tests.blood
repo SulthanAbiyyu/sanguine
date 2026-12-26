@@ -17,3 +17,16 @@ test "KNeighborsClassifier matches scikit-learn" {
         assert by_distance.predict(x)? == y && near(by_distance.predict_proba(q)?.data, [0.1467597622948588, 0.22585489957869098, 0.6273853381264503, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.8466982528621514, 0.15330174713784867, 0.0, 0.915595322810148, 0.08440467718985191, 0.0, 0.8422728223397808, 0.1577271776602192, 0.0], 1e-12)
     }
 }
+
+test "KNeighborsRegressor matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, q) = clouds(60, 3, 3)
+        let (_, y) = marked(x)
+        let m = KNeighborsRegressor { count: 4 }
+        m.fit(x, y)?
+        assert near(m.predict(q)?, [4.3473827609840905, -1.084312609617395, -1.656715999971241, -1.3850303726656983, -0.2570892103599566, -0.07472428695941791, -0.8697640632393426, 0.18545231052338007, 0.5012593665449361], 1e-12)
+        let by_distance = KNeighborsRegressor { voting: .ByDistance }
+        by_distance.fit(x, y)?
+        assert near(by_distance.predict(q)?, [3.8732115481562928, -1.6852185756949298, -1.554395820007316, -1.6310643223455912, -0.2151213395027731, 0.045428133772093766, -0.8506924527039141, 0.11463919393250625, 0.45433843338139296], 1e-12) && near(by_distance.predict(x)?, y, 1e-12)
+    }
+}
