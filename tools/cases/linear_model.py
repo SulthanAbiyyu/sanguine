@@ -86,3 +86,8 @@ def MultiTaskElasticNetCV():
 def MultiTaskLassoCV():
     x, y = targets(5_000, 20, 3)
     return lambda: linear_model.MultiTaskLassoCV(tol=1e-8).fit(x, y).coef_
+
+@case("20000 rows, 100 columns", features=['linear_model.lars_path'], tolerance=1e-6)
+def lars_path():
+    x, y = regression(20_000, 100)
+    return lambda: linear_model.lars_path(x, y)[2].T

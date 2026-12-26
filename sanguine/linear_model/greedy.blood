@@ -1,0 +1,232 @@
+/// Linear models that take in one column at a time.
+namespace sanguine.linear_model
+
+/// The columns in use, with the Cholesky factor of their part of `x^T x`.
+priv struct Active {
+    chosen: Vec<u64>
+    used: Vec<bool>
+    /// The rows of `x^T x` for the chosen columns, one after another.
+    lines: Vec<f64>
+    /// Row i has i + 1 values.
+    factor: Vec<Vec<f64>>
+}
+
+priv fn no_columns(cols: u64) -> Active { Active { chosen: [], used: Vec.filled(cols, false), lines: [], factor: [] } }
+
+/// Row j of `x^T x`.
+priv fn crossed(q: Quadratic, j: u64) -> Vec<f64> {
+    let line = q.lines[j * q.len..][..q.len]
+    if q.compact { return line.to_vec() }
+    [sanguine.kernel.dot(q.lines[k * q.len..][..q.len], line) for k in 0..q.squares.len()]
+}
+
+/// Takes in column j unless the part of it that the others cannot express is shorter than `least`.
+priv fn take_in(mut a: Active, q: Quadratic, j: u64, least: f64) -> bool {
+    let line = crossed(q, j)
+    let row: Vec<f64> = Vec.with_capacity<f64>(a.chosen.len() + 1)
+    for i in 0..a.chosen.len() {
+        let known = sanguine.kernel.dot(a.factor[i][..i], row)
+        row.push((line[a.chosen[i]] - known) / a.factor[i][i])
+    }
+    let rest = (line[j] - sanguine.kernel.dot(row, row)).abs().sqrt()
+    if !(rest >= least) { return false }
+    row.push(rest)
+    a.factor.push(row)
+    a.chosen.push(j)
+    a.used[j] = true
+    std.slice.for_each(line) { v => a.lines.push(v) }
+    true
+}
+
+/// Takes out the column at position `at`.
+priv fn leave_out(mut a: Active, at: u64) {
+    let cols = a.used.len()
+    a.used[a.chosen[at]] = false
+    for i in at + 1..a.chosen.len() {
+        a.chosen.swap(i - 1, i)
+        a.factor.swap(i - 1, i)
+    }
+    a.chosen.truncate(a.chosen.len() - 1)
+    a.factor.truncate(a.chosen.len())
+    let lines = Vec.with_capacity<f64>(a.lines.len() - cols)
+    for i in 0..a.lines.len() {
+        if i / cols != at { lines.push(a.lines[i]) }
+    }
+    a.lines = lines
+    // The rows below now reach one past the diagonal. Turning columns brings them back.
+    for t in at..a.factor.len() {
+        let (x, y) = (a.factor[t][t], a.factor[t][t + 1])
+        let len = x.hypot(y)
+        for i in t..a.factor.len() {
+            let (u, v) = (a.factor[i][t], a.factor[i][t + 1])
+            a.factor[i][t] = (x * u + y * v) / len
+            a.factor[i][t + 1] = (x * v - y * u) / len
+        }
+        a.factor[t].truncate(t + 1)
+    }
+}
+
+/// Solves `x^T x w = right` for the chosen columns.
+priv fn solve_for(a: Active, right: [f64]) -> Vec<f64> requires right.len() == a.factor.len() {
+    let out = right.to_vec()
+    for i in 0..out.len() { out[i] = (out[i] - sanguine.kernel.dot(a.factor[i][..i], out[..i])) / a.factor[i][i] }
+    let i = out.len()
+    while i > 0 {
+        i -= 1
+        out[i] = out[i] / a.factor[i][i]
+        let v = out[i]
+        sanguine.kernel.add_scaled(mut out[..i], -v, a.factor[i][..i])
+    }
+    out
+}
+
+/// `x^T x w`, where `w` holds values for the chosen columns only.
+priv fn spread_out(a: Active, w: [f64]) -> Vec<f64> {
+    let cols = a.used.len()
+    let out: Vec<f64> = Vec.filled(cols, 0.0)
+    for i in 0..w.len() { sanguine.kernel.add_scaled(mut out, w[i], a.lines[i * cols..][..cols]) }
+    out
+}
+
+/// What to do when a coefficient reaches zero.
+@derive(Copy, Eq)
+pub enum Crossing {
+    /// Keep its column, as in least angle regression.
+    Pass
+    /// Take its column out, which gives the solutions of the lasso.
+    Leave
+}
+
+/// The way through least angle regression.
+pub struct AngleOptions {
+    pub crossing: Crossing = .Pass
+    /// Stop at this penalty.
+    pub least: f64 = 0.0
+    pub max_steps: u64 = 500
+    /// Allow no negative coefficients. Needs `.Leave`.
+    pub positive: bool = false
+}
+
+/// The corners of a path. Coefficients change along straight lines between them.
+pub struct AnglePath {
+    pub alphas: Vec<f64>
+    /// The columns in use at the end, in the order they came in.
+    pub active: Vec<u64>
+    /// A row for every penalty.
+    pub coefs: sanguine.Matrix
+}
+
+/// Moves the coefficients in the direction that lowers all the strongest correlations at the same pace,
+/// until another column is as strong.
+priv fn angles(q: Quadratic, options: AngleOptions) -> AnglePath fails { sanguine.Error } {
+    if options.positive && options.crossing == .Pass { fail .InvalidParameter { name: "positive" } }
+    if !(options.least >= 0.0) { fail .InvalidParameter { name: "least" } }
+    let cols = q.squares.len()
+    let (tiny, same) = (1.1754943508222875e-38f64, 1.1920928955078125e-07f64)
+    let left = q.products[0].clone()
+    let a = no_columns(cols)
+    let out = std.num.min(options.max_steps, cols)
+    let signs: Vec<f64> = []
+    let shut: Vec<bool> = Vec.filled(cols, false)
+    let alphas: Vec<f64> = []
+    let data = Vec.with_capacity<f64>((out + 1) * cols)
+    let coef: Vec<f64> = Vec.filled(cols, 0.0)
+    let before: Vec<f64> = Vec.filled(cols, 0.0)
+    let steps: u64 = 0
+    let turned = false
+    while true {
+        let (next, most) = (cols, 0.0f64)
+        for j in 0..cols {
+            let size = if options.positive { left[j] } else { left[j].abs() }
+            if !a.used[j] && !shut[j] && (next == cols || size > most) {
+                next = j
+                most = size
+            }
+        }
+        let alpha = most / q.rows
+        if alpha <= options.least + same {
+            if (alpha - options.least).abs() > same {
+                if steps > 0 {
+                    let last = alphas[steps - 1]
+                    let share = (last - options.least) / (last - alpha)
+                    for j in 0..cols { coef[j] = before[j] + share * (coef[j] - before[j]) }
+                }
+                alpha = options.least
+            }
+            alphas.push(alpha)
+            for v in coef { data.push(v) }
+            break
+        }
+        if steps >= options.max_steps || a.chosen.len() >= cols {
+            alphas.push(alpha)
+            for v in coef { data.push(v) }
+            break
+        }
+        if !turned {
+            if !take_in(mut a, q, next, 1e-7) {
+                // The others already express this column.
+                shut[next] = true
+                continue
+            }
+            signs.push(if options.positive || left[next] > 0.0 { 1.0 } else { -1.0 })
+        }
+        alphas.push(alpha)
+        for v in coef { data.push(v) }
+        // Rounding makes the penalty rise once almost nothing is left to explain.
+        if options.crossing == .Leave && steps > 0 && alphas[steps - 1] < alpha { break }
+        let way = solve_for(a, signs)
+        let pace = 1.0 / sanguine.kernel.dot(way, signs).sqrt()
+        for v in mut way { v = v * pace }
+        let turn = spread_out(a, way)
+        let step = most / pace
+        for j in 0..cols {
+            if a.used[j] || shut[j] { continue }
+            // Rounding keeps copies of a column in use from looking different.
+            let t = (turn[j] * 1e15).round() / 1e15
+            let up = (most - left[j]) / (pace - t + tiny)
+            if up > 0.0 && up < step { step = up }
+            let down = (most + left[j]) / (pace + t + tiny)
+            if !options.positive && down > 0.0 && down < step { step = down }
+        }
+        turned = false
+        let zero = step
+        for i in 0..way.len() {
+            let at = -coef[a.chosen[i]] / (way[i] + tiny)
+            if at > 0.0 && at < zero { zero = at }
+        }
+        let gone: Vec<u64> = []
+        if zero < step {
+            turned = true
+            for i in 0..way.len() {
+                if -coef[a.chosen[i]] / (way[i] + tiny) == zero { gone.push(i) }
+            }
+            if options.crossing == .Leave { step = zero }
+        }
+        before = coef.clone()
+        for i in 0..way.len() { coef[a.chosen[i]] += step * way[i] }
+        for j in 0..cols {
+            if !a.used[j] { left[j] -= step * turn[j] }
+        }
+        steps += 1
+        gone.reverse()
+        for i in gone {
+            if options.crossing == .Pass {
+                signs[i] = -signs[i]
+                continue
+            }
+            let j = a.chosen[i]
+            coef[j] = 0.0
+            left[j] = q.products[0][j] - sanguine.kernel.dot(crossed(q, j), coef)
+            leave_out(mut a, i)
+            for k in i + 1..signs.len() { signs.swap(k - 1, k) }
+            signs.truncate(signs.len() - 1)
+        }
+    }
+    AnglePath { coefs: sanguine.Matrix { rows: alphas.len(), cols, data }, alphas, active: a.chosen.clone() }
+}
+
+/// Least angle regression, or the lasso, for all penalties at once and without an intercept.
+/// sklearn: linear_model.lars_path
+pub fn lars_path(x: sanguine.Matrix, y: [f64], options: AngleOptions) -> AnglePath needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    angles(describe(x, [y.to_vec()], [], false)?, options)?
+}
