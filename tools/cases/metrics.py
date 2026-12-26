@@ -281,3 +281,8 @@ def rand_score():
 def adjusted_rand_score():
     y_true, y_pred = label_pair(100_000, 10)
     return lambda: metrics.adjusted_rand_score(y_true, y_pred)
+
+@case("100000 labels in 10 classes", features=['metrics.fowlkes_mallows_score'], tolerance=1e-12)
+def fowlkes_mallows_score():
+    y_true, y_pred = label_pair(100_000, 10)
+    return lambda: metrics.fowlkes_mallows_score(y_true, y_pred)

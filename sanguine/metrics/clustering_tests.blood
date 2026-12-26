@@ -42,3 +42,8 @@ test "adjusted_rand_score ignores group names" (seed: u64) {
     let a = [v.to_f64() for v in r.integers(5, 40)]
     assert adjusted_rand_score(a, [10.0 - v for v in a])? == 1.0
 }
+
+test "fowlkes_mallows_score matches scikit-learn" {
+    assert close(fowlkes_mallows_score(GROUPS, OTHER_GROUPS)?, 0.4)
+    assert fowlkes_mallows_score(HALVES, ALTERNATING)? == 0.0
+}

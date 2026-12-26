@@ -106,3 +106,13 @@ pub fn adjusted_rand_score(y_true: [f64], y_pred: [f64]) -> f64 fails { sanguine
     let (tn, fp, missed, tp) = (c.true_negative, c.false_positive, c.false_negative, c.true_positive)
     2.0 * (tp * tn - missed * fp) / ((tp + missed) * (missed + tn) + (tp + fp) * (fp + tn))
 }
+
+/// Geometric mean of pairwise precision and recall, over pairs of samples that are grouped together.
+/// sklearn: metrics.fowlkes_mallows_score
+pub fn fowlkes_mallows_score(y_true: [f64], y_pred: [f64]) -> f64 fails { sanguine.Error } {
+    let c = count_grouped_pairs(overlap(y_true, y_pred)?)
+    if c.true_positive == 0.0 { return 0.0 }
+    let precision = c.true_positive / (c.true_positive + c.false_positive)
+    let recall = c.true_positive / (c.true_positive + c.false_negative)
+    precision.sqrt() * recall.sqrt()
+}
