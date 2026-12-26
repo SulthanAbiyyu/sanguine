@@ -36,3 +36,8 @@ def StratifiedGroupKFold():
 def LeaveOneOut():
     y = np.zeros(2_000)
     return lambda: summary(model_selection.LeaveOneOut().split(y))
+
+@case("100 rows, every pair", features=['model_selection.LeavePOut'], tolerance=1e-12)
+def LeavePOut():
+    y = np.zeros(100)
+    return lambda: summary(model_selection.LeavePOut(2).split(y))

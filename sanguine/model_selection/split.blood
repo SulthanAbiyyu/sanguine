@@ -375,3 +375,12 @@ pub fn LeaveOneOut.split(_: LeaveOneOut, rows: u64) -> Plan fails { sanguine.Err
     if rows < 2 { fail .Empty }
     Plan { kind: .Blocks([Block { from: 0, to: rows, held_from: i, held_to: i + 1 } for i in 0..rows]) }
 }
+
+/// Tests on every choice of `left_out` rows.
+/// sklearn: model_selection.LeavePOut
+pub struct LeavePOut { pub left_out: u64 }
+
+pub fn LeavePOut.split(m: LeavePOut, rows: u64) -> Plan fails { sanguine.Error } {
+    if m.left_out == 0 || m.left_out >= rows { fail .InvalidParameter { name: "left_out" } }
+    Plan { kind: .Choices { of: [i.to_u32() for i in 0..rows], count: rows, chosen: m.left_out } }
+}

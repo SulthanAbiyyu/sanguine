@@ -208,6 +208,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "GroupKFold" => GroupKFold(mut c)?
             "StratifiedGroupKFold" => StratifiedGroupKFold(mut c)?
             "LeaveOneOut" => LeaveOneOut(mut c)?
+            "LeavePOut" => LeavePOut(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2
