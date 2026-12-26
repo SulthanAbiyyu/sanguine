@@ -1,0 +1,76 @@
+/// Directions with few columns.
+namespace sanguine.decomposition
+
+/// How far every row lies along the directions, with a cost for big numbers because they may overlap.
+priv fn ridge_along(x: sanguine.Matrix, mean: [f64], directions: sanguine.Matrix, ridge: f64) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if directions.rows == 0 { fail .NotFitted }
+    if x.cols != directions.cols { fail .Shape { expected: directions.cols, actual: x.cols } }
+    x.check_finite()?
+    let k = directions.rows
+    let gram: Vec<f64> = Vec.filled(k * k, 0.0)
+    sanguine.linalg.Products.multiply(k, x.cols, k, directions.data, .AsStored, directions.data, .Flipped, mut gram)
+    for t in 0..k { gram[t * k + t] += ridge }
+    let factor = sanguine.linalg.Cholesky.new(gram, k)?
+    let out = sanguine.Matrix.zeros(x.rows, k)
+    sanguine.linalg.Products.multiply(x.rows, x.cols, k, sanguine.moments.shifted(x, mean).data, .AsStored, directions.data, .Flipped, mut out.data)
+    std.tasks.par_for_chunks_mut(mut out.data, k * sanguine.parallel.block_rows(2 * k * k)) { _, mut part =>
+        for i in 0..part.len() / k { factor.solve(mut part[i * k..][..k]) }
+    }
+    out
+}
+
+/// The rows at these distances along the directions.
+priv fn back(z: sanguine.Matrix, mean: [f64], directions: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let out = rebuilt(z, directions)?
+    for i in 0..out.rows { sanguine.kernel.add_scaled(mut out.data[i * out.cols..][..out.cols], 1.0, mean) }
+    out
+}
+
+/// Turns the code of the columns into directions of length 1.
+priv fn directions_of(code: sanguine.Matrix) -> sanguine.Matrix {
+    let out = code.transpose()
+    for t in 0..out.rows {
+        let length = sanguine.kernel.dot(out.row(t), out.row(t)).sqrt()
+        if length != 0.0 { for j in 0..out.cols { out.set(t, j, out.at(t, j) / length) } }
+    }
+    out
+}
+
+/// Principal components that use few columns each, which makes them easier to read.
+/// sklearn: decomposition.SparsePCA
+pub struct SparsePCA {
+    pub count: Option<u64> = .None
+    /// Higher values give more zeros.
+    pub alpha: f64 = 1.0
+    /// Cost of big numbers in the result of `transform`.
+    pub ridge: f64 = 0.01
+    pub max_rounds: u64 = 1000
+    pub tolerance: f64 = 1e-8
+    /// `LassoAngles` or `LassoDescent`.
+    pub fit_by: sanguine.linear_model.Coding = .LassoAngles
+    pub seed: u64 = 0
+    /// One direction per row.
+    pub components: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub mean: Vec<f64> = []
+    /// The cost after every round.
+    pub errors: Vec<f64> = []
+}
+
+pub fn SparsePCA.fit(mut m: SparsePCA, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    x.check_finite()?
+    m.mean = sanguine.moments.means(x)
+    let learner = DictionaryLearning { count: .Some(m.count.unwrap_or(x.cols)), alpha: m.alpha, max_rounds: m.max_rounds, tolerance: m.tolerance, fit_by: m.fit_by, seed: m.seed }
+    let code = learner.fit_transform(sanguine.moments.shifted(x, m.mean).transpose())?
+    m.errors = learner.errors.clone()
+    m.components = directions_of(code)
+    // The biggest number in every direction is positive.
+    for t in 0..m.components.rows {
+        let row = m.components.row(t)
+        if row[sanguine.kernel.furthest_index(row)] < 0.0 { for j in 0..x.cols { m.components.set(t, j, -m.components.at(t, j)) } }
+    }
+}
+
+pub fn SparsePCA.transform(m: SparsePCA, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { ridge_along(x, m.mean, m.components, m.ridge)? }
+
+pub fn SparsePCA.inverse_transform(m: SparsePCA, z: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } { back(z, m.mean, m.components)? }

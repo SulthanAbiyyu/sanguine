@@ -160,3 +160,10 @@ fn dict_learning_online(mut c: Case) needs { sanguine.linalg.Products, std.tasks
     c.run() { let (_, words) = sanguine.decomposition.dict_learning_online(x, 10, 0.1, .LassoAngles, 0)?
  words.data.clone() }?
 }
+
+fn SparsePCA(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = driven(500, 100)
+    c.run() { let m = sanguine.decomposition.SparsePCA { count: .Some(5), max_rounds: 20 }
+ m.fit(x)?
+ m.components.data.clone() }?
+}

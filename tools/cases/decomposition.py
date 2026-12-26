@@ -110,3 +110,8 @@ def MiniBatchDictionaryLearning():
 def dict_learning_online():
     x, _ = worded(2_000, 30, 10)
     return lambda: decomposition.dict_learning_online(x, 10, alpha=0.1, random_state=0)[1]
+
+@case("500 rows, 100 columns, 5 directions, up to 20 rounds", features=['decomposition.SparsePCA'], tolerance=1e-6)
+def SparsePCA():
+    x = driven(500, 100)
+    return lambda: decomposition.SparsePCA(5, max_iter=20, random_state=0).fit(x).components_
