@@ -36,3 +36,8 @@ def max_abs_scaler():
 def maxabs_scale():
     x = samples(20_000, 20)
     return lambda: preprocessing.maxabs_scale(x)
+
+@case("20000 rows, 20 columns", features=['preprocessing.RobustScaler'], tolerance=1e-12)
+def robust_scaler():
+    x = samples(20_000, 20)
+    return lambda: preprocessing.RobustScaler().fit_transform(x)

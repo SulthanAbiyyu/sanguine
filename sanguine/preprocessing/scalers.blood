@@ -262,3 +262,65 @@ pub fn maxabs_scale(x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Erro
     let scaler = MaxAbsScaler {}
     sanguine.fit_transform(mut scaler, x)?
 }
+
+/// Value at `fraction` of the way through the sorted values, with straight lines between them.
+priv fn interpolated(mut xs: [f64], fraction: f64) -> f64 requires xs.len() > 0 {
+    let place = fraction * (xs.len() - 1).to_f64()
+    let below = std.num.min(place.floor().to_u64(), xs.len() - 1)
+    let share = place - below.to_f64()
+    let low = sanguine.stats.select(mut xs, below)
+    if share == 0.0 || below + 1 == xs.len() { return low }
+    let high = std.f64.INFINITY
+    for v in xs[below + 1..] { high = std.f64.min(high, v) }
+    if share >= 0.5 { high - (high - low) * (1.0 - share) } else { low + (high - low) * share }
+}
+
+/// Subtracts each column's median and divides by the distance between two of its quantiles, so
+/// outliers barely matter.
+/// sklearn: preprocessing.RobustScaler
+pub struct RobustScaler {
+    pub with_centering: bool = true
+    pub with_scaling: bool = true
+    /// Quantiles as fractions.
+    pub low: f64 = 0.25
+    pub high: f64 = 0.75
+    pub center: Vec<f64> = []
+    pub scale: Vec<f64> = []
+}
+
+impl sanguine.Transformer for RobustScaler {
+    fn fit(mut m: Self, x: sanguine.Matrix) fails { sanguine.Error } {
+        if !(0.0 <= m.low && m.low <= m.high && m.high <= 1.0) { fail .InvalidParameter { name: "low" } }
+        check_table(x, x.cols)?
+        m.center = []
+        m.scale = []
+        let values = Vec.with_capacity<f64>(x.rows)
+        for j in 0..x.cols {
+            values.clear()
+            for i in 0..x.rows {
+                let v = x.at(i, j)
+                if !v.is_nan() { values.push(v) }
+            }
+            if values.is_empty() {
+                m.center.push(std.f64.NAN)
+                m.scale.push(std.f64.NAN)
+                continue
+            }
+            m.center.push(if m.with_centering { interpolated(mut values, 0.5) } else { 0.0 })
+            m.scale.push(if m.with_scaling { usable(interpolated(mut values, m.high) - interpolated(mut values, m.low)) } else { 1.0 })
+        }
+    }
+
+    fn transform(m: Self, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+        if m.scale.is_empty() { fail .NotFitted }
+        check_table(x, m.scale.len())?
+        rescale(x, m.center, m.scale, true)
+    }
+}
+
+/// Undoes `transform`.
+pub fn RobustScaler.inverse_transform(m: RobustScaler, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    if m.scale.is_empty() { fail .NotFitted }
+    check_table(x, m.scale.len())?
+    rescale(x, [-m.center[j] / m.scale[j] for j in 0..x.cols], m.scale, false)
+}
