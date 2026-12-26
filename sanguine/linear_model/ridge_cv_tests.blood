@@ -1,0 +1,38 @@
+namespace sanguine.linear_model
+
+test "RidgeCV matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = sparse_line(30)
+        let model = RidgeCV { alphas: [0.01, 0.3, 1.0, 20.0] }
+        model.fit(x, y, [])?
+        assert close(model.coef, [2.0758234132997186, -1.0993634492539959, 0.1113655009744736, -0.06411768346764996, -0.06474565981694225, 0.1830736917798218], 1e-10) && close([model.intercept, model.alpha], [3.8553946287510974, 0.3], 1e-10) && close(model.errors, [0.3690538693803761, 0.36747765688860196, 0.37064075466765234, 1.5207121233218663], 1e-9)
+        let other = RidgeCV { fit_intercept: false }
+        other.fit(x, y, [1.0 + (i % 3).to_f64() for i in 0..30])?
+        assert close(other.coef, [0.8186071758444813, -2.5188467671095864, 0.29580819333473357, -0.5320542610430294, -0.6782827782337607, 0.8916000513275141], 1e-10) && close(other.errors, [30.392366183374772, 29.915455001378216, 27.979585923390378], 1e-9)
+        model.fit(x, y, [1.0 + (i % 3).to_f64() for i in 0..30])?
+        assert close(model.errors, [0.697809778668971, 0.6938265572115749, 0.6886974437853713, 1.616230204934674], 1e-9)
+        // More columns than rows.
+        let (small, small_y) = sparse_line(4)
+        model.fit(small, small_y, [])?
+        assert close(model.coef, [0.12986436466791818, 0.06390520571893087, -0.06795905563049522, 0.059129984278285204, -0.05835223401755744, -0.05571477278697354], 1e-9) && close(model.errors, [3.3686181269525433, 3.2645100182319244, 3.1020674136362225, 2.6940462750184535], 1e-8)
+        let zero = RidgeCV { alphas: [0.0] }
+        assert try { zero.fit(x, y, [])? } is .Err(.InvalidParameter { .. })
+    }
+}
+
+test "RidgeCV finds the error of leaving out each row" (seed: u64) {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = sparse_line(10 + seed)
+        let model = RidgeCV { alphas: [2.0] }
+        model.fit(x, y, [])?
+        let sum: f64 = 0.0
+        for i in 0..x.rows {
+            let others = [j for j in 0..x.rows if j != i]
+            let part = Ridge { alpha: 2.0 }
+            part.fit(x.select_rows(others), [y[j] for j in others], [])?
+            let miss = y[i] - part.predict(x.select_rows([i]))?[0]
+            sum += miss * miss
+        }
+        assert close(model.errors, [sum / x.rows.to_f64()], 1e-9)
+    }
+}

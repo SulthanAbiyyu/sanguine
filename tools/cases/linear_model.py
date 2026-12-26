@@ -207,3 +207,8 @@ def BayesianRidge():
 def ARDRegression():
     x, y = regression(20_000, 50)
     return lambda: linear_model.ARDRegression().fit(x, y).coef_
+
+@case("20000 rows, 50 columns, 5 penalties", features=['linear_model.RidgeCV'], tolerance=1e-9)
+def RidgeCV():
+    x, y = regression(20_000, 50)
+    return lambda: linear_model.RidgeCV(alphas=[0.01, 0.1, 1, 10, 100]).fit(x, y).coef_

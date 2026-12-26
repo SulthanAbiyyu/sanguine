@@ -294,3 +294,10 @@ fn ARDRegression(mut c: Case) needs { sanguine.linalg.Products } fails { sanguin
  model.fit(x, y)?
  model.coef.clone() } }?
 }
+
+fn RidgeCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = regression(20_000, 50)
+    c.run() { { let model = sanguine.linear_model.RidgeCV { alphas: [0.01, 0.1, 1.0, 10.0, 100.0] }
+ model.fit(x, y, [])?
+ model.coef.clone() } }?
+}

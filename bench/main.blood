@@ -274,6 +274,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "TheilSenRegressor" => TheilSenRegressor(mut c)?
             "BayesianRidge" => BayesianRidge(mut c)?
             "ARDRegression" => ARDRegression(mut c)?
+            "RidgeCV" => RidgeCV(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2
