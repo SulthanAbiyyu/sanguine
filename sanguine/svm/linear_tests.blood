@@ -81,3 +81,14 @@ test "LinearSVR matches scikit-learn" {
         }
     }
 }
+
+test "l1_min_c matches scikit-learn" {
+    provide { std.tasks.PoolTasks } {
+        let t = dots()
+        assert near([l1_min_c(t.x, t.c, .SquaredHinge, .Some(1.0))?, l1_min_c(t.x, t.b, .Log, .None)?, l1_min_c(t.x, t.c, .Log, .Some(3.0))?], [0.012991727630776866, 0.06607594629982755, 0.0196078431372549], 1e-13)
+        let m = LinearSVC { penalty: .L1, c: 0.012861810354469098 }
+        m.fit(t.x, t.c, [])?
+        assert m.coef.data == Vec.filled(9, 0.0) && m.intercept == Vec.filled(3, 0.0)
+        assert (try l1_min_c(sanguine.Matrix.zeros(60, 2), t.c, .Log, .None)).is_err()
+    }
+}

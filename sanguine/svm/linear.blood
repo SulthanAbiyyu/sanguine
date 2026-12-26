@@ -679,3 +679,28 @@ pub fn LinearSVR.predict(m: LinearSVR, x: sanguine.Matrix) -> Vec<f64> needs { s
     if m.coef.is_empty() { fail .NotFitted }
     line_scores(x, sanguine.Matrix { rows: 1, cols: m.coef.len(), data: m.coef.clone() }, [m.intercept])?.data.clone()
 }
+
+/// Losses for which `l1_min_c` knows the answer.
+@derive(Copy, Eq)
+pub enum MinLoss { SquaredHinge, Log }
+
+/// Below this price, slopes that cost their size are all zero. `scaling` is that of the intercept, if there is one.
+/// sklearn: svm.l1_min_c
+pub fn l1_min_c(x: sanguine.Matrix, y: [f64], loss: MinLoss, scaling: Option<f64>) -> f64 fails { sanguine.Error } {
+    sanguine.check_paired(x.rows, y.len())?
+    x.check_finite()?
+    if scaling is .Some(v) && !(v > 0.0) { fail .InvalidParameter { name: "scaling" } }
+    let classes = sanguine.labels.distinct(y)?
+    let most: f64 = 0.0
+    for k in 0..classes.len() {
+        // Two classes mirror each other.
+        if classes.len() == 2 && k == 0 { continue }
+        let sides: Vec<f64> = [if v == classes[k] && classes.len() > 1 { 1.0 } else { -1.0 } for v in y]
+        let sums: Vec<f64> = Vec.filled(x.cols, 0.0)
+        sanguine.kernel.add_rows(mut sums, x.data, sides)
+        if scaling is .Some(v) { sums.push(v * sanguine.kernel.sum(sides)) }
+        for v in sums { most = std.num.max(most, v.abs()) }
+    }
+    if most == 0.0 { fail .InvalidTarget }
+    (if loss == .SquaredHinge { 0.5 } else { 2.0 }) / most
+}

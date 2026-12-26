@@ -68,3 +68,11 @@ fn LinearSVR(mut c: Case) fails { sanguine.Error } {
  m.fit(x, y, [])?
  m.coef.clone() }?
 }
+
+fn l1_min_c(mut c: Case) fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 20_000, cols: 50, data: r.normals(1_000_000) }
+    let e = r.normals(20_000)
+    let y: Vec<f64> = [if x.at(i, 0) + 0.5 * e[i] > 0.7 { 2.0 } else if x.at(i, 3) > 0.0 { 1.0 } else { 0.0 } for i in 0u64..20_000]
+    c.run() { [sanguine.svm.l1_min_c(x, y, .SquaredHinge, .Some(1.0))?] }?
+}
