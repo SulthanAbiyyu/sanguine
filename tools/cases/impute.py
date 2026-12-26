@@ -15,3 +15,8 @@ def holed(rows, cols):
 def MissingIndicator():
     x = holed(100_000, 20)
     return lambda: impute.MissingIndicator().fit(x).transform(x).astype(float)
+
+@case("100000 rows, 20 columns, a tenth missing", features=['impute.SimpleImputer'], tolerance=1e-9)
+def SimpleImputer():
+    x = holed(100_000, 20)
+    return lambda: impute.SimpleImputer().fit(x).transform(x)

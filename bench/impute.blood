@@ -19,3 +19,10 @@ fn MissingIndicator(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Erro
  m.fit(x)?
  m.transform(x)?.data }?
 }
+
+fn SimpleImputer(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let x = holed(100_000, 20)
+    c.run() { let m = sanguine.impute.SimpleImputer {}
+ m.fit(x)?
+ m.transform(x)?.data }?
+}
