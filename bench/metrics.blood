@@ -476,3 +476,8 @@ fn paired_distances(mut c: Case) fails { sanguine.Error } {
     let (x, y) = two_samples(20_000, 20)
     c.run() { sanguine.metrics.paired_distances(x, y, .Euclidean)? }?
 }
+
+fn paired_euclidean_distances(mut c: Case) fails { sanguine.Error } {
+    let (x, y) = two_samples(20_000, 20)
+    c.run() { sanguine.metrics.paired_euclidean_distances(x, y)? }?
+}

@@ -102,3 +102,9 @@ pub fn paired_distances(x: sanguine.Matrix, y: sanguine.Matrix, metric: sanguine
     let reference_metric = metric.checked(x, y)?
     [reference_metric.between(x.row(i), y.row(i)) for i in 0..x.rows]
 }
+
+/// Euclidean distance from each row of `x` to the same row of `y`.
+/// sklearn: metrics.pairwise.paired_euclidean_distances
+pub fn paired_euclidean_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } {
+    paired_distances(x, y, .Euclidean)?
+}

@@ -92,3 +92,8 @@ test "paired_distances agrees with the diagonal of pairwise_distances" (seed: u6
     }
     assert try { paired_distances(left_rows(), right_rows(), .Euclidean)? } is .Err(.Shape { .. })
 }
+
+test "paired_euclidean_distances matches scikit-learn" {
+    let x = left_rows().select_rows([0, 1])
+    assert close_all(paired_euclidean_distances(x, right_rows())?, [1.4142135623730951, 4.123105625617661])
+}
