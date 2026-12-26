@@ -1,0 +1,32 @@
+namespace sanguine.inspection
+
+/// Sixty rows with a target and weights.
+struct Rows { x: sanguine.Matrix, y: Vec<f64>, w: Vec<f64> }
+
+fn sixty() -> Rows {
+    let r = sanguine.random.State.seeded(3)
+    let x = sanguine.Matrix { rows: 60, cols: 4, data: r.normals(240) }
+    let y = [((x.at(i, 0) * 2.0 - x.at(i, 1) + 0.5 * x.at(i, 2) * x.at(i, 2)) * 1024.0).floor() / 1024.0 for i in 0u64..60]
+    Rows { x, y, w: [(v + 1).to_f64() * 0.5 for v in r.integers(3, 60)] }
+}
+
+/// What scikit-learn's least squares says about rows.
+fn line(x: sanguine.Matrix) -> Vec<f64> { [sanguine.kernel.dot(x.row(i), [1.9814972802998072, -0.8642733985881689, 0.08117566616991499, 0.06438719295588707]) + 0.36275906312688316 for i in 0..x.rows] }
+
+fn near(a: [f64], b: [f64]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if (a[i] - b[i]).abs() > 1e-10 { return false } }
+    true
+}
+
+test "permutation_importance measures the same drops as scikit-learn" {
+    provide { std.tasks.PoolTasks } {
+    let t = sixty()
+    let p = permutation_importance<sanguine.Error>(t.x, t.y, [], Shuffles { seed: 7 }) { x, y, w => sanguine.metrics.r2_score(y, line(x), w)? }?
+    assert near(p.drops.data, [1.4660055851426055, 1.5403235792135637, 1.9228548324295605, 2.004546653764602, 1.7409508803202258, 0.218282134779906, 0.1539047661112899, 0.17973531773089146, 0.20827961608638512, 0.28203603893230944, 0.004296211575041675, 0.0009677013734102902, 0.001050885012863989, 0.00037344541105466256, 0.0012361288256007574, 0.0010309313257997887, 0.0016867946687678659, 0.0002265412008558565, 0.002244247922873477, 0.0038534336552781268])
+    assert near(p.mean, [1.7349363061741117, 0.2084475747281564, 0.0015848744395942748, 0.001808389754715023]) && near(p.deviation, [0.20891966558923578, 0.04315395814785903, 0.001386115446707592, 0.0012242261816302555])
+    let few = permutation_importance<sanguine.Error>(t.x, t.y, t.w, Shuffles { seed: 7, repeats: 3, rows: .Some(20) }) { x, y, w => sanguine.metrics.r2_score(y, line(x), w)? }?
+    assert near(few.drops.data, [1.450724055512926, 1.947499816130493, 1.6730396668927239, 0.18324635427265767, 0.20451513407450417, 0.1997938576914715, -0.10313067607285786, -0.10322338173961543, -0.09609510855704262, -0.11167443252042009, -0.1061842588905555, -0.10882863803192033])
+    assert (try { permutation_importance<sanguine.Error>(t.x, t.y, [], Shuffles { repeats: 0 }) { _, _, _ => 0.0 }? }).is_err()
+    }
+}

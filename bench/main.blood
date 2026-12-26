@@ -541,6 +541,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "PatchExtractor" => PatchExtractor(mut c)?
             "img_to_graph" => img_to_graph(mut c)?
             "grid_to_graph" => grid_to_graph(mut c)?
+            "permutation_importance" => permutation_importance(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2
