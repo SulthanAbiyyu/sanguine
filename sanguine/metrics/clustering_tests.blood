@@ -47,3 +47,9 @@ test "fowlkes_mallows_score matches scikit-learn" {
     assert close(fowlkes_mallows_score(GROUPS, OTHER_GROUPS)?, 0.4)
     assert fowlkes_mallows_score(HALVES, ALTERNATING)? == 0.0
 }
+
+test "mutual_info_score matches scikit-learn" {
+    assert close(mutual_info_score(GROUPS, OTHER_GROUPS)?, 0.6081583698769647)
+    assert mutual_info_score(GROUPS, ONE_GROUP)? == 0.0
+    assert mutual_info_score(HALVES, ALTERNATING)? == 0.0
+}

@@ -116,3 +116,22 @@ pub fn fowlkes_mallows_score(y_true: [f64], y_pred: [f64]) -> f64 fails { sangui
     let recall = c.true_positive / (c.true_positive + c.false_negative)
     precision.sqrt() * recall.sqrt()
 }
+
+priv fn shared_information(table: Overlap) -> f64 {
+    // One group carries no information, and rounding would not give exactly zero.
+    if table.row_totals.len() == 1 || table.col_totals.len() == 1 { return 0.0 }
+    let n = table.samples.to_f64()
+    let sum = 0.0
+    for c in table.cells {
+        let count = c.count.to_f64()
+        let expected = table.row_totals[c.row].to_f64() * table.col_totals[c.col].to_f64() / n
+        sum += count * (count / expected).ln()
+    }
+    std.f64.max(sum / n, 0.0)
+}
+
+/// Mutual information of the two groupings, in nats.
+/// sklearn: metrics.mutual_info_score
+pub fn mutual_info_score(y_true: [f64], y_pred: [f64]) -> f64 fails { sanguine.Error } {
+    shared_information(overlap(y_true, y_pred)?)
+}
