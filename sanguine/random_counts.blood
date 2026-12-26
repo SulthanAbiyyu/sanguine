@@ -1,0 +1,158 @@
+/// Random counts, the same ones that numpy draws.
+namespace sanguine.random
+
+/// How often something with chance `p` happens in `n` tries.
+pub fn State.binomial(mut r: State, n: u64, p: f64) -> u64 {
+    if n == 0 || p <= 0.0 { return 0 }
+    if p > 0.5 { return n - r.few(n, 1.0 - p) }
+    r.few(n, p)
+}
+
+priv fn State.few(mut r: State, n: u64, p: f64) -> u64 {
+    if p <= 0.0 { return 0 }
+    if p * n.to_f64() > 30.0 { return r.many(n, p) }
+    // Adds up the chances of 0, 1, 2, ... until they pass a random number.
+    let (count, q) = (n.to_f64(), 1.0 - p)
+    let none = (count * q.ln()).exp()
+    let bound = std.f64.min(count, count * p + 10.0 * (count * p * q + 1.0).sqrt()).floor()
+    let (found, chance) = (0.0f64, none)
+    let u = r.unit()
+    while u > chance {
+        found += 1.0
+        if found > bound {
+            found = 0.0
+            chance = none
+            u = r.unit()
+        } else {
+            u -= chance
+            chance = (count - found + 1.0) * p * chance / (found * q)
+        }
+    }
+    found.to_u64()
+}
+
+/// Kachitvichyanukul and Schmeiser's BTPE: draws from simple shapes that cover the binomial, and rejects
+/// what lies outside it.
+priv fn State.many(mut r: State, tries: u64, p: f64) -> u64 {
+    let (n, q) = (tries.to_f64(), 1.0 - p)
+    let spread = n * p * q
+    let fm = n * p + p
+    let m = fm.floor()
+    let p1 = (2.195 * spread.sqrt() - 4.6 * q).floor() + 0.5
+    let (xm, xl, xr) = (m + 0.5, m + 0.5 - p1, m + 0.5 + p1)
+    let c = 0.134 + 20.5 / (15.3 + m)
+    let left = (fm - xl) / (fm - xl * p)
+    let laml = left * (1.0 + left / 2.0)
+    let right = (xr - fm) / (xr * q)
+    let lamr = right * (1.0 + right / 2.0)
+    let p2 = p1 * (1.0 + 2.0 * c)
+    let p3 = p2 + c / laml
+    let p4 = p3 + c / lamr
+    loop {
+        let u = r.unit() * p4
+        let v = r.unit()
+        if u <= p1 { return (xm - p1 * v + u).floor().to_u64() }
+        let y: f64 = 0.0
+        if u <= p2 {
+            let x = xl + (u - p1) / c
+            v = v * c + 1.0 - (m - x + 0.5).abs() / p1
+            if v > 1.0 { continue }
+            y = x.floor()
+        } else if u <= p3 {
+            if v == 0.0 { continue }
+            y = (xl + v.ln() / laml).floor()
+            if y < 0.0 { continue }
+            v = v * (u - p2) * laml
+        } else {
+            if v == 0.0 { continue }
+            y = (xr - v.ln() / lamr).floor()
+            if y > n { continue }
+            v = v * (u - p3) * lamr
+        }
+        if fits(y, m, n, p, spread, v) { return y.to_u64() }
+    }
+}
+
+/// Whether `v` lies below the chance of `y` compared to that of `m`, the most likely count.
+priv fn fits(y: f64, m: f64, n: f64, p: f64, spread: f64, v: f64) -> bool {
+    let q = 1.0 - p
+    let k = (y - m).abs()
+    if k <= 20.0 || k >= spread / 2.0 - 1.0 {
+        let s = p / q
+        let a = s * (n + 1.0)
+        let chance = 1.0f64
+        let i = std.f64.min(m, y)
+        while i < std.f64.max(m, y) {
+            i += 1.0
+            if m < y { chance *= a / i - s } else { chance = chance / (a / i - s) }
+        }
+        return v <= chance
+    }
+    let rho = k / spread * ((k * (k / 3.0 + 0.625) + 0.16666666666666666) / spread + 0.5)
+    let t = -k * k / (2.0 * spread)
+    let height = v.ln()
+    if height < t - rho { return true }
+    if height > t + rho { return false }
+    let (x1, f1, z, w) = (y + 1.0, m + 1.0, n + 1.0 - m, n - y + 1.0)
+    let bound = (m + 0.5) * (f1 / x1).ln() + (n - m + 0.5) * (z / w).ln() + (y - m) * (w * p / (x1 * q)).ln() + tail_of(f1) + tail_of(z) + tail_of(x1) + tail_of(w)
+    height <= bound
+}
+
+/// What Stirling's formula leaves of the logarithm of a factorial.
+priv fn tail_of(x: f64) -> f64 {
+    let s = x * x
+    (13680.0 - (462.0 - (132.0 - (99.0 - 140.0 / s) / s) / s) / s) / x / 166320.0
+}
+
+/// Spreads `n` over as many places as there are `chances`, which add up to 1.
+pub fn State.multinomial(mut r: State, n: u64, chances: [f64]) -> Vec<u64> requires chances.len() > 0 {
+    let out: Vec<u64> = Vec.filled(chances.len(), 0)
+    let (left, rest) = (n, 1.0f64)
+    for i in 0..chances.len() - 1 {
+        if left == 0 { break }
+        out[i] = r.binomial(left, chances[i] / rest)
+        left -= out[i]
+        rest -= chances[i]
+    }
+    out[chances.len() - 1] += left
+    out
+}
+
+/// How often something happens that happens `mean` times on average.
+pub fn State.poisson(mut r: State, mean: f64) -> u64 {
+    if !(mean > 0.0) { return 0 }
+    if mean < 10.0 {
+        let limit = (-mean).exp()
+        let (count, product) = (0u64, 1.0f64)
+        loop {
+            product *= r.unit()
+            if product <= limit { return count }
+            count += 1
+        }
+    }
+    // Hoermann's transformed rejection.
+    let b = 0.931 + 2.53 * mean.sqrt()
+    let a = -0.059 + 0.02483 * b
+    let sure = 0.9277 - 3.6224 / (b - 2.0)
+    let scale = (1.1239 + 1.1328 / (b - 3.4)).ln()
+    loop {
+        let u = r.unit() - 0.5
+        let v = r.unit()
+        let us = 0.5 - u.abs()
+        let k = ((2.0 * a / us + b) * u + mean + 0.43).floor()
+        if us >= 0.07 && v <= sure { return k.to_u64() }
+        if k < 0.0 || (us < 0.013 && v > us) { continue }
+        if v.ln() + scale - (a / (us * us) + b).ln() <= k * mean.ln() - mean - log_factorial(k) { return k.to_u64() }
+    }
+}
+
+priv fn log_factorial(k: f64) -> f64 {
+    let (out, x) = (0.0f64, k + 1.0)
+    // Stirling's series is exact enough from here on.
+    while x < 10.0 {
+        out -= x.ln()
+        x += 1.0
+    }
+    let s = 1.0 / (x * x)
+    out + (x - 0.5) * x.ln() - x + 0.9189385332046727 + (1.0 / 12.0 - (1.0 / 360.0 - (1.0 / 1260.0 - s / 1680.0) * s) * s) / x
+}

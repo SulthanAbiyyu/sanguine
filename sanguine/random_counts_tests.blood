@@ -1,0 +1,23 @@
+namespace sanguine.random
+
+test "counts match numpy" {
+    let r = State.seeded(3)
+    assert [r.binomial(20, 0.3) for _ in 0u64..12] == [6, 7, 5, 6, 9, 9, 4, 4, 3, 6, 2, 6]
+    assert [r.binomial(1000, 0.4) for _ in 0u64..12] == [421, 412, 383, 399, 391, 415, 400, 407, 388, 435, 414, 412]
+    assert [r.binomial(100_000, 0.8) for _ in 0u64..12] == [79930, 79981, 79982, 80069, 79865, 80023, 79980, 79837, 79923, 79947, 79938, 80047]
+    assert r.multinomial(500, [0.2, 0.5, 0.3]) == [101, 247, 152]
+    assert [r.poisson(2.5) for _ in 0u64..12] == [0, 2, 5, 0, 1, 1, 3, 4, 7, 2, 5, 4]
+    assert [r.poisson(50.0) for _ in 0u64..12] == [44, 53, 48, 43, 53, 45, 67, 37, 51, 42, 54, 47]
+    assert r.unit() == 0.8641196694106438
+}
+
+test "counts stay possible" (seed: u64) {
+    let r = State.seeded(seed)
+    for n in [1u64, 60, 5000] {
+        let p = r.unit()
+        assert r.binomial(n, p) <= n && r.binomial(n, 0.0) == 0 && r.binomial(n, 1.0) == n
+        let sum: u64 = 0
+        for v in r.multinomial(n, [0.25, 0.25, 0.5]) { sum += v }
+        assert sum == n
+    }
+}
