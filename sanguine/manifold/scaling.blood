@@ -1,0 +1,276 @@
+/// Points in few columns that are as far from each other as rows are.
+namespace sanguine.manifold
+
+/// How far apart rows are.
+@derive(Copy, Eq)
+pub enum Apart {
+    By(sanguine.distance.Metric)
+    /// The table itself says it, for every pair of rows.
+    Given
+}
+
+/// The distances between all rows.
+priv fn gaps(a: Apart, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    if a is .By(metric) { return sanguine.metrics.pairwise_distances(x, x, metric)? }
+    if x.rows != x.cols { fail .Shape { expected: x.rows, actual: x.cols } }
+    x.check_finite()?
+    for v in x.data { if v < 0.0 { fail .InvalidParameter { name: "x" } } }
+    sanguine.utils.check_symmetric(x, 1e-10)?
+}
+
+/// Inner products that belong to distances, seen from the middle of all rows.
+priv struct Inner {
+    table: sanguine.Matrix
+    /// The mean of each column before, and of everything.
+    means: Vec<f64>
+    mean: f64
+}
+
+priv fn inner_of(far: sanguine.Matrix) -> Inner needs { std.tasks.Tasks } {
+    let n = far.rows
+    let table = far.clone()
+    let size = sanguine.parallel.block_rows(n)
+    std.tasks.par_for_chunks_mut(mut table.data, n * size) { _, mut block => for v in mut block { v = -0.5 * v * v } }
+    let means = [sanguine.kernel.sum(table.row(i)) / n.to_f64() for i in 0..n]
+    let mean = sanguine.kernel.sum(means) / n.to_f64()
+    std.tasks.par_for_chunks_mut(mut table.data, n * size) { index, mut block =>
+        for t in 0..block.len() / n {
+            let shift = mean - means[index * size + t]
+            for j in 0..n { block[t * n + j] += shift - means[j] }
+        }
+    }
+    Inner { table, means, mean }
+}
+
+/// The `count` most important directions of the inner products: their sizes, and one per row with its
+/// largest entry above 0.
+priv fn main_ways(inner: Inner, count: u64) -> sanguine.linalg.Symmetric needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let n = inner.table.rows
+    if count == 0 || count > n { fail .InvalidParameter { name: "count" } }
+    let found = sanguine.linalg.largest_eigen(inner.table.data, n, count, 1e-13)?
+    for t in 0..count {
+        let row = found.vectors.row(t)
+        if row[sanguine.kernel.furthest_index(row)] < 0.0 { for j in 0..n { found.vectors.data[t * n + j] *= -1.0 } }
+    }
+    found
+}
+
+/// Points along the directions, each as long as the root of its size.
+priv fn along(ways: sanguine.linalg.Symmetric) -> sanguine.Matrix {
+    let (n, k) = (ways.vectors.cols, ways.values.len())
+    let roots = [std.f64.max(v, 0.0).sqrt() for v in ways.values]
+    sanguine.Matrix { rows: n, cols: k, data: [ways.vectors.data[(t % k) * n + t / k] * roots[t % k] for t in 0..n * k] }
+}
+
+/// Places rows so that inner products are kept as well as `count` columns can. Exact when the distances
+/// are Euclidean and there are enough columns.
+/// sklearn: manifold.ClassicalMDS
+pub struct ClassicalMDS {
+    pub count: u64 = 2
+    pub apart: Apart = .By(.Euclidean)
+    pub embedding: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub eigenvalues: Vec<f64> = []
+}
+
+pub fn ClassicalMDS.fit(mut m: ClassicalMDS, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    m.settle(gaps(m.apart, x)?)?
+}
+
+priv fn ClassicalMDS.settle(mut m: ClassicalMDS, far: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let ways = main_ways(inner_of(far), m.count)?
+    m.embedding = along(ways)
+    m.eigenvalues = ways.values.clone()
+}
+
+/// How `smacof` moves points.
+pub struct Moves {
+    /// Only keeps the order of the distances instead of the distances.
+    pub ranks_only: bool = false
+    /// Starts at this many random places and keeps the best end. A given start counts as the only one.
+    pub starts: u64 = 1
+    pub max_rounds: u64 = 300
+    /// Stops when a round lowers the stress by less than this share of all squared distances.
+    pub tolerance: f64 = 1e-6
+    pub seed: u64 = 0
+    /// Divides the stress by the size of the distances. By default only for `ranks_only`.
+    pub is_relative: Option<bool> = .None
+}
+
+pub struct Placed {
+    pub places: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// Half the sum of squared differences between the distances wanted and those found.
+    pub stress: f64 = 0.0
+    pub rounds: u64 = 0
+}
+
+/// How far a row of points is from what it should be, and where it should go.
+///
+/// `lines` has the points column by column. After the call `out` holds the pull on each column, then the
+/// squared differences and the squared distances. `room` is scratch space for a value per point.
+priv fn pull_row(lines: [f64], n: u64, i: u64, wanted: [f64], mut room: [f64], mut out: [f64]) {
+    let cols = out.len() - 2
+    let zero = std.simd.f64x4.splat(0.0)
+    for v in mut room { v = 0.0 }
+    for c in 0..cols {
+        let own = std.simd.f64x4.splat(lines[c * n + i])
+        sanguine.kernel.blend(mut room, lines[c * n..][..n]) { sum, v => sum + (v - own) * (v - own) }
+    }
+    out[cols + 1] = sanguine.kernel.sum(room)
+    sanguine.kernel.blend(mut room, room.to_vec()) { v, _ => sanguine.simd_math.sqrt(v) }
+    out[cols] = sanguine.kernel.sum_pairs(room, wanted, []) { v, w => (v - w) * (v - w) }
+    // Points in the same place do not pull.
+    sanguine.kernel.blend(mut room, wanted) { v, w => std.simd.f64x4.select(v == zero, zero, w / std.simd.f64x4.max(v, std.simd.f64x4.splat(1e-300))) }
+    for c in 0..cols {
+        let own = std.simd.f64x4.splat(lines[c * n + i])
+        out[c] = sanguine.kernel.sum_pairs(room, lines[c * n..][..n], []) { w, v => w * (own - v) }
+    }
+}
+
+/// Distances only known by their order: the pairs that count, from the closest up.
+priv struct Ranks {
+    /// Places in the table, above its diagonal.
+    pairs: Vec<u64>
+    /// Where each run of equal distances ends.
+    ends: Vec<u64>
+}
+
+priv fn ranks_of(far: sanguine.Matrix) -> Ranks {
+    let n = far.rows
+    let pairs: Vec<u64> = []
+    for i in 0..n {
+        for j in i + 1..n { if far.at(i, j) != 0.0 { pairs.push(i * n + j) } }
+    }
+    let order = sanguine.stats.argsort([far.data[p] for p in pairs])
+    let sorted = [pairs[k] for k in order]
+    let ends = [k + 1 for k in 0..sorted.len() if k + 1 == sorted.len() || far.data[sorted[k]] != far.data[sorted[k + 1]]]
+    Ranks { pairs: sorted, ends }
+}
+
+/// The distances in the right order that are closest to those between the points.
+priv fn Ranks.wanted(r: Ranks, lines: [f64], n: u64, mut out: sanguine.Matrix) fails { sanguine.Error } {
+    let cols = lines.len() / n
+    let far = [0.0f64 for _ in r.pairs]
+    for k in 0..far.len() {
+        let (i, j) = (r.pairs[k] / n, r.pairs[k] % n)
+        let sum: f64 = 0.0
+        for c in 0..cols { sum += (lines[c * n + i] - lines[c * n + j]) * (lines[c * n + i] - lines[c * n + j]) }
+        far[k] = sum.sqrt()
+    }
+    let (means, sizes): (Vec<f64>, Vec<f64>) = ([], [])
+    let from: u64 = 0
+    for end in r.ends {
+        means.push(sanguine.kernel.sum(far[from..end]) / (end - from).to_f64())
+        sizes.push((end - from).to_f64())
+        from = end
+    }
+    let fitted = sanguine.isotonic.isotonic_regression(means, sizes, true)?
+    from = 0
+    for t in 0..r.ends.len() {
+        for k in from..r.ends[t] { far[k] = fitted[t] }
+        from = r.ends[t]
+    }
+    r.fill(far, n, mut out)
+}
+
+/// Writes the distances to both halves, scaled so that their mean square is 1.
+priv fn Ranks.fill(r: Ranks, far: [f64], n: u64, mut out: sanguine.Matrix) {
+    let scale = ((n * (n - 1) / 2).to_f64() / sanguine.kernel.dot(far, far)).sqrt()
+    for k in 0..far.len() {
+        let (i, j) = (r.pairs[k] / n, r.pairs[k] % n)
+        out.set(i, j, far[k] * scale)
+        out.set(j, i, far[k] * scale)
+    }
+}
+
+/// Moves the points until that hardly helps.
+priv fn settle_places(far: sanguine.Matrix, ranks: Option<Ranks>, start: sanguine.Matrix, by: Moves) -> Placed needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (n, cols) = (far.rows, start.cols)
+    let wide = cols + 2
+    let lines = start.transpose().data
+    let wanted = if ranks is .Some(_) { sanguine.Matrix.zeros(n, n) } else { far.clone() }
+    if ranks is .Some(r) { r.fill([far.data[p] for p in r.pairs], n, mut wanted) }
+    let found: Vec<f64> = Vec.filled(n * wide, 0.0)
+    let size = sanguine.parallel.block_rows(n * wide)
+    let (before, stress, squares, rounds) = (std.f64.INFINITY, 0.0f64, 0.0f64, 0u64)
+    // Each pass measures the places left by the round before, so there is one more pass than rounds.
+    for pass in 0..by.max_rounds + 1 {
+        std.tasks.par_for_chunks_mut(mut found, size * wide) { index, mut block =>
+            let room: Vec<f64> = Vec.filled(n, 0.0)
+            for t in 0..block.len() / wide { pull_row(lines, n, index * size + t, wanted.row(index * size + t), mut room, mut block[t * wide..][..wide]) }
+        }
+        rounds = pass
+        if pass > 0 {
+            stress = 0.0
+            squares = 0.0
+            for i in 0..n {
+                stress += found[i * wide + cols]
+                squares += found[i * wide + cols + 1]
+            }
+            stress *= 0.5
+            if (before - stress) / (0.5 * squares) < by.tolerance || pass == by.max_rounds { break }
+            before = stress
+        }
+        if pass > 0 && ranks is .Some(r) {
+            r.wanted(lines, n, mut wanted)?
+            std.tasks.par_for_chunks_mut(mut found, size * wide) { index, mut block =>
+                let room: Vec<f64> = Vec.filled(n, 0.0)
+                for t in 0..block.len() / wide { pull_row(lines, n, index * size + t, wanted.row(index * size + t), mut room, mut block[t * wide..][..wide]) }
+            }
+        }
+        for i in 0..n {
+            for c in 0..cols { lines[c * n + i] = found[i * wide + c] / n.to_f64() }
+        }
+    }
+    if by.is_relative ?? by.ranks_only { stress = (stress / (0.5 * squares)).sqrt() }
+    Placed { places: sanguine.Matrix { rows: cols, cols: n, data: lines }.transpose(), stress, rounds }
+}
+
+/// Places points in `count` columns so that they are as far apart as `far` says, one pull at a time.
+/// Distances of 0 count as unknown with `ranks_only`. `start` decides the number of columns if given.
+/// sklearn: manifold.smacof
+pub fn smacof(far: sanguine.Matrix, count: u64, start: Option<sanguine.Matrix>, by: Moves) -> Placed needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let even = gaps(.Given, far)?
+    let n = even.rows
+    if count == 0 { fail .InvalidParameter { name: "count" } }
+    if by.starts == 0 { fail .InvalidParameter { name: "starts" } }
+    if by.max_rounds == 0 { fail .InvalidParameter { name: "max_rounds" } }
+    if !(by.tolerance >= 0.0) { fail .InvalidParameter { name: "tolerance" } }
+    let ranks: Option<Ranks> = if by.ranks_only { .Some(ranks_of(even)) } else { .None }
+    if ranks is .Some(r) { if r.pairs.is_empty() { fail .InvalidParameter { name: "far" } } }
+    if start is .Some(places) {
+        if places.rows != n || places.cols == 0 { fail .Shape { expected: n, actual: places.rows } }
+        places.check_finite()?
+        return settle_places(even, ranks, places, by)?
+    }
+    let r = sanguine.random.State.seeded(by.seed)
+    let best = Placed { stress: std.f64.INFINITY }
+    for _ in 0..by.starts {
+        let next = settle_places(even, ranks, sanguine.Matrix { rows: n, cols: count, data: r.units(n * count) }, by)?
+        if next.stress < best.stress || best.rounds == 0 { best = next }
+    }
+    best
+}
+
+/// Points in few columns whose distances are as close as possible to those between the rows.
+/// sklearn: manifold.MDS
+pub struct MDS {
+    pub count: u64 = 2
+    pub apart: Apart = .By(.Euclidean)
+    pub moves: Moves = Moves {}
+    /// Starts at random places instead of those that `ClassicalMDS` finds.
+    pub starts_random: bool = false
+    pub embedding: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub stress: f64 = 0.0
+    pub rounds: u64 = 0
+}
+
+pub fn MDS.fit(mut m: MDS, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let far = gaps(m.apart, x)?
+    let first = ClassicalMDS { count: m.count }
+    if !m.starts_random { first.settle(far)? }
+    let found = smacof(far, m.count, if m.starts_random { .None } else { .Some(first.embedding.clone()) }, m.moves)?
+    m.stress = found.stress
+    m.rounds = found.rounds
+    m.embedding = found.places.clone()
+}

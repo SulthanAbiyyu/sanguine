@@ -1,0 +1,496 @@
+/// Pictures in two or three columns in which neighbours stay together.
+namespace sanguine.manifold
+
+/// Whether rows that are neighbours in `placed` were close in `x` as well: 1 if so, and less the further
+/// away such rows were. `neighbors` must be less than half the number of rows.
+/// sklearn: manifold.trustworthiness
+pub fn trustworthiness(x: sanguine.Matrix, placed: sanguine.Matrix, neighbors: u64, apart: Apart) -> f64 needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (n, k) = (x.rows, neighbors)
+    sanguine.check_paired(n, placed.rows)?
+    if k == 0 || 2 * k >= n { fail .InvalidParameter { name: "neighbors" } }
+    if apart == .Given && x.cols != n { fail .Shape { expected: n, actual: x.cols } }
+    x.check_finite()?
+    let finder = sanguine.neighbors.NearestNeighbors {}
+    finder.fit(placed)?
+    let near = finder.kneighbors_within(k)?
+    let reference: Option<sanguine.distance.Reference> = match apart {
+        // Squares have the same order.
+        .By(metric) => .Some(sanguine.distance.Reference.new(x, if metric == .Euclidean { .SquaredEuclidean } else { metric })?)
+        .Given => .None
+    }
+    let size = sanguine.parallel.block_rows(n * (x.cols + k))
+    let late: Vec<f64> = Vec.filled(n, 0.0)
+    std.tasks.par_for_chunks_mut(mut late, size) { index, mut block =>
+        let room: Vec<f64> = Vec.filled(n, 0.0)
+        for t in 0..block.len() {
+            let i = index * size + t
+            match reference {
+                .Some(r) => r.measure(x, i, 1, mut room)
+                .None => sanguine.kernel.place(mut room, x.row(i))
+            }
+            room[i] = std.f64.INFINITY
+            for j in near.of(i) {
+                let rank = closer(room, room[j]) + 1
+                for h in 0..j { if room[h] == room[j] { rank += 1 } }
+                block[t] += rank.saturating_sub(k).to_f64()
+            }
+        }
+    }
+    let (rows, size_of) = (n.to_f64(), k.to_f64())
+    1.0 - sanguine.kernel.sum(late) * (2.0 / (rows * size_of * (2.0 * rows - 3.0 * size_of - 1.0)))
+}
+
+/// How many values are less than `than`.
+priv fn closer(xs: [f64], than: f64) -> u64 {
+    let (bound, one, zero) = (std.simd.f64x4.splat(than), std.simd.f64x4.splat(1.0), std.simd.f64x4.splat(0.0))
+    sanguine.kernel.sum_pairs(xs, xs, []) { v, _ => std.simd.f64x4.select(v < bound, one, zero) }.to_u64()
+}
+
+/// Where the points of `TSNE` start.
+pub enum Beginning {
+    /// Along the main directions of the rows.
+    Pca
+    Random
+    At(sanguine.Matrix)
+}
+
+/// How `TSNE` finds the push of each point on all others.
+@derive(Copy, Eq)
+pub enum Push {
+    /// Points that are close together, for how far away they are, push as one. That is the case when they
+    /// spread over less than this many times the distance.
+    Grouped(f64)
+    /// Every pair. Slow for more than a few thousand rows.
+    EveryPair
+}
+
+/// Places rows so that those that are close stay together, for pictures. Distances between groups mean
+/// little.
+/// sklearn: manifold.TSNE
+pub struct TSNE {
+    pub count: u64 = 2
+    /// About how many neighbours each row cares for. Must be less than the number of rows.
+    pub perplexity: f64 = 30.0
+    /// Pulls neighbours this much harder in the first 250 rounds, which leaves room between groups.
+    pub exaggeration: f64 = 12.0
+    /// By default a 48th of the number of rows, and at least 50.
+    pub rate: Option<f64> = .None
+    pub max_rounds: u64 = 1000
+    /// Stops after this many rounds without progress.
+    pub patience: u64 = 300
+    /// Stops when the slope is flatter than this.
+    pub min_slope: f64 = 1e-7
+    pub apart: Apart = .By(.Euclidean)
+    pub start: Beginning = .Pca
+    pub push: Push = .Grouped(0.5)
+    pub seed: u64 = 0
+    pub embedding: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// How far the neighbours in the picture are from those of the rows (Kullback-Leibler).
+    pub divergence: f64 = 0.0
+    pub rounds: u64 = 0
+}
+
+/// How much a row cares for others at these squared distances, so that it cares for about `e^wanted` of
+/// them. With `own`, the place of the row itself, which does not count.
+priv fn care(far: [f64], wanted: f64, own: Option<u64>, mut out: [f64]) {
+    let (low, high, sharp) = (-std.f64.INFINITY, std.f64.INFINITY, 1.0f64)
+    for _ in 0..100 {
+        for j in 0..far.len() { out[j] = -far[j] * sharp }
+        sanguine.kernel.exp_all(mut out)
+        if own is .Some(i) { out[i] = 0.0 }
+        let sum = sanguine.kernel.sum(out)
+        if sum == 0.0 { sum = 1e-8 }
+        for v in mut out { v /= sum }
+        let gap = sum.ln() + sharp * sanguine.kernel.dot(far, out) - wanted
+        if gap.abs() <= 1e-5 { break }
+        if gap > 0.0 {
+            low = sharp
+            sharp = if high.is_infinite() { sharp * 2.0 } else { 0.5 * (sharp + high) }
+        } else {
+            high = sharp
+            sharp = if low.is_infinite() { 0.5 * sharp } else { 0.5 * (sharp + low) }
+        }
+    }
+}
+
+/// How much each two rows care for each other, for the neighbours of each row. Everything adds up to 1.
+priv fn cared_near(x: sanguine.Matrix, apart: Apart, perplexity: f64) -> sanguine.Sparse needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let k = std.num.min(x.rows - 1, (3.0 * perplexity + 1.0).to_u64())
+    let around = Around {}
+    find_around(mut around, x, apart)?
+    let near = links_around(around, around.rows, k, .None, true)?
+    let size = sanguine.parallel.block_rows(60 * k)
+    let wanted = perplexity.ln()
+    let care_of: Vec<f64> = Vec.filled(near.values.len(), 0.0)
+    std.tasks.par_for_chunks_mut(mut care_of, k * size) { index, mut block =>
+        for t in 0..block.len() / k {
+            let far = [v * v for v in near.row_values(index * size + t)]
+            care(far, wanted, .None, mut block[t * k..][..k])
+        }
+    }
+    near.values = care_of
+    let out = evened(near)
+    let total = sanguine.kernel.sum(out.values)
+    for v in mut out.values { v /= total }
+    out
+}
+
+/// `cared_near` for all pairs of rows.
+priv fn cared_all(x: sanguine.Matrix, apart: Apart, perplexity: f64) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let far = gaps(apart, x)?
+    let n = far.rows
+    let one_way = sanguine.Matrix.zeros(n, n)
+    let size = sanguine.parallel.block_rows(60 * n)
+    std.tasks.par_for_chunks_mut(mut one_way.data, n * size) { index, mut block =>
+        for t in 0..block.len() / n {
+            let i = index * size + t
+            care([v * v for v in far.row(i)], perplexity.ln(), .Some(i), mut block[t * n..][..n])
+        }
+    }
+    let total = 2.0 * sanguine.kernel.sum(one_way.data)
+    let out = sanguine.Matrix.zeros(n, n)
+    for i in 0..n {
+        for j in 0..n { if i != j { out.set(i, j, std.f64.max((one_way.at(i, j) + one_way.at(j, i)) / total, std.f64.EPSILON)) } }
+    }
+    out
+}
+
+/// Points in a tree of boxes, each split at its middle in every direction. A box with its content is
+/// followed by its parts.
+priv struct Crowd {
+    /// The points in the order of the tree, one line per column and always three lines, and who they are.
+    lines: Vec<f64>
+    who: Vec<u64>
+    /// For each box: the middle of its points, how many, the square of its longest side, its first point,
+    /// and the box after all its parts.
+    boxes: Vec<f64>
+}
+
+const BOX: u64 = 7
+/// Boxes with at most this many points are not split.
+const FEW: u64 = 8
+/// Points next to each other in the tree that share a list of what pushes them.
+const PARTY: u64 = 16
+
+/// Puts the points of `places` in a tree. `who` is their order in the last tree, or any order.
+priv fn crowd_of(places: [f64], cols: u64, who: [u64]) -> Crowd {
+    let n = who.len()
+    let c = Crowd { lines: Vec.filled(3 * n, 0.0), who: who.to_vec(), boxes: [] }
+    for axis in 0..cols { for t in 0..n { c.lines[axis * n + t] = places[c.who[t] * cols + axis] } }
+    let (low, wide): ([f64; 3], f64) = ([0.0; 3], 0.0)
+    for axis in 0..cols {
+        let line = c.lines[axis * n..][..n]
+        let (least, most) = (line[0], line[0])
+        for v in line {
+            least = std.f64.min(least, v)
+            most = std.f64.max(most, v)
+        }
+        low[axis] = least
+        wide = std.f64.max(wide, most - least)
+    }
+    let room = Crowd { lines: Vec.filled(3 * n, 0.0), who: Vec.filled(n, 0), boxes: [] }
+    split_box(mut c, mut room, 0, n, cols, low, wide * (1.0 + 1e-9), 0)
+    c
+}
+
+priv fn split_box(mut c: Crowd, mut room: Crowd, from: u64, to: u64, cols: u64, low: [f64; 3], wide: f64, depth: u64) {
+    let n = c.who.len()
+    let at = c.boxes.len()
+    let count = (to - from).to_f64()
+    for axis in 0..3 { c.boxes.push(if axis < cols { sanguine.kernel.sum(c.lines[axis * n..][from..to]) / count } else { 0.0 }) }
+    c.boxes.push(count)
+    c.boxes.push(wide * wide)
+    c.boxes.push(from.to_f64())
+    c.boxes.push(0.0)
+    if to - from > FEW && depth < 48 {
+        let half = 0.5 * wide
+        // Which part each point goes to, and where the parts begin.
+        let starts: [u64; 9] = [0; 9]
+        for t in from..to { starts[side_of(c.lines, n, t, cols, low, half) + 1] += 1 }
+        for s in 0..8 { starts[s + 1] += starts[s] }
+        let next = starts
+        for t in from..to {
+            let s = side_of(c.lines, n, t, cols, low, half)
+            let place = from + next[s]
+            next[s] += 1
+            room.who[place] = c.who[t]
+            for axis in 0..cols { room.lines[axis * n + place] = c.lines[axis * n + t] }
+        }
+        std.slice.copy_from(mut c.who[from..to], room.who[from..to])
+        for axis in 0..cols { std.slice.copy_from(mut c.lines[axis * n + from..axis * n + to], room.lines[axis * n + from..axis * n + to]) }
+        for s in 0..8 {
+            if starts[s] == starts[s + 1] { continue }
+            let corner = low
+            for axis in 0..cols { if (s >> axis) & 1 == 1 { corner[axis] += half } }
+            split_box(mut c, mut room, from + starts[s], from + starts[s + 1], cols, corner, half, depth + 1)
+        }
+    }
+    c.boxes[at + 6] = (c.boxes.len() / BOX).to_f64()
+}
+
+@inline
+priv fn side_of(lines: [f64], n: u64, t: u64, cols: u64, low: [f64; 3], half: f64) -> u64 {
+    let s: u64 = 0
+    for axis in 0..cols { if lines[axis * n + t] >= low[axis] + half { s += 1 << axis } }
+    s
+}
+
+/// What pushes a party of points: single points and boxes, each with its weight.
+priv struct Pushers {
+    x: Vec<f64> = []
+    y: Vec<f64> = []
+    z: Vec<f64> = []
+    count: Vec<f64> = []
+}
+
+priv fn Pushers.add(mut p: Pushers, x: f64, y: f64, z: f64, count: f64) {
+    p.x.push(x)
+    p.y.push(y)
+    p.z.push(z)
+    p.count.push(count)
+}
+
+/// Finds what pushes the points from `from` to `to`.
+priv fn Crowd.pushers(c: Crowd, from: u64, to: u64, angle: f64, mut out: Pushers) {
+    let n = c.who.len()
+    out.x.clear()
+    out.y.clear()
+    out.z.clear()
+    out.count.clear()
+    let (low, high): ([f64; 3], [f64; 3]) = ([0.0; 3], [0.0; 3])
+    for axis in 0..3 {
+        let line = c.lines[axis * n..][from..to]
+        low[axis] = line[0]
+        high[axis] = line[0]
+        for v in line {
+            low[axis] = std.f64.min(low[axis], v)
+            high[axis] = std.f64.max(high[axis], v)
+        }
+    }
+    let (at, total, square) = (0u64, c.boxes.len() / BOX, angle * angle)
+    while at < total {
+        let b = c.boxes[at * BOX..][..BOX]
+        let after = b[6].to_u64()
+        let far: f64 = 0.0
+        for axis in 0..3 {
+            let gap = std.f64.max(std.f64.max(low[axis] - b[axis], b[axis] - high[axis]), 0.0)
+            far += gap * gap
+        }
+        if b[4] < square * far {
+            out.add(b[0], b[1], b[2], b[3])
+            at = after
+        } else if after == at + 1 {
+            let first = b[5].to_u64()
+            for t in first..first + b[3].to_u64() { out.add(c.lines[t], c.lines[n + t], c.lines[2 * n + t], 1.0) }
+            at = after
+        } else { at += 1 }
+    }
+    while out.x.len() % 4 != 0 { out.add(0.0, 0.0, 0.0, 0.0) }
+}
+
+/// The push on a point in each direction, and the sum of how close everything is. `heavy` is for three
+/// columns, where closeness falls off faster.
+@inline
+priv fn Pushers.on(p: Pushers, x: f64, y: f64, z: f64, heavy: bool) -> [f64; 4] {
+    let (ax, ay, az) = (std.simd.f64x4.splat(x), std.simd.f64x4.splat(y), std.simd.f64x4.splat(z))
+    let (one, half) = (std.simd.f64x4.splat(1.0), std.simd.f64x4.splat(0.5))
+    let zero = std.simd.f64x4.splat(0.0)
+    let (fx, fy, fz, sum) = (zero, zero, zero, zero)
+    let i: u64 = 0
+    while i < p.x.len() {
+        let (dx, dy) = (ax - std.simd.f64x4.load_slice(p.x, i), ay - std.simd.f64x4.load_slice(p.y, i))
+        let count = std.simd.f64x4.load_slice(p.count, i)
+        if heavy {
+            let dz = az - std.simd.f64x4.load_slice(p.z, i)
+            let near = one / (one + half * (dx * dx + dy * dy + dz * dz))
+            let q = near * sanguine.simd_math.sqrt(near)
+            let w = count * q
+            sum = sum + w
+            fx = fx + w * q * dx
+            fy = fy + w * q * dy
+            fz = fz + w * q * dz
+        } else {
+            let q = one / (one + dx * dx + dy * dy)
+            let w = count * q
+            sum = sum + w
+            fx = fx + w * q * dx
+            fy = fy + w * q * dy
+        }
+        i += 4
+    }
+    [std.simd.f64x4.reduce_add(fx), std.simd.f64x4.reduce_add(fy), std.simd.f64x4.reduce_add(fz), std.simd.f64x4.reduce_add(sum)]
+}
+
+/// What rows care for, for all pairs or only for some.
+priv enum Cared {
+    Near(sanguine.Sparse)
+    All(sanguine.Matrix)
+}
+
+/// Writes the slope for each point. Returns how far the picture is from the rows, if `measures`.
+priv fn slope(cared: Cared, harder: f64, places: [f64], cols: u64, mut crowd: Vec<u64>, angle: f64, measures: bool, mut out: [f64]) -> f64 needs { std.tasks.Tasks } {
+    let n = places.len() / cols
+    let heavy = cols == 3
+    let pushed: Vec<f64> = Vec.filled(4 * n, 0.0)
+    if cared is .Near(_) {
+        let tree = crowd_of(places, cols, crowd)
+        std.tasks.par_for_chunks_mut(mut pushed, 4 * 8 * PARTY) { index, mut block =>
+            let pushers = Pushers {}
+            for party in 0..(block.len() / 4 + PARTY - 1) / PARTY {
+                let from = (index * 8 + party) * PARTY
+                let to = std.num.min(from + PARTY, n)
+                tree.pushers(from, to, angle, mut pushers)
+                for t in from..to {
+                    let f = pushers.on(tree.lines[t], tree.lines[n + t], tree.lines[2 * n + t], heavy)
+                    for axis in 0..4 { block[4 * (t - index * 8 * PARTY) + axis] = f[axis] }
+                }
+            }
+        }
+        crowd = tree.who.clone()
+    } else {
+        let all = Pushers {}
+        for i in 0..n { all.add(places[i * cols], if cols > 1 { places[i * cols + 1] } else { 0.0 }, if cols > 2 { places[i * cols + 2] } else { 0.0 }, 1.0) }
+        while all.x.len() % 4 != 0 { all.add(0.0, 0.0, 0.0, 0.0) }
+        let size = sanguine.parallel.block_rows(8 * n)
+        std.tasks.par_for_chunks_mut(mut pushed, 4 * size) { index, mut block =>
+            for t in 0..block.len() / 4 {
+                let i = index * size + t
+                let f = all.on(all.x[i], all.y[i], all.z[i], heavy)
+                for axis in 0..4 { block[4 * t + axis] = f[axis] }
+            }
+        }
+    }
+    // Every point counted itself, at a closeness of 1.
+    let total: f64 = 0.0
+    for t in 0..n { total += pushed[4 * t + 3] - 1.0 }
+    total = std.f64.max(total, std.f64.EPSILON)
+    let pulled: Vec<f64> = Vec.filled(4 * n, 0.0)
+    let size = sanguine.parallel.block_rows(if cared is .All(_) { 8 * n } else { 800 })
+    std.tasks.par_for_chunks_mut(mut pulled, 4 * size) { index, mut block =>
+        for t in 0..block.len() / 4 { pull_of(cared, harder, places, cols, index * size + t, total, measures, mut block[4 * t..][..4]) }
+    }
+    let scale = if heavy { 3.0 } else { 4.0 }
+    let lost: f64 = 0.0
+    for t in 0..n {
+        let i = if cared is .Near(_) { crowd[t] } else { t }
+        for axis in 0..cols { out[i * cols + axis] = scale * (pulled[4 * i + axis] - pushed[4 * t + axis] / total) }
+        lost += pulled[4 * t + 3]
+    }
+    lost
+}
+
+/// The pull of all rows that row `i` cares for.
+priv fn pull_of(cared: Cared, harder: f64, places: [f64], cols: u64, i: u64, total: f64, measures: bool, mut out: [f64]) {
+    let own = places[i * cols..][..cols]
+    let (who, values): ([u64], [f64]) = match cared {
+        .Near(s) => (s.row_places(i), s.row_values(i))
+        .All(m) => ([], m.row(i))
+    }
+    let everyone = who.is_empty()
+    let (fx, fy, fz, lost) = (0.0f64, 0.0f64, 0.0f64, 0.0f64)
+    for k in 0..values.len() {
+        let j = if everyone { k } else { who[k] }
+        if j == i { continue }
+        let there = places[j * cols..][..cols]
+        let dx = own[0] - there[0]
+        let dy = if cols > 1 { own[1] - there[1] } else { 0.0 }
+        let dz = if cols > 2 { own[2] - there[2] } else { 0.0 }
+        let q = if cols == 3 {
+            let near = 1.0 / (1.0 + 0.5 * (dx * dx + dy * dy + dz * dz))
+            near * near.sqrt()
+        } else { 1.0 / (1.0 + dx * dx + dy * dy) }
+        let p = harder * values[k]
+        let w = p * q
+        fx += w * dx
+        fy += w * dy
+        fz += w * dz
+        if measures && p > 0.0 { lost += p * (p / std.f64.max(q / total, 1.2e-38)).ln() }
+    }
+    out[0] = fx
+    out[1] = fy
+    out[2] = fz
+    out[3] = lost
+}
+
+/// Lets points slide down the slope from round `from` to `to`. Returns the round it ended at and what is
+/// lost there.
+priv fn slide(cared: Cared, mut places: [f64], cols: u64, mut crowd: Vec<u64>, by: TSNE, rate: f64, harder: f64, from: u64, to: u64) -> (u64, f64) needs { std.tasks.Tasks } {
+    let angle = if by.push is .Grouped(a) { a } else { 0.0 }
+    let keeps: f64 = if from == 0 { 0.5 } else { 0.8 }
+    let patience = if from == 0 { FIRST } else { by.patience }
+    let speed: Vec<f64> = Vec.filled(places.len(), 0.0)
+    let gains: Vec<f64> = Vec.filled(places.len(), 1.0)
+    let slopes: Vec<f64> = Vec.filled(places.len(), 0.0)
+    let (best, best_at, lost) = (std.f64.INFINITY, from, 0.0f64)
+    for i in from..to {
+        let checks = (i + 1) % 50 == 0
+        let now = slope(cared, harder, places, cols, mut crowd, angle, checks || i + 1 == to, mut slopes)
+        if checks || i + 1 == to { lost = now }
+        let square: f64 = 0.0
+        for t in 0..places.len() {
+            // Speeds up while the slope keeps its direction.
+            let gain = std.f64.max(if speed[t] * slopes[t] < 0.0 { gains[t] + 0.2 } else { gains[t] * 0.8 }, 0.01)
+            gains[t] = gain
+            let g = slopes[t] * gain
+            square += g * g
+            speed[t] = keeps * speed[t] - rate * g
+            places[t] += speed[t]
+        }
+        if checks {
+            if lost < best {
+                best = lost
+                best_at = i
+            } else if i - best_at > patience { return (i + 1, lost) }
+            if square.sqrt() <= by.min_slope { return (i + 1, lost) }
+        }
+    }
+    (to, lost)
+}
+
+/// Rounds in which neighbours pull harder.
+const FIRST: u64 = 250
+
+priv fn TSNE.first_places(m: TSNE, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(m.seed)
+    match m.start {
+        .At(places) => {
+            if places.rows != x.rows { fail .Shape { expected: x.rows, actual: places.rows } }
+            if places.cols != m.count { fail .Shape { expected: m.count, actual: places.cols } }
+            places.check_finite()?
+            return places.clone()
+        }
+        .Pca => {
+            if m.apart == .Given { fail .InvalidParameter { name: "start" } }
+            let pca = sanguine.decomposition.PCA { keep: .Count(m.count) }
+            pca.fit(x)?
+            let out = pca.axes.transform(x)?
+            let spread = (pca.axes.variance[0] * (x.rows - 1).to_f64() / x.rows.to_f64()).sqrt()
+            if spread >= 1e-12 {
+                for v in mut out.data { v *= 1e-4 / spread }
+                return out
+            }
+        }
+        .Random => {}
+    }
+    sanguine.Matrix { rows: x.rows, cols: m.count, data: [1e-4 * v for v in r.normals(x.rows * m.count)] }
+}
+
+pub fn TSNE.fit(mut m: TSNE, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows < 2 || x.cols == 0 { fail .Empty }
+    x.check_finite()?
+    if m.count == 0 || m.count > 3 { fail .InvalidParameter { name: "count" } }
+    if !(m.perplexity > 0.0 && m.perplexity < x.rows.to_f64()) { fail .InvalidParameter { name: "perplexity" } }
+    if !(m.exaggeration >= 1.0) { fail .InvalidParameter { name: "exaggeration" } }
+    if m.max_rounds < FIRST { fail .InvalidParameter { name: "max_rounds" } }
+    if m.push is .Grouped(angle) { if !(angle >= 0.0 && angle <= 1.0) { fail .InvalidParameter { name: "push" } } }
+    let rate = m.rate ?? std.f64.max(x.rows.to_f64() / m.exaggeration / 4.0, 50.0)
+    if !(rate > 0.0) { fail .InvalidParameter { name: "rate" } }
+    let places = m.first_places(x)?
+    let cared: Cared = if m.push == .EveryPair { .All(cared_all(x, m.apart, m.perplexity)?) } else { .Near(cared_near(x, m.apart, m.perplexity)?) }
+    let crowd = [i for i in 0..x.rows]
+    let end = slide(cared, mut places.data, m.count, mut crowd, m, rate, m.exaggeration, 0, FIRST)
+    if m.max_rounds > end.0 { end = slide(cared, mut places.data, m.count, mut crowd, m, rate, 1.0, end.0, m.max_rounds) }
+    m.rounds = end.0
+    m.divergence = end.1
+    m.embedding = places
+}

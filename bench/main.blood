@@ -519,6 +519,14 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "LinearSVC" => LinearSVC(mut c)?
             "LinearSVR" => LinearSVR(mut c)?
             "l1_min_c" => l1_min_c(mut c)?
+            "ClassicalMDS" => ClassicalMDS(mut c)?
+            "smacof" => smacof(mut c)?
+            "MDS" => MDS(mut c)?
+            "Isomap" => Isomap(mut c)?
+            "locally_linear_embedding" => locally_linear_embedding(mut c)?
+            "LocallyLinearEmbedding" => LocallyLinearEmbedding(mut c)?
+            "trustworthiness" => trustworthiness(mut c)?
+            "TSNE" => TSNE(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2
