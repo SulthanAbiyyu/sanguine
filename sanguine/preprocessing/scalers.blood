@@ -1,0 +1,114 @@
+/// Puts columns on comparable scales. NaN means missing: `fit` skips it and `transform` keeps it.
+namespace sanguine.preprocessing
+
+/// Fails when `x` is empty, holds an infinity, or does not have `cols` columns.
+priv fn check_table(x: sanguine.Matrix, cols: u64) fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    if x.cols != cols { fail .Shape { expected: cols, actual: x.cols } }
+    if sanguine.kernel.all_finite(x.data) { return }
+    for v in x.data {
+        if v.is_infinite() { fail .NonFinite }
+    }
+}
+
+/// `(x - shift) * factor`, or `(x - shift) / factor` if `divide`, with one of each per column.
+priv fn rescale(x: sanguine.Matrix, shift: [f64], factor: [f64], divide: bool) -> sanguine.Matrix
+    requires shift.len() == x.cols && factor.len() == x.cols
+{
+    let data = Vec.with_capacity<f64>(x.data.len())
+    for i in 0..x.rows {
+        let row = x.row(i)
+        for j in 0..row.len() {
+            let v = row[j] - shift[j]
+            data.push(if divide { v / factor[j] } else { v * factor[j] })
+        }
+    }
+    sanguine.Matrix { rows: x.rows, cols: x.cols, data }
+}
+
+/// Subtracts each column's mean and divides by its standard deviation.
+/// sklearn: preprocessing.StandardScaler
+pub struct StandardScaler {
+    pub with_mean: bool = true
+    pub with_std: bool = true
+    pub mean: Vec<f64> = []
+    pub variance: Vec<f64> = []
+    /// Standard deviation, or 1 for a constant column.
+    pub scale: Vec<f64> = []
+    /// Weight of the values seen in each column.
+    pub seen: Vec<f64> = []
+}
+
+/// Updates the statistics with more rows. `weights` may be empty.
+pub fn StandardScaler.partial_fit(mut m: StandardScaler, x: sanguine.Matrix, weights: [f64]) fails { sanguine.Error } {
+    check_table(x, if m.mean.is_empty() { x.cols } else { m.mean.len() })?
+    if !weights.is_empty() { sanguine.check_paired(x.rows, weights.len())? }
+    let cols = x.cols
+    let count: Vec<f64> = Vec.filled(cols, 0.0)
+    let mean: Vec<f64> = Vec.filled(cols, 0.0)
+    for i in 0..x.rows {
+        let row = x.row(i)
+        let w = if weights.is_empty() { 1.0 } else { weights[i] }
+        for j in 0..cols {
+            let missing = row[j] != row[j]
+            count[j] += if missing { 0.0 } else { w }
+            mean[j] += if missing { 0.0 } else { w * row[j] }
+        }
+    }
+    for j in 0..cols { mean[j] = if count[j] == 0.0 { 0.0 } else { mean[j] / count[j] } }
+    let spread: Vec<f64> = Vec.filled(cols, 0.0)
+    // The gaps should add up to zero. What they do add up to corrects the rounding in the mean.
+    let drift: Vec<f64> = Vec.filled(cols, 0.0)
+    for i in 0..x.rows {
+        let row = x.row(i)
+        let w = if weights.is_empty() { 1.0 } else { weights[i] }
+        for j in 0..cols {
+            let gap = if row[j] != row[j] { 0.0 } else { row[j] - mean[j] }
+            drift[j] += w * gap
+            spread[j] += w * gap * gap
+        }
+    }
+    if m.mean.is_empty() {
+        m.mean = Vec.filled(cols, 0.0)
+        m.variance = Vec.filled(cols, 0.0)
+        m.seen = Vec.filled(cols, 0.0)
+        m.scale = Vec.filled(cols, 1.0)
+    }
+    for j in 0..cols {
+        let total = m.seen[j] + count[j]
+        if total == 0.0 { continue }
+        let within = if count[j] == 0.0 { 0.0 } else { spread[j] - drift[j] * drift[j] / count[j] }
+        let gap = mean[j] - m.mean[j]
+        let between = gap * gap * m.seen[j] * count[j] / total
+        m.variance[j] = (m.variance[j] * m.seen[j] + within + between) / total
+        m.mean[j] += gap * count[j] / total
+        m.seen[j] = total
+        // A variance this small is rounding error, so the column counts as constant.
+        let rounding = total * m.mean[j] * std.f64.EPSILON
+        let constant = m.variance[j] <= total * std.f64.EPSILON * m.variance[j] + rounding * rounding
+        m.scale[j] = if constant || !m.with_std { 1.0 } else { m.variance[j].sqrt() }
+    }
+}
+
+priv fn StandardScaler.shift(m: StandardScaler) -> Vec<f64> { if m.with_mean { m.mean.clone() } else { Vec.filled(m.mean.len(), 0.0) } }
+
+impl sanguine.Transformer for StandardScaler {
+    fn fit(mut m: Self, x: sanguine.Matrix) fails { sanguine.Error } {
+        m.mean = []
+        m.partial_fit(x, [])?
+    }
+
+    fn transform(m: Self, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+        if m.mean.is_empty() { fail .NotFitted }
+        check_table(x, m.mean.len())?
+        rescale(x, m.shift(), m.scale, true)
+    }
+}
+
+/// Undoes `transform`.
+pub fn StandardScaler.inverse_transform(m: StandardScaler, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    if m.mean.is_empty() { fail .NotFitted }
+    check_table(x, m.mean.len())?
+    let shift = m.shift()
+    rescale(x, [-shift[j] / m.scale[j] for j in 0..shift.len()], m.scale, false)
+}

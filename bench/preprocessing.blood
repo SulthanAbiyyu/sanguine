@@ -1,0 +1,13 @@
+namespace bench
+
+/// Normal values.
+fn samples(rows: u64, cols: u64) -> sanguine.Matrix {
+    let r = sanguine.random.State.seeded(0)
+    sanguine.Matrix { rows, cols, data: r.normals(rows * cols) }
+}
+
+fn standard_scaler(mut c: Case) fails { sanguine.Error } {
+    let x = samples(20_000, 20)
+    c.run() { { let scaler = sanguine.preprocessing.StandardScaler {}
+ sanguine.fit_transform(mut scaler, x)?.data } }?
+}

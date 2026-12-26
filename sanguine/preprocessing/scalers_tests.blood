@@ -1,0 +1,51 @@
+namespace sanguine.preprocessing
+
+const HOLE: f64 = 0.0 / 0.0
+
+fn table() -> sanguine.Matrix {
+    sanguine.Matrix { rows: 4, cols: 3, data: [1.0, -2.0, 3.0, 4.0, 0.0, 3.0, HOLE, 5.0, 3.0, -1.0, 1.0, 3.0] }
+}
+
+fn near(got: [f64], want: [f64]) -> bool {
+    if got.len() != want.len() { return false }
+    for i in 0..got.len() {
+        if got[i].is_nan() && want[i].is_nan() { continue }
+        if !((got[i] - want[i]).abs() <= 1e-13) { return false }
+    }
+    true
+}
+
+test "StandardScaler matches scikit-learn and skips missing values" {
+    let scaler = StandardScaler {}
+    let out = sanguine.fit_transform(mut scaler, table())?
+    assert near(scaler.mean, [1.3333333333333333, 1.0, 3.0])
+    assert near(scaler.variance, [4.222222222222222, 6.5, 0.0])
+    assert near(out.data, [-0.1622214211307625, -1.1766968108291043, 0.0, 1.2977713690461004, -0.3922322702763681, 0.0, HOLE, 1.5689290811054724, 0.0, -1.1355499479153375, 0.0, 0.0])
+}
+
+test "StandardScaler uses weights" {
+    let x = sanguine.Matrix { rows: 4, cols: 2, data: [1.0, -2.0, 4.0, 0.0, 2.0, 5.0, -1.0, 1.0] }
+    let scaler = StandardScaler {}
+    scaler.partial_fit(x, [1.0, 2.0, 0.5, 1.0])?
+    assert near(scaler.mean, [2.0, 0.3333333333333333])
+    assert near(scaler.variance, [4.0, 3.7777777777777777])
+}
+
+test "StandardScaler learns the same from batches and undoes itself" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    let x = sanguine.Matrix { rows: 20, cols: 3, data: r.normals(60) }
+    let whole = StandardScaler {}
+    let out = sanguine.fit_transform(mut whole, x)?
+    let parts = StandardScaler {}
+    parts.partial_fit(x.select_rows([i for i in 0..7]), [])?
+    parts.partial_fit(x.select_rows([i for i in 7..20]), [])?
+    assert near(whole.mean, parts.mean) && near(whole.variance, parts.variance)
+    assert near(whole.inverse_transform(out)?.data, x.data)
+}
+
+test "StandardScaler refuses bad calls" {
+    let scaler = StandardScaler {}
+    assert try { scaler.transform(table())? } is .Err(.NotFitted)
+    scaler.fit(table())?
+    assert try { scaler.transform(sanguine.Matrix.zeros(1, 2))? } is .Err(.Shape { .. })
+}
