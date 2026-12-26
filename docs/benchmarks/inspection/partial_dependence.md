@@ -12,8 +12,8 @@ numpy: 2.5.5
 tolerance: 1e-09
 max_abs_error: 4.58e-16
 max_rel_error: 4.58e-16
-heap_allocs_per_run: 214
-heap_bytes_per_run: 75374240
+heap_allocs_per_run: 373
+heap_bytes_per_run: 68913992
 ---
 
 # partial_dependence
@@ -24,9 +24,9 @@ A tree with 6 levels, 5000 rows, 20 columns
 
 | impl | runs | wall_ms_median | wall_ms_min | wall_ms_p95 | cpu_ms | cpu_util_pct | minstructions | mcycles | peak_rss_mib | work_rss_mib |
 |---|---|---|---|---|---|---|---|---|---|---|
-| sanguine | 16 | 19.4397 | 19.0161 | 21.471 | 35.7809 | 183.247 | 715.525 | 127.898 | 44.7031 | 33.8438 |
-| sklearn | 7 | 45.1805 | 42.9265 | 56.6823 | 31.3336 | 66.6996 | 824.723 | 140.166 | 189.5 | 34.8438 |
-| sklearn_1t | 7 | 43.305 | 43.0679 | 44.0733 | 28.3129 | 65.113 | 839.508 | 132.936 | 189.719 | 35.1562 |
+| sanguine | 19 | 16.129 | 15.461 | 16.2892 | 33.2198 | 207.11 | 655.449 | 118.183 | 44.9844 | 34.0938 |
+| sklearn | 7 | 43.7319 | 43.3738 | 44.4832 | 36.5489 | 83.3599 | 834.749 | 158.337 | 189.797 | 35.1406 |
+| sklearn_1t | 7 | 43.475 | 42.7991 | 44.421 | 35.9404 | 82.7477 | 829.998 | 155.878 | 189.719 | 35.0312 |
 
 ## Ratios
 
@@ -34,8 +34,8 @@ Above 1 means sanguine used less.
 
 | metric | sklearn_over_sanguine | sklearn_1t_over_sanguine |
 |---|---|---|
-| wall_ms_median | 2.32414 | 2.22766 |
-| cpu_ms | 0.875709 | 0.791285 |
-| minstructions | 1.15261 | 1.17327 |
-| peak_rss_mib | 4.23908 | 4.24397 |
-| work_rss_mib | 1.02955 | 1.03878 |
+| wall_ms_median | 2.71138 | 2.69545 |
+| cpu_ms | 1.10021 | 1.0819 |
+| minstructions | 1.27355 | 1.26631 |
+| peak_rss_mib | 4.21917 | 4.21744 |
+| work_rss_mib | 1.03071 | 1.0275 |
