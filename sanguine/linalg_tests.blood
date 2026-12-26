@@ -101,3 +101,49 @@ test "Lu solves systems and finds determinants" (seed: u64) {
         assert try { Lu.new([1.0, 2.0, 2.0, 4.0], 2).solve([1.0, 1.0])? } is .Err(.Singular)
     }
 }
+
+fn is_orthonormal(rows: [f64], n: u64) -> bool {
+    let count = rows.len() / n
+    for i in 0..count {
+        for j in 0..count {
+            let want = if i == j { 1.0 } else { 0.0 }
+            if (sanguine.kernel.dot(rows[i * n..][..n], rows[j * n..][..n]) - want).abs() > 1e-12 { return false }
+        }
+    }
+    true
+}
+
+fn check_svd(x: sanguine.Matrix) fails { sanguine.Error } {
+    let parts = svd(x)?
+    let k = parts.s.len()
+    for i in 0..x.rows {
+        for j in 0..x.cols {
+            let sum: f64 = 0.0
+            for t in 0..k { sum += parts.u.at(i, t) * parts.s[t] * parts.vt.at(t, j) }
+            assert (sum - x.at(i, j)).abs() < 1e-11
+        }
+    }
+    for t in 1..k { assert parts.s[t - 1] >= parts.s[t] }
+    assert is_orthonormal(parts.vt.data, x.cols) && is_orthonormal(flip(parts.u.data, x.rows, k), x.rows)
+}
+
+test "svd rebuilds matrices of every shape and rank" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    for (rows, cols) in [(1u64, 1u64), (5, 3), (3, 5), (8, 8), (20, 7)] {
+        check_svd(sanguine.Matrix { rows, cols, data: r.normals(rows * cols) })?
+        let thin = r.normals(rows)
+        // Every column is a multiple of the same one, so the rank is 1.
+        check_svd(sanguine.Matrix { rows, cols, data: [thin[i / cols] * (i % cols).to_f64() for i in 0..rows * cols] })?
+    }
+    check_svd(sanguine.Matrix.zeros(4, 3))?
+}
+
+test "svd finds known singular values and fixes signs" {
+    let parts = svd(sanguine.Matrix { rows: 2, cols: 2, data: [3.0, 0.0, 4.0, 5.0] })?
+    assert (parts.s[0] - (45.0f64).sqrt()).abs() < 1e-14 && (parts.s[1] - (5.0f64).sqrt()).abs() < 1e-14
+    parts.fix_signs(false)
+    for k in 0u64..2 {
+        let column = parts.u.column(k)
+        assert (if column[0].abs() > column[1].abs() { column[0] } else { column[1] }) > 0.0
+    }
+}

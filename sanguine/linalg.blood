@@ -287,3 +287,161 @@ pub fn Lu.solve(m: Lu, b: [f64]) -> Vec<f64> fails { sanguine.Error } requires b
     for i in 0..n { x[m.order[i]] = z[i] }
     x
 }
+
+/// `x = q r` for `x` with at least as many rows as columns. Works on columns stored one after another.
+priv struct Qr {
+    /// `q` as `cols` columns of `rows` values, orthogonal and of length 1.
+    q: Vec<f64>
+    /// Row-major and zero below the diagonal, `cols` by `cols`.
+    r: Vec<f64>
+}
+
+/// Householder reflections. `columns` holds the columns of `x`.
+priv fn qr(move columns: Vec<f64>, rows: u64, cols: u64) -> Qr requires rows >= cols {
+    let r: Vec<f64> = Vec.filled(cols * cols, 0.0)
+    let mirrors: Vec<f64> = Vec.filled(rows * cols, 0.0)
+    for k in 0..cols {
+        let mirror = columns[k * rows + k..][..rows - k].to_vec()
+        let size = sanguine.kernel.dot(mirror, mirror).sqrt()
+        let diagonal = if mirror[0] > 0.0 { -size } else { size }
+        r[k * cols + k] = diagonal
+        if size == 0.0 {
+            // Nothing to reflect, but this row of r still has values to its right.
+            for j in k + 1..cols { r[k * cols + j] = columns[j * rows + k] }
+            continue
+        }
+        mirror[0] -= diagonal
+        let length = sanguine.kernel.dot(mirror, mirror).sqrt()
+        for v in mut mirror { v = v / length }
+        for j in k + 1..cols {
+            reflect(mirror, mut columns[j * rows + k..][..rows - k])
+            r[k * cols + j] = columns[j * rows + k]
+        }
+        for i in 0..mirror.len() { mirrors[k * rows + k + i] = mirror[i] }
+    }
+    // Applying the reflections backwards to the unit vectors gives the columns of q.
+    let q: Vec<f64> = Vec.filled(rows * cols, 0.0)
+    for j in 0..cols {
+        q[j * rows + j] = 1.0
+        for back in 0..j + 1 {
+            let k = j - back
+            reflect(mirrors[k * rows + k..][..rows - k], mut q[j * rows + k..][..rows - k])
+        }
+    }
+    Qr { q, r }
+}
+
+@inline
+priv fn reflect(mirror: [f64], mut x: [f64]) {
+    sanguine.kernel.add_scaled(mut x, -2.0 * sanguine.kernel.dot(mirror, x), mirror)
+}
+
+/// `x = u diag(s) vt`, with `k = min(rows, cols)` singular values from largest to smallest.
+pub struct Svd {
+    /// `rows` by `k`.
+    pub u: sanguine.Matrix
+    pub s: Vec<f64>
+    /// `k` by `cols`.
+    pub vt: sanguine.Matrix
+}
+
+/// Rotates the rows of `r` until they are orthogonal (one-sided Jacobi), which finds even tiny
+/// singular values to full precision.
+pub fn svd(x: sanguine.Matrix) -> Svd fails { sanguine.Error } {
+    x.check_finite()?
+    if x.rows < x.cols {
+        let flipped = svd(x.transpose())?
+        return Svd { u: flipped.vt.transpose(), s: flipped.s.clone(), vt: flipped.u.transpose() }
+    }
+    let (rows, n) = (x.rows, x.cols)
+    let parts = qr(flip(x.data, rows, n), rows, n)
+    let r = parts.r.clone()
+    let q = parts.q.clone()
+    let squares = [sanguine.kernel.dot(r[i * n..][..n], r[i * n..][..n]) for i in 0..n]
+    let settled = false
+    let sweep: u64 = 0
+    while !settled && sweep < 60 {
+        settled = true
+        sweep += 1
+        let total: f64 = 0.0
+        for i in 0..n {
+            squares[i] = sanguine.kernel.dot(r[i * n..][..n], r[i * n..][..n])
+            total += squares[i]
+        }
+        let nothing = total * std.f64.EPSILON * std.f64.EPSILON
+        for i in 0..n {
+            for j in i + 1..n {
+                let (a, b) = (squares[i], squares[j])
+                let cross = sanguine.kernel.dot(r[i * n..][..n], r[j * n..][..n])
+                if cross.abs() <= 1e-15 * (a * b).sqrt() || a <= nothing || b <= nothing { continue }
+                settled = false
+                let zeta = (b - a) / (2.0 * cross)
+                let t = (if zeta >= 0.0 { 1.0 } else { -1.0 }) / (zeta.abs() + (1.0 + zeta * zeta).sqrt())
+                let c = 1.0 / (1.0 + t * t).sqrt()
+                let s = c * t
+                sanguine.kernel.rotate(mut r, i * n, j * n, n, c, s)
+                sanguine.kernel.rotate(mut q, i * rows, j * rows, rows, c, s)
+                squares[i] = a - t * cross
+                squares[j] = b + t * cross
+            }
+        }
+    }
+    let sizes = [sanguine.kernel.dot(r[i * n..][..n], r[i * n..][..n]).sqrt() for i in 0..n]
+    let order = [i for i in 0..n]
+    order.sort_unstable_by { i, j => if sizes[i] > sizes[j] { .Less } else if sizes[i] < sizes[j] { .Greater } else if i < j { .Less } else { .Greater } }
+    let u = sanguine.Matrix.zeros(rows, n)
+    let vt = Vec.with_capacity<f64>(n * n)
+    // Rows this short are rounding error and point anywhere.
+    let noise = rows.to_f64() * std.f64.EPSILON * sizes[order[0]]
+    for k in 0..n {
+        let from = order[k]
+        for i in 0..rows { u.data[i * n + k] = q[from * rows + i] }
+        if sizes[from] > noise {
+            for v in r[from * n..][..n] { vt.push(v / sizes[from]) }
+        } else {
+            let extra = perpendicular(vt, n)
+            for v in extra { vt.push(v) }
+        }
+    }
+    Svd { u, s: [sizes[i] for i in order], vt: sanguine.Matrix { rows: n, cols: n, data: vt } }
+}
+
+/// A vector of length 1 at right angles to every row of `basis`, which has fewer rows than columns.
+priv fn perpendicular(basis: [f64], n: u64) -> Vec<f64> {
+    let best: Vec<f64> = []
+    let best_size = 0.0
+    for axis in 0..n {
+        let v: Vec<f64> = Vec.filled(n, 0.0)
+        v[axis] = 1.0
+        // The second pass removes the rounding that the first leaves.
+        for _ in 0..2 {
+            for i in 0..basis.len() / n {
+                let row = basis[i * n..][..n]
+                let along = sanguine.kernel.dot(row, v)
+                sanguine.kernel.add_scaled(mut v, -along, row)
+            }
+        }
+        let size = sanguine.kernel.dot(v, v).sqrt()
+        if size > best_size {
+            best_size = size
+            best = [x / size for x in v]
+        }
+        if best_size > 0.5 { break }
+    }
+    best
+}
+
+/// Gives every pair of singular vectors a fixed sign: the largest entry of each column of `u`, or of
+/// each row of `vt` when `by_rows`, becomes positive.
+pub fn Svd.fix_signs(mut m: Svd, by_rows: bool) {
+    for k in 0..m.s.len() {
+        let line = if by_rows { m.vt.row(k).to_vec() } else { m.u.column(k) }
+        let best: f64 = 0.0
+        for v in line {
+            if v.abs() > best.abs() { best = v }
+        }
+        if best >= 0.0 { continue }
+        for i in 0..m.u.rows { m.u.data[i * m.u.cols + k] = -m.u.at(i, k) }
+        for j in 0..m.vt.cols { m.vt.data[k * m.vt.cols + j] = -m.vt.at(k, j) }
+    }
+}
