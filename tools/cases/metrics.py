@@ -351,3 +351,12 @@ def label_ranking_average_precision_score():
 def label_ranking_loss():
     relevant, scores = relevance_pair(5_000, 20, 2)
     return lambda: metrics.label_ranking_loss(relevant, scores)
+
+def two_samples(rows, cols):
+    r = np.random.RandomState(0)
+    return r.randn(rows, cols), r.randn(rows, cols)
+
+@case("1000 by 1000 rows, 20 columns", features=['metrics.pairwise_distances'], tolerance=1e-12)
+def pairwise_distances():
+    x, y = two_samples(1_000, 20)
+    return lambda: metrics.pairwise_distances(x, y, metric="chebyshev")

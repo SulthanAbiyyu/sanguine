@@ -386,3 +386,16 @@ fn label_ranking_loss(mut c: Case) fails { sanguine.Error } {
     let (relevant, scores) = relevance_pair(5_000, 20, 2)
     c.run() { [sanguine.metrics.label_ranking_loss(relevant, scores, [])?] }?
 }
+
+/// Two matrices of normal values.
+fn two_samples(rows: u64, cols: u64) -> (sanguine.Matrix, sanguine.Matrix) {
+    let r = sanguine.random.State.seeded(0)
+    let x = r.normals(rows * cols)
+    let y = r.normals(rows * cols)
+    (sanguine.Matrix { rows, cols, data: x }, sanguine.Matrix { rows, cols, data: y })
+}
+
+fn pairwise_distances(mut c: Case) fails { sanguine.Error } {
+    let (x, y) = two_samples(1_000, 20)
+    c.run() { sanguine.metrics.pairwise_distances(x, y, .Chebyshev)?.data }?
+}

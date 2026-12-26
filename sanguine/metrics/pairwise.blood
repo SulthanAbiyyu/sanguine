@@ -1,0 +1,13 @@
+/// Distances and kernels between every row of `x` and every row of `y`. Pass the same matrix twice to
+/// compare its rows with each other.
+namespace sanguine.metrics
+
+/// Row `i`, column `j` holds the distance from row `i` of `x` to row `j` of `y`.
+/// sklearn: metrics.pairwise_distances
+pub fn pairwise_distances(x: sanguine.Matrix, y: sanguine.Matrix, metric: sanguine.distance.Metric) -> sanguine.Matrix fails { sanguine.Error } {
+    let reference = sanguine.distance.Reference.new(y, metric)?
+    reference.check(x)?
+    let out = sanguine.Matrix.zeros(x.rows, y.rows)
+    reference.measure(x, 0, x.rows, mut out.data)
+    out
+}
