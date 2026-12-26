@@ -1,0 +1,27 @@
+namespace sanguine.utils
+
+/// The fewest steps from one node to every other, or `None` for nodes out of reach. Row i of the graph has
+/// a value for every step out of node i. Paths longer than `cutoff` do not count.
+/// sklearn: utils.graph.single_source_shortest_path_length
+pub fn single_source_shortest_path_length(graph: sanguine.Sparse, source: u64, cutoff: Option<u64>) -> Vec<Option<u64>> fails { sanguine.Error } {
+    if graph.rows != graph.cols { fail .Shape { expected: graph.rows, actual: graph.cols } }
+    if source >= graph.rows { fail .InvalidParameter { name: "source" } }
+    let steps: Vec<Option<u64>> = Vec.filled(graph.rows, .None)
+    steps[source] = .Some(0)
+    let queue: Vec<u64> = [source]
+    let at: u64 = 0
+    let limit = cutoff.unwrap_or(graph.rows)
+    while at < queue.len() {
+        let node = queue[at]
+        at += 1
+        let next = steps[node].unwrap_or(0) + 1
+        if next > limit { break }
+        for k in graph.starts[node]..graph.starts[node + 1] {
+            let j = graph.places[k]
+            if graph.values[k] == 0.0 || steps[j].is_some() { continue }
+            steps[j] = .Some(next)
+            queue.push(j)
+        }
+    }
+    steps
+}

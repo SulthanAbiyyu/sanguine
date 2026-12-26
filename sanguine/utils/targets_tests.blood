@@ -1,0 +1,33 @@
+namespace sanguine.utils
+
+fn column(xs: [f64]) -> sanguine.Matrix { sanguine.Matrix { rows: xs.len(), cols: 1, data: xs.to_vec() } }
+
+fn pairs(xs: [f64]) -> sanguine.Matrix { sanguine.Matrix { rows: xs.len() / 2, cols: 2, data: xs.to_vec() } }
+
+test "type_of_target matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        assert type_of_target(column([1.0, 2.0, 1.0]))? == .Binary && type_of_target(column([7.0]))? == .Binary && type_of_target(column([]))? == .Binary
+        assert type_of_target(column([1.0, 2.0, 0.0]))? == .Multiclass && type_of_target(column([1.0, 2.0, 0.5]))? == .Continuous
+        assert type_of_target(pairs([1.0, 0.0, 0.0, 1.0]))? == .MultilabelIndicator && type_of_target(pairs([5.0, 5.0]))? == .MultilabelIndicator
+        assert type_of_target(pairs([1.0, 2.0, 3.0, 1.0]))? == .MulticlassMultioutput && type_of_target(pairs([1.5, 2.0]))? == .ContinuousMultioutput
+        assert type_of_target(sanguine.Matrix.zeros(3, 0))? == .Unknown
+        for bad in [std.f64.NAN, std.f64.INFINITY] { assert (try type_of_target(column([1.0, bad]))) == .Err(.NonFinite) }
+    }
+}
+
+test "is_multilabel wants several columns of up to two whole numbers" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        assert is_multilabel(pairs([1.0, 0.0, 0.0, 1.0])) && is_multilabel(pairs([1.0, 1.0]))
+        assert !is_multilabel(column([1.0, 0.0])) && !is_multilabel(pairs([1.0, 2.0, 0.0, 0.0])) && !is_multilabel(pairs([0.5, 0.0]))
+        assert !is_multilabel(pairs([std.f64.NAN, 0.0]))
+    }
+}
+
+test "unique_labels matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        assert unique_labels([column([3.0, 5.0, 5.0]), column([7.0, 1.0, 3.0])])? == [1.0, 3.0, 5.0, 7.0]
+        assert unique_labels([pairs([1.0, 0.0]), pairs([0.0, 0.0])])? == [0.0, 1.0]
+        assert (try unique_labels([])) == .Err(.Empty) && (try unique_labels([column([0.5])])) == .Err(.InvalidTarget)
+        assert (try unique_labels([pairs([1.0, 0.0]), column([1.0])])) == .Err(.InvalidTarget)
+    }
+}

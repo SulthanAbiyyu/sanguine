@@ -1,0 +1,109 @@
+namespace sanguine.utils
+
+/// Has an empty row, an empty column and a missing value.
+fn holes() -> sanguine.Sparse {
+    sanguine.Sparse { rows: 4, cols: 4, starts: [0, 2, 2, 5, 6], places: [0, 2, 0, 1, 2, 1], values: [1.0, -2.0, 3.0, 0.5, std.f64.NAN, 4.0] }
+}
+
+fn alike(a: [f64], b: [f64]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if !((a[i] - b[i]).abs() <= 1e-14 * (1.0 + b[i].abs())) && !(a[i] != a[i] && b[i] != b[i]) { return false } }
+    true
+}
+
+test "mean_variance_axis matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = holes()
+        let all = mean_variance_axis(x, .Columns, [])?
+        assert alike(all.means, [1.0, 1.125, -0.6666666666666666, 0.0]) && alike(all.variances, [1.5, 2.796875, 0.888888888888889, 0.0]) && all.weights == [4.0, 4.0, 3.0, 4.0]
+        let weighted = mean_variance_axis(x, .Columns, [1.0, 2.0, 0.5, 3.0])?
+        assert alike(weighted.means, [0.38461538461538464, 1.8846153846153846, -0.3333333333333333, 0.0]) && alike(weighted.variances, [0.698224852071006, 3.8520710059171597, 0.5555555555555556, 0.0])
+        let rows = mean_variance_axis(x, .Rows, [])?
+        assert alike(rows.means, [-0.25, 0.0, 1.1666666666666667, 1.0]) && alike(rows.variances, [1.1875, 0.0, 1.7222222222222223, 3.0])
+        assert (try mean_variance_axis(x, .Columns, [1.0])).is_err()
+    }
+}
+
+test "incr_mean_variance_axis in two steps gives what one step gives" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = holes()
+        let none = Spread { means: Vec.filled(4, 0.0), variances: Vec.filled(4, 0.0), weights: Vec.filled(4, 0.0) }
+        let first = incr_mean_variance_axis(x, .Columns, none, [])?
+        assert alike(first.means, mean_variance_axis(x, .Columns, [])?.means)
+        let twice = incr_mean_variance_axis(x, .Columns, first, [1.0, 2.0, 0.5, 3.0])?
+        assert alike(twice.means, [0.6190476190476191, 1.5952380952380953, -0.4444444444444444, 0.0]) && alike(twice.variances, [1.0929705215419503, 3.5861678004535142, 0.691358024691358, 0.0]) && alike(twice.weights, [10.5, 10.5, 9.0, 10.5])
+        let empty = Spread { means: [1.0], variances: [1.0], weights: [1.0] }
+        assert (try incr_mean_variance_axis(x, .Columns, empty, [])).is_err()
+    }
+}
+
+test "inplace_column_scale multiplies columns" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = holes()
+        inplace_column_scale(mut x, [2.0, 3.0, 5.0, 7.0])?
+        assert alike(x.values, [2.0, -10.0, 6.0, 1.5, std.f64.NAN, 12.0])
+        assert (try inplace_column_scale(mut x, [1.0])) == .Err(.Shape { expected: 4, actual: 1 })
+    }
+}
+
+test "inplace_row_scale multiplies rows, also when threads share one" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = holes()
+        inplace_row_scale(mut x, [2.0, 3.0, 5.0, 7.0])?
+        assert alike(x.values, [2.0, -4.0, 15.0, 2.5, std.f64.NAN, 28.0])
+        assert (try inplace_row_scale(mut x, [1.0])) == .Err(.Shape { expected: 4, actual: 1 })
+        let wide = 200_001u64
+        let long = sanguine.Sparse { rows: 5, cols: wide, starts: [0, 0, 3, 3 + wide, 3 + wide, 5 + wide], places: Vec.filled(5 + wide, 0), values: Vec.filled(5 + wide, 1.0) }
+        inplace_row_scale(mut long, [9.0, 2.0, 3.0, 9.0, 4.0])?
+        for k in 0..5 + wide { assert long.values[k] == (if k < 3 { 2.0 } else if k < 3 + wide { 3.0 } else { 4.0 }) }
+    }
+}
+
+test "inplace_csr_row_normalize_l1 makes absolute values add up to 1" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = sanguine.Sparse { rows: 3, cols: 3, starts: [0, 2, 3, 3], places: [0, 1, 2], values: [1.0, -3.0, 0.0] }
+        inplace_csr_row_normalize_l1(mut x)
+        assert x.values == [0.25, -0.75, 0.0]
+    }
+}
+
+test "inplace_csr_row_normalize_l2 makes rows one long" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = sanguine.Sparse { rows: 3, cols: 3, starts: [0, 2, 3, 3], places: [0, 1, 2], values: [3.0, -4.0, 0.0] }
+        inplace_csr_row_normalize_l2(mut x)
+        assert alike(x.values, [0.6, -0.8, 0.0])
+    }
+}
+
+test "inplace_swap_row swaps rows of different lengths" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for a in 0u64..4 {
+            for b in 0u64..4 {
+                let x = holes()
+                let wanted = x.to_dense().select_rows([if i == a { b } else if i == b { a } else { i } for i in 0u64..4])
+                inplace_swap_row(mut x, a, b)
+                assert alike(x.to_dense().data, wanted.data) && x.starts[4] == 6
+            }
+        }
+    }
+}
+
+test "inplace_swap_column swaps columns" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = holes()
+        inplace_swap_column(mut x, 0, 2)
+        assert alike(x.to_dense().data, holes().to_dense().select_columns([2, 1, 0, 3]).data)
+        inplace_swap_column(mut x, 3, 3)
+        assert x.places == [2, 0, 2, 1, 0, 1]
+    }
+}
+
+test "safe_sparse_dot gives what dense matrices give" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let a = holes()
+        a.values[4] = 0.25
+        let b = sanguine.Matrix { rows: 4, cols: 2, data: [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0] }
+        assert safe_sparse_dot(a, b)?.data == [-9.0, -10.0, 0.0, 0.0, 5.75, 9.5, 12.0, 16.0]
+        assert (try safe_sparse_dot(a, sanguine.Matrix.zeros(3, 2))).is_err() && safe_sparse_dot(a, sanguine.Matrix.zeros(4, 0))?.rows == 4
+    }
+}

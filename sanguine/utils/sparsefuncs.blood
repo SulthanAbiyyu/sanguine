@@ -1,0 +1,221 @@
+namespace sanguine.utils
+
+/// What a mean goes along.
+@derive(Copy, Eq)
+pub enum Axis { Rows, Columns }
+
+pub struct Spread {
+    pub means: Vec<f64>
+    pub variances: Vec<f64>
+    /// The weight of the values that are not missing.
+    pub weights: Vec<f64>
+}
+
+/// How many values one thread adds up in one go.
+const VALUES: u64 = 1 << 16
+
+priv struct Tally {
+    a: Vec<f64>
+    b: Vec<f64>
+    c: Vec<f64>
+}
+
+priv fn empty_tally(n: u64) -> Tally { Tally { a: Vec.filled(n, 0.0), b: Vec.filled(n, 0.0), c: Vec.filled(n, 0.0) } }
+
+/// Adds up over blocks of rows on many threads. Without `means` these are the sum, the weight of the values
+/// and the weight of the missing ones of every column. With them, the squared gaps and the gaps.
+priv fn tally(x: sanguine.Sparse, weights: [f64], means: [f64]) -> Tally needs { std.tasks.Tasks } {
+    // One block needs far more values than there are columns to be worth its own tally.
+    let blocks = std.num.clamp(x.values.len() / std.num.max(VALUES, 4 * x.cols), 1, 64)
+    let rows = (x.rows + blocks - 1) / blocks
+    let parts = std.tasks.par_map([b for b in 0..blocks]) { b =>
+        let t = empty_tally(x.cols)
+        for i in std.num.min(b * rows, x.rows)..std.num.min((b + 1) * rows, x.rows) {
+            let w = if weights.is_empty() { 1.0 } else { weights[i] }
+            for k in x.starts[i]..x.starts[i + 1] {
+                let (j, v) = (x.places[k], x.values[k])
+                if v != v { t.c[j] += w }
+                else if means.is_empty() {
+                    t.a[j] += v * w
+                    t.b[j] += w
+                } else {
+                    let gap = v - means[j]
+                    t.a[j] += gap * gap * w
+                    t.b[j] += gap * w
+                }
+            }
+        }
+        t
+    }
+    let sum = empty_tally(x.cols)
+    for p in parts {
+        for j in 0..x.cols {
+            sum.a[j] += p.a[j]
+            sum.b[j] += p.b[j]
+            sum.c[j] += p.c[j]
+        }
+    }
+    sum
+}
+
+/// The mean and the variance of every column (`Axis.Columns`) or every row. NaN counts as missing, and
+/// `weights` may be empty.
+/// sklearn: utils.sparsefuncs.mean_variance_axis
+pub fn mean_variance_axis(x: sanguine.Sparse, axis: Axis, weights: [f64]) -> Spread needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if axis == .Rows { return mean_variance_axis(x.transpose(), .Columns, weights)? }
+    if !weights.is_empty() && weights.len() != x.rows { fail .Shape { expected: x.rows, actual: weights.len() } }
+    let first = tally(x, weights, [])
+    let total = if weights.is_empty() { x.rows.to_f64() } else { sanguine.kernel.sum(weights) }
+    let present = [total - c for c in first.c]
+    let means = [first.a[j] / present[j] for j in 0..x.cols]
+    // The gaps would add up to zero without rounding.
+    let second = tally(x, weights, means)
+    let variances = Vec.with_capacity<f64>(x.cols)
+    for j in 0..x.cols {
+        let zeros = present[j] - first.b[j]
+        let off = second.b[j] - zeros * means[j]
+        variances.push((second.a[j] + zeros * means[j] * means[j] - off * off / present[j]) / present[j])
+    }
+    Spread { means, variances, weights: present }
+}
+
+/// `mean_variance_axis` of all rows so far, from that of the earlier ones and the new rows.
+/// sklearn: utils.sparsefuncs.incr_mean_variance_axis
+pub fn incr_mean_variance_axis(x: sanguine.Sparse, axis: Axis, earlier: Spread, weights: [f64]) -> Spread needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let s = mean_variance_axis(x, axis, weights)?
+    let n = s.means.len()
+    if earlier.means.len() != n { fail .Shape { expected: n, actual: earlier.means.len() } }
+    for j in 0..n {
+        let (old, new) = (earlier.weights[j], s.weights[j])
+        if old <= 0.0 { continue }
+        if new <= 0.0 {
+            s.means[j] = earlier.means[j]
+            s.variances[j] = earlier.variances[j]
+            s.weights[j] = old
+            continue
+        }
+        let (all, gap) = (old + new, earlier.means[j] - s.means[j])
+        s.variances[j] = (earlier.variances[j] * old + s.variances[j] * new + gap * gap * old / all * new) / all
+        s.means[j] = (earlier.means[j] * old + s.means[j] * new) / all
+        s.weights[j] = all
+    }
+    s
+}
+
+/// Multiplies every column by its number.
+/// sklearn: utils.sparsefuncs.inplace_column_scale, utils.sparsefuncs.inplace_csr_column_scale
+pub fn inplace_column_scale(mut x: sanguine.Sparse, scale: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if scale.len() != x.cols { fail .Shape { expected: x.cols, actual: scale.len() } }
+    let places = x.places.view_of()
+    std.tasks.par_for_chunks_mut(mut x.values, VALUES) { b, mut part =>
+        let here = places[b * VALUES..][..part.len()]
+        for k in 0..part.len() { part[k] *= scale[here[k]] }
+    }
+}
+
+@derive(Copy, Eq)
+priv enum Change { Multiply, Divide }
+
+/// Multiplies or divides every value by the number of its row.
+priv fn each_row(mut x: sanguine.Sparse, by: [f64], change: Change) needs { std.tasks.Tasks } {
+    let starts = x.starts.view_of()
+    std.tasks.par_for_chunks_mut(mut x.values, VALUES) { b, mut part =>
+        let (from, to) = (b * VALUES, b * VALUES + part.len())
+        // The last row that starts at or before this part.
+        let (low, high) = (0u64, by.len())
+        while high - low > 1 {
+            let middle = (low + high) / 2
+            if starts[middle] <= from { low = middle } else { high = middle }
+        }
+        let i = low
+        while i < by.len() && starts[i] < to {
+            let here = by[i]
+            for k in std.num.max(starts[i], from)..std.num.min(starts[i + 1], to) { part[k - from] = if change == .Divide { part[k - from] / here } else { part[k - from] * here } }
+            i += 1
+        }
+    }
+}
+
+/// Multiplies every row by its number.
+/// sklearn: utils.sparsefuncs.inplace_row_scale
+pub fn inplace_row_scale(mut x: sanguine.Sparse, scale: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if scale.len() != x.rows { fail .Shape { expected: x.rows, actual: scale.len() } }
+    each_row(mut x, scale, .Multiply)
+}
+
+/// Divides every row by its length or by the sum of its absolute values, unless that is zero.
+priv fn normalize(mut x: sanguine.Sparse, by_length: bool) needs { std.tasks.Tasks } {
+    let block: u64 = 1024
+    let sizes: Vec<f64> = Vec.filled(x.rows, 1.0)
+    std.tasks.par_for_chunks_mut(mut sizes, block) { b, mut part =>
+        for r in 0..part.len() {
+            let row = x.row_values(b * block + r)
+            let size = if by_length { sanguine.kernel.dot(row, row).sqrt() } else { sanguine.kernel.sum_pairs(row, row, []) { v, _ => sanguine.kernel.magnitude(v) } }
+            if size != 0.0 { part[r] = size }
+        }
+    }
+    each_row(mut x, sizes, .Divide)
+}
+
+/// Divides every row by the sum of its absolute values. Rows of zeros stay.
+/// sklearn: utils.sparsefuncs_fast.inplace_csr_row_normalize_l1
+pub fn inplace_csr_row_normalize_l1(mut x: sanguine.Sparse) needs { std.tasks.Tasks } { normalize(mut x, false) }
+
+/// Divides every row by its length. Rows of zeros stay.
+/// sklearn: utils.sparsefuncs_fast.inplace_csr_row_normalize_l2
+pub fn inplace_csr_row_normalize_l2(mut x: sanguine.Sparse) needs { std.tasks.Tasks } { normalize(mut x, true) }
+
+/// Swaps two rows.
+/// sklearn: utils.sparsefuncs.inplace_swap_row
+pub fn inplace_swap_row(mut x: sanguine.Sparse, a: u64, b: u64) requires a < x.rows && b < x.rows {
+    let (first, last) = (std.num.min(a, b), std.num.max(a, b))
+    if first == last { return }
+    if x.starts[first + 1] - x.starts[first] == x.starts[last + 1] - x.starts[last] {
+        for k in 0..x.starts[first + 1] - x.starts[first] {
+            let (p, q) = (x.starts[first] + k, x.starts[last] + k)
+            let (place, value) = (x.places[p], x.values[p])
+            x.places[p] = x.places[q]
+            x.values[p] = x.values[q]
+            x.places[q] = place
+            x.values[q] = value
+        }
+        return
+    }
+    let (from, to) = (x.starts[first], x.starts[last + 1])
+    let (places, values) = (x.places[from..to].to_vec(), x.values[from..to].to_vec())
+    let (short, long) = (x.starts[first + 1] - from, to - x.starts[last])
+    // The last row, what is in between, the first row.
+    let at = from
+    for (start, end) in [(x.starts[last], to), (x.starts[first + 1], x.starts[last]), (from, x.starts[first + 1])] {
+        for k in start..end {
+            x.places[at] = places[k - from]
+            x.values[at] = values[k - from]
+            at += 1
+        }
+    }
+    for i in first + 1..last + 1 { x.starts[i] = x.starts[i] + long - short }
+}
+
+/// Swaps two columns.
+/// sklearn: utils.sparsefuncs.inplace_swap_column
+pub fn inplace_swap_column(mut x: sanguine.Sparse, a: u64, b: u64) needs { std.tasks.Tasks } requires a < x.cols && b < x.cols {
+    std.tasks.par_for_chunks_mut(mut x.places, VALUES) { _, mut part =>
+        for j in mut part { j = if j == a { b } else if j == b { a } else { j } }
+    }
+}
+
+/// The product of a sparse and a dense matrix.
+/// sklearn: utils.extmath.safe_sparse_dot
+pub fn safe_sparse_dot(a: sanguine.Sparse, b: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if a.cols != b.rows { fail .Shape { expected: a.cols, actual: b.rows } }
+    let out = sanguine.Matrix.zeros(a.rows, b.cols)
+    if out.data.is_empty() { return out }
+    let block = std.num.max(1, VALUES / b.cols / std.num.max(1, a.values.len() / a.rows))
+    std.tasks.par_for_chunks_mut(mut out.data, block * b.cols) { p, mut part =>
+        for r in 0..part.len() / b.cols {
+            let i = p * block + r
+            for k in a.starts[i]..a.starts[i + 1] { sanguine.kernel.add_scaled(mut part[r * b.cols..][..b.cols], a.values[k], b.row(a.places[k])) }
+        }
+    }
+    out
+}

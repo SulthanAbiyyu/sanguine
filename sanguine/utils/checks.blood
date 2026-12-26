@@ -1,0 +1,122 @@
+namespace sanguine.utils
+
+/// Values that one thread looks at in one go.
+const FINITE_BLOCK: u64 = 1 << 16
+
+/// Fails with `NonFinite` when there is a NaN or an infinity.
+/// sklearn: utils.assert_all_finite
+pub fn assert_all_finite(xs: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let good = std.tasks.par_map([b for b in 0..(xs.len() + FINITE_BLOCK - 1) / FINITE_BLOCK]) { b =>
+        sanguine.kernel.all_finite(xs[b * FINITE_BLOCK..std.num.min((b + 1) * FINITE_BLOCK, xs.len())])
+    }
+    for g in good { if !g { fail .NonFinite } }
+}
+
+/// Fails with `Shape` unless all lengths are the same.
+/// sklearn: utils.check_consistent_length
+pub fn check_consistent_length(lengths: [u64]) fails { sanguine.Error } {
+    for n in lengths { if n != lengths[0] { fail .Shape { expected: lengths[0], actual: n } } }
+}
+
+/// What an input has to be like.
+pub struct Demand {
+    pub min_rows: u64 = 1
+    pub min_cols: u64 = 1
+    /// Whether NaN may stand for a missing value. Infinities never pass.
+    pub allows_missing: bool = false
+}
+
+priv fn has_infinity(xs: [f64]) -> bool {
+    for x in xs { if x.abs() == std.f64.INFINITY { return true } }
+    false
+}
+
+/// Fails unless the numbers fill the shape, there are enough rows and columns, and all values are usable.
+/// sklearn: utils.check_array
+pub fn check_array(x: sanguine.Matrix, demand: Demand) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if x.data.len() != x.rows * x.cols { fail .Shape { expected: x.rows * x.cols, actual: x.data.len() } }
+    if x.rows < demand.min_rows { fail .Shape { expected: demand.min_rows, actual: x.rows } }
+    if x.cols < demand.min_cols { fail .Shape { expected: demand.min_cols, actual: x.cols } }
+    if demand.allows_missing {
+        if has_infinity(x.data) { fail .NonFinite }
+    } else { assert_all_finite(x.data)? }
+}
+
+/// `check_array` for the rows, and a finite target for each.
+/// sklearn: utils.check_X_y
+pub fn check_x_y(x: sanguine.Matrix, y: [f64], demand: Demand) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    check_array(x, demand)?
+    if y.len() != x.rows { fail .Shape { expected: x.rows, actual: y.len() } }
+    assert_all_finite(y)?
+}
+
+/// The values of a matrix with one column. Fails with `Shape` for more.
+/// sklearn: utils.validation.column_or_1d
+pub fn column_or_1d(x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } {
+    if x.cols != 1 { fail .Shape { expected: 1, actual: x.cols } }
+    x.data.clone()
+}
+
+/// One end of a range.
+@derive(Copy, Eq)
+pub enum Edge {
+    None
+    /// This number is still fine.
+    At(f64)
+    /// This number is not.
+    Beyond(f64)
+}
+
+/// Gives the number back, or fails with `InvalidParameter` when it is NaN or outside the range.
+/// sklearn: utils.check_scalar
+pub fn check_scalar(value: f64, name: str, least: Edge, most: Edge) -> f64 fails { sanguine.Error } {
+    let is_above = match least {
+        .None => value == value
+        .At(v) => value >= v
+        .Beyond(v) => value > v
+    }
+    let is_below = match most {
+        .None => true
+        .At(v) => value <= v
+        .Beyond(v) => value < v
+    }
+    if !is_above || !is_below { fail .InvalidParameter { name: name.clone() } }
+    value
+}
+
+/// The matrix itself when it is symmetric up to `tolerance`, or else the average with its transpose.
+/// sklearn: utils.validation.check_symmetric
+pub fn check_symmetric(a: sanguine.Matrix, tolerance: f64) -> sanguine.Matrix fails { sanguine.Error } {
+    if a.rows != a.cols { fail .Shape { expected: a.rows, actual: a.cols } }
+    let n = a.rows
+    if is_symmetric(a, tolerance) { return a.clone() }
+    let out = sanguine.Matrix.zeros(n, n)
+    // Small squares, so that both sides of the diagonal stay in the cache.
+    for top in 0..(n + TILE - 1) / TILE {
+        for left in 0..(n + TILE - 1) / TILE {
+            for i in top * TILE..std.num.min((top + 1) * TILE, n) {
+                let (row, to) = (a.row(i), i * n)
+                for j in left * TILE..std.num.min((left + 1) * TILE, n) { out.data[to + j] = 0.5 * (row[j] + a.data[j * n + i]) }
+            }
+        }
+    }
+    out
+}
+
+const TILE: u64 = 32
+
+/// Whether both sides of the diagonal agree up to `tolerance` and a relative 1e-5, like `numpy.allclose`.
+priv fn is_symmetric(a: sanguine.Matrix, tolerance: f64) -> bool {
+    let n = a.rows
+    for top in 0..(n + TILE - 1) / TILE {
+        for left in 0..top + 1 {
+            for i in top * TILE..std.num.min((top + 1) * TILE, n) {
+                for j in left * TILE..std.num.min((left + 1) * TILE, n) {
+                    let (p, q) = (a.at(i, j), a.at(j, i))
+                    if p != q && !((p - q).abs() <= tolerance + 1e-5 * p.abs().min(q.abs())) { return false }
+                }
+            }
+        }
+    }
+    true
+}

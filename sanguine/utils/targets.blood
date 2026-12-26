@@ -1,0 +1,89 @@
+namespace sanguine.utils
+
+/// What there is to predict.
+@derive(Copy, Eq, Show)
+pub enum TargetKind {
+    /// Up to two different whole numbers.
+    Binary
+    /// More of them.
+    Multiclass
+    /// Several columns of whole numbers.
+    MulticlassMultioutput
+    /// Several columns with up to two whole numbers, one per label.
+    MultilabelIndicator
+    /// Numbers with decimals.
+    Continuous
+    ContinuousMultioutput
+    /// No columns at all.
+    Unknown
+}
+
+/// Whether all are whole numbers.
+priv fn all_whole(xs: [f64]) -> bool {
+    let from: u64 = 0
+    while from < xs.len() {
+        let to = std.num.min(from + 256, xs.len())
+        let odd: u64 = 0
+        for k in from..to { odd += if xs[k].trunc() != xs[k] || xs[k].abs() >= 9.3e18 { 1 } else { 0 } }
+        if odd > 0 { return false }
+        from = to
+    }
+    true
+}
+
+/// Whether all are whole numbers, and up to three different ones.
+priv fn survey(xs: [f64]) -> (bool, u64) {
+    if xs.is_empty() { return (true, 0) }
+    // Skips everything that is one of the first two numbers.
+    let (first, second, count, at) = (xs[0], xs[0], 1u64, 0u64)
+    while at < xs.len() && count < 3 {
+        let (a, b) = (std.simd.f64x4.splat(first), std.simd.f64x4.splat(second))
+        while at + 8 <= xs.len() {
+            let (v, w) = (std.simd.f64x4.load_slice(xs, at), std.simd.f64x4.load_slice(xs, at + 4))
+            if !std.simd.boolx4.all(((v == a) | (v == b)) & ((w == a) | (w == b))) { break }
+            at += 8
+        }
+        let end = std.num.min(at + 8, xs.len())
+        while at < end && (xs[at] == first || xs[at] == second) { at += 1 }
+        if at == end { continue }
+        if xs[at].trunc() != xs[at] { return (false, count) }
+        count += 1
+        if count == 2 { second = xs[at] }
+    }
+    (all_whole([first, second]) && all_whole(xs[at..]), count)
+}
+
+/// Fails with `NonFinite` when the target has a NaN or an infinity.
+/// sklearn: utils.multiclass.type_of_target
+pub fn type_of_target(y: sanguine.Matrix) -> TargetKind fails { sanguine.Error } {
+    if y.cols == 0 { return .Unknown }
+    let (is_whole, count) = survey(y.data)
+    if !is_whole {
+        if !sanguine.kernel.all_finite(y.data) { fail .NonFinite }
+        return if y.cols > 1 { .ContinuousMultioutput } else { .Continuous }
+    }
+    if y.cols > 1 { return if count > 2 { .MulticlassMultioutput } else { .MultilabelIndicator } }
+    if count > 2 { .Multiclass } else { .Binary }
+}
+
+/// Whether every column says yes or no to one label.
+/// sklearn: utils.multiclass.is_multilabel
+pub fn is_multilabel(y: sanguine.Matrix) -> bool {
+    let (is_whole, count) = survey(y.data)
+    y.cols > 1 && is_whole && count < 3
+}
+
+/// All labels that come up in any of the targets, in order. For several columns these are the columns.
+/// sklearn: utils.multiclass.unique_labels
+pub fn unique_labels(ys: [sanguine.Matrix]) -> Vec<f64> fails { sanguine.Error } {
+    if ys.is_empty() { fail .Empty }
+    let all: Vec<f64> = []
+    let is_multi = is_multilabel(ys[0])
+    for y in ys {
+        let kind = type_of_target(y)?
+        if is_multi != (kind == .MultilabelIndicator) || !(is_multi || kind == .Binary || kind == .Multiclass) { fail .InvalidTarget }
+        if y.cols != ys[0].cols { fail .Shape { expected: ys[0].cols, actual: y.cols } }
+        if !is_multi { all.append_copy(sanguine.labels.distinct(y.data)?) }
+    }
+    if is_multi { [j.to_f64() for j in 0..ys[0].cols] } else { sanguine.labels.distinct(all)? }
+}

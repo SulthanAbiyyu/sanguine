@@ -87,3 +87,144 @@ fn randomized_svd(mut c: Case) needs { sanguine.linalg.Products } fails { sangui
     let x = sanguine.Matrix { rows: 2_000, cols: 200, data: r.normals(400_000) }
     c.run() { sanguine.utils.randomized_svd(x, 10, 0)?.s }?
 }
+
+fn assert_all_finite(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 100_000, cols: 50, data: r.units(5_000_000) }
+    c.run() { sanguine.utils.assert_all_finite(x.data)?
+ [1.0] }?
+}
+
+fn check_consistent_length(mut c: Case) fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 100_000, cols: 50, data: r.units(5_000_000) }
+    c.run() { for i in 0u64..1000 { sanguine.utils.check_consistent_length([x.rows, x.data.len() / 50, (100_000 + i / 1000).black_box()])? }
+ [1.0] }?
+}
+
+fn check_array(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 100_000, cols: 50, data: r.units(5_000_000) }
+    c.run() { sanguine.utils.check_array(x, sanguine.utils.Demand {})?
+ [x.at(3, 3)] }?
+}
+
+fn check_x_y(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 100_000, cols: 50, data: r.units(5_000_000) }
+    let y = x.column(0)
+    c.run() { sanguine.utils.check_x_y(x, y, sanguine.utils.Demand {})?
+ [x.at(3, 3)] }?
+}
+
+fn column_or_1d(mut c: Case) fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 1_000_000, cols: 1, data: r.units(1_000_000) }
+    c.run() { sanguine.utils.column_or_1d(x)? }?
+}
+
+fn check_scalar(mut c: Case) fails { sanguine.Error } {
+    c.run() { [sanguine.utils.check_scalar((i.to_f64() / 1000.0).black_box(), "alpha", .At(0.0), .Beyond(1.0))? for i in 0u64..1000] }?
+}
+
+fn check_symmetric(mut c: Case) fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 1000, cols: 1000, data: r.units(1_000_000) }
+    c.run() { sanguine.utils.check_symmetric(x, 1e-10)?.data.clone() }?
+}
+
+fn type_of_target(mut c: Case) fails { sanguine.Error } {
+    let y = sanguine.Matrix { rows: 1_000_000, cols: 1, data: labels(1_000_000) }
+    c.run() { [if sanguine.utils.type_of_target(y)? == .Multiclass { 1.0 } else { 0.0 }] }?
+}
+
+fn is_multilabel(mut c: Case) {
+    let y = sanguine.Matrix { rows: 100_000, cols: 10, data: [if v > 2.0 { 1.0 } else { 0.0 } for v in labels(1_000_000)] }
+    c.run() { [if sanguine.utils.is_multilabel(y) { 1.0 } else { 0.0 }] }
+}
+
+fn unique_labels(mut c: Case) fails { sanguine.Error } {
+    let y = sanguine.Matrix { rows: 1_000_000, cols: 1, data: labels(1_000_000) }
+    c.run() { sanguine.utils.unique_labels([y.clone()])? }?
+}
+
+/// Twenty values in each row, spread over 1000 columns.
+fn scattered(rows: u64) -> sanguine.Sparse {
+    let r = sanguine.random.State.seeded(0)
+    sanguine.Sparse {
+        rows
+        cols: 1000
+        starts: [20 * i for i in 0..rows + 1]
+        places: [k % 20 * 50 + k / 20 * (k % 20) % 50 for k in 0..rows * 20]
+        values: r.units(rows * 20)
+    }
+}
+
+fn mean_variance_axis(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let x = scattered(100_000)
+    c.run() { let s = sanguine.utils.mean_variance_axis(x, .Columns, [])?
+ [s.means[j] + s.variances[j] for j in 0u64..1000] }?
+}
+
+fn incr_mean_variance_axis(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let x = scattered(100_000)
+    let before = sanguine.utils.mean_variance_axis(x, .Columns, [])?
+    c.run() { let s = sanguine.utils.incr_mean_variance_axis(x, .Columns, before, [])?
+ [s.means[j] + s.variances[j] for j in 0u64..1000] }?
+}
+
+fn inplace_column_scale(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let x = scattered(100_000)
+    let scale: Vec<f64> = [if j % 3 == 0 { -1.0 } else { 1.0 } for j in 0u64..1000]
+    c.run() { sanguine.utils.inplace_column_scale(mut x, scale)?
+ [x.values[k * 99] for k in 0u64..20_000] }?
+}
+
+fn inplace_row_scale(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let x = scattered(100_000)
+    let scale: Vec<f64> = [if i % 3 == 0 { -1.0 } else { 1.0 } for i in 0u64..100_000]
+    c.run() { sanguine.utils.inplace_row_scale(mut x, scale)?
+ [x.values[k * 99] for k in 0u64..20_000] }?
+}
+
+fn inplace_csr_row_normalize_l1(mut c: Case) needs { std.tasks.Tasks } {
+    let x = scattered(100_000)
+    c.run() { sanguine.utils.inplace_csr_row_normalize_l1(mut x)
+ [x.values[k * 99] for k in 0u64..20_000] }
+}
+
+fn inplace_csr_row_normalize_l2(mut c: Case) needs { std.tasks.Tasks } {
+    let x = scattered(100_000)
+    c.run() { sanguine.utils.inplace_csr_row_normalize_l2(mut x)
+ [x.values[k * 99] for k in 0u64..20_000] }
+}
+
+fn inplace_swap_row(mut c: Case) {
+    let x = scattered(100_000)
+    c.run() { sanguine.utils.inplace_swap_row(mut x, 7, 99_000)
+ [x.values[k * 99] for k in 0u64..20_000] }
+}
+
+fn inplace_swap_column(mut c: Case) needs { std.tasks.Tasks } {
+    let x = scattered(100_000)
+    c.run() { sanguine.utils.inplace_swap_column(mut x, 7, 900)
+ [x.places[k * 99].to_f64() for k in 0u64..20_000] }
+}
+
+fn safe_sparse_dot(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let x = scattered(100_000)
+    let r = sanguine.random.State.seeded(1)
+    let b = sanguine.Matrix { rows: 1000, cols: 20, data: r.units(20_000) }
+    c.run() { sanguine.utils.safe_sparse_dot(x, b)?.data.clone() }?
+}
+
+fn single_source_shortest_path_length(mut c: Case) fails { sanguine.Error } {
+    let g = sanguine.Sparse {
+        rows: 10_000
+        cols: 10_000
+        starts: [3 * i for i in 0u64..10_001]
+        places: [(k / 3 * (k % 3 + 2) + 1) % 10_000 for k in 0u64..30_000]
+        values: Vec.filled(30_000, 1.0)
+    }
+    c.run() { [s.unwrap_or(0).to_f64() for s in sanguine.utils.single_source_shortest_path_length(g, 0, .None)?] }?
+}
