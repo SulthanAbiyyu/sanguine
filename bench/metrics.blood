@@ -292,3 +292,8 @@ fn det_curve(mut c: Case) fails { sanguine.Error } {
     let (y_true, score) = binary_scores(50_000)
     c.run() { sanguine.metrics.det_curve(y_true, score, 1.0, [])?.false_negative_rate }?
 }
+
+fn contingency_matrix(mut c: Case) fails { sanguine.Error } {
+    let (y_true, y_pred) = label_pair(100_000, 10)
+    c.run() { sanguine.metrics.contingency_matrix(y_true, y_pred)?.data }?
+}

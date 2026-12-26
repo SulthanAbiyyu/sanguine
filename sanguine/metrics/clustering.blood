@@ -1,0 +1,67 @@
+/// Agreement between two groupings of the same samples. Only which samples share a group counts, not
+/// what the groups are called.
+namespace sanguine.metrics
+
+@derive(Copy)
+priv struct OverlapCell {
+    row: u64
+    col: u64
+    count: u64
+}
+
+/// The nonzero cells of a contingency table and its margins. The full table could need the square
+/// of the sample count.
+priv struct Overlap {
+    samples: u64
+    cells: Vec<OverlapCell> = []
+    row_totals: Vec<u64>
+    col_totals: Vec<u64>
+}
+
+priv fn overlap(y_true: [f64], y_pred: [f64]) -> Overlap fails { sanguine.Error } {
+    check_targets(y_true, y_pred, [])?
+    let rows = sanguine.labels.Encoder.new(sanguine.labels.distinct(y_true)?)
+    let cols = sanguine.labels.Encoder.new(sanguine.labels.distinct(y_pred)?)
+    let row_of = rows.encode(y_true)?
+    let col_of = cols.encode(y_pred)?
+    let row_totals: Vec<u64> = Vec.filled(rows.classes.len(), 0)
+    let col_totals: Vec<u64> = Vec.filled(cols.classes.len(), 0)
+    for r in row_of { row_totals[r.to_u64()] += 1 }
+    for c in col_of { col_totals[c.to_u64()] += 1 }
+    // Group the column codes by row, then count one row at a time.
+    let next: Vec<u64> = Vec.filled(row_totals.len(), 0)
+    for r in 1..next.len() { next[r] = next[r - 1] + row_totals[r - 1] }
+    let grouped: Vec<u32> = Vec.filled(row_of.len(), 0)
+    for i in 0..row_of.len() {
+        let r = row_of[i].to_u64()
+        grouped[next[r]] = col_of[i]
+        next[r] += 1
+    }
+    let out = Overlap { samples: y_true.len(), row_totals, col_totals }
+    let counts: Vec<u64> = Vec.filled(out.col_totals.len(), 0)
+    let start: u64 = 0
+    for r in 0..out.row_totals.len() {
+        let end = start + out.row_totals[r]
+        let touched: Vec<u64> = []
+        for i in start..end {
+            let c = grouped[i].to_u64()
+            if counts[c] == 0 { touched.push(c) }
+            counts[c] += 1
+        }
+        for c in touched {
+            out.cells.push(OverlapCell { row: r, col: c, count: counts[c] })
+            counts[c] = 0
+        }
+        start = end
+    }
+    out
+}
+
+/// Row `i`, column `j` counts the samples in the `i`th group of `y_true` and the `j`th group of `y_pred`, both sorted.
+/// sklearn: metrics.cluster.contingency_matrix
+pub fn contingency_matrix(y_true: [f64], y_pred: [f64]) -> sanguine.Matrix fails { sanguine.Error } {
+    let table = overlap(y_true, y_pred)?
+    let out = sanguine.Matrix.zeros(table.row_totals.len(), table.col_totals.len())
+    for c in table.cells { out.set(c.row, c.col, c.count.to_f64()) }
+    out
+}

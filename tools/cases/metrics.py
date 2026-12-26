@@ -261,3 +261,8 @@ def average_precision_score():
 def det_curve():
     y_true, score = binary_scores(50_000)
     return lambda: metrics.det_curve(y_true, score)[1]
+
+@case("100000 labels in 10 classes", features=['metrics.cluster.contingency_matrix'], tolerance=1e-12)
+def contingency_matrix():
+    y_true, y_pred = label_pair(100_000, 10)
+    return lambda: metrics.cluster.contingency_matrix(y_true, y_pred)

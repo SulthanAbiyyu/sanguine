@@ -1,0 +1,24 @@
+namespace sanguine.metrics
+
+const GROUPS: [f64; 7] = [0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0]
+const OTHER_GROUPS: [f64; 7] = [0.0, 0.0, 1.0, 2.0, 2.0, 2.0, 1.0]
+const ONE_GROUP: [f64; 7] = [4.0; 7]
+/// Two groupings that share no information.
+const HALVES: [f64; 4] = [0.0, 0.0, 1.0, 1.0]
+const ALTERNATING: [f64; 4] = [0.0, 1.0, 0.0, 1.0]
+
+test "contingency_matrix matches scikit-learn" {
+    let table = contingency_matrix(GROUPS, OTHER_GROUPS)?
+    assert table.rows == 3
+    assert table.data == [2.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 2.0]
+    assert try { contingency_matrix([1.0], [])? } is .Err(.Shape { .. })
+}
+
+test "contingency_matrix keeps every sample and transposes with its inputs" (seed: u64) {
+    let r = sanguine.random.State.seeded(seed)
+    let a = [v.to_f64() for v in r.integers(6, 50)]
+    let b = [v.to_f64() * 0.5 - 1.0 for v in r.integers(9, 50)]
+    let table = contingency_matrix(a, b)?
+    assert sanguine.kernel.sum(table.data) == 50.0
+    assert table.transpose() == contingency_matrix(b, a)?
+}
