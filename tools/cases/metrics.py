@@ -390,3 +390,8 @@ def pairwise_distances_hamming():
 def euclidean_distances():
     x, y = two_samples(1_000, 20)
     return lambda: metrics.pairwise.euclidean_distances(x, y)
+
+@case("1000 by 1000 rows, 20 columns", features=['metrics.pairwise.manhattan_distances'], tolerance=1e-10)
+def manhattan_distances():
+    x, y = two_samples(1_000, 20)
+    return lambda: metrics.pairwise.manhattan_distances(x, y)

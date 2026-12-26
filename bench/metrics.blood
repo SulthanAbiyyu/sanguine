@@ -429,3 +429,8 @@ fn euclidean_distances(mut c: Case) fails { sanguine.Error } {
     let (x, y) = two_samples(1_000, 20)
     c.run() { sanguine.metrics.euclidean_distances(x, y)?.data }?
 }
+
+fn manhattan_distances(mut c: Case) fails { sanguine.Error } {
+    let (x, y) = two_samples(1_000, 20)
+    c.run() { sanguine.metrics.manhattan_distances(x, y)?.data }?
+}
