@@ -106,3 +106,10 @@ fn MinCovDet(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fa
  m.fit(x)?
  m.distances.clone() }?
 }
+
+fn EllipticEnvelope(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = spoiled(400, 10)
+    c.run() { let m = sanguine.covariance.EllipticEnvelope {}
+ m.fit(x)?
+ m.decision_function(x)? }?
+}

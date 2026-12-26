@@ -51,3 +51,15 @@ test "MinCovDet matches scikit-learn" {
         assert near(m.gauss.covariance.data, [1.1208196307277105, 0.7342110995433575, 0.4179953823909817, 0.7342110995433575, 1.8346460856812246, 0.7488553499316281, 0.4179953823909817, 0.7488553499316281, 1.385556368414192], 1e-9) && near(m.raw.covariance.data, [1.0392598496861896, 0.6807840405631975, 0.38757870255281657, 0.6807840405631975, 1.7011425950797152, 0.6943626584246635, 0.38757870255281657, 0.6943626584246635, 1.2847322296050105], 1e-9) && near([count_of(m.support)], [64.0], 0.0)
     }
 }
+
+test "EllipticEnvelope matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, m) = (dirty(80, 3), EllipticEnvelope { contamination: 0.2 })
+        m.fit(x)?
+        let few = x.select_rows([0, 1, 2, 3, 4, 5])
+        assert near([m.offset], [-17.88888262552631], 1e-9) && near(m.decision_function(few)?, [-57.486176789561114, 5.088482704547266, 10.730980603978303, 10.883479453600533, 16.414101513118638, -39.26101448683063], 1e-9) && m.predict(few)? == [-1.0, 1.0, 1.0, 1.0, 1.0, -1.0]
+        assert near([m.score(few, [-1.0, 1.0, 1.0, 1.0, 1.0, 1.0])?], [0.8333333333333334], 0.0)
+        m.contamination = 0.6
+        assert try { m.fit(x)? } is .Err(.InvalidParameter { .. })
+    }
+}

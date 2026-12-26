@@ -292,3 +292,31 @@ pub fn MinCovDet.fit(mut m: MinCovDet, x: sanguine.Matrix) needs { sanguine.lina
     m.distances = m.gauss.mahalanobis(x)?
     m.raw = raw
 }
+
+/// Finds outliers, as rows too far from the middle of a normal distribution fitted by `MinCovDet`.
+/// sklearn: covariance.EllipticEnvelope
+pub struct EllipticEnvelope {
+    pub model: MinCovDet = MinCovDet {}
+    /// The part of the training rows to count as outliers.
+    pub contamination: f64 = 0.1
+    /// Scores below this belong to outliers.
+    pub offset: f64 = 0.0
+}
+
+pub fn EllipticEnvelope.fit(mut m: EllipticEnvelope, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if !(m.contamination > 0.0 && m.contamination <= 0.5) { fail .InvalidParameter { name: "contamination" } }
+    m.model.fit(x)?
+    m.offset = sanguine.stats.interpolated([-d for d in m.model.distances], m.contamination)?
+}
+
+/// How normal each row is. Higher is better.
+pub fn EllipticEnvelope.score_samples(m: EllipticEnvelope, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { [-d for d in m.model.gauss.mahalanobis(x)?] }
+
+/// `score_samples`, moved so that outliers are below 0.
+pub fn EllipticEnvelope.decision_function(m: EllipticEnvelope, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { [s - m.offset for s in m.score_samples(x)?] }
+
+/// -1 for outliers and 1 for other rows.
+pub fn EllipticEnvelope.predict(m: EllipticEnvelope, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { [if v >= 0.0 { 1.0 } else { -1.0 } for v in m.decision_function(x)?] }
+
+/// The share of rows whose prediction is right.
+pub fn EllipticEnvelope.score(m: EllipticEnvelope, x: sanguine.Matrix, y: [f64]) -> f64 needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.accuracy_score(y, m.predict(x)?, [])? }

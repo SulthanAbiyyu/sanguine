@@ -84,3 +84,8 @@ def spoiled(rows, cols):
 def MinCovDet():
     x = spoiled(2000, 10)
     return lambda: covariance.MinCovDet(random_state=0).fit(x).dist_
+
+@case("400 rows, 10 columns, a tenth of the rows far away", features=['covariance.EllipticEnvelope'], tolerance=1e-6)
+def EllipticEnvelope():
+    x = spoiled(400, 10)
+    return lambda: covariance.EllipticEnvelope(random_state=0).fit(x).decision_function(x)
