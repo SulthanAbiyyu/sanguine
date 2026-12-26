@@ -328,6 +328,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "BisectingKMeans" => BisectingKMeans(mut c)?
             "DBSCAN" => DBSCAN(mut c)?
             "dbscan_function" => dbscan_function(mut c)?
+            "estimate_bandwidth" => estimate_bandwidth(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

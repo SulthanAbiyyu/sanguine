@@ -1,0 +1,9 @@
+namespace sanguine.cluster
+
+test "estimate_bandwidth matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, _) = lumps(90, 3, 3, 4)
+        assert near([estimate_bandwidth(x, 0.3, 0, 0)?, estimate_bandwidth(x, 0.2, 40, 7)?, estimate_bandwidth(x, 0.0, 0, 0)?], [3.2149817428460676, 2.279433303154759, 0.0], 1e-10)
+        assert try { estimate_bandwidth(x, 1.5, 0, 0)? } is .Err(.InvalidParameter { .. })
+    }
+}

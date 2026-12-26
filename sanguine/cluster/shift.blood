@@ -1,0 +1,28 @@
+/// Clusters around the places where rows are densest.
+namespace sanguine.cluster
+
+/// The mean distance from a row to the closest `share` of all rows. Looks at `sample` random rows only,
+/// unless that is 0.
+/// sklearn: cluster.estimate_bandwidth
+pub fn estimate_bandwidth(x: sanguine.Matrix, share: f64, sample: u64, seed: u64) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    if !(share >= 0.0 && share <= 1.0) { fail .InvalidParameter { name: "share" } }
+    if sample > 0 && sample < x.rows {
+        let r = sanguine.random.State.seeded(seed)
+        let rows = r.permutation(x.rows)
+        return estimate_bandwidth(x.select_rows(rows[..sample]), share, 0, seed)?
+    }
+    let place = std.num.max((x.rows.to_f64() * share).to_u64(), 1) - 1
+    let reference = sanguine.distance.Reference.new(x, .SquaredEuclidean)?
+    reference.check(x)?
+    let size = sanguine.parallel.block_rows(x.rows * (x.cols + 4))
+    let parts = std.tasks.par_map([b for b in 0..(x.rows + size - 1) / size]) { b =>
+        let (sum, far) = (0.0f64, Vec.filled(x.rows, 0.0f64))
+        for i in b * size..std.num.min((b + 1) * size, x.rows) {
+            reference.measure(x, i, 1, mut far)
+            sum += sanguine.stats.select(mut far, place).sqrt()
+        }
+        sum
+    }
+    sanguine.kernel.sum(parts) / x.rows.to_f64()
+}

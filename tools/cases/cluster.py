@@ -43,3 +43,8 @@ def DBSCAN():
 def dbscan_function():
     x = clumps(20_000, 3, 8)
     return lambda: cluster.dbscan(x, eps=0.4)[1]
+
+@case("3000 rows, 3 columns", features=['cluster.estimate_bandwidth'], tolerance=1e-9)
+def estimate_bandwidth():
+    x = clumps(3000, 3, 8)
+    return lambda: [cluster.estimate_bandwidth(x)]
