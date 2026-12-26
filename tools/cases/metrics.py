@@ -132,3 +132,8 @@ def hamming_loss():
 def balanced_accuracy_score():
     y_true, y_pred = label_pair(100_000, 10)
     return lambda: metrics.balanced_accuracy_score(y_true, y_pred)
+
+@case("100000 labels in 10 classes", features=['metrics.cohen_kappa_score'], tolerance=1e-12)
+def cohen_kappa_score():
+    y_true, y_pred = label_pair(100_000, 10)
+    return lambda: metrics.cohen_kappa_score(y_true, y_pred, weights="quadratic")

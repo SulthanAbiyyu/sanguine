@@ -67,3 +67,31 @@ pub fn balanced_accuracy_score(y_true: [f64], y_pred: [f64], weights: [f64], adj
     let chance = 1.0 / recalls.len().to_f64()
     (score - chance) / (1.0 - chance)
 }
+
+/// How much a disagreement between two raters costs, given how far apart the classes are.
+@derive(Copy, Eq)
+pub enum Disagreement { Equal, Linear, Quadratic }
+
+/// Agreement between two raters beyond chance. NaN when both always use one and the same label.
+/// sklearn: metrics.cohen_kappa_score
+pub fn cohen_kappa_score(y1: [f64], y2: [f64], weights: [f64], disagreement: Disagreement) -> f64 fails { sanguine.Error } {
+    let counts = confusion_matrix(y1, y2, [], weights)?
+    let rows = row_sums(counts)
+    let columns = column_sums(counts)
+    let total = sanguine.kernel.sum(rows)
+    let observed = 0.0
+    let expected = 0.0
+    for i in 0..counts.rows {
+        for j in 0..counts.cols {
+            let distance = (i.to_f64() - j.to_f64()).abs()
+            let cost = match disagreement {
+                .Equal => if i == j { 0.0 } else { 1.0 }
+                .Linear => distance
+                .Quadratic => distance * distance
+            }
+            observed += cost * counts.at(i, j)
+            expected += cost * columns[i] * rows[j] / total
+        }
+    }
+    1.0 - observed / expected
+}

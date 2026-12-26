@@ -38,3 +38,11 @@ test "balanced_accuracy_score matches scikit-learn" {
     assert close(balanced_accuracy_score(LABELS, GUESSES, LABEL_WEIGHTS, false)?, 0.6692307692307692)
     assert close(balanced_accuracy_score(LABELS, GUESSES, [], true)?, 0.5)
 }
+
+test "cohen_kappa_score matches scikit-learn" {
+    assert close(cohen_kappa_score(LABELS, GUESSES, [], .Equal)?, 0.4418604651162791)
+    assert close(cohen_kappa_score(LABELS, GUESSES, LABEL_WEIGHTS, .Equal)?, 0.40808469682386916)
+    assert close(cohen_kappa_score(LABELS, GUESSES, [], .Linear)?, 0.5862068965517242)
+    assert close(cohen_kappa_score(LABELS, GUESSES, [], .Quadratic)?, 0.7272727272727273)
+    assert cohen_kappa_score([1.0, 1.0], [1.0, 1.0], [], .Equal)?.is_nan()
+}
