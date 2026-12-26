@@ -38,11 +38,16 @@ pub fn randomized_range_finder(x: sanguine.Matrix, size: u64, rounds: u64, seed:
 /// The `count` largest singular values and their vectors, much faster than a full decomposition.
 /// sklearn: utils.extmath.randomized_svd
 pub fn randomized_svd(x: sanguine.Matrix, count: u64, seed: u64) -> sanguine.linalg.Svd needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let few = count.to_f64() < 0.1 * std.num.min(x.rows, x.cols).to_f64()
+    randomized_svd_in(x, count, if few { 7 } else { 4 }, seed)?
+}
+
+/// `randomized_svd` that multiplies by `x` and back a given number of times.
+pub fn randomized_svd_in(x: sanguine.Matrix, count: u64, rounds: u64, seed: u64) -> sanguine.linalg.Svd needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let short = std.num.min(x.rows, x.cols)
     if count == 0 || count > short { fail .InvalidParameter { name: "count" } }
     let turned = x.rows < x.cols
     let work = if turned { x.transpose() } else { x.clone() }
-    let rounds: u64 = if count.to_f64() < 0.1 * short.to_f64() { 7 } else { 4 }
     let q = randomized_range_finder(work, std.num.min(count + 10, short), rounds, seed)?
     let small = sanguine.Matrix.zeros(q.cols, work.cols)
     sanguine.linalg.Products.multiply(q.cols, work.rows, work.cols, q.data, .Flipped, work.data, .AsStored, mut small.data)
