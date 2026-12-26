@@ -50,3 +50,8 @@ def BaggingRegressor():
     x, y = hills(20_000, 20)
     y = stepped(y)
     return lambda: ensemble.BaggingRegressor(random_state=0).fit(x, y).predict(x)
+
+@case("20000 rows, 20 columns, 3 classes, 50 trees with one question, fit and predict", features=['ensemble.AdaBoostClassifier'], tolerance=1e-6)
+def AdaBoostClassifier():
+    x, y = valleys(20_000, 20)
+    return lambda: ensemble.AdaBoostClassifier(random_state=0).fit(x, y).predict_proba(x)

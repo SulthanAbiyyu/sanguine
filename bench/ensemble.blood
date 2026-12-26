@@ -75,3 +75,10 @@ fn BaggingRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Erro
  let got = m.train<sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, y, [], { b => count_tree(b.x, b.y, b.weights, .None, b.seed)? }, { m, a => sanguine.Matrix { rows: a.rows, cols: 1, data: m.predict(a)? } })?
  got.mean<sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, { m, a => sanguine.Matrix { rows: a.rows, cols: 1, data: m.predict(a)? } })?.data.clone() }?
 }
+
+fn AdaBoostClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = valleys(20_000, 20)
+    c.run() { let m = sanguine.ensemble.AdaBoostClassifier {}
+ let got = m.train<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, y, [], { a, b, w, s => sort_tree(a, b, w, .Some(1), s)? }, { m, a => m.predict(a)? })?
+ got.predict_proba<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, .None, { m, a => m.predict(a)? })?.data.clone() }?
+}

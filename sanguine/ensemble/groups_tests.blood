@@ -102,3 +102,33 @@ test "BaggingRegressor matches scikit-learn" {
         assert near(near_by.mean<sanguine.neighbors.KNeighborsRegressor, sanguine.Error>(t.q, { m, a => sanguine.Matrix { rows: a.rows, cols: 1, data: m.predict(a)? } })?.data, [0.13107638888888892, 0.7508680555555555, 3.107638888888889, 1.704861111111111, 2.7265625, -0.40277777777777785, 2.3489583333333335, 3.0251736111111107, -0.37760416666666674], 1e-10)
     }
 }
+
+test "AdaBoostClassifier matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let t = groups()
+        {
+            let m = AdaBoostClassifier { count: 12, seed: 7 }
+            let got = m.train<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(t.x, t.u, [], { a, b, w, s => sort_tree(a, b, w, .Some(1), s)? }, { m, a => m.predict(a)? })?
+            assert near(got.weights, [1.0986122886681098, 1.2992829841302616, 0.9873866535578855, 1.1512560221535324, 0.829401606362921, 0.893340773483956, 0.5754831803371909, 0.6547797622244872, 0.826576467816737, 0.9279341184860995, 0.8844532447949727, 0.816818932943757], 1e-9) && near(got.errors, [0.5, 0.44999999999999984, 0.5277777777777778, 0.48684210526315774, 0.5668991183697066, 0.5511384389854066, 0.6278791649052339, 0.6091718652220559, 0.5675926275871748, 0.5425662594049281, 0.5533360657519354, 0.5699858340409748], 1e-10)
+            assert near(got.decision_function<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(t.q, .None, { m, a => m.predict(a)? })?.data, [0.04143178178668083, 0.06582939903138567, -0.3333333333333333, 0.22607215251526688, 0.1502564095325737, 0.06582939903138567, -0.3333333333333333, 0.1172475247693741, 0.0071043918944972105, -0.10495382126527711, 0.20931942899706626, -0.11146999962628623, 0.2497593304243829, 0.06582939903138567, -0.3333333333333333, 0.017744603877564855, 0.2497593304243829, 0.06582939903138567, -0.3333333333333333, 0.017744603877564855, -0.09239852899731202, -0.2632293542773029, 0.20931942899706626, 0.14630845427754868, 0.1502564095325737, 0.06582939903138567, -0.3333333333333333, 0.1172475247693741, 0.2497593304243829, 0.06582939903138567, -0.3333333333333333, 0.017744603877564855, -0.09239852899731202, -0.02990957730262512, 0.08903835798354275, 0.03326974831639449], 1e-9)
+            assert got.vote<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(t.q, .None, { m, a => m.predict(a)? })? == [3.0, 0.0, 2.0, 0.0, 0.0, 2.0, 0.0, 0.0, 2.0]
+            assert near(got.predict_proba<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(t.q, .None, { m, a => m.predict(a)? })?.data, [0.2528948907084043, 0.2549599540130178, 0.2231964322012764, 0.2689487230773014, 0.2622997562825632, 0.2550209301687759, 0.2232498118014856, 0.25942950174717544, 0.2503560669346135, 0.24117707978565495, 0.26781305594420673, 0.24065379733552478, 0.2710419084146806, 0.2549234936880424, 0.22316451419092492, 0.25087008370635194, 0.2710419084146806, 0.2549234936880424, 0.22316451419092492, 0.25087008370635194, 0.24193909840678876, 0.22854712527152773, 0.26753721754667326, 0.2619765587750104, 0.2622997562825632, 0.2550209301687759, 0.2232498118014856, 0.25942950174717544, 0.2710419084146806, 0.2549234936880424, 0.22316451419092492, 0.25087008370635194, 0.24235535370569875, 0.24745647387547007, 0.2574650583519352, 0.2527231140668959], 1e-9)
+            assert got.vote<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(t.q, .Some(3), { m, a => m.predict(a)? })? == [3.0, 3.0, 2.0, 3.0, 3.0, 2.0, 3.0, 3.0, 3.0]
+        }
+        {
+            let m = AdaBoostClassifier { count: 9, learning_rate: 0.5, seed: 7 }
+            let got = m.train<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(t.x, [v.min(1.0) for v in t.y], t.w, { a, b, w, s => sort_tree(a, b, w, .Some(1), s)? }, { m, a => m.predict(a)? })?
+            assert near(got.weights, [1.0397207708399179, 0.519860385419959, 0.4935037579289701, 0.31338036479945075, 0.2345848185076348, 0.23779468133608003, 0.2018574876225543, 0.3734785705998275, 0.2103683866108388], 1e-9) && near(got.errors, [0.1111111111111111, 0.2612038749637414, 0.27150355434023593, 0.34824539487948986, 0.3848127982117886, 0.38329417249878944, 0.4004201053039126, 0.32148468569977445, 0.396340460223375], 1e-10)
+            assert near(got.decision_function<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(t.q, .None, { m, a => m.predict(a)? })?.data, [0.9737249995255685, 0.5615594610786588, 1.5183485954274356, 0.5615594610786588, 0.5615594610786588, 1.5183485954274356, 0.5615594610786588, 0.5615594610786588, 1.5183485954274356], 1e-9)
+            assert got.vote<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(t.q, .None, { m, a => m.predict(a)? })? == [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+            assert near(got.predict_proba<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(t.q, .None, { m, a => m.predict(a)? })?.data, [0.2741386537407915, 0.7258613462592085, 0.36318670735428266, 0.6368132926457173, 0.17970482586006378, 0.8202951741399362, 0.36318670735428266, 0.6368132926457173, 0.36318670735428266, 0.6368132926457173, 0.17970482586006378, 0.8202951741399362, 0.36318670735428266, 0.6368132926457173, 0.36318670735428266, 0.6368132926457173, 0.17970482586006378, 0.8202951741399362], 1e-9)
+            assert got.vote<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(t.q, .Some(3), { m, a => m.predict(a)? })? == [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+        }
+        // A tree that needs one question makes no mistake, so one is enough.
+        let m = AdaBoostClassifier {}
+        let easy = m.train<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(t.x, [if t.x.at(i, 0) > 0.0 { 1.0 } else { 0.0 } for i in 0u64..60], [], { a, b, w, s => sort_tree(a, b, w, .Some(1), s)? }, { m, a => m.predict(a)? })?
+        assert easy.models.len() == 1 && easy.errors == [0.0]
+        m.learning_rate = 0.0
+        assert (try m.train<sanguine.tree.DecisionTreeClassifier, sanguine.Error>(t.x, t.y, [], { a, b, w, s => sort_tree(a, b, w, .Some(1), s)? }, { m, a => m.predict(a)? })).is_err()
+    }
+}

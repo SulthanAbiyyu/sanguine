@@ -218,3 +218,104 @@ pub fn BaggingRegressor.train<M, E>(m: BaggingRegressor, x: sanguine.Matrix, y: 
     }
     out
 }
+
+/// Models that were trained one after another, and how much each of them counts.
+pub struct Boosted<M> {
+    pub models: Vec<M> = []
+    pub weights: Vec<f64> = []
+    pub errors: Vec<f64> = []
+    pub classes: Vec<f64> = []
+}
+
+/// Trains models one after another, where rows that the last one got wrong count more for the next.
+/// sklearn: ensemble.AdaBoostClassifier
+pub struct AdaBoostClassifier {
+    /// The most models to train.
+    pub count: u64 = 50
+    pub learning_rate: f64 = 1.0
+    pub seed: u64 = 0
+}
+
+priv fn starting_weights(rows: u64, weights: [f64], count: u64, rate: f64) -> Vec<f64> fails { sanguine.Error } {
+    if count == 0 { fail .InvalidParameter { name: "count" } }
+    if !(rate > 0.0) { fail .InvalidParameter { name: "learning_rate" } }
+    sanguine.linear_model.check_weights(rows, weights)?
+    let sum = sanguine.kernel.total_weight(rows, weights)
+    if weights.is_empty() { Vec.filled(rows, 1.0 / sum) } else { [w / sum for w in weights] }
+}
+
+/// Keeps weights from vanishing by rounding.
+priv fn lift(mut weights: [f64], original: [f64]) { for i in 0..weights.len() { weights[i] = if original[i] == 0.0 { 0.0 } else { weights[i].max(std.f64.EPSILON) } } }
+
+/// `fit` gets rows, targets, weights and a seed for models that are random themselves.
+pub fn AdaBoostClassifier.train<M, E>(m: AdaBoostClassifier, x: sanguine.Matrix, y: [f64], weights: [f64], fit: (sanguine.Matrix, Vec<f64>, Vec<f64>, u64) -> M fails E, predict: (M, sanguine.Matrix) -> Vec<f64> fails E) -> Boosted<M> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.rows, y.len())?
+    let first = starting_weights(x.rows, weights, m.count, m.learning_rate)?
+    let own = first.clone()
+    let r = sanguine.random.State.seeded(m.seed)
+    let out = Boosted<M> { classes: sanguine.labels.distinct(y)? }
+    let k = out.classes.len().to_f64()
+    for round in 0..m.count {
+        lift(mut own, first)
+        let model = fit(x, y.to_vec(), own.clone(), r.below(2147483647))?
+        let guesses = predict(model, x)?
+        sanguine.check_paired(x.rows, guesses.len())?
+        let (wrong, all) = (0.0f64, sanguine.kernel.sum(own))
+        for i in 0..y.len() { if guesses[i] != y[i] { wrong += own[i] } }
+        let error = wrong / all
+        if error >= 1.0 - 1.0 / k {
+            // No better than guessing.
+            if out.models.is_empty() { fail sanguine.Error.InvalidTarget }
+            break
+        }
+        out.models.push(model)
+        out.errors.push(error)
+        if error <= 0.0 {
+            out.weights.push(1.0)
+            break
+        }
+        let weight = m.learning_rate * (((1.0 - error) / error).ln() + (k - 1.0).ln())
+        out.weights.push(weight)
+        if round + 1 == m.count { break }
+        let factor = weight.exp()
+        for i in 0..y.len() { if guesses[i] != y[i] { own[i] *= factor } }
+        let sum = sanguine.kernel.sum(own)
+        if !(sum > 0.0 && sum < std.f64.INFINITY) { break }
+        for v in mut own { v = v / sum }
+    }
+    out
+}
+
+/// A column per class, or a single one for two classes. Uses the first `count` models, or all.
+pub fn Boosted.decision_function<M, E>(b: Boosted<M>, x: sanguine.Matrix, count: Option<u64>, predict: (M, sanguine.Matrix) -> Vec<f64> fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
+    let (k, used) = (b.classes.len(), std.num.min(count ?? b.models.len(), b.models.len()))
+    if k == 0 || used == 0 { fail sanguine.Error.NotFitted }
+    let out = sanguine.Matrix.zeros(x.rows, k)
+    if k == 1 { return out }
+    for t in 0..used {
+        let guesses = predict(b.models[t], x)?
+        sanguine.check_paired(x.rows, guesses.len())?
+        let (yes, no) = (b.weights[t], -b.weights[t] / (k - 1).to_f64())
+        for i in 0..x.rows { for c in 0..k { out.data[i * k + c] += if guesses[i] == b.classes[c] { yes } else { no } } }
+    }
+    let sum = sanguine.kernel.sum(b.weights[..used])
+    for v in mut out.data { v = v / sum }
+    if k == 2 { sanguine.Matrix { rows: x.rows, cols: 1, data: [out.at(i, 1) - out.at(i, 0) for i in 0..x.rows] } } else { out }
+}
+
+/// The chances of each class, from the decisions.
+pub fn Boosted.predict_proba<M, E>(b: Boosted<M>, x: sanguine.Matrix, count: Option<u64>, predict: (M, sanguine.Matrix) -> Vec<f64> fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
+    let told = b.decision_function<M, E>(x, count, predict)?
+    let k = b.classes.len()
+    let out = if k == 2 { sanguine.Matrix.zeros(x.rows, 2) } else { told.clone() }
+    for i in 0..x.rows {
+        for c in 0..k { out.set(i, c, if k == 2 { (if c == 0 { -0.5 } else { 0.5 }) * told.at(i, 0) } else if k == 1 { 0.0 } else { told.at(i, c) / (k - 1).to_f64() }) }
+    }
+    sanguine.scores.to_shares(mut out)
+    out
+}
+
+pub fn Boosted.vote<M, E>(b: Boosted<M>, x: sanguine.Matrix, count: Option<u64>, predict: (M, sanguine.Matrix) -> Vec<f64> fails E) -> Vec<f64> fails { sanguine.Error, E } {
+    let told = b.decision_function<M, E>(x, count, predict)?
+    if b.classes.len() == 2 { [if v > 0.0 { b.classes[1] } else { b.classes[0] } for v in told.data] } else { sanguine.scores.leaders(told, b.classes) }
+}
