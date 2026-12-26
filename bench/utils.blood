@@ -25,3 +25,7 @@ fn shuffle(mut c: Case) fails { sanguine.Error } {
 fn sample_without_replacement(mut c: Case) fails { sanguine.Error } {
     c.run() { [v.to_f64() for v in sanguine.utils.sample_without_replacement(1_000_000, 5_000, 0)?] }?
 }
+
+fn gen_batches(mut c: Case) {
+    c.run() { [to.to_f64() for (_, to) in sanguine.utils.gen_batches(1_000_000, 10, 0)] }
+}

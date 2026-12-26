@@ -20,3 +20,9 @@ test "sample_without_replacement draws the same numbers as scikit-learn" {
     assert sample_without_replacement(200, 199, 0)?[..5] == [0, 1, 2, 3, 4]
     assert try { sample_without_replacement(3, 4, 0)? } is .Err(.InvalidParameter { .. })
 }
+
+test "gen_batches joins a short last batch" {
+    assert gen_batches(7, 3, 0) == [(0, 3), (3, 6), (6, 7)]
+    assert gen_batches(7, 3, 2) == [(0, 3), (3, 7)]
+    assert gen_batches(0, 3, 0).is_empty()
+}

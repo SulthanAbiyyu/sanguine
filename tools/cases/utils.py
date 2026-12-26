@@ -29,3 +29,8 @@ def shuffle():
 def sample_without_replacement():
     pass
     return lambda: utils.random.sample_without_replacement(1_000_000, 5_000, random_state=0)
+
+@case("100000 batches", features=['utils.gen_batches'], tolerance=1e-12)
+def gen_batches():
+    pass
+    return lambda: [s.stop for s in utils.gen_batches(1_000_000, 10)]

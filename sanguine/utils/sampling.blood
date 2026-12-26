@@ -52,3 +52,18 @@ pub fn sample_without_replacement(population: u64, count: u64, seed: u64) -> Vec
     }
     out
 }
+
+/// Cuts `0..n` into ranges of `size`. A last range that would be shorter than `least` joins the one
+/// before it.
+/// sklearn: utils.gen_batches
+pub fn gen_batches(n: u64, size: u64, least: u64) -> Vec<(u64, u64)> requires size > 0 {
+    let out: Vec<(u64, u64)> = Vec.with_capacity(n / size + 1)
+    let start: u64 = 0
+    while start < n {
+        let end = start + size
+        if end + least > n { end = n }
+        out.push((start, end))
+        start = end
+    }
+    out
+}
