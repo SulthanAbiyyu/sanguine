@@ -185,3 +185,32 @@ pub fn completeness_score(y_true: [f64], y_pred: [f64]) -> f64 fails { sanguine.
 pub fn v_measure_score(y_true: [f64], y_pred: [f64], beta: f64) -> f64 fails { sanguine.Error } {
     homogeneity_completeness_v_measure(y_true, y_pred, beta)?.v_measure
 }
+
+/// How to combine the entropies of the two groupings.
+@derive(Copy, Eq)
+pub enum EntropyMean {
+    Min
+    Geometric
+    Arithmetic
+    Max
+}
+
+priv fn mean_entropy(table: Overlap, mean: EntropyMean) -> f64 {
+    let a = entropy(table.row_totals, table.samples)
+    let b = entropy(table.col_totals, table.samples)
+    match mean {
+        .Min => std.f64.min(a, b)
+        .Geometric => (a * b).sqrt()
+        .Arithmetic => (a + b) / 2.0
+        .Max => std.f64.max(a, b)
+    }
+}
+
+/// Mutual information over a mean of the two entropies, so that equal groupings score 1.
+/// sklearn: metrics.normalized_mutual_info_score
+pub fn normalized_mutual_info_score(y_true: [f64], y_pred: [f64], mean: EntropyMean) -> f64 fails { sanguine.Error } {
+    let table = overlap(y_true, y_pred)?
+    if table.row_totals.len() == 1 && table.col_totals.len() == 1 { return 1.0 }
+    let shared = shared_information(table)
+    if shared == 0.0 { 0.0 } else { shared / mean_entropy(table, mean) }
+}

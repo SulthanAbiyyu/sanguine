@@ -81,3 +81,13 @@ test "v_measure_score matches scikit-learn" {
     assert close(v_measure_score(GROUPS, OTHER_GROUPS, 1.0)?, 0.5636355530993448)
     assert v_measure_score(HALVES, ALTERNATING, 1.0)? == 0.0
 }
+
+test "normalized_mutual_info_score matches scikit-learn" {
+    assert close(normalized_mutual_info_score(GROUPS, OTHER_GROUPS, .Arithmetic)?, 0.5636355530993448)
+    let split: [f64; 4] = [0.0, 1.0, 2.0, 3.0]
+    assert close(normalized_mutual_info_score(HALVES, split, .Min)?, 1.0)
+    assert close(normalized_mutual_info_score(HALVES, split, .Geometric)?, 0.7071067811865476)
+    assert close(normalized_mutual_info_score(HALVES, split, .Arithmetic)?, 0.6666666666666666)
+    assert close(normalized_mutual_info_score(HALVES, split, .Max)?, 0.5)
+    assert normalized_mutual_info_score(ONE_GROUP, ONE_GROUP, .Max)? == 1.0
+}

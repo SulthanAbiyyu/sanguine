@@ -342,3 +342,8 @@ fn v_measure_score(mut c: Case) fails { sanguine.Error } {
     let (y_true, y_pred) = label_pair(100_000, 10)
     c.run() { [sanguine.metrics.v_measure_score(y_true, y_pred, 1.0)?] }?
 }
+
+fn normalized_mutual_info_score(mut c: Case) fails { sanguine.Error } {
+    let (y_true, y_pred) = label_pair(100_000, 10)
+    c.run() { [sanguine.metrics.normalized_mutual_info_score(y_true, y_pred, .Arithmetic)?] }?
+}
