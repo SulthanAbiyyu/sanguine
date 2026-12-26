@@ -1,0 +1,356 @@
+/// Counting the terms of texts.
+namespace sanguine.feature_extraction
+
+/// A number of texts, or a share of all of them.
+@derive(Copy)
+pub enum Amount {
+    Count(u64)
+    Share(f64)
+}
+
+priv fn Amount.of(a: Amount, all: u64) -> f64 { match a { .Count(n) => n.to_f64(), .Share(s) => s * all.to_f64() } }
+
+/// Turns texts into the counts of their terms, a column per term in the order of their code points.
+///
+/// Instead of a regular expression for words there is `Terms.By`, which takes any function. Texts are `str`,
+/// so they are UTF-8 already.
+/// sklearn: feature_extraction.text.CountVectorizer
+pub struct CountVectorizer {
+    pub reading: Reading = Reading {}
+    /// Terms that are in fewer texts, or in more, are left out.
+    pub least: Amount = .Count(1)
+    pub most: Amount = .Share(1.0)
+    /// Keeps only this many terms, the ones that come up most often. The first in order win a tie.
+    pub max_terms: Option<u64> = .None
+    /// Whether every term that is there counts once.
+    pub binary: bool = false
+    /// The terms, by column. Empty to learn them.
+    pub given: Vec<str> = []
+    /// The column of every term.
+    pub vocabulary: Map<str, u64> = Map.new()
+}
+
+/// Counts as sparse rows. The columns of a row come in the order in which their terms do.
+priv struct Tally {
+    starts: Vec<u64>
+    places: Vec<u64>
+    counts: Vec<u64>
+}
+
+/// Counts one more term in the row that starts at `start`. `seat` says where the count of a column is, plus one. It is from
+/// an earlier row unless it is past the start of this one.
+@inline
+priv fn Tally.add(mut t: Tally, mut seat: Vec<u64>, start: u64, column: u64) {
+    if seat[column] > start {
+        t.counts[seat[column] - 1] += 1
+        return
+    }
+    t.places.push(column)
+    t.counts.push(1)
+    seat[column] = t.places.len()
+}
+
+/// Terms and counts of some of the texts. A place is the position of the term in `vocabulary`.
+priv struct Learned {
+    vocabulary: Map<str, u64>
+    tally: Tally
+}
+
+/// Counts the terms of the texts of a part. New ones get the next column.
+priv fn learn(r: Reader, texts: [str], part: (u64, u64)) -> Learned {
+    let vocabulary: Map<str, u64> = Map.new()
+    let out = Tally { starts: [0], places: [], counts: [] }
+    let seat: Vec<u64> = []
+    for i in part.0..part.1 {
+        let found = read_terms(r, texts, i)
+        let start = out.places.len()
+        for (from, to) in found.spans {
+            let column = vocabulary.update_or_insert_str(found.text[from..to], || 0u64, { mut _ => () })
+            if column == seat.len() { seat.push(0) }
+            out.add(mut seat, start, column)
+        }
+        out.starts.push(out.places.len())
+    }
+    Learned { vocabulary, tally: out }
+}
+
+/// Counts the terms of the texts of a part that have a column in `vocabulary`.
+priv fn tally(r: Reader, texts: [str], part: (u64, u64), vocabulary: Map<str, u64>) -> Tally {
+    let out = Tally { starts: [0], places: [], counts: [] }
+    let seat = Vec.filled(vocabulary.len(), 0u64)
+    for i in part.0..part.1 {
+        let found = read_terms(r, texts, i)
+        let start = out.places.len()
+        for (from, to) in found.spans {
+            if vocabulary.index_of_str_opt(found.text[from..to]) is .Some(column) { out.add(mut seat, start, column) }
+        }
+        out.starts.push(out.places.len())
+    }
+    out
+}
+
+/// Rows with their columns in order. `column` gives the new column of each old one, or `NOWHERE`.
+priv fn Tally.sorted(t: Tally, column: [u64], cols: u64, binary: bool) -> sanguine.Sparse {
+    let starts: Vec<u64> = Vec.with_capacity(t.starts.len())
+    starts.push(0)
+    let places: Vec<u64> = Vec.with_capacity(t.places.len())
+    let values: Vec<f64> = Vec.with_capacity(t.places.len())
+    let row: Vec<u64> = []
+    for i in 0..t.starts.len() - 1 {
+        row.clear()
+        for k in t.starts[i]..t.starts[i + 1] {
+            let c = column[t.places[k]]
+            // The column in the upper half, so that sorting numbers sorts columns.
+            if c != NOWHERE { row.push((c << 32) | std.num.min(t.counts[k], 0xffff_ffff)) }
+        }
+        row.sort()
+        for v in row {
+            places.push(v >> 32)
+            values.push(if binary { 1.0 } else { (v & 0xffff_ffff).to_f64() })
+        }
+        starts.push(places.len())
+    }
+    sanguine.Sparse { rows: t.starts.len() - 1, cols, starts, places, values }
+}
+
+/// Cuts texts into parts that are worth a thread each.
+priv fn parts_of(texts: [str]) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let (start, bytes) = (0u64, 0u64)
+    for i in 0..texts.len() {
+        bytes += texts[i].len()
+        if bytes >= PART_BYTES || i + 1 == texts.len() {
+            out.push((start, i + 1))
+            start = i + 1
+            bytes = 0
+        }
+    }
+    out
+}
+
+priv const PART_BYTES: u64 = 100_000
+
+/// Puts the rows of all parts under each other.
+priv fn stacked(parts: [sanguine.Sparse], cols: u64) -> sanguine.Sparse {
+    let count: u64 = 0
+    for p in parts { count += p.values.len() }
+    let out = sanguine.Sparse { rows: 0, cols, starts: [0], places: Vec.with_capacity(count), values: Vec.with_capacity(count) }
+    for p in parts {
+        let before = out.places.len()
+        for i in 1..p.rows + 1 { out.starts.push(before + p.starts[i]) }
+        out.places.append_copy(p.places)
+        out.values.append_copy(p.values)
+        out.rows += p.rows
+    }
+    out
+}
+
+priv const NOWHERE: u64 = 0xffff_ffff_ffff_ffff
+
+/// Learns the terms of `texts` and counts them.
+pub fn CountVectorizer.fit_transform(mut m: CountVectorizer, texts: [str]) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let reader = reader_of(m.reading, texts)?
+    if !m.given.is_empty() {
+        let vocabulary: Map<str, u64> = Map.with_capacity(m.given.len())
+        for i in 0..m.given.len() { vocabulary.insert_str_view(m.given[i], i) }
+        if vocabulary.len() != m.given.len() { fail .InvalidParameter { name: "given" } }
+        m.vocabulary = vocabulary
+        return m.transform(texts)?
+    }
+    let learned = std.tasks.par_map(parts_of(texts)) { p => learn(reader, texts, p) }
+    // One vocabulary for all parts, and the column in it of every term of a part.
+    let vocabulary: Map<str, u64> = Map.new()
+    let columns: Vec<Vec<u64>> = Vec.with_capacity(learned.len())
+    for part in learned { columns.push([vocabulary.update_or_insert_str(name, || 0u64, { mut _ => () }) for name in part.vocabulary.keys_view()]) }
+    if vocabulary.is_empty() { fail .Empty }
+    let (least, most) = (m.least.of(texts.len()), m.most.of(texts.len()))
+    if most < least { fail .InvalidParameter { name: "least" } }
+    // How many texts have a term, and how often it comes up.
+    let (texts_with, total) = (Vec.filled(vocabulary.len(), 0u64), Vec.filled(vocabulary.len(), 0u64))
+    for p in 0..learned.len() {
+        let t = learned[p].tally.places.len()
+        for k in 0..t {
+            let c = columns[p][learned[p].tally.places[k]]
+            texts_with[c] += 1
+            total[c] += if m.binary { 1 } else { learned[p].tally.counts[k] }
+        }
+    }
+    let names = vocabulary.keys_view()
+    let kept = [k for k in 0..names.len() if texts_with[k].to_f64() >= least && texts_with[k].to_f64() <= most]
+    kept.sort_by({ a, b => std.text.cmp(names[a], names[b]) })
+    if m.max_terms is .Some(limit) {
+        if limit == 0 { fail .InvalidParameter { name: "max_terms" } }
+        if kept.len() > limit {
+            let best = [i for i in 0..kept.len()]
+            best.sort_by({ a, b => if total[kept[a]] != total[kept[b]] { std.Ord.cmp(total[kept[b]], total[kept[a]]) } else { std.Ord.cmp(a, b) } })
+            best.truncate(limit)
+            best.sort()
+            kept = [kept[i] for i in best]
+        }
+    }
+    if kept.is_empty() { fail .Empty }
+    let column = Vec.filled(names.len(), NOWHERE)
+    let final_vocabulary: Map<str, u64> = Map.with_capacity(kept.len())
+    for i in 0..kept.len() {
+        column[kept[i]] = i
+        final_vocabulary.insert_str_view(names[kept[i]], i)
+    }
+    m.vocabulary = final_vocabulary
+    let (cols, binary) = (kept.len(), m.binary)
+    let order = [k for k in 0..learned.len()]
+    stacked(std.tasks.par_map(order) { p => learned[p].tally.sorted([column[c] for c in columns[p]], cols, binary) }, cols)
+}
+
+/// Learns the terms of `texts`.
+pub fn CountVectorizer.fit(mut m: CountVectorizer, texts: [str]) needs { std.tasks.Tasks } fails { sanguine.Error } { let _ = m.fit_transform(texts)? }
+
+/// Counts the terms that have a column. The others are left out.
+pub fn CountVectorizer.transform(m: CountVectorizer, texts: [str]) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if m.vocabulary.is_empty() { fail .NotFitted }
+    let reader = reader_of(m.reading, texts)?
+    tally_parts(reader, texts, m.vocabulary, m.binary)
+}
+
+priv fn tally_parts(r: Reader, texts: [str], vocabulary: Map<str, u64>, binary: bool) -> sanguine.Sparse needs { std.tasks.Tasks } {
+    let n = vocabulary.len()
+    let same = [i for i in 0..n]
+    stacked(std.tasks.par_map(parts_of(texts)) { p => tally(r, texts, p, vocabulary).sorted(same, n, binary) }, n)
+}
+
+/// The term of every column.
+pub fn CountVectorizer.terms(m: CountVectorizer) -> [str] from { m } { m.vocabulary.keys_view() }
+
+/// The terms with a count other than zero, for every row.
+pub fn CountVectorizer.inverse_transform(m: CountVectorizer, x: sanguine.Sparse) -> Vec<Vec<str>> fails { sanguine.Error } {
+    if m.vocabulary.is_empty() { fail .NotFitted }
+    if x.cols != m.vocabulary.len() { fail .Shape { expected: m.vocabulary.len(), actual: x.cols } }
+    let names = m.terms()
+    let out: Vec<Vec<str>> = Vec.with_capacity(x.rows)
+    for i in 0..x.rows {
+        let (places, values) = (x.row_places(i), x.row_values(i))
+        out.push([names[places[k]].clone() for k in 0..places.len() if values[k] != 0.0])
+    }
+    out
+}
+
+/// What every row is divided by.
+@derive(Copy, Eq)
+pub enum RowNorm {
+    /// Nothing.
+    One
+    /// Sum of absolute values.
+    L1
+    /// Square root of the sum of squares.
+    L2
+}
+
+priv fn scale_rows(mut x: sanguine.Sparse, norm: RowNorm) {
+    if norm == .One { return }
+    for i in 0..x.rows {
+        let (from, to) = (x.starts[i], x.starts[i + 1])
+        let total: f64 = 0.0
+        for v in x.values[from..to] { total += if norm == .L1 { v.abs() } else { v * v } }
+        if norm == .L2 { total = total.sqrt() }
+        if total == 0.0 { continue }
+        for k in from..to { x.values[k] /= total }
+    }
+}
+
+/// Weighs counts of terms by how few texts have the term.
+/// sklearn: feature_extraction.text.TfidfTransformer
+pub struct TfidfTransformer {
+    pub norm: RowNorm = .L2
+    /// Whether rare terms weigh more.
+    pub weighs: bool = true
+    /// Acts as if one more text had every term.
+    pub smooth: bool = true
+    /// Whether a count turns into one plus its logarithm.
+    pub sublinear: bool = false
+    /// What every term weighs. Empty without `weighs`.
+    pub idf: Vec<f64> = []
+    pub cols: u64 = 0
+}
+
+pub fn TfidfTransformer.fit(mut m: TfidfTransformer, x: sanguine.Sparse) fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    m.cols = x.cols
+    m.idf = []
+    if !m.weighs { return }
+    let extra: f64 = if m.smooth { 1.0 } else { 0.0 }
+    let texts = Vec.filled(x.cols, extra)
+    for c in x.places { texts[c] += 1.0 }
+    m.idf = [((x.rows.to_f64() + extra) / d).ln() + 1.0 for d in texts]
+}
+
+pub fn TfidfTransformer.transform(m: TfidfTransformer, x: sanguine.Sparse) -> sanguine.Sparse fails { sanguine.Error } {
+    let out = sanguine.Sparse { rows: x.rows, cols: x.cols, starts: x.starts.clone(), places: x.places.clone(), values: x.values.clone() }
+    m.weigh(mut out)?
+    out
+}
+
+/// Like `transform`, but in place.
+pub fn TfidfTransformer.weigh(m: TfidfTransformer, mut x: sanguine.Sparse) fails { sanguine.Error } {
+    if m.cols == 0 { fail .NotFitted }
+    if x.cols != m.cols { fail .Shape { expected: m.cols, actual: x.cols } }
+    if m.sublinear { for v in mut x.values { v = v.ln() + 1.0 } }
+    if m.weighs { for k in 0..x.places.len() { x.values[k] *= m.idf[x.places[k]] } }
+    scale_rows(mut x, m.norm)
+}
+
+/// Turns texts into weighted counts of their terms: `CountVectorizer`, then `TfidfTransformer`.
+/// sklearn: feature_extraction.text.TfidfVectorizer
+pub struct TfidfVectorizer {
+    pub counts: CountVectorizer = CountVectorizer {}
+    pub weights: TfidfTransformer = TfidfTransformer {}
+}
+
+pub fn TfidfVectorizer.fit_transform(mut m: TfidfVectorizer, texts: [str]) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let out = m.counts.fit_transform(texts)?
+    m.weights.fit(out)?
+    m.weights.weigh(mut out)?
+    out
+}
+
+pub fn TfidfVectorizer.fit(mut m: TfidfVectorizer, texts: [str]) needs { std.tasks.Tasks } fails { sanguine.Error } { let _ = m.fit_transform(texts)? }
+
+pub fn TfidfVectorizer.transform(m: TfidfVectorizer, texts: [str]) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let out = m.counts.transform(texts)?
+    m.weights.weigh(mut out)?
+    out
+}
+
+/// The term of every column.
+pub fn TfidfVectorizer.terms(m: TfidfVectorizer) -> [str] from { m } { m.counts.terms() }
+
+/// Counts the terms of texts in a fixed number of columns, without learning them first.
+/// sklearn: feature_extraction.text.HashingVectorizer
+pub struct HashingVectorizer {
+    pub reading: Reading = Reading {}
+    pub hasher: FeatureHasher = FeatureHasher {}
+    /// Whether every column that is there counts as 1.
+    pub binary: bool = false
+    pub norm: RowNorm = .L2
+}
+
+pub fn HashingVectorizer.transform(m: HashingVectorizer, texts: [str]) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
+    check_hasher(m.hasher, texts.len())?
+    let reader = reader_of(m.reading, texts)?
+    let hasher = m.hasher.clone()
+    let parts = std.tasks.par_map(parts_of(texts)) { p =>
+        let (starts, places, values): (Vec<u64>, Vec<u64>, Vec<f64>) = ([0], [], [])
+        for i in p.0..p.1 {
+            let found = read_terms(reader, texts, i)
+            for (from, to) in found.spans {
+                let (c, sign) = place_of(hasher, found.text[from..to])
+                places.push(c)
+                values.push(sign)
+            }
+            starts.push(places.len())
+        }
+        in_order(hasher.cols, starts, places, values)
+    }
+    let out = stacked(parts, m.hasher.cols)
+    if m.binary { for v in mut out.values { v = 1.0 } }
+    scale_rows(mut out, m.norm)
+    out
+}

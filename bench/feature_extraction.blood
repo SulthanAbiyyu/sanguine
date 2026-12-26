@@ -1,0 +1,97 @@
+namespace bench
+
+
+/// `rows` texts of `words` words that are made up of a few letters. Some words come up much more often than others.
+fn made_texts(rows: u64, words: u64) -> Vec<str> {
+    let r = sanguine.random.State.seeded(0)
+    let out: Vec<str> = Vec.with_capacity(rows)
+    for _ in 0..rows {
+        let text = ""
+        for u in r.units(words) {
+            let k = (20_000.0 * (u * u * u)).to_u64() + 26
+            while k > 0 {
+                text.push_byte((97 + k % 26).to_u8())
+                k /= 26
+            }
+            text.push(" ")
+        }
+        out.push(text)
+    }
+    out
+}
+
+fn column_sums(x: sanguine.Sparse) -> Vec<f64> {
+    let out = Vec.filled(x.cols, 0.0f64)
+    for k in 0..x.places.len() { out[x.places[k]] += x.values[k] }
+    out
+}
+
+fn CountVectorizer(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let x = made_texts(2000, 200)
+    c.run() { let m = sanguine.feature_extraction.CountVectorizer {}
+ column_sums(m.fit_transform(x)?) }?
+}
+
+fn TfidfTransformer(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let x = made_texts(2000, 200)
+    let counter = sanguine.feature_extraction.CountVectorizer {}
+    let counts = counter.fit_transform(x)?
+    c.run() { let m = sanguine.feature_extraction.TfidfTransformer {}
+ m.fit(counts)?
+ m.transform(counts)?.values }?
+}
+
+fn TfidfVectorizer(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let x = made_texts(2000, 200)
+    c.run() { let m = sanguine.feature_extraction.TfidfVectorizer {}
+ column_sums(m.fit_transform(x)?) }?
+}
+
+fn DictVectorizer(mut c: Case) fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let (kinds, amounts) = (r.integers(1000, 100_000), r.units(100_000))
+    let x: Vec<Vec<sanguine.feature_extraction.Field>> = [[sanguine.feature_extraction.Field { name: "field${j}", value: if j < 5 { .Text("kind${kinds[i * 10 + j]}") } else { .Number(amounts[i * 10 + j] + 1.0) } } for j in 0u64..10] for i in 0u64..10_000]
+    c.run() { let m = sanguine.feature_extraction.DictVectorizer {}
+ m.fit_transform(x)?.values }?
+}
+
+fn FeatureHasher(mut c: Case) fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let (kinds, amounts) = (r.integers(1000, 100_000), r.units(100_000))
+    let x: Vec<Vec<sanguine.feature_extraction.Field>> = [[sanguine.feature_extraction.Field { name: "field${j}", value: if j < 5 { .Text("kind${kinds[i * 10 + j]}") } else { .Number(amounts[i * 10 + j] + 1.0) } } for j in 0u64..10] for i in 0u64..10_000]
+    c.run() { sanguine.feature_extraction.FeatureHasher {}.transform(x)?.values }?
+}
+
+fn HashingVectorizer(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let x = made_texts(2000, 200)
+    c.run() { sanguine.feature_extraction.HashingVectorizer {}.transform(x)?.values }?
+}
+
+fn extract_patches_2d(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.feature_extraction.Image { rows: 200, cols: 200, values: r.units(40_000) }
+    c.run() { sanguine.feature_extraction.extract_patches_2d(x, 8, 8, .None, 0)?.values }?
+}
+
+fn reconstruct_from_patches_2d(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.feature_extraction.Image { rows: 200, cols: 200, values: r.units(40_000) }
+    let p = sanguine.feature_extraction.extract_patches_2d(x, 8, 8, .None, 0)?
+    c.run() { sanguine.feature_extraction.reconstruct_from_patches_2d(p, 200, 200)?.values }?
+}
+
+fn PatchExtractor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = [sanguine.feature_extraction.Image { rows: 60, cols: 60, values: r.units(3600) } for _ in 0u64..20]
+    c.run() { sanguine.feature_extraction.PatchExtractor { size: .Some((8, 8)) }.transform(x)?.values }?
+}
+
+fn img_to_graph(mut c: Case) fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.feature_extraction.Image { rows: 200, cols: 200, values: r.units(40_000) }
+    c.run() { sanguine.feature_extraction.img_to_graph(x, [])?.values }?
+}
+
+fn grid_to_graph(mut c: Case) fails { sanguine.Error } {
+    c.run() { sanguine.feature_extraction.grid_to_graph(200, 200, 1, [])?.values }?
+}

@@ -1,0 +1,150 @@
+/// Pieces of images, and images as graphs.
+namespace sanguine.feature_extraction
+
+/// An image, row by row. The channels of a pixel are next to each other.
+pub struct Image {
+    pub rows: u64
+    pub cols: u64
+    pub channels: u64 = 1
+    pub values: Vec<f64>
+}
+
+/// Small images of the same size, one after the other.
+pub struct Patches {
+    pub count: u64
+    pub rows: u64
+    pub cols: u64
+    pub channels: u64
+    pub values: Vec<f64>
+}
+
+priv fn check_image(m: Image) fails { sanguine.Error } {
+    let size = m.rows * m.cols * m.channels
+    if size == 0 { fail .Empty }
+    if m.values.len() != size { fail .Shape { expected: size, actual: m.values.len() } }
+}
+
+/// How many patches to take out of `all`.
+priv fn how_many(most: Option<Amount>, all: u64) -> u64 fails { sanguine.Error } {
+    match most {
+        .None => all,
+        .Some(.Count(n)) => {
+            if n == 0 { fail .InvalidParameter { name: "most" } }
+            std.num.min(n, all)
+        }
+        .Some(.Share(s)) => {
+            if !(s > 0.0 && s < 1.0) { fail .InvalidParameter { name: "most" } }
+            (s * all.to_f64()).to_u64()
+        }
+    }
+}
+
+/// How many patches of `rows` by `cols` pixels to take out of an image.
+priv fn patch_count(m: Image, rows: u64, cols: u64, most: Option<Amount>) -> u64 fails { sanguine.Error } {
+    check_image(m)?
+    if rows == 0 || rows > m.rows { fail .InvalidParameter { name: "rows" } }
+    if cols == 0 || cols > m.cols { fail .InvalidParameter { name: "cols" } }
+    how_many(most, (m.rows - rows + 1) * (m.cols - cols + 1))?
+}
+
+/// Copies the patch with this corner to the start of `out`.
+@inline
+priv fn copy_patch(m: Image, top: u64, left: u64, rows: u64, width: u64, mut out: [f64]) {
+    let stride = m.cols * m.channels
+    for i in 0..rows {
+        let from = (top + i) * stride + left * m.channels
+        std.slice.copy_from(mut out[i * width..(i + 1) * width], m.values[from..from + width])
+    }
+}
+
+/// Fills `out` with `count` patches of one image, drawn at random or all of them.
+priv fn cut(m: Image, rows: u64, cols: u64, count: u64, draws: bool, mut r: sanguine.random.State, mut out: [f64]) needs { std.tasks.Tasks } {
+    let (down, across, width) = (m.rows - rows + 1, m.cols - cols + 1, cols * m.channels)
+    let corners: Vec<(u64, u64)> = []
+    if draws {
+        let (tops, lefts) = (r.integers(down, count), r.integers(across, count))
+        corners = [(tops[k], lefts[k]) for k in 0..count]
+    }
+    let size = rows * width
+    let block = 100_000 / size + 1
+    std.tasks.par_for_chunks_mut(mut out, block * size) { index, mut part =>
+        for k in 0..part.len() / size {
+            let at = index * block + k
+            let (top, left) = if draws { corners[at] } else { (at / across, at % across) }
+            copy_patch(m, top, left, rows, width, mut part[k * size..(k + 1) * size])
+        }
+    }
+}
+
+/// All patches of `rows` by `cols` pixels, from left to right and then down. With `most`, that many at random, where
+/// the same one can come up more than once.
+/// sklearn: feature_extraction.image.extract_patches_2d
+pub fn extract_patches_2d(image: Image, rows: u64, cols: u64, most: Option<Amount>, seed: u64) -> Patches needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(seed)
+    let count = patch_count(image, rows, cols, most)?
+    let values = Vec.filled(count * rows * cols * image.channels, 0.0f64)
+    cut(image, rows, cols, count, most.is_some(), mut r, mut values)
+    Patches { count, rows, cols, channels: image.channels, values }
+}
+
+/// How many patches cover row or column `i`.
+priv fn cover(i: u64, size: u64, all: u64) -> f64 { std.num.min(std.num.min(i + 1, all - i), std.num.min(size, all - size + 1)).to_f64() }
+
+/// Puts all patches of an image back in their places. Every pixel is the mean of the patches that cover it.
+/// sklearn: feature_extraction.image.reconstruct_from_patches_2d
+pub fn reconstruct_from_patches_2d(patches: Patches, rows: u64, cols: u64) -> Image fails { sanguine.Error } {
+    let p = patches
+    if p.rows == 0 || p.rows > rows { fail .InvalidParameter { name: "rows" } }
+    if p.cols == 0 || p.cols > cols { fail .InvalidParameter { name: "cols" } }
+    let (down, across) = (rows - p.rows + 1, cols - p.cols + 1)
+    let (width, stride) = (p.cols * p.channels, cols * p.channels)
+    if p.count != down * across { fail .Shape { expected: down * across, actual: p.count } }
+    if p.values.len() != p.count * p.rows * width { fail .Shape { expected: p.count * p.rows * width, actual: p.values.len() } }
+    let out = Vec.filled(rows * stride, 0.0f64)
+    let at: u64 = 0
+    for top in 0..down {
+        for left in 0..across {
+            for i in top..top + p.rows {
+                let to = i * stride + left * p.channels
+                sanguine.kernel.add_scaled(mut out[to..to + width], 1.0, p.values[at..at + width])
+                at += width
+            }
+        }
+    }
+    for i in 0..rows {
+        for j in 0..cols {
+            let share = cover(i, p.rows, rows) * cover(j, p.cols, cols)
+            for k in 0..p.channels { out[i * stride + j * p.channels + k] /= share }
+        }
+    }
+    Image { rows, cols, channels: p.channels, values: out }
+}
+
+/// Takes patches out of many images of the same size.
+/// sklearn: feature_extraction.image.PatchExtractor
+pub struct PatchExtractor {
+    /// Rows and columns of a patch. A tenth of the image if not given.
+    pub size: Option<(u64, u64)> = .None
+    /// How many patches to take out of every image at random. All if not given.
+    pub most: Option<Amount> = .None
+    pub seed: u64 = 0
+}
+
+pub fn PatchExtractor.transform(m: PatchExtractor, images: [Image]) -> Patches needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if images.is_empty() { fail .Empty }
+    let first = images[0]
+    let (rows, cols) = match m.size { .Some(size) => size, .None => (first.rows / 10, first.cols / 10) }
+    let r = sanguine.random.State.seeded(m.seed)
+    let count = patch_count(first, rows, cols, m.most)?
+    let size = count * rows * cols * first.channels
+    let values = Vec.filled(images.len() * size, 0.0f64)
+    for k in 0..images.len() {
+        let image = images[k]
+        check_image(image)?
+        if image.rows != first.rows { fail .Shape { expected: first.rows, actual: image.rows } }
+        if image.cols != first.cols { fail .Shape { expected: first.cols, actual: image.cols } }
+        if image.channels != first.channels { fail .Shape { expected: first.channels, actual: image.channels } }
+        cut(image, rows, cols, count, m.most.is_some(), mut r, mut values[k * size..(k + 1) * size])
+    }
+    Patches { count: images.len() * count, rows, cols, channels: first.channels, values }
+}

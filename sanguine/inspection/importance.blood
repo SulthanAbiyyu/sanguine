@@ -1,0 +1,62 @@
+/// What a fitted model makes of its columns.
+namespace sanguine.inspection
+
+/// How to shuffle columns.
+pub struct Shuffles {
+    pub repeats: u64 = 5
+    /// How many rows to measure on, drawn at random. All if not given.
+    pub rows: Option<u64> = .None
+    pub seed: u64 = 0
+}
+
+/// How much worse a model gets without what a column says.
+pub struct Importances {
+    /// The mean and the standard deviation of every column's drops.
+    pub mean: Vec<f64>
+    pub deviation: Vec<f64>
+    /// What each shuffle took off the score: a row per column of the data.
+    pub drops: sanguine.Matrix
+}
+
+/// Shuffles one column after the other and looks at how far the score drops. `score` measures the fitted model on rows,
+/// targets and weights; `weights` may be empty.
+/// sklearn: inspection.permutation_importance
+pub fn permutation_importance<E>(x: sanguine.Matrix, y: [f64], weights: [f64], o: Shuffles, score: (sanguine.Matrix, [f64], [f64]) -> f64 fails E) -> Importances fails { sanguine.Error, E } {
+    sanguine.check_paired(x.rows, y.len())?
+    if !weights.is_empty() { sanguine.check_paired(x.rows, weights.len())? }
+    if o.repeats == 0 { fail .InvalidParameter { name: "repeats" } }
+    let base = score(x, y, weights)?
+    // Like scikit-learn: every column sees the same rows in the same orders.
+    let first = sanguine.random.State.seeded(o.seed)
+    let r = sanguine.random.State.seeded(first.below(2_147_483_648))
+    let rows = [i for i in 0..x.rows]
+    if o.rows is .Some(count) {
+        if count == 0 || count > x.rows { fail .InvalidParameter { name: "rows" } }
+        if count < x.rows { rows = sanguine.utils.draw(mut r, x.rows, count)? }
+    }
+    let n = rows.len()
+    let (targets, shares) = ([y[i] for i in rows], if weights.is_empty() { Vec.new<f64>() } else { [weights[i] for i in rows] })
+    // Every shuffle goes on from the one before it, and is applied to a column that is shuffled already.
+    let orders: Vec<Vec<u64>> = Vec.with_capacity(o.repeats)
+    let (order, place) = ([i for i in 0..n], [i for i in 0..n])
+    for _ in 0..o.repeats {
+        let swaps = r.permutation(n)
+        order = [order[s] for s in swaps]
+        place = [place[s] for s in order]
+        orders.push(place.clone())
+    }
+    let moved = x.select_rows(rows)
+    let drops = sanguine.Matrix.zeros(x.cols, o.repeats)
+    for j in 0..x.cols {
+        let column = moved.column(j)
+        for k in 0..o.repeats {
+            for i in 0..n { moved.data[i * x.cols + j] = column[orders[k][i]] }
+            drops.data[j * o.repeats + k] = base - score(moved, targets, shares)?
+        }
+        for i in 0..n { moved.data[i * x.cols + j] = column[i] }
+    }
+    let count = o.repeats.to_f64()
+    let mean = [sanguine.kernel.sum(drops.row(j)) / count for j in 0..x.cols]
+    let deviation = [(sanguine.kernel.sum([(v - mean[j]) * (v - mean[j]) for v in drops.row(j)]) / count).sqrt() for j in 0..x.cols]
+    Importances { mean, deviation, drops }
+}

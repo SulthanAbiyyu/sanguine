@@ -1,0 +1,180 @@
+/// How the answers of a model change with one or two of its columns.
+namespace sanguine.inspection
+
+/// The values to try for some columns.
+pub struct Grid {
+    pub features: Vec<u64>
+    /// Tries from this share of a column's values to that one.
+    pub from: f64 = 0.05
+    pub to: f64 = 0.95
+    /// How many values to try, evenly spaced. A column with fewer different ones has all of them tried.
+    pub steps: u64 = 100
+    /// Columns that have all their values tried, however many there are.
+    pub categorical: Vec<u64> = []
+    /// Values to try instead, a list per feature. Empty lists change nothing.
+    pub given: Vec<Vec<f64>> = []
+}
+
+/// The answers of a model over a grid.
+pub struct Dependence {
+    /// The values that were tried, a list per feature.
+    pub values: Vec<Vec<f64>>
+    /// The mean answers: a row per output and a column per point of the grid. The last feature changes first.
+    pub average: sanguine.Matrix
+    /// The answers for every row of the data: a matrix per output with a row per point of the grid. Empty when the
+    /// answers came from trees.
+    pub individual: Vec<sanguine.Matrix>
+}
+
+/// The value below which a share of sorted `xs` lies, on a straight line between the two nearest.
+priv fn share_of(xs: [f64], share: f64) -> f64 requires xs.len() > 0 {
+    let at = share * (xs.len() - 1).to_f64()
+    let low = at.floor().to_u64()
+    let (a, b, t) = (xs[low], xs[std.num.min(low + 1, xs.len() - 1)], at - at.floor())
+    if t >= 0.5 { b - (b - a) * (1.0 - t) } else { a + (b - a) * t }
+}
+
+/// The values to try for every feature.
+pub fn Grid.axes(g: Grid, x: sanguine.Matrix) -> Vec<Vec<f64>> fails { sanguine.Error } {
+    if g.features.is_empty() || x.rows == 0 { fail .Empty }
+    if !(g.from >= 0.0 && g.from < g.to && g.to <= 1.0) { fail .InvalidParameter { name: "from" } }
+    if g.steps < 2 { fail .InvalidParameter { name: "steps" } }
+    if !g.given.is_empty() && g.given.len() != g.features.len() { fail .Shape { expected: g.features.len(), actual: g.given.len() } }
+    let out: Vec<Vec<f64>> = Vec.with_capacity(g.features.len())
+    for i in 0..g.features.len() {
+        let f = g.features[i]
+        if f >= x.cols { fail .InvalidParameter { name: "features" } }
+        if !g.given.is_empty() && !g.given[i].is_empty() {
+            out.push(g.given[i].clone())
+            continue
+        }
+        // Missing values are not tried.
+        let sorted = [v for v in x.column(f) if v == v]
+        if sorted.is_empty() { fail .NonFinite }
+        sorted.sort_by({ a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+        let different = [sorted[k] for k in 0..sorted.len() if k == 0 || sorted[k] != sorted[k - 1]]
+        if different.len() < g.steps || g.categorical.contains(f) {
+            out.push(different)
+            continue
+        }
+        let (low, high) = (share_of(sorted, g.from), share_of(sorted, g.to))
+        if (low - high).abs() <= 1e-8 + 1e-5 * high.abs() { fail .InvalidParameter { name: "from" } }
+        let step = (high - low) / (g.steps - 1).to_f64()
+        let axis = [low + k.to_f64() * step for k in 0..g.steps]
+        axis[g.steps - 1] = high
+        out.push(axis)
+    }
+    out
+}
+
+/// All combinations of the values, a row each. The last feature changes first.
+pub fn Grid.points(axes: [Vec<f64>]) -> sanguine.Matrix {
+    let rows: u64 = 1
+    for a in axes { rows *= a.len() }
+    let out = sanguine.Matrix.zeros(rows, axes.len())
+    let repeat = rows
+    for j in 0..axes.len() {
+        repeat /= axes[j].len()
+        for i in 0..rows { out.data[i * axes.len() + j] = axes[j][i / repeat % axes[j].len()] }
+    }
+    out
+}
+
+/// How many rows `partial_dependence` asks about at once, at least one point of the grid.
+priv const BATCH_ROWS: u64 = 65_536
+
+/// Sets some columns of all rows to every point of a grid in turn, and takes the mean of what the model answers.
+/// `predict` gives a column per output; for two classes, give only the second one, like scikit-learn does. `weights` may
+/// be empty.
+/// sklearn: inspection.partial_dependence
+pub fn partial_dependence<E>(x: sanguine.Matrix, weights: [f64], grid: Grid, predict: sanguine.Matrix -> sanguine.Matrix fails E) -> Dependence fails { sanguine.Error, E } {
+    if !weights.is_empty() { sanguine.check_paired(x.rows, weights.len())? }
+    let values = grid.axes(x)?
+    let points = Grid.points(values)
+    let total: f64 = if weights.is_empty() { x.rows.to_f64() } else { sanguine.kernel.sum(weights) }
+    if !(total > 0.0) { fail .InvalidParameter { name: "weights" } }
+    // Several points at once, so that a model with threads has enough rows for them.
+    let batch = std.num.max(BATCH_ROWS / x.rows, 1)
+    let moved = sanguine.Matrix.zeros(0, x.cols)
+    let average = sanguine.Matrix.zeros(0, 0)
+    let individual: Vec<sanguine.Matrix> = []
+    let start: u64 = 0
+    while start < points.rows {
+        let count = std.num.min(batch, points.rows - start)
+        if moved.rows != count * x.rows {
+            moved = sanguine.Matrix { rows: count * x.rows, cols: x.cols, data: Vec.with_capacity(count * x.data.len()) }
+            for _ in 0..count { moved.data.append_copy(x.data) }
+        }
+        for p in 0..count {
+            for j in 0..grid.features.len() {
+                let (f, v) = (grid.features[j], points.at(start + p, j))
+                for i in p * x.rows..(p + 1) * x.rows { moved.data[i * x.cols + f] = v }
+            }
+        }
+        let answers = predict(moved)?
+        if answers.rows != moved.rows { fail .Shape { expected: moved.rows, actual: answers.rows } }
+        if start == 0 {
+            average = sanguine.Matrix.zeros(answers.cols, points.rows)
+            individual = [sanguine.Matrix.zeros(points.rows, x.rows) for _ in 0..answers.cols]
+        }
+        for k in 0..answers.cols {
+            for p in 0..count {
+                let sum: f64 = 0.0
+                for i in 0..x.rows {
+                    let v = answers.data[(p * x.rows + i) * answers.cols + k]
+                    individual[k].data[(start + p) * x.rows + i] = v
+                    sum += if weights.is_empty() { v } else { v * weights[i] }
+                }
+                average.data[k * points.rows + start + p] = sum / total
+            }
+        }
+        start += count
+    }
+    Dependence { values, average, individual }
+}
+
+/// Like `partial_dependence`, but follows the trees of a model instead of asking it about rows. Where a tree asks about
+/// another column, both sides count as much as they had training rows. Much faster, and a little different: it goes by the
+/// rows the trees learned from. `outputs` has the trees that add up to each output, and each sum is multiplied by `scale`:
+/// one over the number of trees for a forest, the learning rate for boosting.
+pub fn partial_dependence_by_trees(x: sanguine.Matrix, grid: Grid, outputs: [Vec<sanguine.tree.Nodes>], scale: f64) -> Dependence fails { sanguine.Error } {
+    let values = grid.axes(x)?
+    // Trees see single precision.
+    let points = Grid.points(values)
+    for v in mut points.data { v = v.to_f32().to_f64() }
+    let average = sanguine.Matrix.zeros(outputs.len(), points.rows)
+    let todo: Vec<(u64, f64)> = []
+    for k in 0..outputs.len() {
+        for tree in outputs[k] {
+            if tree.len() == 0 { fail .NotFitted }
+            if tree.cols != x.cols { fail .Shape { expected: tree.cols, actual: x.cols } }
+            for p in 0..points.rows {
+                let sum: f64 = 0.0
+                todo.push((0, 1.0))
+                while !todo.is_empty() {
+                    let (node, share) = todo[todo.len() - 1]
+                    todo.truncate(todo.len() - 1)
+                    if tree.is_leaf(node) {
+                        sum += share * tree.values.at(node, 0)
+                        continue
+                    }
+                    let (left, right) = (tree.left[node].to_u64(), tree.right[node].to_u64())
+                    let feature = tree.feature[node].to_u64()
+                    let j = 0u64
+                    while j < grid.features.len() && grid.features[j] != feature { j += 1 }
+                    if j < grid.features.len() {
+                        let v = points.at(p, j)
+                        let goes_left = if v != v { tree.missing_left[node] } else { v <= tree.threshold[node] }
+                        todo.push((if goes_left { left } else { right }, share))
+                    } else {
+                        let part = tree.weight[left] / tree.weight[node]
+                        todo.push((right, share * (1.0 - part)))
+                        todo.push((left, share * part))
+                    }
+                }
+                average.data[k * points.rows + p] += sum * scale
+            }
+        }
+    }
+    Dependence { values, average, individual: [] }
+}

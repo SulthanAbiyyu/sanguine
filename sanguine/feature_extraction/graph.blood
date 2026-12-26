@@ -1,0 +1,53 @@
+/// Neighbouring pixels as graphs.
+namespace sanguine.feature_extraction
+
+/// The graph of a grid of `a` by `b` by `c` points: a row for every point that `mask` keeps, with its neighbours and
+/// itself in order. `values` gives the points, or is empty when all links weigh 1.
+priv fn linked(a: u64, b: u64, c: u64, mask: [bool], values: [f64]) -> sanguine.Sparse fails { sanguine.Error } {
+    let n = a * b * c
+    if n == 0 { fail .Empty }
+    if !mask.is_empty() && mask.len() != n { fail .Shape { expected: n, actual: mask.len() } }
+    if !values.is_empty() && values.len() != n { fail .Shape { expected: n, actual: values.len() } }
+    // The row of every point that is kept.
+    let row: Vec<u64> = Vec.with_capacity(n)
+    let rows: u64 = 0
+    for i in 0..n {
+        row.push(rows)
+        if mask.is_empty() || mask[i] { rows += 1 }
+    }
+    let out = sanguine.Sparse { rows, cols: rows, starts: Vec.with_capacity(rows + 1), places: Vec.with_capacity(7 * rows), values: Vec.with_capacity(7 * rows) }
+    out.starts.push(0)
+    let at: u64 = 0
+    for i in 0..a {
+        for j in 0..b {
+            for k in 0..c {
+                if mask.is_empty() || mask[at] {
+                    let near: [(bool, u64); 7] = [(i > 0, b * c), (j > 0, c), (k > 0, 1), (true, 0), (k + 1 < c, 1), (j + 1 < b, c), (i + 1 < a, b * c)]
+                    for s in 0u64..7 {
+                        let (is_there, step) = near[s]
+                        if !is_there { continue }
+                        let other = if s < 3 { at - step } else { at + step }
+                        if !mask.is_empty() && !mask[other] { continue }
+                        out.places.push(row[other])
+                        out.values.push(if values.is_empty() { 1.0 } else if other == at { values[at] } else { (values[at] - values[other]).abs() })
+                    }
+                    out.starts.push(out.places.len())
+                }
+                at += 1
+            }
+        }
+    }
+    out
+}
+
+/// Links every pixel to the ones next to it. A link weighs the size of the difference, and a pixel's link to itself
+/// its value. Channels count as a third direction. `mask` says which values to keep; empty for all.
+/// sklearn: feature_extraction.image.img_to_graph
+pub fn img_to_graph(image: Image, mask: [bool]) -> sanguine.Sparse fails { sanguine.Error } {
+    check_image(image)?
+    linked(image.rows, image.cols, image.channels, mask, image.values)?
+}
+
+/// Links every point of a grid to the ones next to it and to itself. `mask` says which points to keep; empty for all.
+/// sklearn: feature_extraction.image.grid_to_graph
+pub fn grid_to_graph(a: u64, b: u64, c: u64, mask: [bool]) -> sanguine.Sparse fails { sanguine.Error } { linked(a, b, c, mask, [])? }

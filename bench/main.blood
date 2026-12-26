@@ -530,6 +530,19 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "MLPClassifier" => MLPClassifier(mut c)?
             "MLPRegressor" => MLPRegressor(mut c)?
             "BernoulliRBM" => BernoulliRBM(mut c)?
+            "CountVectorizer" => CountVectorizer(mut c)?
+            "TfidfTransformer" => TfidfTransformer(mut c)?
+            "TfidfVectorizer" => TfidfVectorizer(mut c)?
+            "DictVectorizer" => DictVectorizer(mut c)?
+            "FeatureHasher" => FeatureHasher(mut c)?
+            "HashingVectorizer" => HashingVectorizer(mut c)?
+            "extract_patches_2d" => extract_patches_2d(mut c)?
+            "reconstruct_from_patches_2d" => reconstruct_from_patches_2d(mut c)?
+            "PatchExtractor" => PatchExtractor(mut c)?
+            "img_to_graph" => img_to_graph(mut c)?
+            "grid_to_graph" => grid_to_graph(mut c)?
+            "permutation_importance" => permutation_importance(mut c)?
+            "partial_dependence" => partial_dependence(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

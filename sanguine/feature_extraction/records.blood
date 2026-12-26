@@ -1,0 +1,218 @@
+/// Records of named values as rows.
+namespace sanguine.feature_extraction
+
+/// What a name stands for in a record.
+pub enum Value {
+    Number(f64)
+    /// One of several choices.
+    Text(str)
+    /// Several choices at once.
+    Texts(Vec<str>)
+}
+
+/// A name and its value.
+pub struct Field {
+    pub name: str
+    pub value: Value
+}
+
+/// Turns records into rows. A number gets the column of its name, a text a column per choice that holds 0 or 1.
+/// sklearn: feature_extraction.DictVectorizer
+pub struct DictVectorizer {
+    /// Stands between a name and its text in the name of a column.
+    pub separator: str = "="
+    /// Whether columns are in the order of their names, or in the order in which they first came up.
+    pub sorts: bool = true
+    /// The column of every name.
+    pub vocabulary: Map<str, u64> = Map.new()
+}
+
+/// Calls `each` with the name of a column and what goes into it.
+priv fn DictVectorizer.columns(m: DictVectorizer, f: Field, mut name: str, each: (view str, f64) -> ()) {
+    match f.value {
+        .Number(v) => each(f.name, v),
+        .Text(t) => {
+            m.named(f.name, t, mut name)
+            each(name, 1.0)
+        }
+        .Texts(all) => {
+            for t in all {
+                m.named(f.name, t, mut name)
+                each(name, 1.0)
+            }
+        }
+    }
+}
+
+priv fn DictVectorizer.named(m: DictVectorizer, name: str, choice: str, mut out: str) {
+    out.clear()
+    out.push(name)
+    out.push(m.separator)
+    out.push(choice)
+}
+
+/// Learns the columns.
+pub fn DictVectorizer.fit(mut m: DictVectorizer, records: [Vec<Field>]) fails { sanguine.Error } {
+    let _ = m.fit_transform(records)?
+}
+
+/// Learns the columns and gives the rows.
+pub fn DictVectorizer.fit_transform(mut m: DictVectorizer, records: [Vec<Field>]) -> sanguine.Sparse fails { sanguine.Error } {
+    if records.is_empty() { fail .Empty }
+    let vocabulary: Map<str, u64> = Map.new()
+    let (starts, places, values): (Vec<u64>, Vec<u64>, Vec<f64>) = ([0], [], [])
+    let name = ""
+    for record in records {
+        for f in record {
+            m.columns(f, mut name, { key, v =>
+                places.push(vocabulary.update_or_insert_str(key, || 0u64, { mut _ => () }))
+                values.push(v)
+            })
+        }
+        starts.push(places.len())
+    }
+    let names = vocabulary.keys_view()
+    let order = [i for i in 0..names.len()]
+    if m.sorts { order.sort_by({ a, b => std.text.cmp(names[a], names[b]) }) }
+    let column = Vec.filled(names.len(), 0u64)
+    let ready: Map<str, u64> = Map.with_capacity(names.len())
+    for i in 0..order.len() {
+        column[order[i]] = i
+        ready.insert_str_view(names[order[i]], i)
+    }
+    for p in mut places { p = column[p] }
+    let cols = order.len()
+    m.vocabulary = ready
+    in_order(cols, starts, places, values)
+}
+
+/// The rows of records. Names without a column are left out.
+pub fn DictVectorizer.transform(m: DictVectorizer, records: [Vec<Field>]) -> sanguine.Sparse fails { sanguine.Error } {
+    if m.vocabulary.is_empty() { fail .NotFitted }
+    if records.is_empty() { fail .Empty }
+    let (starts, places, values): (Vec<u64>, Vec<u64>, Vec<f64>) = ([0], [], [])
+    let name = ""
+    for record in records {
+        for f in record {
+            m.columns(f, mut name, { key, v =>
+                if m.vocabulary.index_of_str_opt(key) is .Some(c) {
+                    places.push(c)
+                    values.push(v)
+                }
+            })
+        }
+        starts.push(places.len())
+    }
+    in_order(m.vocabulary.len(), starts, places, values)
+}
+
+/// The name of every column.
+pub fn DictVectorizer.names(m: DictVectorizer) -> [str] from { m } { m.vocabulary.keys_view() }
+
+/// The columns that are not zero as records. A choice comes back as its column name with a 1.
+pub fn DictVectorizer.inverse_transform(m: DictVectorizer, x: sanguine.Sparse) -> Vec<Vec<Field>> fails { sanguine.Error } {
+    if m.vocabulary.is_empty() { fail .NotFitted }
+    if x.cols != m.vocabulary.len() { fail .Shape { expected: m.vocabulary.len(), actual: x.cols } }
+    let names = m.names()
+    let out: Vec<Vec<Field>> = Vec.with_capacity(x.rows)
+    for i in 0..x.rows {
+        let (places, values) = (x.row_places(i), x.row_values(i))
+        out.push([Field { name: names[places[k]].clone(), value: .Number(values[k]) } for k in 0..places.len() if values[k] != 0.0])
+    }
+    out
+}
+
+/// Leaves out all columns but these.
+pub fn DictVectorizer.restrict(mut m: DictVectorizer, columns: [u64]) fails { sanguine.Error } {
+    if m.vocabulary.is_empty() { fail .NotFitted }
+    let ready: Map<str, u64> = Map.new()
+    for c in columns {
+        if c >= m.vocabulary.len() { fail .InvalidParameter { name: "columns" } }
+        ready.insert_str_view(m.vocabulary.keys_view()[c], ready.len())
+    }
+    m.vocabulary = ready
+}
+
+/// Sparse rows with the columns of each row in order. Values of the same column add up.
+priv fn in_order(cols: u64, starts: [u64], places: [u64], values: [f64]) -> sanguine.Sparse {
+    let out = sanguine.Sparse { rows: starts.len() - 1, cols, starts: Vec.with_capacity(starts.len()), places: Vec.with_capacity(places.len()), values: Vec.with_capacity(places.len()) }
+    out.starts.push(0)
+    let row: Vec<u64> = []
+    for i in 0..out.rows {
+        let from = starts[i]
+        row.clear()
+        for k in from..starts[i + 1] { row.push((places[k] << 32) | (k - from)) }
+        row.sort()
+        let last = NOWHERE
+        for v in row {
+            let (c, x) = (v >> 32, values[from + (v & 0xffff_ffff)])
+            if c == last { out.values[out.values.len() - 1] += x } else {
+                out.places.push(c)
+                out.values.push(x)
+                last = c
+            }
+        }
+        out.starts.push(out.places.len())
+    }
+    out
+}
+
+/// Turns records into rows of a fixed width: the column of a name is its hash. Needs no fitting, but names can
+/// share a column.
+/// sklearn: feature_extraction.FeatureHasher
+pub struct FeatureHasher {
+    pub cols: u64 = 1_048_576
+    /// Whether half of the names count with a minus, so that names that share a column cancel out on average.
+    pub alternates: bool = true
+}
+
+/// The column of a name and the sign it counts with.
+@inline
+priv fn place_of(m: FeatureHasher, name: [u8]) -> (u64, f64) {
+    let h = sanguine.utils.murmurhash3_32(name, 0)
+    let is_negative = h >= 0x8000_0000
+    // The hash is a signed number, of which the size counts.
+    let size: u64 = if is_negative { 0x1_0000_0000 - h.to_u64() } else { h.to_u64() }
+    (size % m.cols, if is_negative && m.alternates { -1.0 } else { 1.0 })
+}
+
+priv fn check_hasher(m: FeatureHasher, rows: u64) fails { sanguine.Error } {
+    if m.cols == 0 || m.cols > 2_147_483_647 { fail .InvalidParameter { name: "cols" } }
+    if rows == 0 { fail .Empty }
+}
+
+/// The rows of records. A text counts as 1 in the column of `name=text`, and zeros are left out.
+pub fn FeatureHasher.transform(m: FeatureHasher, records: [Vec<Field>]) -> sanguine.Sparse fails { sanguine.Error } {
+    check_hasher(m, records.len())?
+    let (starts, places, values): (Vec<u64>, Vec<u64>, Vec<f64>) = ([0], [], [])
+    let namer = DictVectorizer {}
+    let name = ""
+    for record in records {
+        for f in record {
+            namer.columns(f, mut name, { key, v =>
+                if v != 0.0 {
+                    let (c, sign) = place_of(m, key)
+                    places.push(c)
+                    values.push(sign * v)
+                }
+            })
+        }
+        starts.push(places.len())
+    }
+    in_order(m.cols, starts, places, values)
+}
+
+/// The rows of lists of names that count 1 each.
+pub fn FeatureHasher.transform_names(m: FeatureHasher, lists: [Vec<str>]) -> sanguine.Sparse fails { sanguine.Error } {
+    check_hasher(m, lists.len())?
+    let (starts, places, values): (Vec<u64>, Vec<u64>, Vec<f64>) = ([0], [], [])
+    for names in lists {
+        for name in names {
+            let (c, sign) = place_of(m, name)
+            places.push(c)
+            values.push(sign)
+        }
+        starts.push(places.len())
+    }
+    in_order(m.cols, starts, places, values)
+}
