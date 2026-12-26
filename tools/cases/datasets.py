@@ -37,3 +37,8 @@ def make_classification():
 def make_friedman1():
     pass
     return lambda: datasets.make_friedman1(1_000_000, noise=1.0, random_state=0)[1]
+
+@case("1000000 rows, noise", features=['datasets.make_friedman2'], tolerance=1e-9)
+def make_friedman2():
+    pass
+    return lambda: datasets.make_friedman2(1_000_000, noise=1.0, random_state=0)[1]

@@ -320,3 +320,26 @@ pub fn friedman1(rows: u64, cols: u64, noise: f64, seed: u64) -> Sample fails { 
     if noise != 0.0 { blur(mut y, noise, mut r) }
     Sample { x, y }
 }
+
+/// Size and phase of an alternating current circuit, from its resistance, frequency, inductance and
+/// capacitance.
+priv fn circuit(rows: u64, noise: f64, seed: u64, target: (f64, f64) -> f64) -> Sample {
+    let r = sanguine.random.State.seeded(seed)
+    let x = sanguine.Matrix { rows, cols: 4, data: r.units(rows * 4) }
+    let y = Vec.with_capacity<f64>(rows)
+    for i in 0..rows {
+        let ohm = 100.0 * x.data[4 * i]
+        let turn = x.data[4 * i + 1] * (520.0 * 3.141592653589793) + 40.0 * 3.141592653589793
+        let farad = x.data[4 * i + 3] * 10.0 + 1.0
+        x.data[4 * i] = ohm
+        x.data[4 * i + 1] = turn
+        x.data[4 * i + 3] = farad
+        y.push(target(ohm, turn * x.data[4 * i + 2] - 1.0 / (turn * farad)))
+    }
+    if noise != 0.0 { blur(mut y, noise, mut r) }
+    Sample { x, y }
+}
+
+/// Targets that bend: `sqrt(x0^2 + (x1 x2 - 1 / (x1 x3))^2)`.
+/// sklearn: datasets.make_friedman2
+pub fn friedman2(rows: u64, noise: f64, seed: u64) -> Sample { circuit(rows, noise, seed) { a, b => (a * a + b * b).sqrt() } }
