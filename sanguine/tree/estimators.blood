@@ -140,3 +140,33 @@ pub fn DecisionTreeClassifier.importances(m: DecisionTreeClassifier) -> Vec<f64>
 
 /// The share of rows whose class is right.
 pub fn DecisionTreeClassifier.score(m: DecisionTreeClassifier, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.accuracy_score(y, m.predict(x)?, [])? }
+
+/// `DecisionTreeRegressor` with random thresholds, of which the best column wins. Mostly for use in many.
+/// sklearn: tree.ExtraTreeRegressor
+pub struct ExtraTreeRegressor {
+    /// `SquaredError`, `AbsoluteError` or `Poisson`.
+    pub criterion: Criterion = .SquaredError
+    pub splitter: Splitter = .Random
+    pub limits: Limits = Limits { }
+    pub seed: u64 = 0
+    pub nodes: Nodes = Nodes {}
+}
+
+/// `weights` may be empty. NaN stands for a missing value.
+pub fn ExtraTreeRegressor.fit(mut m: ExtraTreeRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    m.nodes = grow_numbers(x, y, weights, m.criterion, m.limits, m.splitter, m.seed)?
+}
+
+pub fn ExtraTreeRegressor.predict(m: ExtraTreeRegressor, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { m.nodes.predict(x)?.data.clone() }
+
+/// The leaf that each row ends up in.
+pub fn ExtraTreeRegressor.apply(m: ExtraTreeRegressor, x: sanguine.Matrix) -> Vec<u32> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    check_like(x, m.nodes)?
+    m.nodes.apply(x)
+}
+
+/// How much each column lowered the impurity. Adds up to 1.
+pub fn ExtraTreeRegressor.importances(m: ExtraTreeRegressor) -> Vec<f64> { m.nodes.importances(true) }
+
+/// The coefficient of determination.
+pub fn ExtraTreeRegressor.score(m: ExtraTreeRegressor, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.r2_score(y, m.predict(x)?, [])? }
