@@ -203,3 +203,19 @@ pub fn inplace_swap_column(mut x: sanguine.Sparse, a: u64, b: u64) needs { std.t
         for j in mut part { j = if j == a { b } else if j == b { a } else { j } }
     }
 }
+
+/// The product of a sparse and a dense matrix.
+/// sklearn: utils.extmath.safe_sparse_dot
+pub fn safe_sparse_dot(a: sanguine.Sparse, b: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if a.cols != b.rows { fail .Shape { expected: a.cols, actual: b.rows } }
+    let out = sanguine.Matrix.zeros(a.rows, b.cols)
+    if out.data.is_empty() { return out }
+    let block = std.num.max(1, VALUES / b.cols / std.num.max(1, a.values.len() / a.rows))
+    std.tasks.par_for_chunks_mut(mut out.data, block * b.cols) { p, mut part =>
+        for r in 0..part.len() / b.cols {
+            let i = p * block + r
+            for k in a.starts[i]..a.starts[i + 1] { sanguine.kernel.add_scaled(mut part[r * b.cols..][..b.cols], a.values[k], b.row(a.places[k])) }
+        }
+    }
+    out
+}

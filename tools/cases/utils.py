@@ -183,3 +183,9 @@ def inplace_swap_row():
 def inplace_swap_column():
     x = scattered(100_000)
     return lambda: (sparsefuncs.inplace_swap_column(x, 7, 900), x.indices[:1_980_000:99])[1]
+
+@case("100000 rows with 20 values each, 1000 columns, times 20 columns", features=['utils.extmath.safe_sparse_dot'], tolerance=1e-12)
+def safe_sparse_dot():
+    x = scattered(100_000)
+    b = np.random.RandomState(1).random_sample((1000, 20))
+    return lambda: extmath.safe_sparse_dot(x, b)

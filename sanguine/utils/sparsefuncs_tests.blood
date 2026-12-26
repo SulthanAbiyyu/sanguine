@@ -97,3 +97,13 @@ test "inplace_swap_column swaps columns" {
         assert x.places == [2, 0, 2, 1, 0, 1]
     }
 }
+
+test "safe_sparse_dot gives what dense matrices give" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let a = holes()
+        a.values[4] = 0.25
+        let b = sanguine.Matrix { rows: 4, cols: 2, data: [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0] }
+        assert safe_sparse_dot(a, b)?.data == [-9.0, -10.0, 0.0, 0.0, 5.75, 9.5, 12.0, 16.0]
+        assert (try safe_sparse_dot(a, sanguine.Matrix.zeros(3, 2))).is_err() && safe_sparse_dot(a, sanguine.Matrix.zeros(4, 0))?.rows == 4
+    }
+}

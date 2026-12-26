@@ -210,3 +210,10 @@ fn inplace_swap_column(mut c: Case) needs { std.tasks.Tasks } {
     c.run() { sanguine.utils.inplace_swap_column(mut x, 7, 900)
  [x.places[k * 99].to_f64() for k in 0u64..20_000] }
 }
+
+fn safe_sparse_dot(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let x = scattered(100_000)
+    let r = sanguine.random.State.seeded(1)
+    let b = sanguine.Matrix { rows: 1000, cols: 20, data: r.units(20_000) }
+    c.run() { sanguine.utils.safe_sparse_dot(x, b)?.data.clone() }?
+}
