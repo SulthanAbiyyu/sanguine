@@ -204,6 +204,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "isotonic_regression" => isotonic_regression(mut c)?
             "IsotonicRegression" => IsotonicRegression(mut c)?
             "KFold" => KFold(mut c)?
+            "StratifiedKFold" => StratifiedKFold(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

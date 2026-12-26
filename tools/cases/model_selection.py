@@ -15,3 +15,8 @@ def summary(splits):
 def KFold():
     y = classes_of(200_000, 5)
     return lambda: summary(model_selection.KFold(shuffle=True, random_state=0).split(y))
+
+@case("200000 rows, 5 splits", features=['model_selection.StratifiedKFold'], tolerance=1e-12)
+def StratifiedKFold():
+    y = classes_of(200_000, 5)
+    return lambda: summary(model_selection.StratifiedKFold().split(y, y))

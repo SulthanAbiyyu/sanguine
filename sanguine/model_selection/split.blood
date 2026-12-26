@@ -211,3 +211,69 @@ priv fn even_parts(order: [u64], rows: u64, splits: u64) -> Vec<u32> {
     }
     of
 }
+
+/// Labels as numbers from 0, and how many labels there are.
+priv fn coded(labels: [f64]) -> (Vec<u32>, u64) fails { sanguine.Error } {
+    let distinct = sanguine.labels.distinct(labels)?
+    let count = distinct.len()
+    (sanguine.labels.Encoder.new(distinct).encode(labels)?, count)
+}
+
+priv fn tally(codes: [u32], count: u64) -> Vec<u64> {
+    let out: Vec<u64> = Vec.filled(count, 0)
+    for c in codes { out[c.to_u64()] += 1 }
+    out
+}
+
+/// Parts in which every class is as common as in the whole.
+/// sklearn: model_selection.StratifiedKFold
+pub struct StratifiedKFold {
+    pub splits: u64 = 5
+    pub shuffle: Option<u64> = .None
+}
+
+pub fn StratifiedKFold.split(m: StratifiedKFold, y: [f64]) -> Plan fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(m.shuffle ?? 0)
+    Plan { kind: .Parts { of: [stratified_parts(y, m.splits, m.shuffle is .Some(_), mut r)?], count: m.splits } }
+}
+
+priv fn stratified_parts(y: [f64], splits: u64, shuffle: bool, mut r: sanguine.random.State) -> Vec<u32> fails { sanguine.Error } {
+    let (codes, count) = coded(y)?
+    let sizes = tally(codes, count)
+    let largest: u64 = 0
+    for size in sizes { largest = std.num.max(largest, size) }
+    check_splits(splits, largest)?
+    // Classes take turns in the order in which they first appear.
+    let turn: Vec<u64> = []
+    let seen = Vec.filled(count, false)
+    for c in codes {
+        if turn.len() == count { break }
+        if !seen[c.to_u64()] {
+            seen[c.to_u64()] = true
+            turn.push(c.to_u64())
+        }
+    }
+    // Dealing the sorted labels out like cards settles how many of each class a part gets.
+    let queues: Vec<Vec<u32>> = [[] for _ in 0..count]
+    let start: u64 = 0
+    for class in turn {
+        let end = start + sizes[class]
+        let queue = Vec.with_capacity<u32>(sizes[class])
+        for part in 0..splits {
+            // Places in start..end that leave the remainder `part`.
+            let dealt = (end + splits - 1 - part) / splits - (start + splits - 1 - part) / splits
+            for _ in 0..dealt { queue.push(part.to_u32()) }
+        }
+        if shuffle { queue = [queue[i] for i in r.permutation(queue.len())] }
+        queues[class] = queue
+        start = end
+    }
+    let taken: Vec<u64> = Vec.filled(count, 0)
+    let of = Vec.with_capacity<u32>(y.len())
+    for c in codes {
+        let class = c.to_u64()
+        of.push(queues[class][taken[class]])
+        taken[class] += 1
+    }
+    of
+}

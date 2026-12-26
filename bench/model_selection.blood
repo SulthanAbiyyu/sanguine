@@ -21,3 +21,8 @@ fn summary(plan: sanguine.model_selection.Plan) -> Vec<f64> {
 fn KFold(mut c: Case) fails { sanguine.Error } {
     c.run() { summary(sanguine.model_selection.KFold { shuffle: .Some(0) }.split(200_000)?) }?
 }
+
+fn StratifiedKFold(mut c: Case) fails { sanguine.Error } {
+    let y = classes_of(200_000, 5)
+    c.run() { summary(sanguine.model_selection.StratifiedKFold {}.split(y)?) }?
+}
