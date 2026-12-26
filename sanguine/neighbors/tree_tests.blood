@@ -1,0 +1,59 @@
+namespace sanguine.neighbors
+
+fn near(a: [f64], b: [f64], slack: f64) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if !((a[i] - b[i]).abs() <= slack * (1.0 + b[i].abs())) { return false } }
+    true
+}
+
+/// Two clouds of points, and other points to look from.
+fn clouds(rows: u64, cols: u64, seed: u64) -> (sanguine.Matrix, sanguine.Matrix) {
+    let r = sanguine.random.State.seeded(seed)
+    let data = r.normals(rows * cols)
+    for i in 0..rows / 2 { data[i * cols] += 4.0 }
+    (sanguine.Matrix { rows, cols, data }, sanguine.Matrix { rows: 9, cols, data: r.normals(9 * cols) })
+}
+
+/// The answer the slow way.
+fn plainly(x: sanguine.Matrix, q: [f64], k: u64, metric: sanguine.distance.Metric) -> Vec<(f64, u64)> {
+    let all = [(metric.between(q, x.row(i)), i) for i in 0..x.rows]
+    all.sort_unstable_by { a, b => if a.0 < b.0 || (a.0 == b.0 && a.1 < b.1) { .Less } else { .Greater } }
+    [all[i] for i in 0..k]
+}
+
+test "KDTree finds what a full search finds" (seed: u64) {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let metrics: Vec<sanguine.distance.Metric> = [.Euclidean, .Manhattan, .Chebyshev, .Minkowski(3.0)]
+        for metric in metrics {
+            for rows in [1u64, 16, 17, 200, 333] {
+                let (x, q) = clouds(rows, 3, seed)
+                let k = std.num.min(rows, 7)
+                let tree = Tree.boxes(x, metric)?
+                let found = tree.query(q, k)?
+                let close = tree.query_radius(q, 1.5)?
+                for i in 0..q.rows {
+                    let right = plainly(x, q.row(i), rows, metric)
+                    assert near(found.distances.row(i), [right[c].0 for c in 0..k], 1e-12) && found.of(i).to_vec() == [right[c].1 for c in 0..k]
+                    assert close.row_places(i).len() == [r for r in right if r.0 <= 1.5].len()
+                }
+            }
+        }
+    }
+}
+
+test "KDTree copes with equal rows" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = sanguine.Matrix { rows: 100, cols: 2, data: Vec.filled(200, 1.0) }
+        let tree = Tree.boxes(x, .Euclidean)?
+        assert tree.query(x, 3)?.distances.data == Vec.filled<f64>(300, 0.0) && tree.query_radius(x, 0.0)?.places.len() == 10_000
+    }
+}
+
+test "KDTree counts pairs like scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, q) = clouds(200, 3, 1)
+        assert Tree.boxes(x, .Euclidean)?.two_point_correlation(q, [0.5, 1.0, 3.0, 20.0])? == [9, 60, 833, 1800]
+        assert try { Tree.boxes(x, .Cosine)? } is .Err(.InvalidParameter { .. })
+        assert try { Tree.boxes(x, .Euclidean)?.query(q, 201)? } is .Err(.InvalidParameter { .. })
+    }
+}

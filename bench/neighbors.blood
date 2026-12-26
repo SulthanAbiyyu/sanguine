@@ -1,0 +1,7 @@
+namespace bench
+
+fn KDTree(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 50_000, cols: 3, data: r.normals(150_000) }
+    c.run() { sanguine.neighbors.Tree.boxes(x, .Euclidean)?.query(x, 5)?.distances.data.clone() }?
+}

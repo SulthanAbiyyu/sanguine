@@ -306,6 +306,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "ComplementNB" => ComplementNB(mut c)?
             "BernoulliNB" => BernoulliNB(mut c)?
             "CategoricalNB" => CategoricalNB(mut c)?
+            "KDTree" => KDTree(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

@@ -1,0 +1,470 @@
+/// Finds the rows closest to a point without looking at all of them.
+namespace sanguine.neighbors
+
+/// Rows in one unit. Every leaf holds whole units, which the CPU handles in one go.
+const UNIT: u64 = 16
+
+/// Distances that never shrink when more columns join, which lets a box around rows bound them.
+@derive(Copy, Eq)
+priv enum Norm {
+    Squared
+    Sum
+    Largest
+    Power(f64)
+}
+
+/// How to add up the columns for `metric`, if it is one of these.
+priv fn norm_of(metric: sanguine.distance.Metric) -> Option<Norm> {
+    match metric {
+        .Euclidean | .SquaredEuclidean => .Some(.Squared)
+        .Manhattan => .Some(.Sum)
+        .Chebyshev => .Some(.Largest)
+        .Minkowski(p) => if p == 1.0 { .Some(.Sum) } else if p == 2.0 { .Some(.Squared) } else if p > 1.0 { .Some(.Power(p)) } else { .None }
+        _ => .None
+    }
+}
+
+/// Whether going through a third point never makes the way shorter, which a tree of balls relies on.
+priv fn is_true_metric(metric: sanguine.distance.Metric) -> bool {
+    match metric {
+        .SquaredEuclidean => false
+        .Canberra | .Hamming | .Haversine => true
+        _ => norm_of(metric) is .Some(_)
+    }
+}
+
+@inline
+priv fn Norm.add(n: Norm, sum: f64, gap: f64) -> f64 {
+    match n {
+        .Squared => sum + gap * gap
+        .Sum => sum + gap.abs()
+        .Largest => std.f64.max(sum, gap.abs())
+        .Power(p) => if gap == 0.0 { sum } else { sum + gap.abs().pow(p) }
+    }
+}
+
+/// From a distance to what the tree compares instead, which is cheaper to work out.
+priv fn Norm.shorten(n: Norm, distance: f64) -> f64 {
+    match n {
+        .Squared => distance * distance
+        .Power(p) => distance.pow(p)
+        _ => distance
+    }
+}
+
+priv fn Norm.restore(n: Norm, short: f64) -> f64 {
+    match n {
+        .Squared => short.sqrt()
+        .Power(p) => short.pow(1.0 / p)
+        _ => short
+    }
+}
+
+/// Rows in a tree that halves them again and again.
+pub struct Tree {
+    pub rows: u64
+    pub cols: u64
+    pub metric: sanguine.distance.Metric
+    priv norm: Norm
+    /// Whether to go by columns, or by whole rows with `metric`.
+    priv by_column: bool
+    /// Halvings from the root to a leaf.
+    priv depth: u64
+    /// Original place of each row, in the order of the leaves.
+    priv order: Vec<u64>
+    priv sorted: sanguine.Matrix
+    priv panels: sanguine.pairs.Panels
+    priv has_boxes: bool
+    /// Lower then upper corner of every box, or centre then radius of every ball.
+    priv bounds: Vec<f64>
+    priv wide: u64
+}
+
+/// A tree of boxes. Works for metrics that go by column: Euclidean, Manhattan, Chebyshev and Minkowski.
+/// sklearn: neighbors.KDTree
+pub fn Tree.boxes(x: sanguine.Matrix, metric: sanguine.distance.Metric) -> Tree fails { sanguine.Error } {
+    if !(norm_of(metric) is .Some(_)) { fail .InvalidParameter { name: "metric" } }
+    grow(x, metric, true)?
+}
+
+priv fn grow(x: sanguine.Matrix, metric: sanguine.distance.Metric, has_boxes: bool) -> Tree fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    x.check_finite()?
+    let (n, p) = (x.rows, x.cols)
+    let units = (n + UNIT - 1) / UNIT
+    let depth: u64 = 0
+    while units >> (depth + 1) > 0 { depth += 1 }
+    let norm = if norm_of(metric) is .Some(found) { found } else { Norm.Sum }
+    let by_column = norm_of(metric) is .Some(_)
+    let wide = if has_boxes { 2 * p } else { p + 1 }
+    let bounds: Vec<f64> = Vec.filled((2 << depth) * wide, 0.0)
+    let order = [i for i in 0..n]
+    let (low, high) = (Vec.filled(p, 0.0f64), Vec.filled(p, 0.0f64))
+    let keys = Vec.with_capacity<(f64, u64)>(n)
+    for level in 0..depth + 1 {
+        for a in 0u64..1 << level {
+            let from = std.num.min((units * a >> level) * UNIT, n)
+            let to = std.num.min((units * (a + 1) >> level) * UNIT, n)
+            let node = (1 << level) + a
+            for j in 0..p {
+                low[j] = std.f64.INFINITY
+                high[j] = -std.f64.INFINITY
+            }
+            for k in from..to {
+                let row = x.data[order[k] * p..][..p]
+                for j in 0..p {
+                    low[j] = std.f64.min(low[j], row[j])
+                    high[j] = std.f64.max(high[j], row[j])
+                }
+            }
+            if has_boxes {
+                for j in 0..p {
+                    bounds[node * wide + j] = low[j]
+                    bounds[node * wide + p + j] = high[j]
+                }
+            } else {
+                let center: Vec<f64> = Vec.filled(p, 0.0)
+                for k in from..to { sanguine.kernel.add_scaled(mut center, 1.0 / (to - from).to_f64(), x.data[order[k] * p..][..p]) }
+                let radius: f64 = 0.0
+                for k in from..to { radius = std.f64.max(radius, metric.between(center, x.data[order[k] * p..][..p])) }
+                for j in 0..p { bounds[node * wide + j] = center[j] }
+                bounds[node * wide + p] = radius
+            }
+            if level == depth { continue }
+            // Halves the rows where they spread the most.
+            let widest: u64 = 0
+            for j in 1..p { if high[j] - low[j] > high[widest] - low[widest] { widest = j } }
+            keys.clear()
+            for k in from..to { keys.push((x.data[order[k] * p + widest], order[k])) }
+            let middle = std.num.min((units * (2 * a + 1) >> (level + 1)) * UNIT, n)
+            divide(mut keys, middle - from)
+            for k in from..to { order[k] = keys[k - from].1 }
+        }
+    }
+    let sorted = x.select_rows(order)
+    let panels = sanguine.pairs.Panels.new(sorted.data, p)
+    Tree { rows: n, cols: p, metric, norm, by_column, depth, order, sorted, panels, has_boxes, bounds, wide }
+}
+
+/// Moves the `count` smallest keys to the front.
+priv fn divide(mut keys: [(f64, u64)], count: u64) {
+    let (low, high) = (0u64, keys.len())
+    while high > low + 1 && count < high {
+        // The middle of three guards against rows that are sorted already.
+        let (a, b, c) = (keys[low].0, keys[(low + high) / 2].0, keys[high - 1].0)
+        let pivot = std.f64.max(std.f64.min(a, b), std.f64.min(std.f64.max(a, b), c))
+        // Everything before `i` is at most the pivot, and everything from `j` on at least.
+        let (i, j) = (low, high)
+        while i < j {
+            while keys[i].0 < pivot { i += 1 }
+            while keys[j - 1].0 > pivot { j -= 1 }
+            if i < j {
+                keys.swap(i, j - 1)
+                i += 1
+                j -= 1
+            }
+        }
+        if count < j { high = j } else if count >= i { low = i } else { return }
+    }
+}
+
+/// The closest rows so far, as a heap with the furthest on top.
+pub struct Best {
+    pub far: Vec<f64>
+    pub who: Vec<u64>
+}
+
+pub fn Best.new(k: u64) -> Best { Best { far: Vec.filled(k, std.f64.INFINITY), who: Vec.filled(k, 0) } }
+
+pub fn Best.clear(mut b: Best) { for v in mut b.far { v = std.f64.INFINITY } }
+
+/// Puts a row in place of the furthest one. Only for rows that are closer than that.
+pub fn Best.take(mut b: Best, distance: f64, place: u64) {
+    let (k, at) = (b.far.len(), 0u64)
+    loop {
+        let child = 2 * at + 1
+        if child >= k { break }
+        if child + 1 < k && b.far[child + 1] > b.far[child] { child += 1 }
+        if b.far[child] <= distance { break }
+        b.far[at] = b.far[child]
+        b.who[at] = b.who[child]
+        at = child
+    }
+    b.far[at] = distance
+    b.who[at] = place
+}
+
+/// The rows from closest to furthest. The lower place goes first among equals.
+pub fn Best.sorted(b: Best) -> Vec<(f64, u64)> {
+    let out = [(b.far[i], b.who[i]) for i in 0..b.far.len()]
+    out.sort_unstable_by { a, c => if a.0 < c.0 || (a.0 == c.0 && a.1 < c.1) { .Less } else { .Greater } }
+    out
+}
+
+/// The least that a row in `node` can be away from `q`, shortened.
+priv fn Tree.least(t: Tree, node: u64, q: [f64]) -> f64 {
+    let (p, b) = (t.cols, t.bounds[node * t.wide..][..t.wide])
+    if t.has_boxes {
+        let sum: f64 = 0.0
+        for j in 0..p { sum = t.norm.add(sum, std.f64.max(std.f64.max(b[j] - q[j], q[j] - b[p + j]), 0.0)) }
+        return sum
+    }
+    let far = t.metric.between(b[..p], q)
+    // Leaves room for rounding, so that no row is lost.
+    let least = std.f64.max(far * (1.0 - 1e-14) - b[p] * (1.0 + 1e-14), 0.0)
+    if t.by_column { t.norm.shorten(least) } else { least }
+}
+
+/// The most that a row in `node` can be away from `q`, shortened.
+priv fn Tree.most(t: Tree, node: u64, q: [f64]) -> f64 {
+    let (p, b) = (t.cols, t.bounds[node * t.wide..][..t.wide])
+    if t.has_boxes {
+        let sum: f64 = 0.0
+        for j in 0..p { sum = t.norm.add(sum, std.f64.max(q[j] - b[j], b[p + j] - q[j])) }
+        return sum
+    }
+    let most = (t.metric.between(b[..p], q) + b[p]) * (1.0 + 1e-14)
+    if t.by_column { t.norm.shorten(most) } else { most }
+}
+
+/// Rows in the leaf order that belong to a node.
+priv fn Tree.span(t: Tree, node: u64, level: u64) -> (u64, u64) {
+    let units = (t.rows + UNIT - 1) / UNIT
+    let a = node - (1 << level)
+    (std.num.min((units * a >> level) * UNIT, t.rows), std.num.min((units * (a + 1) >> level) * UNIT, t.rows))
+}
+
+/// Shortened distances from `q` to the sixteen rows from `first` on.
+priv fn Tree.measure(t: Tree, q: [f64], first: u64, mut out: [f64; 16]) {
+    if !t.by_column {
+        for k in first..std.num.min(first + UNIT, t.rows) { out[k - first] = t.metric.between(q, t.sorted.row(k)) }
+        return
+    }
+    match t.norm {
+        .Squared => fold_unit(t.panels, q, first, mut out) { s, a, b => std.simd.f64x4.fma(a - b, a - b, s) }
+        .Sum => fold_unit(t.panels, q, first, mut out) { s, a, b => s + sanguine.simd_math.abs(a - b) }
+        .Largest => fold_unit(t.panels, q, first, mut out) { s, a, b => std.simd.f64x4.max(s, sanguine.simd_math.abs(a - b)) }
+        .Power(p) => fold_unit(t.panels, q, first, mut out) { s, a, b => s + sanguine.simd_math.pow(sanguine.simd_math.abs(a - b), p) }
+    }
+}
+
+@inline(always)
+priv fn fold_unit(panels: sanguine.pairs.Panels, q: [f64], first: u64, mut out: [f64; 16], fold: (simd<f64, 4>, simd<f64, 4>, simd<f64, 4>) -> simd<f64, 4>) {
+    let s0 = std.simd.f64x4.splat(0.0)
+    let (s1, s2, s3) = (s0, s0, s0)
+    for j in 0..panels.cols {
+        let a = std.simd.f64x4.splat(q[j])
+        for group in 0u64..4 {
+            let next = fold(s0, a, panels.lanes(first + 4 * group, j))
+            s0 = s1
+            s1 = s2
+            s2 = s3
+            s3 = next
+        }
+    }
+    std.simd.f64x4.store_slice(s0, mut out, 0)
+    std.simd.f64x4.store_slice(s1, mut out, 4)
+    std.simd.f64x4.store_slice(s2, mut out, 8)
+    std.simd.f64x4.store_slice(s3, mut out, 12)
+}
+
+/// Improves `best` with the rows below `node`, which are at least `least` away. Leaves out the row `own`.
+priv fn Tree.descend(t: Tree, q: [f64], node: u64, level: u64, least: f64, own: u64, mut best: Best) {
+    if least >= best.far[0] { return }
+    if level == t.depth {
+        let (from, to) = t.span(node, level)
+        let far: [f64; 16] = [0.0; 16]
+        let first = from
+        while first < to {
+            t.measure(q, first, mut far)
+            for k in first..std.num.min(first + UNIT, to) {
+                if far[k - first] < best.far[0] && t.order[k] != own { best.take(far[k - first], t.order[k]) }
+            }
+            first += UNIT
+        }
+        return
+    }
+    let (left, right) = (t.least(2 * node, q), t.least(2 * node + 1, q))
+    if left <= right {
+        t.descend(q, 2 * node, level + 1, left, own, mut best)
+        t.descend(q, 2 * node + 1, level + 1, right, own, mut best)
+    } else {
+        t.descend(q, 2 * node + 1, level + 1, right, own, mut best)
+        t.descend(q, 2 * node, level + 1, left, own, mut best)
+    }
+}
+
+/// Calls `visit` with the place and the distance of every row that is at most `radius` away.
+pub fn Tree.gather(t: Tree, q: [f64], radius: f64, mut places: Vec<u64>, mut far: Vec<f64>) {
+    if !(radius >= 0.0) { return }
+    let limit = if t.by_column { t.norm.shorten(radius) } else { radius }
+    let todo: Vec<(u64, u64)> = [(1, 0)]
+    let short: [f64; 16] = [0.0; 16]
+    while !todo.is_empty() {
+        let (node, level) = todo[todo.len() - 1]
+        todo.truncate(todo.len() - 1)
+        if t.least(node, q) > limit { continue }
+        if level < t.depth {
+            todo.push((2 * node + 1, level + 1))
+            todo.push((2 * node, level + 1))
+            continue
+        }
+        let (from, to) = t.span(node, level)
+        let first = from
+        while first < to {
+            t.measure(q, first, mut short)
+            for k in first..std.num.min(first + UNIT, to) {
+                if short[k - first] <= limit {
+                    places.push(t.order[k])
+                    far.push(if t.by_column { t.norm.restore(short[k - first]) } else { short[k - first] })
+                }
+            }
+            first += UNIT
+        }
+    }
+}
+
+/// How many rows are at most `radius` away.
+priv fn Tree.count(t: Tree, q: [f64], radius: f64) -> u64 {
+    if !(radius >= 0.0) { return 0 }
+    let limit = if t.by_column { t.norm.shorten(radius) } else { radius }
+    let todo: Vec<(u64, u64)> = [(1, 0)]
+    let far: [f64; 16] = [0.0; 16]
+    let found: u64 = 0
+    while !todo.is_empty() {
+        let (node, level) = todo[todo.len() - 1]
+        todo.truncate(todo.len() - 1)
+        if t.least(node, q) > limit { continue }
+        let (from, to) = t.span(node, level)
+        // All rows of a node that lies within reach count without a closer look.
+        if t.most(node, q) <= limit { found += to - from } else if level < t.depth {
+            todo.push((2 * node + 1, level + 1))
+            todo.push((2 * node, level + 1))
+        } else {
+            let first = from
+            while first < to {
+                t.measure(q, first, mut far)
+                for k in first..std.num.min(first + UNIT, to) { if far[k - first] <= limit { found += 1 } }
+                first += UNIT
+            }
+        }
+    }
+    found
+}
+
+/// The closest rows to each of several points.
+pub struct Neighbors {
+    /// Row `i` has the distances from point `i`, from the smallest up.
+    pub distances: sanguine.Matrix
+    /// The places of those rows, in the same order.
+    pub places: Vec<u64>
+}
+
+pub fn Neighbors.of(n: Neighbors, i: u64) -> [u64] from { n } { n.places[i * n.distances.cols..][..n.distances.cols] }
+
+/// Splits rows of `k` places followed by `k` distances.
+priv fn unpack(found: [f64], rows: u64, k: u64) -> Neighbors {
+    let (places, far) = (Vec.with_capacity<u64>(rows * k), Vec.with_capacity<f64>(rows * k))
+    for i in 0..rows {
+        for v in found[2 * i * k..][..k] { places.push(v.to_u64()) }
+        for v in found[(2 * i + 1) * k..][..k] { far.push(v) }
+    }
+    Neighbors { distances: sanguine.Matrix { rows, cols: k, data: far }, places }
+}
+
+/// The `k` closest rows to each row of `x`.
+pub fn Tree.query(t: Tree, x: sanguine.Matrix, k: u64) -> Neighbors needs { std.tasks.Tasks } fails { sanguine.Error } {
+    t.check(x)?
+    t.closest(x, k, false)?
+}
+
+priv fn Tree.check(t: Tree, x: sanguine.Matrix) fails { sanguine.Error } {
+    if x.cols != t.cols { fail .Shape { expected: t.cols, actual: x.cols } }
+    x.check_finite()?
+}
+
+/// With `skip_own`, row `i` of `x` is row `i` of the tree and does not count as its own neighbour.
+pub fn Tree.closest(t: Tree, x: sanguine.Matrix, k: u64, skip_own: bool) -> Neighbors needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if k == 0 || k + (if skip_own { 1 } else { 0 }) > t.rows { fail .InvalidParameter { name: "k" } }
+    let found: Vec<f64> = Vec.filled(2 * k * x.rows, 0.0)
+    let rows = sanguine.parallel.block_rows(200 * (t.cols + k))
+    std.tasks.par_for_chunks_mut(mut found, rows * 2 * k) { index, mut block =>
+        let best = Best.new(k)
+        for i in 0..block.len() / (2 * k) {
+            let at = index * rows + i
+            let q = x.row(at)
+            best.clear()
+            t.descend(q, 1, 0, t.least(1, q), if skip_own { at } else { t.rows }, mut best)
+            let sorted = best.sorted()
+            for c in 0..k {
+                let (short, place) = sorted[c]
+                block[2 * i * k + c] = place.to_f64()
+                block[(2 * i + 1) * k + c] = if t.by_column { t.norm.restore(short) } else { short }
+            }
+        }
+    }
+    unpack(found, x.rows, k)
+}
+
+/// All rows at most `radius` away from each row of `x`, with their distances.
+pub fn Tree.query_radius(t: Tree, x: sanguine.Matrix, radius: f64) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
+    t.check(x)?
+    let size = sanguine.parallel.block_rows(50 * t.cols + 200)
+    let parts = std.tasks.par_map(blocks(x.rows, size)) { b =>
+        let part = Part {}
+        for i in b * size..std.num.min((b + 1) * size, x.rows) {
+            t.gather(x.row(i), radius, mut part.places, mut part.values)
+            end_row(mut part)
+        }
+        part
+    }
+    join(parts, x.rows, t.rows)
+}
+
+/// Some rows of a sparse matrix, which one thread collects.
+priv struct Part {
+    places: Vec<u64> = []
+    values: Vec<f64> = []
+    /// Where each finished row ends.
+    ends: Vec<u64> = []
+}
+
+/// Finishes a row by sorting it by place.
+priv fn end_row(mut p: Part) {
+    let from = if p.ends.is_empty() { 0 } else { p.ends[p.ends.len() - 1] }
+    let pairs = [(p.places[k], p.values[k]) for k in from..p.places.len()]
+    pairs.sort_unstable_by { a, c => if a.0 < c.0 { .Less } else { .Greater } }
+    for k in 0..pairs.len() {
+        p.places[from + k] = pairs[k].0
+        p.values[from + k] = pairs[k].1
+    }
+    p.ends.push(p.places.len())
+}
+
+/// Numbers of the blocks of `size` rows.
+priv fn blocks(rows: u64, size: u64) -> Vec<u64> { [i for i in 0..(rows + size - 1) / size] }
+
+priv fn join(parts: [Part], rows: u64, cols: u64) -> sanguine.Sparse {
+    let out = sanguine.Sparse { rows, cols, starts: [0], places: [], values: [] }
+    for part in parts {
+        let base = out.places.len()
+        for e in part.ends { out.starts.push(base + e) }
+        for v in part.places { out.places.push(v) }
+        for v in part.values { out.values.push(v) }
+    }
+    out
+}
+
+/// For each radius, how many pairs of a row of `x` and a row of the tree are at most that far apart.
+pub fn Tree.two_point_correlation(t: Tree, x: sanguine.Matrix, radii: [f64]) -> Vec<u64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    t.check(x)?
+    let out: Vec<f64> = Vec.filled(radii.len() * x.rows, 0.0)
+    if radii.is_empty() || x.rows == 0 { return Vec.filled(radii.len(), 0) }
+    let rows = sanguine.parallel.block_rows(200 * t.cols * radii.len())
+    std.tasks.par_for_chunks_mut(mut out, rows * radii.len()) { index, mut block =>
+        for i in 0..block.len() { block[i] = t.count(x.row(index * rows + i / radii.len()), radii[i % radii.len()]).to_f64() }
+    }
+    let sums: Vec<u64> = Vec.filled(radii.len(), 0)
+    for i in 0..out.len() { sums[i % radii.len()] += out[i].to_u64() }
+    sums
+}
