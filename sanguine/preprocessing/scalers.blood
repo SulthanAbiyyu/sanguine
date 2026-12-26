@@ -324,3 +324,10 @@ pub fn RobustScaler.inverse_transform(m: RobustScaler, x: sanguine.Matrix) -> sa
     check_table(x, m.scale.len())?
     rescale(x, [-m.center[j] / m.scale[j] for j in 0..x.cols], m.scale, false)
 }
+
+/// `RobustScaler` for one table.
+/// sklearn: preprocessing.robust_scale
+pub fn robust_scale(x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    let scaler = RobustScaler {}
+    sanguine.fit_transform(mut scaler, x)?
+}

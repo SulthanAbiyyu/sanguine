@@ -106,3 +106,8 @@ test "RobustScaler matches scikit-learn and skips missing values" {
     let backwards = RobustScaler { low: 0.9 }
     assert try { backwards.fit(table())? } is .Err(.InvalidParameter { .. })
 }
+
+test "robust_scale ignores an outlier" {
+    let out = robust_scale(sanguine.Matrix { rows: 5, cols: 1, data: [1.0, 2.0, 3.0, 4.0, 900.0] })?
+    assert out.data[..4] == [-1.0, -0.5, 0.0, 0.5]
+}
