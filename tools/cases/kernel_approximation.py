@@ -18,3 +18,9 @@ def SkewedChi2Sampler():
     x = np.random.RandomState(0).standard_normal((20000, 50))
     x = np.abs(x)
     return lambda: kernel_approximation.SkewedChi2Sampler(n_components=200, random_state=0).fit(x).transform(x)
+
+@case("20000 rows, 50 columns to 150", features=['kernel_approximation.AdditiveChi2Sampler'], tolerance=1e-9)
+def AdditiveChi2Sampler():
+    x = np.random.RandomState(0).standard_normal((20000, 50))
+    x = np.abs(x)
+    return lambda: kernel_approximation.AdditiveChi2Sampler().fit(x).transform(x)
