@@ -89,3 +89,11 @@ pub fn pair_confusion_matrix(y_true: [f64], y_pred: [f64]) -> sanguine.Matrix fa
     let c = count_grouped_pairs(overlap(y_true, y_pred)?)
     sanguine.Matrix { rows: 2, cols: 2, data: [c.true_negative, c.false_positive, c.false_negative, c.true_positive] }
 }
+
+/// Fraction of sample pairs that both groupings treat alike, together or apart.
+/// sklearn: metrics.rand_score
+pub fn rand_score(y_true: [f64], y_pred: [f64]) -> f64 fails { sanguine.Error } {
+    let c = count_grouped_pairs(overlap(y_true, y_pred)?)
+    let pairs = c.true_negative + c.false_positive + c.false_negative + c.true_positive
+    if pairs == 0.0 { 1.0 } else { (c.true_negative + c.true_positive) / pairs }
+}

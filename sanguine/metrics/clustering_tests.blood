@@ -26,3 +26,8 @@ test "contingency_matrix keeps every sample and transposes with its inputs" (see
 test "pair_confusion_matrix matches scikit-learn" {
     assert pair_confusion_matrix(GROUPS, OTHER_GROUPS)?.data == [26.0, 6.0, 6.0, 4.0]
 }
+
+test "rand_score matches scikit-learn" {
+    assert close(rand_score(GROUPS, OTHER_GROUPS)?, 0.7142857142857143)
+    assert rand_score([1.0], [2.0])? == 1.0
+}
