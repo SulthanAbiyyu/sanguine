@@ -14,3 +14,11 @@ test "assert_all_finite finds one bad value anywhere" {
         }
     }
 }
+
+test "check_consistent_length names the first length that is off" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        check_consistent_length([])?
+        check_consistent_length([3, 3, 3])?
+        assert (try check_consistent_length([3, 3, 4, 5])) == .Err(.Shape { expected: 3, actual: 4 })
+    }
+}

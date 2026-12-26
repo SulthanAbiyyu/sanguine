@@ -11,3 +11,9 @@ pub fn assert_all_finite(xs: [f64]) needs { std.tasks.Tasks } fails { sanguine.E
     }
     for g in good { if !g { fail .NonFinite } }
 }
+
+/// Fails with `Shape` unless all lengths are the same.
+/// sklearn: utils.check_consistent_length
+pub fn check_consistent_length(lengths: [u64]) fails { sanguine.Error } {
+    for n in lengths { if n != lengths[0] { fail .Shape { expected: lengths[0], actual: n } } }
+}

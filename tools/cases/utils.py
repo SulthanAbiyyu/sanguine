@@ -85,3 +85,8 @@ def randomized_svd():
 def assert_all_finite():
     x = np.random.RandomState(0).random_sample((100_000, 50))
     return lambda: [1.0, utils.assert_all_finite(x)][:1]
+
+@case("three inputs, 1000 times", features=['utils.check_consistent_length'], tolerance=0)
+def check_consistent_length():
+    x = np.random.RandomState(0).random_sample((100_000, 50))
+    return lambda: [1.0, [utils.check_consistent_length(x, x, x) for _ in range(1000)]][:1]
