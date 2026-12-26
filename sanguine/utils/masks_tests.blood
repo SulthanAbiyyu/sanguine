@@ -1,0 +1,23 @@
+namespace sanguine.utils
+test "safe_mask finds the chosen rows" {
+    let x = sanguine.Matrix { rows: 4, cols: 1, data: [1.0, 2.0, 3.0, 4.0] }
+    assert x.select_rows(safe_mask([false, true, true, false])).data == [2.0, 3.0] && safe_mask([]).is_empty() && safe_mask([false]).is_empty()
+}
+
+test "select_rows repeats and reorders, select_columns too" {
+    let x = sanguine.Matrix { rows: 3, cols: 2, data: [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] }
+    assert x.select_rows([2, 0, 2]).data == [5.0, 6.0, 1.0, 2.0, 5.0, 6.0] && x.select_columns([1, 0]).data == [2.0, 1.0, 4.0, 3.0, 6.0, 5.0]
+    assert x.select_rows([]).rows == 0
+}
+
+test "seeded generators repeat" {
+    let (a, b, c) = (sanguine.random.State.seeded(7), sanguine.random.State.seeded(7), sanguine.random.State.seeded(8))
+    let first = a.units(3)
+    assert first == b.units(3) && first != c.units(3) && (first[0] - 0.07630828937395717).abs() < 1e-16
+}
+
+test "models that never learned say so" {
+    let x = sanguine.Matrix { rows: 1, cols: 1, data: [1.0] }
+    let e: Result<sanguine.Matrix, sanguine.Error> = try sanguine.preprocessing.StandardScaler {}.transform(x)
+    assert e == .Err(.NotFitted)
+}

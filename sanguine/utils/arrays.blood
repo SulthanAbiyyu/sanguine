@@ -40,9 +40,16 @@ pub fn min_pos(xs: [f64]) -> f64 {
 /// Every value squared.
 /// sklearn: utils.safe_sqr
 pub fn safe_sqr(x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
-    x.check_finite()?
-    let data = x.data.clone()
-    for v in mut data { v = v * v }
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    let data: Vec<f64> = Vec.filled(x.data.len(), 0.0)
+    // Zero as long as all is finite: a NaN or an infinity times zero is NaN, which survives the sum.
+    let odd = std.simd.f64x4.splat(0.0)
+    let zero = odd
+    sanguine.kernel.blend(mut data, x.data) { _, v =>
+        odd = odd + v * zero
+        v * v
+    }
+    for v in std.simd.f64x4.to_array(odd) { if v != 0.0 { fail .NonFinite } }
     sanguine.Matrix { rows: x.rows, cols: x.cols, data }
 }
 

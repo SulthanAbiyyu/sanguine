@@ -1,6 +1,7 @@
 namespace sanguine
 
 /// Why a call failed.
+/// sklearn: exceptions.NotFittedError
 @derive(Eq, Show)
 pub enum Error {
     /// Two inputs disagree on a length.

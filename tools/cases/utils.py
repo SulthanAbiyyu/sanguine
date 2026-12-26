@@ -195,3 +195,34 @@ def single_source_shortest_path_length():
     k = np.arange(30_000)
     g = sparse.csr_matrix((np.ones(30_000), (k // 3, (k // 3 * (k % 3 + 2) + 1) % 10_000)), shape=(10_000, 10_000))
     return lambda: (lambda d: np.array([float(d.get(i, 0)) for i in range(10_000)]))(graph.single_source_shortest_path_length(g, 0))
+
+from scipy import sparse
+
+@case("A million rows, of which 40% stay", features=['utils.safe_mask'], tolerance=1e-12)
+def safe_mask():
+    mask = np.random.RandomState(0).random_sample(1_000_000) < 0.4; x = sparse.csr_array((1_000_000, 1))
+    return lambda: utils.safe_mask(x, mask)
+
+@case("50000 of 100000 rows, 10 columns, in random order", features=['utils.safe_indexing'], tolerance=1e-12)
+def safe_indexing():
+    r = np.random.RandomState(0); x = r.standard_normal((100_000, 10)); rows = r.randint(0, 100_000, 50_000)
+    return lambda: utils._indexing._safe_indexing(x, rows)
+
+@case("1000 generators from a seed, one number of each", features=['utils.check_random_state'], tolerance=1e-12)
+def check_random_state():
+    seeds = 1000
+    return lambda: [utils.check_random_state(s).random_sample() for s in range(seeds)]
+
+@case("1000 calls of a scaler that never learned", features=['exceptions.NotFittedError'], tolerance=1e-12)
+def NotFittedError():
+    from sklearn import exceptions, preprocessing
+    x = np.ones((1, 1)); m = preprocessing.StandardScaler()
+    def failures():
+        count = 0
+        for _ in range(1000):
+            try:
+                m.transform(x)
+            except exceptions.NotFittedError:
+                count += 1
+        return [count]
+    return failures

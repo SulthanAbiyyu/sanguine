@@ -3,7 +3,7 @@
 scikit-learn, rewritten in [Blood](https://github.com/anomalyco/blood). The library is pure Blood with no FFI.
 The optional `native` package hands matrix products to the system's BLAS (Accelerate or OpenBLAS), and the benchmarks use it.
 
-**Status:** early. [docs/FEATURES.md](docs/FEATURES.md) lists every public scikit-learn name and whether it works here. Blood itself is pre-alpha, so expect breaking changes and do not use this in production.
+**Status:** 509 of the 582 public names of scikit-learn work here, listed in [docs/FEATURES.md](docs/FEATURES.md). [docs/PLAN.md](docs/PLAN.md) says what is missing and why. Blood itself is pre-alpha, so expect breaking changes and do not use this in production.
 
 ## Set up
 

@@ -38,10 +38,14 @@ pub fn ConstantKernel.hyperparameters(k: ConstantKernel) -> Vec<Hyperparameter> 
 priv fn ConstantKernel.renewed(k: ConstantKernel, values: [f64]) -> ConstantKernel { ConstantKernel { constant_value: values[0], ..k.clone() } }
 
 /// The similarity of each row of `x` with each of `y`.
-pub fn ConstantKernel.between(k: ConstantKernel, x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } {
-    let out: Vec<f64> = Vec.filled(x.rows * y.rows, 0.0)
-    std.tasks.par_for_chunks_mut(mut out, 1 << 16) { _, mut part => for v in mut part { v = k.constant_value } }
-    sanguine.Matrix { rows: x.rows, cols: y.rows, data: out }
+pub fn ConstantKernel.between(k: ConstantKernel, x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix {
+    // Copying a block again and again is several times faster than writing number after number.
+    let size = x.rows * y.rows
+    let block: Vec<f64> = Vec.filled(std.num.min(size, 256), k.constant_value)
+    let data = Vec.with_capacity<f64>(size)
+    while data.len() + block.len() <= size && !block.is_empty() { data.append_copy(block) }
+    data.append_copy(block[..size - data.len()].to_vec())
+    sanguine.Matrix { rows: x.rows, cols: y.rows, data }
 }
 
 /// Similarity that fades with distance like a bell curve, which makes very smooth functions.
