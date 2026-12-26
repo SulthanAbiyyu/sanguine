@@ -207,3 +207,10 @@ fn HistGradientBoostingRegressor(mut c: Case) needs { std.tasks.Tasks } fails { 
  m.fit(x, y, [])?
  m.predict(x)? }?
 }
+
+fn HistGradientBoostingClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = valleys(100_000, 20)
+    c.run() { let m = sanguine.ensemble.HistGradientBoostingClassifier {}
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}

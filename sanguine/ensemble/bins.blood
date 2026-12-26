@@ -1233,3 +1233,48 @@ pub fn HistGradientBoostingRegressor.predict(m: HistGradientBoostingRegressor, x
 
 /// The part of the variance that the trees explain.
 pub fn HistGradientBoostingRegressor.score(m: HistGradientBoostingRegressor, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.r2_score(y, m.predict(x)?, [])? }
+
+/// Predicts classes with trees that each correct the ones before, and that only look at bins of each column.
+/// Made for many rows. Missing values are fine.
+/// sklearn: ensemble.HistGradientBoostingClassifier
+pub struct HistGradientBoostingClassifier {
+    pub boost: BinBoost = BinBoost {}
+    pub class_weight: sanguine.utils.ClassWeight = .Equal
+    pub classes: Vec<f64> = []
+    pub stages: BinStages = BinStages {}
+}
+
+/// `weights` may be empty.
+pub fn HistGradientBoostingClassifier.fit(mut m: HistGradientBoostingClassifier, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    sanguine.check_paired(x.rows, y.len())?
+    if !weights.is_empty() { sanguine.check_paired(x.rows, weights.len())? }
+    let classes = sanguine.labels.distinct(y)?
+    if classes.len() < 2 { fail .InvalidTarget }
+    let codes = sanguine.labels.Encoder.new(classes.clone()).encode(y)?
+    let own = weights_of_classes(m.class_weight, classes, codes, y, weights)?
+    let count = classes.len()
+    let slope = Slope { shape: if count == 2 { .Binomial } else { .Multinomial } }
+    m.stages = m.boost.grow(x, [c.to_f64() for c in codes], own, slope, if count == 2 { 1 } else { count })?
+    m.classes = classes
+}
+
+/// The raw predictions: one column that is positive for the second of two classes, or one per class.
+pub fn HistGradientBoostingClassifier.decision_function(m: HistGradientBoostingClassifier, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.stages.raw(x, .None)? }
+
+/// The chances of each class, after some stages or all.
+pub fn HistGradientBoostingClassifier.staged_proba(m: HistGradientBoostingClassifier, x: sanguine.Matrix, stages: Option<u64>) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let raw = m.stages.raw(x, stages)?
+    chances_of(raw, 1.0)
+}
+
+/// The chances of each class.
+pub fn HistGradientBoostingClassifier.predict_proba(m: HistGradientBoostingClassifier, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.staged_proba(x, .None)? }
+
+pub fn HistGradientBoostingClassifier.predict(m: HistGradientBoostingClassifier, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let raw = m.stages.raw(x, .None)?
+    if raw.cols > 1 { return sanguine.scores.leaders(raw, m.classes) }
+    [if v > 0.0 { m.classes[1] } else { m.classes[0] } for v in raw.data]
+}
+
+/// The accuracy.
+pub fn HistGradientBoostingClassifier.score(m: HistGradientBoostingClassifier, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.accuracy_score(y, m.predict(x)?, [])? }
