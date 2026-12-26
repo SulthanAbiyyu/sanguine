@@ -1,0 +1,36 @@
+namespace sanguine.gaussian_process
+
+test "GaussianProcessClassifier matches scikit-learn" {
+    provide { std.tasks.PoolTasks } {
+        provide { sanguine.linalg.Pure } {
+            let t = waves()
+            {
+                let m = GaussianProcessClassifier { kernel: .Product(Product { parts: [.Constant(ConstantKernel { constant_value: 1.0 }), .Rbf(RBF { length_scale: [1.0] })] }), seed: 3 }
+                m.fit(t.x, t.b)?
+                assert near(m.fitted().theta(), [9.521288574610853, 0.33105590843026445], 1e-4) && near([m.log_likelihood], [-11.006620743632022], 1e-7) && m.predict(t.q)? == [1.0, 1.0, 1.0, 1.0, 1.0, 0.0]
+                assert near(m.predict_proba(t.q)?.data, [0.32231400633997964, 0.6776859936600204, 0.1880840437573852, 0.8119159562426148, 0.21342540542605093, 0.7865745945739491, 0.36751953922811254, 0.6324804607718875, 0.3412763474538565, 0.6587236525461435, 0.7388934999665935, 0.2611065000334065], 1e-5)
+                let (mean, spread) = m.latent_mean_and_variance(t.q)?
+                assert near(mean, [46.288045695483646, 47.6165161596193, 18.532363177574663, 36.734862349211646, 42.287295304745534, -31.876807015892517], 1e-4) && near(spread, [10068.05630759869, 2891.708408374485, 540.6735116341297, 11778.694889830298, 10687.518253825023, 2477.9724463453767], 1e-4)
+            }
+            {
+                let m = GaussianProcessClassifier { kernel: .Product(Product { parts: [.Constant(ConstantKernel { constant_value: 1.0, range: .Between(0.01, 100.0) }), .Rbf(RBF { length_scale: [1.0, 2.0] })] }), seed: 3 }
+                m.fit(t.x, t.c)?
+                assert near(m.fitted().theta(), [4.605170185988092, 0.8305834024815669, 0.43028774200393477, 4.605170185988092, 0.5286816922829832, 0.3609778028066873, 4.605170185988092, 0.06004444773149293, 9.449747458700768], 1e-4) && near([m.log_likelihood], [-10.816354662087223], 1e-7) && m.predict(t.q)? == [1.0, 1.0, 1.0, 1.0, 1.0, 0.0]
+                assert near(m.predict_proba(t.q)?.data, [0.10455860223498835, 0.8512142069003963, 0.044227190864615316, 0.04154444751678245, 0.8331126820585979, 0.1253428704246197, 0.09841474941726341, 0.8581314422968104, 0.04345380828592618, 0.16023808698685535, 0.7343847190212104, 0.10537719399193429, 0.11876113037823749, 0.841653360659845, 0.0395855089619175, 0.8926333877272481, 0.062208283145489485, 0.04515832912726239], 1e-5)
+            }
+            {
+                let m = GaussianProcessClassifier { seed: 3 }
+                m.fit(t.x, t.c)?
+                assert near(m.fitted().theta(), [], 1e-4) && near([m.log_likelihood], [-20.875869915885588], 1e-7) && m.predict(t.q)? == [1.0, 1.0, 1.0, 1.0, 1.0, 0.0]
+                assert near(m.predict_proba(t.q)?.data, [0.18993314372877468, 0.5735050629794582, 0.2365617932917671, 0.27941183276743076, 0.542990413032143, 0.1775977542004262, 0.30768840515640067, 0.507481892340141, 0.18482970250345837, 0.2676538139643979, 0.46484337467416287, 0.2675028113614392, 0.1890003781549162, 0.5651659606617705, 0.24583366118331326, 0.6061289147610911, 0.15456145455008133, 0.23930963068882757], 1e-5)
+            }
+            {
+                let m = GaussianProcessClassifier { kernel: .Product(Product { parts: [.Constant(ConstantKernel { constant_value: 1.0, range: .Between(0.01, 100.0) }), .Matern(Matern {})] }), rounds: .OneAgainstOne, seed: 3 }
+                m.fit(t.x, t.c)?
+                assert near(m.fitted().theta(), [4.605170185988092, 1.0545165589233412, 4.605170185988092, 1.1423839673124403, 4.605170185988092, 0.9609248549140337], 1e-4) && near([m.log_likelihood], [-8.261581947703066], 1e-7) && m.predict(t.q)? == [1.0, 1.0, 1.0, 1.0, 1.0, 0.0]
+            }
+            let m = GaussianProcessClassifier {}
+            assert (try m.predict(t.q)).is_err() && (try m.fit(t.x, [1.0 for _ in t.b])).is_err()
+        }
+    }
+}

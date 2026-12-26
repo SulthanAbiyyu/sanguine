@@ -88,3 +88,10 @@ def GaussianProcessRegressor():
     r = np.random.RandomState(0); x = r.standard_normal((600, 4)); e = r.standard_normal(600)
     y = np.floor((np.sin(x[:, 0] * 1.5) + x[:, 1] * x[:, 2] + 0.1 * e) * 1024) / 1024
     return lambda: (lambda m: np.ravel(m.fit(x, y).predict(x, return_std=True)))(gaussian_process.GaussianProcessRegressor(1.0 * kernels.RBF() + kernels.WhiteKernel()))
+
+@case("300 rows, 4 columns, 3 classes, fits 2 numbers of the kernel for each, then predicts chances", features=['gaussian_process.GaussianProcessClassifier'], tolerance=1e-4)
+def GaussianProcessClassifier():
+    r = np.random.RandomState(0); x = r.standard_normal((300, 4)); e = r.standard_normal(300)
+    z = np.floor((np.sin(x[:, 0] * 1.5) + x[:, 1] * x[:, 2] + 0.1 * e) * 1024) / 1024
+    y = np.where(z > 0.7, 2.0, np.where(z > -0.3, 1.0, 0.0))
+    return lambda: gaussian_process.GaussianProcessClassifier(1.0 * kernels.RBF()).fit(x, y).predict_proba(x)
