@@ -306,3 +306,8 @@ def homogeneity_score():
 def completeness_score():
     y_true, y_pred = label_pair(100_000, 10)
     return lambda: metrics.completeness_score(y_true, y_pred)
+
+@case("100000 labels in 10 classes", features=['metrics.v_measure_score'], tolerance=1e-12)
+def v_measure_score():
+    y_true, y_pred = label_pair(100_000, 10)
+    return lambda: metrics.v_measure_score(y_true, y_pred)

@@ -179,3 +179,9 @@ pub fn homogeneity_score(y_true: [f64], y_pred: [f64]) -> f64 fails { sanguine.E
 pub fn completeness_score(y_true: [f64], y_pred: [f64]) -> f64 fails { sanguine.Error } {
     homogeneity_completeness_v_measure(y_true, y_pred, 1.0)?.completeness
 }
+
+/// Weighted harmonic mean of homogeneity and completeness. `beta` above 1 gives completeness more weight.
+/// sklearn: metrics.v_measure_score
+pub fn v_measure_score(y_true: [f64], y_pred: [f64], beta: f64) -> f64 fails { sanguine.Error } {
+    homogeneity_completeness_v_measure(y_true, y_pred, beta)?.v_measure
+}

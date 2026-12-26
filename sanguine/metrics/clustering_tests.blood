@@ -76,3 +76,8 @@ test "completeness_score separates splitting from merging" {
     assert completeness_score(HALVES, split)? == 0.5
     assert completeness_score(split, HALVES)? == 1.0
 }
+
+test "v_measure_score matches scikit-learn" {
+    assert close(v_measure_score(GROUPS, OTHER_GROUPS, 1.0)?, 0.5636355530993448)
+    assert v_measure_score(HALVES, ALTERNATING, 1.0)? == 0.0
+}
