@@ -105,3 +105,8 @@ def leaning(rows, cols):
 def SelectFromModel():
     x, y = leaning(5000, 30)
     return lambda: feature_selection.SelectFromModel(linear_model.Ridge()).fit(x, y).get_support(indices=True)
+
+@case("5000 rows, 30 columns, Ridge", features=['feature_selection.RFE'], tolerance=0)
+def RFE():
+    x, y = leaning(5000, 30)
+    return lambda: feature_selection.RFE(linear_model.Ridge(), n_features_to_select=5).fit(x, y).ranking_

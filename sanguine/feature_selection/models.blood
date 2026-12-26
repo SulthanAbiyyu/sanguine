@@ -85,3 +85,40 @@ priv fn size_of(v: [f64], norm: f64) -> f64 {
     for a in v { out += if norm == 1.0 { a.abs() } else if norm == 2.0 { a * a } else { a.abs().pow(norm) } }
     if norm == 1.0 { out } else if norm == 2.0 { out.sqrt() } else { out.pow(1.0 / norm) }
 }
+
+/// Trains a model again and again, and drops the columns that matter least each time.
+/// sklearn: feature_selection.RFE
+pub struct RFE {
+    /// How many columns to end with.
+    pub keep: Portion = .Share(0.5)
+    /// How many to drop at a time.
+    pub step: Portion = .Count(1)
+}
+
+priv fn RFE.sizes(m: RFE, cols: u64) -> (u64, u64) fails { sanguine.Error } {
+    let (keep, step) = (m.keep.of(cols)?, std.num.max(m.step.of(cols)?, 1))
+    if keep == 0 { fail .InvalidParameter { name: "keep" } }
+    (keep, step)
+}
+
+/// Drops the `count` columns of `places` that matter least.
+priv fn weed(weights: sanguine.Matrix, places: [u64], count: u64, mut kept: [bool], mut ranking: [u64]) fails { sanguine.Error } {
+    if weights.cols != places.len() { fail .Shape { expected: places.len(), actual: weights.cols } }
+    let sizes = [sanguine.kernel.dot(weights.column(j), weights.column(j)) for j in 0..places.len()]
+    for t in sanguine.stats.argsort(sizes)[..count] { kept[places[t]] = false }
+    for j in 0..kept.len() { if !kept[j] { ranking[j] += 1 } }
+}
+
+/// `fit` trains a model, and `weigh` gives its weights, with a row per output and a column per column.
+pub fn RFE.search<M, E>(m: RFE, x: sanguine.Matrix, y: [f64], fit: (sanguine.Matrix, Vec<f64>) -> M fails E, weigh: M -> sanguine.Matrix) -> Selected<M> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.rows, y.len())?
+    let (keep, step) = m.sizes(x.cols)?
+    let (selection, ranking): (SelectorMixin, Vec<u64>) = (SelectorMixin { kept: Vec.filled(x.cols, true) }, Vec.filled(x.cols, 1))
+    while true {
+        let places = selection.places()
+        let model = fit(x.select_columns(places), y.to_vec())?
+        if places.len() <= keep { return Selected { model, selection, ranking } }
+        weed(weigh(model), places, std.num.min(step, places.len() - keep), mut selection.kept, mut ranking)?
+    }
+    fail sanguine.Error.Empty
+}
