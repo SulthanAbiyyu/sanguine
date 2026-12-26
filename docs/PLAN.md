@@ -36,6 +36,7 @@ git commit                                                        # the hook run
 | `Estimator`, `Predictor` and `Transformer` traits, composed by generics | Blood has no trait objects. `Pipeline<A, B>` resolves at compile time |
 | `sanguine.random.State` reproduces NumPy's `RandomState` | Seeded algorithms can be compared with scikit-learn exactly, and both sides of a benchmark build the same data |
 | Loops over pairs of rows say `needs { std.tasks.Tasks }` | They run on all cores, and the program decides how many by choosing the task layer in `main`. This replaces `n_jobs` |
+| Matrix products say `needs { sanguine.linalg.Products }` | `main` picks `sanguine.linalg.Pure`, which is Blood, or `native.Blas`, which calls Accelerate or OpenBLAS |
 | `caps: []` | The library cannot touch files, the network or the clock |
 
 ## Order of work

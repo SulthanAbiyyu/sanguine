@@ -1,12 +1,16 @@
 /// Dense linear algebra.
 namespace sanguine.linalg
 
+/// Whether a product takes a matrix as it is stored or transposed.
+@derive(Copy, Eq)
+pub enum Order { AsStored, Flipped }
+
 /// Multiplies row-major matrices. The program picks who does the work: `Pure` runs anywhere, and
 /// `native.Blas` calls the system's BLAS, which on Apple chips reaches the matrix coprocessor.
 pub service Products {
-    /// Overwrites `out` with `op(a) op(b)`, which is `rows` by `cols`. `op` transposes its matrix when
-    /// the flag is set. `inner` is the length of the sums.
-    fn multiply(rows: u64, inner: u64, cols: u64, a: [f64], a_flipped: bool, b: [f64], b_flipped: bool, mut out: [f64]);
+    /// Overwrites `out` with `op(a) op(b)`, which is `rows` by `cols`. `op` transposes a
+    /// matrix that is `Flipped`. `inner` is the length of the sums.
+    fn multiply(rows: u64, inner: u64, cols: u64, a: [f64], a_order: Order, b: [f64], b_order: Order, mut out: [f64]);
 }
 
 /// The transpose of a `rows` by `cols` matrix.
@@ -21,7 +25,7 @@ pub fn flip(data: [f64], rows: u64, cols: u64) -> Vec<f64>
 }
 
 /// `Products.multiply` in Blood, with SIMD on all cores.
-pub fn multiply_pure(rows: u64, inner: u64, cols: u64, a: [f64], a_flipped: bool, b: [f64], b_flipped: bool, mut out: [f64]) needs { std.tasks.Tasks }
+pub fn multiply_pure(rows: u64, inner: u64, cols: u64, a: [f64], a_order: Order, b: [f64], b_order: Order, mut out: [f64]) needs { std.tasks.Tasks }
     requires a.len() == rows * inner && b.len() == inner * cols && out.len() == rows * cols
 {
     if out.is_empty() { return }
@@ -29,10 +33,10 @@ pub fn multiply_pure(rows: u64, inner: u64, cols: u64, a: [f64], a_flipped: bool
         out.fill(0.0)
         return
     }
-    let turned_a: Vec<f64> = if a_flipped { flip(a, inner, rows) } else { [] }
-    let turned_b: Vec<f64> = if b_flipped { [] } else { flip(b, inner, cols) }
-    let left: [f64] = if a_flipped { turned_a } else { a }
-    let right: [f64] = if b_flipped { b } else { turned_b }
+    let turned_a: Vec<f64> = if a_order == .Flipped { flip(a, inner, rows) } else { [] }
+    let turned_b: Vec<f64> = if b_order == .Flipped { [] } else { flip(b, inner, cols) }
+    let left: [f64] = if a_order == .Flipped { turned_a } else { a }
+    let right: [f64] = if b_order == .Flipped { b } else { turned_b }
     let panels = sanguine.pairs.Panels.new(right, inner)
     let block = sanguine.parallel.block_rows(inner * cols)
     std.tasks.par_for_chunks_mut(mut out, block * cols) { index, mut chunk =>
@@ -43,7 +47,7 @@ pub fn multiply_pure(rows: u64, inner: u64, cols: u64, a: [f64], a_flipped: bool
 }
 
 pub layer Pure: Products needs { std.tasks.Tasks } {
-    fn multiply(rows: u64, inner: u64, cols: u64, a: [f64], a_flipped: bool, b: [f64], b_flipped: bool, mut out: [f64]) {
-        multiply_pure(rows, inner, cols, a, a_flipped, b, b_flipped, mut out)
+    fn multiply(rows: u64, inner: u64, cols: u64, a: [f64], a_order: Order, b: [f64], b_order: Order, mut out: [f64]) {
+        multiply_pure(rows, inner, cols, a, a_order, b, b_order, mut out)
     }
 }

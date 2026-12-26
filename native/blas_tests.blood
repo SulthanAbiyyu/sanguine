@@ -19,7 +19,7 @@ fn check_products(seed: u64) needs { sanguine.linalg.Products } {
         for flags in 0u64..4 {
             let (fa, fb) = (flags & 1 == 1, flags & 2 == 2)
             let out: Vec<f64> = Vec.filled(rows * cols, 9.0)
-            sanguine.linalg.Products.multiply(rows, inner, cols, if fa { a_turned } else { a }, fa, if fb { b_turned } else { b }, fb, mut out)
+            sanguine.linalg.Products.multiply(rows, inner, cols, if fa { a_turned } else { a }, if fa { .Flipped } else { .AsStored }, if fb { b_turned } else { b }, if fb { .Flipped } else { .AsStored }, mut out)
             for i in 0..out.len() { assert (out[i] - want[i]).abs() < 1e-12 }
         }
     }

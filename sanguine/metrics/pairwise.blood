@@ -184,7 +184,7 @@ pub fn linear_kernel(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix 
     x.check_finite()?
     y.check_finite()?
     let out = sanguine.Matrix.zeros(x.rows, y.rows)
-    sanguine.linalg.Products.multiply(x.rows, x.cols, y.rows, x.data, false, y.data, true, mut out.data)
+    sanguine.linalg.Products.multiply(x.rows, x.cols, y.rows, x.data, .AsStored, y.data, .Flipped, mut out.data)
     out
 }
 
@@ -221,7 +221,7 @@ pub fn cosine_similarity(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Mat
     let left = sanguine.distance.unit_rows(x.data, x.cols, false)
     let right = sanguine.distance.unit_rows(y.data, y.cols, false)
     let out = sanguine.Matrix.zeros(x.rows, y.rows)
-    sanguine.linalg.Products.multiply(x.rows, x.cols, y.rows, left, false, right, true, mut out.data)
+    sanguine.linalg.Products.multiply(x.rows, x.cols, y.rows, left, .AsStored, right, .Flipped, mut out.data)
     out
 }
 

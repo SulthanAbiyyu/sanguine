@@ -1,6 +1,7 @@
 # sanguine
 
-scikit-learn, rewritten in [Blood](https://github.com/anomalyco/blood). Pure Blood, no FFI.
+scikit-learn, rewritten in [Blood](https://github.com/anomalyco/blood). The library is pure Blood with no FFI.
+The optional `native` package hands matrix products to the system's BLAS (Accelerate or OpenBLAS), and the benchmarks use it.
 
 **Status:** early. [docs/FEATURES.md](docs/FEATURES.md) lists every public scikit-learn name and whether it works here. Blood itself is pre-alpha, so expect breaking changes and do not use this in production.
 
