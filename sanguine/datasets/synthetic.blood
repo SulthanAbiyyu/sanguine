@@ -183,3 +183,10 @@ priv fn low_rank(rows: u64, cols: u64, rank: u64, tail: f64, mut r: sanguine.ran
     sanguine.linalg.Products.multiply(rows, n, cols, u, .AsStored, v, .Flipped, mut out.data)
     out
 }
+
+/// A matrix that `rank` directions explain mostly, where `tail` from 0 to 1 is how much the others matter.
+/// sklearn: datasets.make_low_rank_matrix
+pub fn low_rank_matrix(rows: u64, cols: u64, rank: u64, tail: f64, seed: u64) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(seed)
+    low_rank(rows, cols, rank, tail, mut r)?
+}

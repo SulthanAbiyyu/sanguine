@@ -17,3 +17,7 @@ fn made_regression(mut c: Case) needs { sanguine.linalg.Products } fails { sangu
     c.run() { let (s, _) = sanguine.datasets.regression(sanguine.datasets.Linear { rows: 100_000, cols: 20 })?
  s.y.clone() }?
 }
+
+fn made_low_rank_matrix(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    c.run() { sanguine.datasets.low_rank_matrix(1000, 200, 10, 0.5, 0)?.data.clone() }?
+}

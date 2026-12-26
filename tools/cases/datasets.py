@@ -22,3 +22,8 @@ def make_moons():
 def make_regression():
     pass
     return lambda: datasets.make_regression(100_000, 20, random_state=0)[1]
+
+@case("1000 rows, 200 columns", features=['datasets.make_low_rank_matrix'], tolerance=1e-9)
+def make_low_rank_matrix():
+    pass
+    return lambda: datasets.make_low_rank_matrix(1000, 200, random_state=0)
