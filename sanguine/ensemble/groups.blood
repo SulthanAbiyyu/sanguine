@@ -203,3 +203,18 @@ pub fn Bagged.vote<M, E>(b: Bagged<M>, x: sanguine.Matrix, chances: (M, sanguine
 
 /// How many columns a model gets.
 priv fn columns_of(breadth: Breadth, cols: u64) -> u64 fails { sanguine.Error } { limits_for(sanguine.tree.Limits {}, breadth, cols)?.max_features ?? cols }
+
+/// Averages the numbers from models of the same kind that each saw other rows, and maybe other columns.
+/// sklearn: ensemble.BaggingRegressor
+pub struct BaggingRegressor { pub bags: Bags = Bags {} }
+
+/// `predict` gives a single column. `Bagged.mean` predicts with the result.
+pub fn BaggingRegressor.train<M, E>(m: BaggingRegressor, x: sanguine.Matrix, y: [f64], weights: [f64], fit: (Bag) -> M fails E, predict: (M, sanguine.Matrix) -> sanguine.Matrix fails E) -> Bagged<M> fails { sanguine.Error, E } {
+    let out = m.bags.fit_all<M, E>(x, y, weights, [], fit, predict)?
+    if m.bags.scores_unseen {
+        // As in scikit-learn, 0 stands for no answer here.
+        for v in mut out.unseen.data { if v.is_nan() { v = 0.0 } }
+        out.unseen_score = .Some(sanguine.metrics.r2_score(y, out.unseen.data, [])?)
+    }
+    out
+}

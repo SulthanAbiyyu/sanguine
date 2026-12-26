@@ -44,3 +44,9 @@ def IsolationForest():
 def BaggingClassifier():
     x, y = valleys(20_000, 20)
     return lambda: ensemble.BaggingClassifier(random_state=0).fit(x, y).predict_proba(x)
+
+@case("20000 rows, 20 columns, 10 trees, fit and predict", features=['ensemble.BaggingRegressor'], tolerance=1e-9)
+def BaggingRegressor():
+    x, y = hills(20_000, 20)
+    y = stepped(y)
+    return lambda: ensemble.BaggingRegressor(random_state=0).fit(x, y).predict(x)
