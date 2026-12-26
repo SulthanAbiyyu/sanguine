@@ -7,3 +7,11 @@ fn Nystroem(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fai
  m.fit(x)?
  m.transform(x)?.data }?
 }
+
+fn RBFSampler(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 20000, cols: 50, data: r.normals(1000000) }
+    c.run() { let m = sanguine.kernel_approximation.RBFSampler { gamma: .Value(0.02), count: 200 }
+ m.fit(x)?
+ m.transform(x)?.data }?
+}
