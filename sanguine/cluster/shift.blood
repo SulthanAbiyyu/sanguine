@@ -26,3 +26,145 @@ pub fn estimate_bandwidth(x: sanguine.Matrix, share: f64, sample: u64, seed: u64
     }
     sanguine.kernel.sum(parts) / x.rows.to_f64()
 }
+
+/// Moves every start to the mean of the rows around it until it stays. The places where many starts end
+/// are the clusters, so their number need not be known.
+/// sklearn: cluster.MeanShift
+pub struct MeanShift {
+    /// Radius of the rows to take the mean of. 0 asks `estimate_bandwidth`.
+    pub bandwidth: f64 = 0.0
+    pub starts: Starts = .Rows
+    /// Gives -1 to rows that are further than the bandwidth from all centres.
+    pub leaves_out: bool = false
+    pub max_rounds: u64 = 300
+    /// From the most crowded to the least.
+    pub centers: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    pub labels: Vec<f64> = []
+    /// The most rounds that any start needed.
+    pub rounds: u64 = 0
+}
+
+pub enum Starts {
+    Rows
+    /// The corners of a grid as fine as the bandwidth, where at least this many rows are closest.
+    Grid(u64)
+    Given(sanguine.Matrix)
+}
+
+/// The nearest whole number, and the even one of two.
+priv fn round_even(v: f64) -> f64 { if (v - v.floor()) == 0.5 { 2.0 * (0.5 * v).round() } else { v.round() } }
+
+priv fn is_before(a: [f64], b: [f64]) -> bool requires a.len() == b.len() {
+    for j in 0..a.len() { if a[j] != b[j] { return a[j] < b[j] } }
+    false
+}
+
+/// Places of the rows in alphabetical order.
+priv fn order_rows(x: sanguine.Matrix) -> Vec<u64> {
+    let (from, to) = ([i for i in 0..x.rows], Vec.filled(x.rows, 0u64))
+    let width: u64 = 1
+    while width < x.rows {
+        let start: u64 = 0
+        while start < x.rows {
+            let (middle, end) = (std.num.min(start + width, x.rows), std.num.min(start + 2 * width, x.rows))
+            let (a, b) = (start, middle)
+            for t in start..end {
+                let second = a == middle || (b < end && is_before(x.row(from[b]), x.row(from[a])))
+                to[t] = if second { from[b] } else { from[a] }
+                if second { b += 1 } else { a += 1 }
+            }
+            start = end
+        }
+        std.mem.swap(mut from, mut to)
+        width *= 2
+    }
+    from
+}
+
+priv fn corners(x: sanguine.Matrix, size: f64, least: u64) -> sanguine.Matrix {
+    let grid = sanguine.Matrix { rows: x.rows, cols: x.cols, data: [round_even(v / size) + 0.0 for v in x.data] }
+    let order = order_rows(grid)
+    let kept: Vec<u64> = []
+    let start: u64 = 0
+    for t in 1..=order.len() {
+        if t < order.len() && grid.row(order[t]) == grid.row(order[start]) { continue }
+        if t - start >= least { kept.push(order[start]) }
+        start = t
+    }
+    // A grid that joins no rows is of no use.
+    if kept.len() == x.rows { return x.select_rows([i for i in 0..x.rows]) }
+    let out = grid.select_rows(kept)
+    for v in mut out.data { v = v * size }
+    out
+}
+
+/// Where one start ends, how many rows are around it and after how many rounds.
+priv struct Rest {
+    at: Vec<f64>
+    crowd: u64
+    rounds: u64
+}
+
+priv fn climb(tree: sanguine.neighbors.Tree, x: sanguine.Matrix, start: [f64], bandwidth: f64, max_rounds: u64) -> Rest {
+    let (places, far): (Vec<u64>, Vec<f64>) = ([], [])
+    let out = Rest { at: start.to_vec(), crowd: 0, rounds: 0 }
+    let next: Vec<f64> = Vec.filled(x.cols, 0.0)
+    while true {
+        places.clear()
+        far.clear()
+        tree.gather(out.at, bandwidth, mut places, mut far)
+        out.crowd = places.len()
+        if places.is_empty() { return out }
+        for v in mut next { v = 0.0 }
+        for i in places { sanguine.kernel.add_scaled(mut next, 1.0, x.row(i)) }
+        for v in mut next { v = v / places.len().to_f64() }
+        let moved = square_between(next, out.at).sqrt()
+        sanguine.kernel.place(mut out.at, next)
+        if moved <= 1e-3 * bandwidth || out.rounds == max_rounds { return out }
+        out.rounds += 1
+    }
+    out
+}
+
+pub fn MeanShift.fit(mut m: MeanShift, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if !(m.bandwidth >= 0.0) { fail .InvalidParameter { name: "bandwidth" } }
+    let bandwidth = if m.bandwidth > 0.0 { m.bandwidth } else { estimate_bandwidth(x, 0.3, 0, 0)? }
+    let tree = sanguine.neighbors.Tree.boxes(x, .Euclidean)?
+    let starts = if m.starts is .Given(own) { own.select_rows([i for i in 0..own.rows]) } else if m.starts is .Grid(least) { corners(x, bandwidth, least) } else { x.select_rows([i for i in 0..x.rows]) }
+    if starts.cols != x.cols { fail .Shape { expected: x.cols, actual: starts.cols } }
+    starts.check_finite()?
+    let max_rounds = m.max_rounds
+    let size: u64 = 8
+    let parts = std.tasks.par_map([b for b in 0..(starts.rows + size - 1) / size]) { b =>
+        [climb(tree, x, starts.row(i), bandwidth, max_rounds) for i in b * size..std.num.min((b + 1) * size, starts.rows)]
+    }
+    m.rounds = 0
+    let (ends, crowds): (Vec<f64>, Vec<f64>) = ([], [])
+    for part in parts {
+        for rest in part {
+            m.rounds = std.num.max(m.rounds, rest.rounds)
+            if rest.crowd == 0 { continue }
+            for v in rest.at { ends.push(-v) }
+            crowds.push(-rest.crowd.to_f64())
+        }
+    }
+    if crowds.is_empty() { fail .InvalidParameter { name: "bandwidth" } }
+    // The largest crowds first, and of equal ones the largest place. The sort by crowd keeps that order.
+    let turned = sanguine.Matrix { rows: crowds.len(), cols: x.cols, data: ends }
+    let by_place = order_rows(turned)
+    let by_crowd = [by_place[t] for t in sanguine.stats.argsort([crowds[i] for i in by_place])]
+    let kept: Vec<u64> = []
+    for i in by_crowd {
+        let alone = true
+        for k in kept { alone = alone && square_between(turned.row(i), turned.row(k)).sqrt() > bandwidth }
+        if alone { kept.push(i) }
+    }
+    m.centers = turned.select_rows(kept)
+    for v in mut m.centers.data { v = -v }
+    m.labels = m.predict(x)?
+    if !m.leaves_out { return }
+    for i in 0..x.rows { if square_between(x.row(i), m.centers.row(m.labels[i].to_u64())).sqrt() > bandwidth { m.labels[i] = -1.0 } }
+}
+
+/// The closest centre of each row.
+pub fn MeanShift.predict(m: MeanShift, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { closest(x, m.centers)? }

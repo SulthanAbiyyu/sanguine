@@ -58,3 +58,10 @@ fn estimate_bandwidth(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Er
     let x = clumps(3000, 3, 8)
     c.run() { [sanguine.cluster.estimate_bandwidth(x, 0.3, 0, 0)?] }?
 }
+
+fn MeanShift(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = clumps(3000, 3, 8)
+    c.run() { let m = sanguine.cluster.MeanShift { bandwidth: 2.0 }
+ m.fit(x)?
+ m.centers.data.clone() }?
+}

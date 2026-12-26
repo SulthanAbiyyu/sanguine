@@ -48,3 +48,8 @@ def dbscan_function():
 def estimate_bandwidth():
     x = clumps(3000, 3, 8)
     return lambda: [cluster.estimate_bandwidth(x)]
+
+@case("3000 rows, 3 columns, bandwidth 2", features=['cluster.MeanShift'], tolerance=1e-9)
+def MeanShift():
+    x = clumps(3000, 3, 8)
+    return lambda: cluster.MeanShift(bandwidth=2.0).fit(x).cluster_centers_
