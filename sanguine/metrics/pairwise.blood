@@ -188,3 +188,9 @@ pub fn linear_kernel(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix 
 pub fn polynomial_kernel(x: sanguine.Matrix, y: sanguine.Matrix, degree: u64, gamma: Option<f64>, coef0: f64) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     pairwise_kernels(x, y, .Polynomial { degree, gamma, coef0 })?
 }
+
+/// `exp(-gamma |x - y|^2)`. `gamma` of `.None` means 1 over the number of columns.
+/// sklearn: metrics.pairwise.rbf_kernel
+pub fn rbf_kernel(x: sanguine.Matrix, y: sanguine.Matrix, gamma: Option<f64>) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    pairwise_kernels(x, y, .Rbf(gamma))?
+}

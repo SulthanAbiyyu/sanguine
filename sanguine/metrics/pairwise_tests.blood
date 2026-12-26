@@ -167,3 +167,9 @@ test "polynomial_kernel matches scikit-learn" {
         assert close_all(polynomial_kernel(left_rows(), right_rows(), 3, .None, 1.0)?.data, [8.0, 0.125, 125.0, 15.625, 1.0, -0.421875])
     }
 }
+
+test "rbf_kernel matches scikit-learn" {
+    provide { std.tasks.PoolTasks } {
+        assert close_all(rbf_kernel(left_rows(), right_rows(), .None)?.data, [0.36787944117144233, 0.0015034391929775724, 0.36787944117144233, 0.00020346836901064417, 0.04393693362340742, 0.00010890876985506645])
+    }
+}
