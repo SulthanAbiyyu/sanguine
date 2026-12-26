@@ -421,3 +421,8 @@ def pairwise_distances_chunked():
 def pairwise_distances_argmin_min():
     x, y = two_samples(1_000, 20)
     return lambda: metrics.pairwise_distances_argmin_min(x, y)[1]
+
+@case("1000 by 1000 rows, 20 columns", features=['metrics.pairwise_distances_argmin'], tolerance=1e-12)
+def pairwise_distances_argmin():
+    x, y = two_samples(1_000, 20)
+    return lambda: metrics.pairwise_distances_argmin(x, y, metric="manhattan")

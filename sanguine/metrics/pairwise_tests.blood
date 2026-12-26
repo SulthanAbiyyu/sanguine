@@ -75,3 +75,8 @@ test "every row is nearest to itself" (seed: u64) {
     let nearest = pairwise_distances_argmin_min(x, x, .Euclidean)?
     for i in 0..37 { assert nearest.indices[i] == i && nearest.distances[i] == 0.0 }
 }
+
+test "pairwise_distances_argmin matches scikit-learn" {
+    assert pairwise_distances_argmin(left_rows(), right_rows(), .Manhattan)? == [0, 0, 0]
+    assert pairwise_distances_argmin(right_rows(), left_rows(), .Manhattan)? == [0, 0]
+}

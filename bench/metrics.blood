@@ -466,3 +466,8 @@ fn pairwise_distances_argmin_min(mut c: Case) fails { sanguine.Error } {
     let (x, y) = two_samples(1_000, 20)
     c.run() { sanguine.metrics.pairwise_distances_argmin_min(x, y, .Euclidean)?.distances }?
 }
+
+fn pairwise_distances_argmin(mut c: Case) fails { sanguine.Error } {
+    let (x, y) = two_samples(1_000, 20)
+    c.run() { [i.to_f64() for i in sanguine.metrics.pairwise_distances_argmin(x, y, .Manhattan)?] }?
+}
