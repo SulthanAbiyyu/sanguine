@@ -165,3 +165,10 @@ fn mean_variance_axis(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Er
     c.run() { let s = sanguine.utils.mean_variance_axis(x, .Columns, [])?
  [s.means[j] + s.variances[j] for j in 0u64..1000] }?
 }
+
+fn incr_mean_variance_axis(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let x = scattered(100_000)
+    let before = sanguine.utils.mean_variance_axis(x, .Columns, [])?
+    c.run() { let s = sanguine.utils.incr_mean_variance_axis(x, .Columns, before, [])?
+ [s.means[j] + s.variances[j] for j in 0u64..1000] }?
+}

@@ -23,3 +23,16 @@ test "mean_variance_axis matches scikit-learn" {
         assert (try mean_variance_axis(x, .Columns, [1.0])).is_err()
     }
 }
+
+test "incr_mean_variance_axis in two steps gives what one step gives" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = holes()
+        let none = Spread { means: Vec.filled(4, 0.0), variances: Vec.filled(4, 0.0), weights: Vec.filled(4, 0.0) }
+        let first = incr_mean_variance_axis(x, .Columns, none, [])?
+        assert alike(first.means, mean_variance_axis(x, .Columns, [])?.means)
+        let twice = incr_mean_variance_axis(x, .Columns, first, [1.0, 2.0, 0.5, 3.0])?
+        assert alike(twice.means, [0.6190476190476191, 1.5952380952380953, -0.4444444444444444, 0.0]) && alike(twice.variances, [1.0929705215419503, 3.5861678004535142, 0.691358024691358, 0.0]) && alike(twice.weights, [10.5, 10.5, 9.0, 10.5])
+        let empty = Spread { means: [1.0], variances: [1.0], weights: [1.0] }
+        assert (try incr_mean_variance_axis(x, .Columns, empty, [])).is_err()
+    }
+}

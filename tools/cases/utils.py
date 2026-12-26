@@ -145,3 +145,9 @@ def scattered(rows):
 def mean_variance_axis():
     x = scattered(100_000)
     return lambda: np.add(*sparsefuncs.mean_variance_axis(x, axis=0))
+
+@case("100000 rows with 20 values each, 1000 columns, after as many before", features=['utils.sparsefuncs.incr_mean_variance_axis'], tolerance=1e-10)
+def incr_mean_variance_axis():
+    x = scattered(100_000)
+    before = sparsefuncs.mean_variance_axis(x, axis=0)
+    return lambda: np.add(*sparsefuncs.incr_mean_variance_axis(x, axis=0, last_mean=before[0].copy(), last_var=before[1].copy(), last_n=100_000.0)[:2])

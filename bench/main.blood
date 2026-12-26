@@ -396,6 +396,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "is_multilabel" => is_multilabel(mut c)
             "unique_labels" => unique_labels(mut c)?
             "mean_variance_axis" => mean_variance_axis(mut c)?
+            "incr_mean_variance_axis" => incr_mean_variance_axis(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

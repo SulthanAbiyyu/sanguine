@@ -78,3 +78,26 @@ pub fn mean_variance_axis(x: sanguine.Sparse, axis: Axis, weights: [f64]) -> Spr
     }
     Spread { means, variances, weights: present }
 }
+
+/// `mean_variance_axis` of all rows so far, from that of the earlier ones and the new rows.
+/// sklearn: utils.sparsefuncs.incr_mean_variance_axis
+pub fn incr_mean_variance_axis(x: sanguine.Sparse, axis: Axis, earlier: Spread, weights: [f64]) -> Spread needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let s = mean_variance_axis(x, axis, weights)?
+    let n = s.means.len()
+    if earlier.means.len() != n { fail .Shape { expected: n, actual: earlier.means.len() } }
+    for j in 0..n {
+        let (old, new) = (earlier.weights[j], s.weights[j])
+        if old <= 0.0 { continue }
+        if new <= 0.0 {
+            s.means[j] = earlier.means[j]
+            s.variances[j] = earlier.variances[j]
+            s.weights[j] = old
+            continue
+        }
+        let (all, gap) = (old + new, earlier.means[j] - s.means[j])
+        s.variances[j] = (earlier.variances[j] * old + s.variances[j] * new + gap * gap * old / all * new) / all
+        s.means[j] = (earlier.means[j] * old + s.means[j] * new) / all
+        s.weights[j] = all
+    }
+    s
+}
