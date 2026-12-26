@@ -1,0 +1,34 @@
+/// Keeping some of the columns.
+namespace sanguine.feature_selection
+
+/// Which columns a selection keeps. Every selector here has one.
+/// sklearn: feature_selection.SelectorMixin
+pub struct SelectorMixin { pub kept: Vec<bool> = [] }
+
+/// The places of the kept columns.
+pub fn SelectorMixin.places(m: SelectorMixin) -> Vec<u64> { [j for j in 0..m.kept.len() if m.kept[j]] }
+
+/// Only the kept columns.
+pub fn SelectorMixin.transform(m: SelectorMixin, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    if m.kept.is_empty() { fail .NotFitted }
+    if x.cols != m.kept.len() { fail .Shape { expected: m.kept.len(), actual: x.cols } }
+    let from = m.places()
+    let out = sanguine.Matrix { rows: x.rows, cols: from.len(), data: Vec.with_capacity<f64>(x.rows * from.len()) }
+    for i in 0..x.rows {
+        let row = x.row(i)
+        for j in from { out.data.push(row[j]) }
+    }
+    out
+}
+
+/// The kept columns back in their places, and zeros in the others.
+pub fn SelectorMixin.inverse_transform(m: SelectorMixin, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+    if m.kept.is_empty() { fail .NotFitted }
+    let to = m.places()
+    if x.cols != to.len() { fail .Shape { expected: to.len(), actual: x.cols } }
+    let out = sanguine.Matrix.zeros(x.rows, m.kept.len())
+    for i in 0..x.rows {
+        for t in 0..to.len() { out.set(i, to[t], x.at(i, t)) }
+    }
+    out
+}

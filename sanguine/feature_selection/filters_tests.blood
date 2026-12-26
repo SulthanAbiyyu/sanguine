@@ -1,0 +1,10 @@
+namespace sanguine.feature_selection
+
+test "SelectorMixin takes columns out and puts them back" {
+    let x = sanguine.Matrix { rows: 2, cols: 3, data: [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] }
+    let m = SelectorMixin { kept: [true, false, true] }
+    let less = m.transform(x)?
+    assert less.data == [1.0, 3.0, 4.0, 6.0] && m.places() == [0, 2]
+    assert m.inverse_transform(less)?.data == [1.0, 0.0, 3.0, 4.0, 0.0, 6.0]
+    assert (try m.transform(less)).is_err() && (try m.inverse_transform(x)).is_err() && (try SelectorMixin {}.transform(x)).is_err()
+}

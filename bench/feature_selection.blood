@@ -47,3 +47,9 @@ fn mutual_info_regression(mut c: Case) needs { std.tasks.Tasks } fails { sanguin
     let (x, y) = kinds(3000, 8)
     c.run() { sanguine.feature_selection.mutual_info_regression(x, x.column(0), [], 3, 0)? }?
 }
+
+fn SelectorMixin(mut c: Case) fails { sanguine.Error } {
+    let (x, _) = kinds(20_000, 100)
+    c.run() { let m = sanguine.feature_selection.SelectorMixin { kept: [j % 3 == 0 for j in 0u64..100] }
+ m.inverse_transform(m.transform(x)?)?.data }?
+}

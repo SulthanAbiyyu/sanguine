@@ -40,3 +40,23 @@ def mutual_info_classif():
 def mutual_info_regression():
     x, y = kinds(3000, 8)
     return lambda: feature_selection.mutual_info_regression(x, x[:, 0], random_state=0)
+
+@case("Takes 34 of 100 columns out of 20000 rows and puts them back", features=['feature_selection.SelectorMixin'], tolerance=1e-14)
+def SelectorMixin():
+    x, y = kinds(20_000, 100)
+
+    class Own(feature_selection.SelectorMixin):
+        n_features_in_ = 100
+
+        def _get_support_mask(self):
+            return np.arange(100) % 3 == 0
+
+        def __sklearn_is_fitted__(self):
+            return True
+
+        def __sklearn_tags__(self):
+            from sklearn.utils import InputTags, Tags, TargetTags
+            return Tags(estimator_type=None, target_tags=TargetTags(required=False), input_tags=InputTags())
+
+    m = Own()
+    return lambda: m.inverse_transform(m.transform(x))
