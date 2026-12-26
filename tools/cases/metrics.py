@@ -365,3 +365,8 @@ def pairwise_distances():
 def pairwise_distances_minkowski():
     x, y = two_samples(1_000, 20)
     return lambda: metrics.pairwise_distances(x, y, metric="minkowski", p=3)
+
+@case("1000 by 1000 rows, 20 columns", features=["metrics.pairwise_distances"], tolerance=1e-12)
+def pairwise_distances_canberra():
+    x, y = two_samples(1_000, 20)
+    return lambda: metrics.pairwise_distances(x, y, metric="canberra")
