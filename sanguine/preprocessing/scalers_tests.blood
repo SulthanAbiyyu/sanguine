@@ -118,3 +118,9 @@ test "normalize matches scikit-learn and keeps zero rows" {
     assert near(normalize(x, .L2)?.data, [0.6, -0.8, 0.0, 0.0])
     assert near(normalize(x, .Max)?.data, [0.75, -1.0, 0.0, 0.0])
 }
+
+test "Normalizer gives rows of length one" {
+    let scaler = Normalizer {}
+    let out = sanguine.fit_transform(mut scaler, sanguine.Matrix { rows: 1, cols: 2, data: [3.0, 4.0] })?
+    assert near(out.data, [0.6, 0.8])
+}

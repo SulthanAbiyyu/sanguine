@@ -360,3 +360,19 @@ pub enum Norm {
     /// Largest absolute value.
     Max
 }
+
+/// `normalize` as a transformer. It learns nothing.
+/// sklearn: preprocessing.Normalizer
+pub struct Normalizer {
+    pub norm: Norm = .L2
+}
+
+impl sanguine.Transformer for Normalizer {
+    fn fit(mut m: Self, x: sanguine.Matrix) fails { sanguine.Error } {
+        x.check_finite()?
+    }
+
+    fn transform(m: Self, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+        normalize(x, m.norm)?
+    }
+}

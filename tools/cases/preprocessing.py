@@ -51,3 +51,8 @@ def robust_scale():
 def normalize():
     x = samples(20_000, 20)
     return lambda: preprocessing.normalize(x)
+
+@case("20000 rows, 20 columns", features=['preprocessing.Normalizer'], tolerance=1e-12)
+def normalizer():
+    x = samples(20_000, 20)
+    return lambda: preprocessing.Normalizer("l1").fit_transform(x)
