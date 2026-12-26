@@ -177,3 +177,8 @@ def logistic_many():
 def LogisticRegressionCV():
     x, y = classification(5_000, 20, 2)
     return lambda: linear_model.LogisticRegressionCV(tol=1e-6, scoring="accuracy").fit(x, y).coef_
+
+@case("20000 rows, 20 columns", features=['linear_model.HuberRegressor'], tolerance=1e-3)
+def HuberRegressor():
+    x, y = regression(20_000, 20)
+    return lambda: linear_model.HuberRegressor(max_iter=1000).fit(x, y).coef_

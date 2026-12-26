@@ -268,6 +268,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "LogisticRegression" => LogisticRegression(mut c)?
             "logistic_many" => logistic_many(mut c)?
             "LogisticRegressionCV" => LogisticRegressionCV(mut c)?
+            "HuberRegressor" => HuberRegressor(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

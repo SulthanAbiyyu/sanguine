@@ -1,0 +1,36 @@
+namespace sanguine.linear_model
+
+/// Every sixth target is far off.
+fn spiked() -> (sanguine.Matrix, Vec<f64>) {
+    let r = sanguine.random.State.seeded(5)
+    let x = sanguine.Matrix { rows: 40, cols: 3, data: r.normals(120) }
+    let noise = r.normals(40)
+    (x, [3.0 + x.at(i, 0) - 2.0 * x.at(i, 1) + 0.2 * noise[i] + (if i % 6 == 0 { 20.0 } else { 0.0 }) for i in 0..40])
+}
+
+test "HuberRegressor matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = spiked()
+        let model = HuberRegressor { tolerance: 1e-9 }
+        model.fit(x, y, [])?
+        assert close(model.coef, [1.048357353889066, -1.8525362522321114, 0.01661971803298865], 1e-8) && close([model.intercept, model.scale], [3.074300906850224, 0.17409520576357052], 1e-8)
+        let near = model.predict(x)?
+        for i in 0..40 { assert model.outliers[i] == ((y[i] - near[i]).abs() > 1.35 * model.scale) }
+        model.fit(x, y, [(i % 3).to_f64() for i in 0..40])?
+        assert close(model.coef, [1.0441432540329392, -1.9437685138596945, 0.021909443688432506], 1e-8)
+        let other = HuberRegressor { fit_intercept: false, alpha: 2.0, epsilon: 2.0, tolerance: 1e-9 }
+        other.fit(x, y, [])?
+        assert close(other.coef, [1.0042214565754066, -0.5856613265115033, 0.5647996385916976], 1e-8) && other.intercept == 0.0
+        let narrow = HuberRegressor { epsilon: 0.5 }
+        assert try { narrow.fit(x, y, [])? } is .Err(.InvalidParameter { .. })
+    }
+}
+
+test "HuberRegressor copes with a perfect line and useless columns" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = sanguine.Matrix.from_vec(5, 2, [1.0, 2.0, 2.0, 4.0, 3.0, 6.0, 4.0, 8.0, 5.0, 10.0])?
+        let model = HuberRegressor {}
+        model.fit(x, [3.0, 5.0, 7.0, 9.0, 11.0], [])?
+        assert close(model.predict(x)?, [3.0, 5.0, 7.0, 9.0, 11.0], 1e-3)
+    }
+}

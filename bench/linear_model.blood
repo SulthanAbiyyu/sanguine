@@ -252,3 +252,10 @@ fn LogisticRegressionCV(mut c: Case) needs { sanguine.linalg.Products } fails { 
  model.fit(x, y, [], plan)?
  model.best.coef.data.clone() } }?
 }
+
+fn HuberRegressor(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = regression(20_000, 20)
+    c.run() { { let model = sanguine.linear_model.HuberRegressor {}
+ model.fit(x, y, [])?
+ model.coef.clone() } }?
+}

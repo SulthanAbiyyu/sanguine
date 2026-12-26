@@ -1,0 +1,217 @@
+/// Linear models that a few wild targets cannot pull away.
+namespace sanguine.linear_model
+
+/// Sums over the rows close to the line, kept up to date as rows move in and out.
+priv struct Band {
+    /// `z^T z` over the rows inside, where `z` is a row less `center`, then a one, then the target less
+    /// `level`.
+    table: Vec<f64>
+    /// 1 for rows above the band, -1 for rows below it, 0 for rows inside.
+    sides: Vec<f64>
+    /// Sum of `side z` over the rows outside.
+    pull: Vec<f64>
+    /// Total weight outside.
+    outside: f64
+    center: Vec<f64>
+    level: f64
+}
+
+/// Sorts the rows again, for a line that misses each target by `rest` and a band this wide.
+priv fn Band.update(mut b: Band, x: sanguine.Matrix, y: [f64], weights: [f64], rest: [f64], width: f64) needs { sanguine.linalg.Products } {
+    let wide = x.cols + 2
+    let (gone, back): (Vec<f64>, Vec<f64>) = ([], [])
+    let z: Vec<f64> = Vec.filled(wide, 1.0)
+    for i in 0..x.rows {
+        let side = if rest[i] > width { 1.0 } else if rest[i] < -width { -1.0 } else { 0.0 }
+        let old = b.sides[i]
+        if side == old { continue }
+        let row = x.row(i)
+        for j in 0..x.cols { z[j] = row[j] - b.center[j] }
+        z[wide - 1] = y[i] - b.level
+        let weight = if weights.is_empty() { 1.0 } else { weights[i] }
+        sanguine.kernel.add_scaled(mut b.pull, weight * (side - old), z)
+        b.outside += weight * (side.abs() - old.abs())
+        b.sides[i] = side
+        let root = weight.sqrt()
+        if old == 0.0 {
+            for v in z { gone.push(v * root) }
+        } else if side == 0.0 {
+            for v in z { back.push(v * root) }
+        }
+    }
+    let part: Vec<f64> = Vec.filled(wide * wide, 0.0)
+    if !gone.is_empty() {
+        sanguine.linalg.Products.multiply(wide, gone.len() / wide, wide, gone, .Flipped, gone, .AsStored, mut part)
+        sanguine.kernel.add_scaled(mut b.table, -1.0, part)
+    }
+    if !back.is_empty() {
+        sanguine.linalg.Products.multiply(wide, back.len() / wide, wide, back, .Flipped, back, .AsStored, mut part)
+        sanguine.kernel.add_scaled(mut b.table, 1.0, part)
+    }
+}
+
+/// A linear model that counts the squares of small errors, but only the size of large ones. It finds the
+/// scale of the errors along with the line.
+/// sklearn: linear_model.HuberRegressor
+pub struct HuberRegressor {
+    /// Errors above this many scales count as large.
+    pub epsilon: f64 = 1.35
+    /// Weight of `|coef|^2` against the total loss.
+    pub alpha: f64 = 1e-4
+    pub fit_intercept: bool = true
+    /// Largest slope of the objective at which `fit` stops.
+    pub tolerance: f64 = 1e-5
+    pub max_rounds: u64 = 100
+    pub coef: Vec<f64> = []
+    pub intercept: f64 = 0.0
+    /// Size of a normal error.
+    pub scale: f64 = 0.0
+    /// The rows with large errors.
+    pub outliers: Vec<bool> = []
+    pub rounds: u64 = 0
+}
+
+/// Newton's method on the line and the scale together. A round costs little, because only the rows that
+/// change sides are summed again.
+pub fn HuberRegressor.fit(mut m: HuberRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if !(m.epsilon >= 1.0) { fail .InvalidParameter { name: "epsilon" } }
+    if !(m.alpha >= 0.0) { fail .InvalidParameter { name: "alpha" } }
+    if x.cols == 0 { fail .Empty }
+    let moments = measure(x, [y.to_vec()], weights, m.fit_intercept)?
+    let p = x.cols
+    let wide = p + 2
+    let total = sanguine.kernel.total_weight(x.rows, weights)
+    let level = moments.y_mean[0]
+    let band = Band { table: Vec.filled(wide * wide, 0.0), sides: Vec.filled(x.rows, 0.0), pull: Vec.filled(wide, 0.0), outside: 0.0, center: moments.x_mean.clone(), level }
+    for a in 0..p {
+        for b in 0..p { band.table[a * wide + b] = moments.gram[a * p + b] }
+        band.table[a * wide + p + 1] = moments.products[0][a]
+        band.table[(p + 1) * wide + a] = moments.products[0][a]
+    }
+    let (ones, ups, squares) = (0.0f64, 0.0f64, 0.0f64)
+    let sums: Vec<f64> = Vec.filled(p, 0.0)
+    for i in 0..x.rows {
+        let weight = if weights.is_empty() { 1.0 } else { weights[i] }
+        ones += weight
+        ups += weight * (y[i] - level)
+        squares += weight * (y[i] - level) * (y[i] - level)
+    }
+    if !m.fit_intercept {
+        for i in 0..x.rows { sanguine.kernel.add_scaled(mut sums, if weights.is_empty() { 1.0 } else { weights[i] }, x.row(i)) }
+    }
+    for a in 0..p {
+        band.table[a * wide + p] = sums[a]
+        band.table[p * wide + a] = sums[a]
+    }
+    band.table[p * wide + p] = ones
+    band.table[p * wide + p + 1] = ups
+    band.table[(p + 1) * wide + p] = ups
+    band.table[(p + 1) * wide + p + 1] = squares
+
+    // `at` holds the coefficients, the height of the line at the center, and the scale. Least squares gives
+    // a good place to start.
+    let at: Vec<f64> = Vec.filled(wide, 0.0)
+    let gram = moments.gram.clone()
+    let trace: f64 = 0.0
+    for j in 0..p { trace += gram[j * p + j] }
+    for j in 0..p { gram[j * p + j] += m.alpha + 1e-12 * trace + std.f64.MIN_POSITIVE }
+    let first = moments.products[0].clone()
+    sanguine.linalg.Cholesky.new(gram, p)?.solve(mut first)
+    std.slice.copy_from(mut at[..p], first)
+    let least = 1e-14 * std.f64.max((squares / total).sqrt(), 1e-300)
+    at[p + 1] = 1.0
+    at[p + 1] = std.f64.max((band.spread(at) / total).sqrt(), least)
+    let rest: Vec<f64> = Vec.filled(x.rows, 0.0)
+    miss(x, y, band, at, mut rest)
+    band.update(x, y, weights, rest, m.epsilon * at[p + 1])
+    let slope = band.slope(at, total, m.epsilon, m.alpha, m.fit_intercept)
+    m.rounds = 0
+    while m.rounds < m.max_rounds && sanguine.optimize.steepest(slope) > m.tolerance && at[p + 1] > least {
+        let way = [-v for v in slope]
+        let factor = try sanguine.linalg.Cholesky.new(band.curvature(at, m.alpha, m.fit_intercept), wide)
+        // When the line runs through the targets, their errors drown in rounding, and there is no way on.
+        if factor is .Ok(c) { c.solve(mut way) } else { break }
+        let fall = sanguine.kernel.dot(slope, way)
+        if !(fall < 0.0) { break }
+        let part = 1.0f64
+        // The scale stays above zero.
+        if way[p + 1] < -0.9 * at[p + 1] { part = -0.9 * at[p + 1] / way[p + 1] }
+        let before = at.clone()
+        for _ in 0u64..40 {
+            for j in 0..wide { at[j] = before[j] + part * way[j] }
+            miss(x, y, band, at, mut rest)
+            band.update(x, y, weights, rest, m.epsilon * at[p + 1])
+            slope = band.slope(at, total, m.epsilon, m.alpha, m.fit_intercept)
+            // Still falling, or not past the lowest point by much.
+            if sanguine.kernel.dot(slope, way) <= 0.1 * -fall { break }
+            part *= 0.5
+        }
+        m.rounds += 1
+        if at == before { break }
+    }
+    if !sanguine.kernel.all_finite(at) { fail .NonFinite }
+    m.coef = at[..p].to_vec()
+    m.intercept = level + at[p] - sanguine.kernel.dot(band.center, m.coef)
+    m.scale = at[p + 1]
+    m.outliers = [r.abs() > m.epsilon * m.scale for r in rest]
+}
+
+/// How much the line `at` misses each target by.
+priv fn miss(x: sanguine.Matrix, y: [f64], band: Band, at: [f64], mut rest: [f64]) {
+    let p = x.cols
+    let base = band.level + at[p] - sanguine.kernel.dot(band.center, at[..p])
+    for i in 0..x.rows { rest[i] = y[i] - base }
+    sanguine.kernel.add_lines(mut rest, x.data, [-v for v in at[..p]])
+}
+
+/// `table . q`, where `z . q` is what the line misses the target of `z` by.
+priv fn Band.crossed(b: Band, at: [f64]) -> Vec<f64> {
+    let wide = at.len()
+    let q = [-v for v in at]
+    q[wide - 1] = 1.0
+    [sanguine.kernel.dot(b.table[a * wide..][..wide], q) for a in 0..wide]
+}
+
+/// Sum of the squared errors inside the band.
+priv fn Band.spread(b: Band, at: [f64]) -> f64 {
+    let crossed = b.crossed(at)
+    std.f64.max(crossed[at.len() - 1] - sanguine.kernel.dot(crossed[..at.len() - 1], at[..at.len() - 1]), 0.0)
+}
+
+priv fn Band.slope(b: Band, at: [f64], total: f64, epsilon: f64, alpha: f64, intercept: bool) -> Vec<f64> {
+    let p = at.len() - 2
+    let scale = at[p + 1]
+    let crossed = b.crossed(at)
+    let out = [-2.0 * crossed[j] / scale - 2.0 * epsilon * b.pull[j] + 2.0 * alpha * at[j] for j in 0..p]
+    out.push(if intercept { -2.0 * crossed[p] / scale - 2.0 * epsilon * b.pull[p] } else { 0.0 })
+    out.push(total - b.outside * epsilon * epsilon - b.spread(at) / (scale * scale))
+    out
+}
+
+priv fn Band.curvature(b: Band, at: [f64], alpha: f64, intercept: bool) -> Vec<f64> {
+    let wide = at.len()
+    let p = wide - 2
+    let scale = at[p + 1]
+    let crossed = b.crossed(at)
+    let out = [2.0 * v / scale for v in b.table]
+    for a in 0..p + 1 {
+        out[a * wide + p + 1] = 2.0 * crossed[a] / (scale * scale)
+        out[(p + 1) * wide + a] = out[a * wide + p + 1]
+        if a < p { out[a * wide + a] += 2.0 * alpha }
+    }
+    out[(p + 1) * wide + p + 1] = 2.0 * b.spread(at) / (scale * scale * scale)
+    if !intercept {
+        for a in 0..wide {
+            out[a * wide + p] = 0.0
+            out[p * wide + a] = 0.0
+        }
+        out[p * wide + p] = 1.0
+    }
+    // Keeps columns that depend on each other solvable.
+    let trace: f64 = 0.0
+    for a in 0..wide { trace += out[a * wide + a] }
+    for a in 0..wide { out[a * wide + a] += 1e-13 * trace + std.f64.MIN_POSITIVE }
+    out
+}
+
+pub fn HuberRegressor.predict(m: HuberRegressor, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
