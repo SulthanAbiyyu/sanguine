@@ -1,0 +1,34 @@
+namespace sanguine.kernel_ridge
+
+fn close(a: [f64], b: [f64]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if !((a[i] - b[i]).abs() < 1e-10) { return false }
+    }
+    true
+}
+
+test "KernelRidge matches scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = sanguine.Matrix { rows: 6, cols: 2, data: [0.0, 1.0, 1.0, 3.0, 2.0, 2.0, 3.0, 5.0, 4.0, 4.0, 5.0, 9.0] }
+        let y = [1.0f64, 3.0, 2.0, 6.0, 5.0, 9.0]
+        let model = KernelRidge { alpha: 0.5, kernel: .Rbf(.Some(0.1)) }
+        assert try { model.predict(x)? } is .Err(.NotFitted)
+        model.fit(x, y, [])?
+        assert close(model.predict(x)?, [0.9027540706959722, 2.5055396310166618, 2.1815148933152857, 4.802663076567127, 4.200245489725921, 6.1490893335359])
+        model.fit(x, y, [1.0, 2.0, 0.0, 1.0, 3.0, 1.0])?
+        assert close(model.predict(x)?, [0.9829294468503074, 2.7511534825913113, 2.5768768531351958, 5.0139664294496775, 4.6296512037664215, 6.145809604883269])
+        let straight = KernelRidge {}
+        straight.fit(x, y, [])?
+        assert close(straight.predict(x)?, [0.8301404853128991, 2.8671775223499356, 2.4137931034482767, 5.280970625798214, 4.827586206896553, 9.355044699872284])
+    }
+}
+
+test "KernelRidge without a penalty falls back when the kernel is singular" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = sanguine.Matrix { rows: 3, cols: 1, data: [1.0, 1.0, 2.0] }
+        let model = KernelRidge { alpha: 0.0 }
+        model.fit(x, [2.0, 2.0, 4.0], [])?
+        assert close(model.predict(x)?, [2.0, 2.0, 4.0])
+    }
+}

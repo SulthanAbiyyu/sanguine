@@ -199,6 +199,7 @@ pub fn main() -> u8 fails { sanguine.Error, std.Malformed, std.Overflow, std.sys
             "ridge_regression" => ridge_regression(mut c)?
             "Ridge" => Ridge(mut c)?
             "RidgeClassifier" => RidgeClassifier(mut c)?
+            "KernelRidge" => KernelRidge(mut c)?
             _ => {
                 std.sys.Stdio.eprintln("no benchmark case named ${c.name}")
                 return 2

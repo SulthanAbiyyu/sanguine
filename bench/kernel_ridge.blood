@@ -1,0 +1,8 @@
+namespace bench
+
+fn KernelRidge(mut c: Case) needs { std.tasks.Tasks, sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = regression(1_000, 10)
+    c.run() { { let model = sanguine.kernel_ridge.KernelRidge { kernel: .Rbf(.None) }
+ model.fit(x, y, [])?
+ model.predict(x)? } }?
+}
