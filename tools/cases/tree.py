@@ -29,3 +29,8 @@ def DecisionTreeClassifier():
 def ExtraTreeRegressor():
     x, y = hills(50_000, 20)
     return lambda: tree.ExtraTreeRegressor(min_samples_leaf=5, max_features=None, random_state=0).fit(x, y).predict(x)
+
+@case("50000 rows, 20 columns, 3 classes, fully grown, 4 columns per node, fit and predict", features=['tree.ExtraTreeClassifier'], tolerance=1e-6)
+def ExtraTreeClassifier():
+    x, y = valleys(50_000, 20)
+    return lambda: tree.ExtraTreeClassifier(random_state=0).fit(x, y).predict_proba(x)

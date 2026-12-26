@@ -170,3 +170,41 @@ pub fn ExtraTreeRegressor.importances(m: ExtraTreeRegressor) -> Vec<f64> { m.nod
 
 /// The coefficient of determination.
 pub fn ExtraTreeRegressor.score(m: ExtraTreeRegressor, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.r2_score(y, m.predict(x)?, [])? }
+
+/// `DecisionTreeClassifier` with random thresholds, of which the best column wins. Mostly for use in many.
+/// scikit-learn looks at the square root of the number of columns by default, which is `limits.max_features`.
+/// sklearn: tree.ExtraTreeClassifier
+pub struct ExtraTreeClassifier {
+    /// `Gini` or `Entropy`.
+    pub criterion: Criterion = .Gini
+    pub splitter: Splitter = .Random
+    pub limits: Limits = Limits { }
+    pub class_weight: sanguine.utils.ClassWeight = .Equal
+    pub seed: u64 = 0
+    pub classes: Vec<f64> = []
+    pub nodes: Nodes = Nodes {}
+}
+
+/// `weights` may be empty. NaN stands for a missing value.
+pub fn ExtraTreeClassifier.fit(mut m: ExtraTreeClassifier, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (classes, nodes) = grow_classes(x, y, weights, m.class_weight, m.criterion, m.limits, m.splitter, m.seed)?
+    m.classes = classes
+    m.nodes = nodes
+}
+
+/// The share of each class among the training rows of the same leaf.
+pub fn ExtraTreeClassifier.predict_proba(m: ExtraTreeClassifier, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.nodes.predict(x)? }
+
+pub fn ExtraTreeClassifier.predict(m: ExtraTreeClassifier, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.scores.leaders(m.predict_proba(x)?, m.classes) }
+
+/// The leaf that each row ends up in.
+pub fn ExtraTreeClassifier.apply(m: ExtraTreeClassifier, x: sanguine.Matrix) -> Vec<u32> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    check_like(x, m.nodes)?
+    m.nodes.apply(x)
+}
+
+/// How much each column lowered the impurity. Adds up to 1.
+pub fn ExtraTreeClassifier.importances(m: ExtraTreeClassifier) -> Vec<f64> { m.nodes.importances(true) }
+
+/// The share of rows whose class is right.
+pub fn ExtraTreeClassifier.score(m: ExtraTreeClassifier, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.accuracy_score(y, m.predict(x)?, [])? }

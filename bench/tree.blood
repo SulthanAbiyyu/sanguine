@@ -36,3 +36,10 @@ fn ExtraTreeRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Er
  m.fit(x, y, [])?
  m.predict(x)? }?
 }
+
+fn ExtraTreeClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = valleys(50_000, 20)
+    c.run() { let m = sanguine.tree.ExtraTreeClassifier { limits: sanguine.tree.Limits { max_features: .Some(4) } }
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}
