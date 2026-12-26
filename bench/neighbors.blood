@@ -94,3 +94,10 @@ fn RadiusNeighborsRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sangu
  m.fit(x, y)?
  m.predict(x)? }?
 }
+
+fn NearestCentroid(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = labelled(100_000, 20)
+    c.run() { let m = sanguine.neighbors.NearestCentroid {}
+ m.fit(x, y)?
+ m.predict_proba(x)?.data.clone() }?
+}

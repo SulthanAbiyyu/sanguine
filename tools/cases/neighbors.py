@@ -69,3 +69,8 @@ def RadiusNeighborsClassifier():
 def RadiusNeighborsRegressor():
     x, y = labelled(20_000, 5)
     return lambda: neighbors.RadiusNeighborsRegressor(0.8).fit(x, y).predict(x)
+
+@case("100000 rows, 20 columns, 3 classes", features=['neighbors.NearestCentroid'], tolerance=1e-9)
+def NearestCentroid():
+    x, y = labelled(100_000, 20)
+    return lambda: neighbors.NearestCentroid().fit(x, y).predict_proba(x)

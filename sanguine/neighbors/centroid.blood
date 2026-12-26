@@ -1,0 +1,128 @@
+/// Classes by their middle.
+namespace sanguine.neighbors
+
+/// Picks the class whose centre is closest.
+/// sklearn: neighbors.NearestCentroid
+pub struct NearestCentroid {
+    /// With the Manhattan distance the centre is the median, otherwise the mean.
+    pub manhattan: bool = false
+    /// Pulls the centres towards the middle of all rows by this much, in standard deviations. Columns where
+    /// a centre gets there do not count for that class.
+    pub shrinkage: f64 = 0.0
+    /// The share of each class. Empty stands for equal ones.
+    pub priors: Vec<f64> = []
+    pub classes: Vec<f64> = []
+    pub centers: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// Standard deviation of each column within the classes.
+    pub spread: Vec<f64> = []
+}
+
+pub fn NearestCentroid.fit(mut m: NearestCentroid, x: sanguine.Matrix, y: [f64]) fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    x.check_finite()?
+    if !(m.shrinkage >= 0.0) { fail .InvalidParameter { name: "shrinkage" } }
+    let (classes, codes) = encode(x, y)?
+    let (n, p, k) = (x.rows, x.cols, classes.len())
+    if k < 2 { fail .InvalidTarget }
+    if !m.priors.is_empty() {
+        if m.priors.len() != k { fail .InvalidParameter { name: "priors" } }
+        for v in m.priors { if !(v >= 0.0) { fail .InvalidParameter { name: "priors" } } }
+    }
+    let sizes: Vec<f64> = Vec.filled(k, 0.0)
+    let middle: Vec<f64> = Vec.filled(p, 0.0)
+    let centers = sanguine.Matrix.zeros(k, p)
+    for i in 0..n {
+        sizes[codes[i]] += 1.0
+        sanguine.kernel.add_scaled(mut centers.data[codes[i] * p..][..p], 1.0, x.row(i))
+    }
+    for g in 0..k {
+        for j in 0..p {
+            middle[j] += centers.at(g, j) / n.to_f64()
+            centers.data[g * p + j] = centers.data[g * p + j] / sizes[g]
+        }
+    }
+    if m.manhattan {
+        for g in 0..k {
+            let own = [i for i in 0..n if codes[i] == g]
+            for j in 0..p { centers.set(g, j, sanguine.stats.median([x.at(i, j) for i in own])?) }
+        }
+    }
+    let (squares, away) = (Vec.filled(p, 0.0f64), Vec.filled(p, 0.0f64))
+    for i in 0..n {
+        sanguine.kernel.shifted(mut away, x.row(i), centers.data[codes[i] * p..][..p], 1.0)
+        sanguine.kernel.blend(mut squares, away) { sum, d => sum + d * d }
+    }
+    let spread = [(v / (n - k).to_f64()).sqrt() for v in squares]
+    if m.shrinkage > 0.0 {
+        let usual = sanguine.stats.median(spread.clone())?
+        for g in 0..k {
+            let scale = (1.0 / sizes[g] - 1.0 / n.to_f64()).sqrt()
+            for j in 0..p {
+                let unit = scale * (spread[j] + usual)
+                let far = (centers.at(g, j) - middle[j]) / unit
+                let kept = std.f64.max(far.abs() - m.shrinkage, 0.0) * unit
+                centers.set(g, j, middle[j] + (if far < 0.0 { -kept } else { kept }))
+            }
+        }
+    }
+    m.classes = classes
+    m.centers = centers
+    m.spread = spread
+}
+
+/// Twice the logarithm of the share of each class, less the squared distance in standard deviations.
+pub fn NearestCentroid.scores(m: NearestCentroid, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let scale = [if s > 0.0 { 1.0 / s } else { 1.0 } for s in m.spread]
+    let out = m.measure(x, scale)?
+    let total = if m.priors.is_empty() { 1.0 } else { sanguine.kernel.sum(m.priors) }
+    let k = m.classes.len()
+    for i in 0..x.rows {
+        for g in 0..k {
+            let share = if m.priors.is_empty() { 1.0 / k.to_f64() } else { m.priors[g] / total }
+            out.data[i * k + g] = 2.0 * share.ln() - out.data[i * k + g] * out.data[i * k + g]
+        }
+    }
+    out
+}
+
+/// Distance of every row to every centre, once all columns are multiplied by `scale`.
+priv fn NearestCentroid.measure(m: NearestCentroid, x: sanguine.Matrix, scale: [f64]) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (k, p) = (m.classes.len(), x.cols)
+    if k == 0 { fail .NotFitted }
+    if m.centers.cols != p { fail .Shape { expected: m.centers.cols, actual: p } }
+    x.check_finite()?
+    let squares = [s * s for s in scale]
+    let out = sanguine.Matrix.zeros(x.rows, k)
+    let rows = sanguine.parallel.block_rows(k * p)
+    std.tasks.par_for_chunks_mut(mut out.data, rows * k) { index, mut block =>
+        for i in 0..block.len() / k {
+            let row = x.row(index * rows + i)
+            for g in 0..k {
+                let center = m.centers.row(g)
+                block[i * k + g] = if m.manhattan {
+                    sanguine.kernel.sum_pairs(row, center, scale) { a, b => sanguine.simd_math.abs(a - b) }
+                } else {
+                    sanguine.kernel.sum_pairs(row, center, squares) { a, b => (a - b) * (a - b) }.sqrt()
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn NearestCentroid.predict(m: NearestCentroid, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let uneven = false
+    for v in m.priors { uneven = uneven || (v / m.priors[0] - 1.0).abs() > 1e-8 }
+    if uneven { return sanguine.scores.leaders(m.scores(x)?, m.classes) }
+    // Equal classes go by the plain distance, as in scikit-learn.
+    let far = m.measure(x, Vec.filled<f64>(x.cols, 1.0))?
+    for v in mut far.data { v = -v }
+    sanguine.scores.leaders(far, m.classes)
+}
+
+/// The chance of each class, with a row per sample.
+pub fn NearestCentroid.predict_proba(m: NearestCentroid, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let out = m.scores(x)?
+    sanguine.scores.to_shares(mut out)
+    out
+}
