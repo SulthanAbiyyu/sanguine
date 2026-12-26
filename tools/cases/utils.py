@@ -1,0 +1,11 @@
+import numpy as np
+from sklearn import utils
+from sklearn.utils import arrayfuncs, class_weight, extmath, random  # noqa: F401
+
+from cases import case
+from cases.dummy import labels
+
+@case("100000 labels, 5 classes", features=['utils.class_weight.compute_class_weight'], tolerance=1e-12)
+def compute_class_weight():
+    y = labels(100_000)
+    return lambda: utils.class_weight.compute_class_weight("balanced", classes=np.arange(5.0), y=y)

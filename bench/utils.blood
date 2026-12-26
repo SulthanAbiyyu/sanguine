@@ -1,0 +1,6 @@
+namespace bench
+
+fn compute_class_weight(mut c: Case) fails { sanguine.Error } {
+    let y = labels(100_000)
+    c.run() { sanguine.utils.compute_class_weight(.Balanced, [i.to_f64() for i in 0u64..5], y, [])? }?
+}

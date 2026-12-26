@@ -1,0 +1,44 @@
+/// Weights that even out how often classes occur.
+namespace sanguine.utils
+
+/// How much each class counts.
+pub enum ClassWeight {
+    Equal
+    /// Rare classes count more, so that every class has the same total.
+    Balanced
+    /// Pairs of a class and its weight. Classes left out count 1.
+    Given(Vec<(f64, f64)>)
+}
+
+/// The weight of each class in `classes`. An empty `weights` means 1 per sample.
+/// sklearn: utils.class_weight.compute_class_weight
+pub fn compute_class_weight(weighting: ClassWeight, classes: [f64], y: [f64], weights: [f64]) -> Vec<f64> fails { sanguine.Error } {
+    if classes.is_empty() { fail .Empty }
+    if !weights.is_empty() { sanguine.check_paired(y.len(), weights.len())? }
+    let encoder = sanguine.labels.Encoder.new(classes.to_vec())
+    match weighting {
+        .Equal => Vec.filled(classes.len(), 1.0)
+        .Balanced => {
+            let counts: Vec<f64> = Vec.filled(classes.len(), 0.0)
+            for i in 0..y.len() {
+                let code = encoder.index(y[i])
+                if code == sanguine.labels.MISSING { fail .InvalidTarget }
+                counts[code.to_u64()] += if weights.is_empty() { 1.0 } else { weights[i] }
+            }
+            let total = sanguine.kernel.sum(counts)
+            for v in counts {
+                if v == 0.0 { fail .InvalidTarget }
+            }
+            [total / (classes.len().to_f64() * v) for v in counts]
+        }
+        .Given(pairs) => {
+            let out: Vec<f64> = Vec.filled(classes.len(), 1.0)
+            for (label, weight) in pairs {
+                let code = encoder.index(label)
+                if code == sanguine.labels.MISSING { fail .InvalidTarget }
+                out[code.to_u64()] = weight
+            }
+            out
+        }
+    }
+}
