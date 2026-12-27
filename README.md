@@ -2,11 +2,9 @@
 
 # sanguine
 
-### scikit-learn's answers. A fraction of the wait.
+A machine learning library for [Blood](https://github.com/anomalyco/blood), based on scikit-learn.
 
-**A fast, native machine learning library: scikit-learn, rewritten from scratch in [Blood](https://github.com/anomalyco/blood).**
-
-[Get started](#get-started) · [Benchmarks](#faster-in-all-536-benchmarks) · [What's inside](#523-of-scikit-learns-582-names) · [FAQ](#faq)
+[Get started](#get-started) · [Benchmarks](#benchmarks) · [Features](#features) · [FAQ](#faq)
 
 </div>
 
@@ -19,14 +17,14 @@
 </picture>
 </p>
 
-<p align="center"><sub>Same data, same settings, matching results. The bars run in real time.</sub></p>
+<p align="center"><sub>Time to run the same workload with the same settings, on an Apple M4. The bars run in real time.</sub></p>
 
-You know the models. You know the parameters. You also know the coffee break while they fit. sanguine keeps the first two.
+sanguine is a native rewrite of scikit-learn. It has the same models, parameters and defaults, and its results are checked against scikit-learn's.
 
 - **4.7× faster** at the median, across 536 benchmarks against scikit-learn 1.10
 - **9.5× less memory** at the median, for the whole process
 - **Matching results**, checked against scikit-learn in every benchmark
-- **One native program** to ship, with no Python and no virtual environment
+- **Compiles to a native program** that does not need Python
 
 > [!NOTE]
 > sanguine is young, and so is Blood, which is pre-alpha. Expect breaking changes, and keep it out of production for now.
@@ -75,9 +73,9 @@ blood run
 accuracy: 0.9736842105263158
 ```
 
-scikit-learn prints the same number, down to the last digit. This program is in [examples/iris](examples/iris), and CI runs it on every change.
+scikit-learn gives the same accuracy for this data and seed. This program is in [examples/iris](examples/iris), and CI runs it on every change.
 
-## If you know scikit-learn, you know this
+## Compared with the scikit-learn API
 
 | scikit-learn (Python) | sanguine (Blood) |
 |---|---|
@@ -88,9 +86,9 @@ scikit-learn prints the same number, down to the last digit. This program is in 
 
 Parameters are fields with scikit-learn's defaults, and `fit` fills in what the model learned. Seeds draw the same random numbers as NumPy, so a seeded forest grows the same trees. The compiler catches a misspelled parameter before anything runs.
 
-## Faster in all 536 benchmarks
+## Benchmarks
 
-Every feature ships with a benchmark against the real scikit-learn. Not only the flattering ones:
+Every feature has a benchmark against scikit-learn 1.10. sanguine is faster in all 536 of them. Some examples:
 
 | Model | scikit-learn | sanguine | Speedup |
 |---|--:|--:|--:|
@@ -108,11 +106,11 @@ Every feature ships with a benchmark against the real scikit-learn. Not only the
 
 [See all 536 reports](docs/benchmarks/README.md), with time, CPU, memory and the largest difference in the results.
 
-**The fine print.** Measured on an Apple M4 with 10 cores. sanguine uses all cores where that helps, while scikit-learn runs with its defaults, which for some models means one core. Counted in total CPU time, sanguine uses 2.7× less at the median, and more in about one of seven cases. Memory is for the whole process, so scikit-learn's side includes Python and NumPy. A few things come out close to even, and [the plan lists them](docs/PLAN.md#still-slower-than-scikit-learn).
+Measured on an Apple M4 with 10 cores. sanguine uses all cores where that helps, while scikit-learn runs with its defaults, which for some models means one core. Counted in total CPU time, sanguine uses 2.7× less at the median, and more in about one of seven cases. Memory is for the whole process, so scikit-learn's side includes Python and NumPy. A few things come out close to even, and [the plan lists them](docs/PLAN.md#still-slower-than-scikit-learn).
 
-## 523 of scikit-learn's 582 names
+## Features
 
-The other 59 only make sense in Python, such as `BaseEstimator` and the warning classes. [Every name is on the feature map](docs/FEATURES.md).
+sanguine has 523 of scikit-learn's 582 public names. The other 59 only make sense in Python, such as `BaseEstimator` and the warning classes. [Every name is on the feature map](docs/FEATURES.md).
 
 | | |
 |---|---|
@@ -125,9 +123,9 @@ The other 59 only make sense in Python, such as `BaseEstimator` and the warning 
 
 Some models still lack options that scikit-learn has, such as sparse input. [The plan](docs/PLAN.md#ticked-but-with-fewer-options) lists what is missing.
 
-## Why trust the results
+## Testing
 
-- **Checked against the original.** Each benchmark compares the results with scikit-learn's and fails when they differ by more than the tolerance in its report.
+- **Checked against scikit-learn.** Each benchmark compares the results with scikit-learn's and fails when they differ by more than the tolerance in its report.
 - **Tested on every change**, on Linux and macOS, in development and release builds. New random seeds go through the property tests every night.
 - **No foreign code in the library.** It is pure Blood. If you want your system's BLAS and LAPACK, add the optional `native` package. The benchmarks use it.
 - **Limited by the compiler.** The library cannot reach the network. Dataset downloads are in the separate `data` package.
@@ -159,5 +157,3 @@ blood test
 ```
 
 Each feature comes with tests and a benchmark. [The plan](docs/PLAN.md) has the design, the workflow and what is next. The benchmarks also need [uv](https://docs.astral.sh/uv/).
-
-If sanguine saved you a coffee break, a star helps others find it.
