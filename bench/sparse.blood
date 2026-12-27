@@ -217,3 +217,10 @@ fn sparse_QuantileRegressor(mut c: Case) needs { sanguine.linalg.Products } fail
  m.fit(x, y, [])?
  m.predict(x)? }?
 }
+
+fn sparse_RANSACRegressor(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(5_000, 200, 20)
+    c.run() { let m = sanguine.linear_model.RANSACRegressor { sample: 250, threshold: 20.0, max_trials: 10, stop_probability: 1.0 }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}

@@ -370,3 +370,17 @@ test "QuantileRegressor learns the same from a sparse table" {
         }
     }
 }
+
+test "RANSACRegressor learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let m = RANSACRegressor { sample: 10 }
+            let other = m.clone()
+            m.fit(x, y, [])?
+            other.fit(few, y, [])?
+            assert m.inliers == other.inliers && alike(m.predict(x)?, other.predict(few)?, 1e-5)
+        }
+    }
+}

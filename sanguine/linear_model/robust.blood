@@ -475,7 +475,7 @@ pub struct RANSACRegressor {
     pub skipped: u64 = 0
 }
 
-pub fn RANSACRegressor.fit(mut m: RANSACRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn RANSACRegressor.fit<X: sanguine.Table>(mut m: RANSACRegressor, x: X, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     sanguine.check_paired(x.height(), y.len())?
     if x.height() == 0 || x.width() == 0 { fail .Empty }
     x.check()?
@@ -547,7 +547,7 @@ priv fn pick_rows<X: sanguine.Table>(x: X, y: [f64], weights: [f64], rows: [u64]
     (x.pick_rows(rows), [y[i] for i in rows], if weights.is_empty() { [] } else { [weights[i] for i in rows] })
 }
 
-pub fn RANSACRegressor.predict(m: RANSACRegressor, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { m.best.predict(x)? }
+pub fn RANSACRegressor.predict<X: sanguine.Table>(m: RANSACRegressor, x: X) -> Vec<f64> fails { sanguine.Error } { m.best.predict(x)? }
 
 /// Fits a line to every small group of rows, or to many random ones, and takes the point in the middle of
 /// all their coefficients. Draws the same groups as scikit-learn for the same seed.

@@ -608,6 +608,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_SGDOneClassSVM" => sparse_SGDOneClassSVM(mut c)?
             "sparse_HuberRegressor" => sparse_HuberRegressor(mut c)?
             "sparse_QuantileRegressor" => sparse_QuantileRegressor(mut c)?
+            "sparse_RANSACRegressor" => sparse_RANSACRegressor(mut c)?
             "safe_mask" => safe_mask(mut c)
             "safe_indexing" => safe_indexing(mut c)
             "check_random_state" => check_random_state(mut c)

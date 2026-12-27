@@ -188,3 +188,9 @@ def sparse_HuberRegressor():
 def sparse_QuantileRegressor():
     x, y = thin_line(500, 50, 10)
     return lambda: linear_model.QuantileRegressor(alpha=0.01).fit(x, y).predict(x)
+
+
+@case("5000 rows, 200 columns, 20 values a row, 10 trials", features=['linear_model.RANSACRegressor'], tolerance=0.001)
+def sparse_RANSACRegressor():
+    x, y = thin_line(5_000, 200, 20)
+    return lambda: linear_model.RANSACRegressor(linear_model.LinearRegression(tol=1e-6), min_samples=250, residual_threshold=20.0, max_trials=10, stop_probability=1.0, random_state=0).fit(x, y).predict(x)
