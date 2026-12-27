@@ -245,3 +245,9 @@ def sparse_r_regression():
 def sparse_f_regression():
     x, y = thin(50_000, 5_000, 50, 5)
     return lambda: np.concatenate(feature_selection.f_regression(x, y))
+
+
+@case("10000 rows, 500 columns, 20 values a row", features=['feature_selection.mutual_info_classif'], tolerance=1e-08)
+def sparse_mutual_info_classif():
+    x, y = thin(10_000, 500, 20, 5)
+    return lambda: feature_selection.mutual_info_classif(x, y, random_state=0)

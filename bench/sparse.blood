@@ -268,3 +268,8 @@ fn sparse_f_regression(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.E
  out.append_copy(r.chances)
  out }?
 }
+
+fn sparse_mutual_info_classif(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(10_000, 500, 20, 5)
+    c.run() { sanguine.feature_selection.mutual_info_classif(x, y, Vec.filled(x.cols, true), 3, 0)? }?
+}

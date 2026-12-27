@@ -131,14 +131,17 @@ priv enum Told {
     Classes(Vec<u32>)
 }
 
-priv fn shared_all(x: sanguine.Matrix, y: [f64], discrete: [bool], k: u64, seed: u64, by_class: bool) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+priv fn shared_all<X: sanguine.Table>(x: X, y: [f64], discrete: [bool], k: u64, seed: u64, by_class: bool) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
     check_table(x, y)?
-    if k == 0 || (!by_class && k >= x.rows) { fail .InvalidParameter { name: "neighbors" } }
-    if !discrete.is_empty() && discrete.len() != x.cols { fail .Shape { expected: x.cols, actual: discrete.len() } }
-    let (r, n) = (sanguine.random.State.seeded(seed), x.rows)
+    if k == 0 || (!by_class && k >= x.height()) { fail .InvalidParameter { name: "neighbors" } }
+    if !discrete.is_empty() && discrete.len() != x.width() { fail .Shape { expected: x.width(), actual: discrete.len() } }
+    // Noise would fill in the zeros.
+    if !x.full() && !(!discrete.is_empty() && discrete.all { d => d }) { fail .InvalidParameter { name: "discrete" } }
+    let turned = if x.thinned() is .Some(few) { few.transpose() } else { sanguine.Sparse { rows: 0, cols: 0, starts: [0], places: [], values: [] } }
+    let (r, n) = (sanguine.random.State.seeded(seed), x.height())
     let slots: Vec<Option<u64>> = []
     let width: u64 = 0
-    for j in 0..x.cols {
+    for j in 0..x.width() {
         let own = !discrete.is_empty() && discrete[j]
         slots.push(if own { .None } else { .Some(width) })
         if !own { width += 1 }
@@ -148,8 +151,12 @@ priv fn shared_all(x: sanguine.Matrix, y: [f64], discrete: [bool], k: u64, seed:
         let own = r.normals(n)
         Told.Numbers(jittered(y, own, 1, 0))
     }
-    let found = std.tasks.par_map([j for j in 0..x.cols]) { j =>
-        let column = x.column(j)
+    let found = std.tasks.par_map([j for j in 0..x.width()]) { j =>
+        let column: Vec<f64> = if x.full() { x.column_at(j) } else {
+            let out: Vec<f64> = Vec.filled(n, 0.0)
+            turned.add_row(j, 1.0, mut out)
+            out
+        }
         if slots[j] is .Some(at) {
             let own = jittered(column, noise, width, at)
             shared_with(own, told, k)
@@ -181,9 +188,9 @@ priv fn shared_kinds(column: [f64], told: Told, y: [f64], k: u64) -> f64 fails {
 }
 
 /// How much each column tells about the class, in nats. `discrete` says which columns are kinds and not
-/// numbers, or is empty when none are. The nearest `neighbors` rows give the density of numbers.
+/// numbers, or is empty when none are. In sparse tables all must be. The nearest `neighbors` rows give the density of numbers.
 /// sklearn: feature_selection.mutual_info_classif
-pub fn mutual_info_classif(x: sanguine.Matrix, y: [f64], discrete: [bool], neighbors: u64, seed: u64) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { shared_all(x, y, discrete, neighbors, seed, true)? }
+pub fn mutual_info_classif<X: sanguine.Table>(x: X, y: [f64], discrete: [bool], neighbors: u64, seed: u64) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { shared_all(x, y, discrete, neighbors, seed, true)? }
 
 /// How much each column tells about a number, in nats. Takes the same as `mutual_info_classif`.
 /// sklearn: feature_selection.mutual_info_regression
