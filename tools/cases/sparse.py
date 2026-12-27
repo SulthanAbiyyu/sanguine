@@ -9,6 +9,7 @@ from sklearn import neighbors
 from sklearn import cluster
 from sklearn import decomposition
 from sklearn import manifold
+from sklearn import kernel_approximation
 
 from cases import case
 
@@ -637,3 +638,9 @@ def sparse_HDBSCAN():
 def sparse_Birch():
     x, _ = thin_real(2_000, 1_000, 50, 5)
     return lambda: cluster.Birch(threshold=15.0, n_clusters=5).fit(x).labels_
+
+
+@case("5000 rows, 5000 columns, 50 values a row", features=['kernel_approximation.Nystroem'], tolerance=1e-08)
+def sparse_Nystroem():
+    x, y = thin(5_000, 5_000, 50, 5)
+    return lambda: kernel_approximation.Nystroem(gamma=0.001, random_state=0).fit_transform(x)
