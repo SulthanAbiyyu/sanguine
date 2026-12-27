@@ -146,3 +146,7 @@ No. All numbers here are from the CPU.
 ## Contributing
 
 [CONTRIBUTING.md](CONTRIBUTING.md) explains the setup, the tests and how a change gets merged. [The plan](docs/PLAN.md) has the design and what is next. Everyone who takes part follows the [code of conduct](CODE_OF_CONDUCT.md).
+
+## License
+
+[MIT](LICENSE). sanguine is based on scikit-learn, which has the [BSD 3-Clause license](licenses/scikit-learn.txt).
