@@ -123,19 +123,19 @@ pub struct DecisionTreeClassifier {
 }
 
 /// `weights` may be empty. NaN stands for a missing value.
-pub fn DecisionTreeClassifier.fit(mut m: DecisionTreeClassifier, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn DecisionTreeClassifier.fit<X: sanguine.Table>(mut m: DecisionTreeClassifier, x: X, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let (classes, nodes) = grow_classes(x, y, weights, m.class_weight, m.criterion, m.limits, m.splitter, m.seed)?
     m.classes = classes
     m.nodes = nodes
 }
 
 /// The share of each class among the training rows of the same leaf.
-pub fn DecisionTreeClassifier.predict_proba(m: DecisionTreeClassifier, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.nodes.predict(x)? }
+pub fn DecisionTreeClassifier.predict_proba<X: sanguine.Table>(m: DecisionTreeClassifier, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.nodes.predict(x)? }
 
-pub fn DecisionTreeClassifier.predict(m: DecisionTreeClassifier, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.scores.leaders(m.predict_proba(x)?, m.classes) }
+pub fn DecisionTreeClassifier.predict<X: sanguine.Table>(m: DecisionTreeClassifier, x: X) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.scores.leaders(m.predict_proba(x)?, m.classes) }
 
 /// The leaf that each row ends up in.
-pub fn DecisionTreeClassifier.apply(m: DecisionTreeClassifier, x: sanguine.Matrix) -> Vec<u32> needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn DecisionTreeClassifier.apply<X: sanguine.Table>(m: DecisionTreeClassifier, x: X) -> Vec<u32> needs { std.tasks.Tasks } fails { sanguine.Error } {
     check_like(x, m.nodes)?
     m.nodes.apply(x)
 }
@@ -144,7 +144,7 @@ pub fn DecisionTreeClassifier.apply(m: DecisionTreeClassifier, x: sanguine.Matri
 pub fn DecisionTreeClassifier.importances(m: DecisionTreeClassifier) -> Vec<f64> { m.nodes.importances(true) }
 
 /// The share of rows whose class is right.
-pub fn DecisionTreeClassifier.score(m: DecisionTreeClassifier, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.accuracy_score(y, m.predict(x)?, [])? }
+pub fn DecisionTreeClassifier.score<X: sanguine.Table>(m: DecisionTreeClassifier, x: X, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.accuracy_score(y, m.predict(x)?, [])? }
 
 /// `DecisionTreeRegressor` with random thresholds, of which the best column wins. Mostly for use in many.
 /// sklearn: tree.ExtraTreeRegressor
