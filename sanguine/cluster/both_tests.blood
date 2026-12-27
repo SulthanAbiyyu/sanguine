@@ -41,3 +41,21 @@ test "SpectralBiclustering matches scikit-learn" {
         assert (try wrong.fit(x)).is_err()
     }
 }
+
+test "SpectralCoclustering learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let r = sanguine.random.State.seeded(4)
+        let noise = r.units(360)
+        let x = sanguine.Matrix { rows: 30, cols: 12, data: [if noise[t] < 0.4 { 0.0 } else { noise[t] + (t / 12 % 3 * 2 + t % 12 % 3 * (t / 12 % 3)).to_f64() } for t in 0u64..360] }
+        let few = sanguine.Sparse.from_dense(x)
+        for m in [SpectralCoclustering {  }, SpectralCoclustering { count: 5 }] {
+            let (full, thin) = (m.clone(), m.clone())
+            full.fit(x)?
+            thin.fit(few)?
+            assert full.row_labels == thin.row_labels && full.column_labels == thin.column_labels
+        }
+        few.values[0] = -1.0
+        let wrong = SpectralCoclustering {}
+        assert try { wrong.fit(few)? } is .Err(.InvalidParameter { .. })
+    }
+}

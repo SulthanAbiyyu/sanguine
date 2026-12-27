@@ -43,6 +43,8 @@ pub trait Table {
     fn above(x: Self, limit: f64) -> Self fails { Error };
     /// The same table with one more column, which has `value` everywhere.
     fn with_last(x: Self, value: f64) -> Self;
+    /// Every stored value plus `more`, times the numbers of its row and of its column.
+    fn rescaled(x: Self, more: f64, rows: [f64], cols: [f64]) -> Self;
     /// The first `count` columns of `more` on the right.
     fn with_columns(x: Self, more: Matrix, count: u64) -> Self;
 }
@@ -91,6 +93,14 @@ impl Table for Matrix {
     }
     fn flipped(x: Matrix, scale: [f64]) -> Sparse { Sparse.from_dense(x).flipped(scale) }
     fn pick_rows(x: Matrix, rows: [u64]) -> Matrix { x.select_rows(rows) }
+    fn rescaled(x: Matrix, more: f64, rows: [f64], cols: [f64]) -> Matrix {
+        let out = x.clone()
+        for i in 0..x.rows {
+            let own = rows[i]
+            kernel.blend(mut out.data[i * x.cols..][..x.cols], cols) { a, b => (a + more) * b * own }
+        }
+        out
+    }
     fn with_last(x: Matrix, value: f64) -> Matrix {
         let data = Vec.with_capacity<f64>(x.rows * (x.cols + 1))
         for i in 0..x.rows {
@@ -215,6 +225,11 @@ impl Table for Sparse {
         Sparse { rows: rows.len(), cols: x.cols, starts, places, values }
     }
     /// Fails below zero, where the values that are not stored would count as well.
+    fn rescaled(x: Sparse, more: f64, rows: [f64], cols: [f64]) -> Sparse {
+        let out = x.clone()
+        for i in 0..x.rows { for k in x.starts[i]..x.starts[i + 1] { out.values[k] = (x.values[k] + more) * cols[x.places[k]] * rows[i] } }
+        out
+    }
     fn with_last(x: Sparse, value: f64) -> Sparse {
         let size = x.values.len() + x.rows
         let (places, values) = (Vec.with_capacity<u64>(size), Vec.with_capacity<f64>(size))

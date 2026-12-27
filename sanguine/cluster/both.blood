@@ -2,7 +2,7 @@
 namespace sanguine.cluster
 
 /// Clusters rows and columns together, so that each cluster of rows has columns with large values. `x` must
-/// not have negative values, or it is shifted.
+/// not have negative values. Tables that are stored in full are shifted if they have some.
 /// sklearn: cluster.SpectralCoclustering
 pub struct SpectralCoclustering {
     pub count: u64 = 3
@@ -14,43 +14,38 @@ pub struct SpectralCoclustering {
 }
 
 /// `x` divided by the roots of its row and column sums, and 1 divided by these roots.
-priv fn leveled(x: sanguine.Matrix) -> (sanguine.Matrix, Vec<f64>, Vec<f64>) {
+priv fn leveled<X: sanguine.Table>(x: X) -> (X, Vec<f64>, Vec<f64>) fails { sanguine.Error } {
     let least: f64 = 0.0
-    for v in x.data { least = least.min(v) }
-    let out = x.clone()
-    if least < 0.0 { for v in mut out.data { v -= least } }
-    let below: Vec<f64> = Vec.filled(x.cols, 0.0)
-    for i in 0..x.rows { sanguine.kernel.add_scaled(mut below, 1.0, out.row(i)) }
-    let rows = [root_of(sanguine.kernel.sum(out.row(i))) for i in 0..x.rows]
-    let cols = [root_of(v) for v in below]
-    for i in 0..x.rows {
-        let own = rows[i]
-        sanguine.kernel.blend(mut out.data[i * x.cols..][..x.cols], cols) { a, b => a * b * own }
-    }
-    (out, rows, cols)
+    for v in x.stored() { least = least.min(v) }
+    // A shift would fill in all the zeros that are not stored.
+    if least < 0.0 && !x.full() { fail .InvalidParameter { name: "x" } }
+    let below: Vec<f64> = Vec.filled(x.width(), 0.0)
+    for i in 0..x.height() { x.add_row(i, 1.0, mut below) }
+    let rows = [root_of(sanguine.kernel.sum(x.values_at(i)) - least * x.width().to_f64()) for i in 0..x.height()]
+    let cols = [root_of(v - least * x.height().to_f64()) for v in below]
+    (x.rescaled(-least, rows, cols), rows, cols)
 }
 
 /// Nothing is left of a row or column that is all zeros.
 priv fn root_of(sum: f64) -> f64 { if sum > 0.0 { 1.0 / sum.sqrt() } else { 0.0 } }
 
-pub fn SpectralCoclustering.fit(mut m: SpectralCoclustering, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
-    if x.rows == 0 || x.cols == 0 { fail .Empty }
-    x.check_finite()?
-    if m.count == 0 || m.count > x.rows { fail .InvalidParameter { name: "count" } }
-    let (even, rows, cols) = leveled(x)
+pub fn SpectralCoclustering.fit<X: sanguine.Table>(mut m: SpectralCoclustering, x: X) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    x.check()?
+    if m.count == 0 || m.count > x.height() { fail .InvalidParameter { name: "count" } }
+    let (even, rows, cols) = leveled(x)?
     let width: u64 = 0
     while 1u64 << width < m.count { width += 1 }
     let parts = sanguine.utils.randomized_svd(even, width + 1, m.seed)?
-    let both = sanguine.Matrix.zeros(x.rows + x.cols, width)
+    let both = sanguine.Matrix.zeros(x.height() + x.width(), width)
     for t in 0..width {
-        for i in 0..x.rows { both.set(i, t, rows[i] * parts.u.at(i, t + 1)) }
-        for j in 0..x.cols { both.set(x.rows + j, t, cols[j] * parts.vt.at(t + 1, j)) }
+        for i in 0..x.height() { both.set(i, t, rows[i] * parts.u.at(i, t + 1)) }
+        for j in 0..x.width() { both.set(x.height() + j, t, cols[j] * parts.vt.at(t + 1, j)) }
     }
     if width == 0 { both = sanguine.Matrix.zeros(both.rows, 1) }
     let means = KMeans { count: m.count, tries: m.tries, seed: m.seed }
     means.fit(both, [])?
-    m.row_labels = means.labels[..x.rows].to_vec()
-    m.column_labels = means.labels[x.rows..].to_vec()
+    m.row_labels = means.labels[..x.height()].to_vec()
+    m.column_labels = means.labels[x.height()..].to_vec()
 }
 
 /// The rows and the columns of a cluster.
@@ -63,11 +58,12 @@ priv fn places_of(labels: [f64], wanted: u64) -> Vec<u64> { [i for i in 0..label
 /// What to do to a table before looking for a checkerboard in it.
 @derive(Copy, Eq)
 pub enum Leveling {
-    /// Scales until all rows have the same sum, and all columns.
+    /// Scales until all rows have the same sum, and all columns. scikit-learn stops after one step for sparse
+    /// tables, so that its answer depends on how the table is stored.
     Both
     /// Divides by the roots of the sums, once.
     Once
-    /// Takes logarithms, and the means of rows and columns out.
+    /// Takes logarithms, and the means of rows and columns out. Only for tables that are stored in full.
     Logs
 }
 
@@ -89,11 +85,11 @@ pub struct SpectralBiclustering {
     pub column_labels: Vec<f64> = []
 }
 
-priv fn evenly_scaled(x: sanguine.Matrix) -> sanguine.Matrix {
-    let now = x.clone()
-    for _ in 0..1000 {
-        let (next, _, _) = leveled(now)
-        let change = sanguine.kernel.sum_pairs(now.data, next.data, []) { a, b => (a - b) * (a - b) }
+priv fn evenly_scaled<X: sanguine.Table>(x: X) -> X fails { sanguine.Error } {
+    let now = leveled(x)?.0
+    for _ in 1..1000 {
+        let next = leveled(now)?.0
+        let change = sanguine.kernel.sum_pairs(now.stored(), next.stored(), []) { a, b => (a - b) * (a - b) }
         now = next
         if change.sqrt() < 1e-5 { break }
     }
@@ -138,26 +134,28 @@ priv fn SpectralBiclustering.steps(m: SpectralBiclustering, vectors: sanguine.Ma
 }
 
 /// Clusters the rows of `x` by their positions along the vectors.
-priv fn SpectralBiclustering.name(m: SpectralBiclustering, x: sanguine.Matrix, order: sanguine.linalg.Order, vectors: sanguine.Matrix, count: u64) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
-    let along = sanguine.Matrix.zeros(if order == .Flipped { x.cols } else { x.rows }, vectors.rows)
-    sanguine.linalg.Products.multiply(along.rows, vectors.cols, vectors.rows, x.data, order, vectors.data, .Flipped, mut along.data)
+priv fn SpectralBiclustering.name<X: sanguine.Table>(m: SpectralBiclustering, x: X, order: sanguine.linalg.Order, vectors: sanguine.Matrix, count: u64) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let along = sanguine.Matrix.zeros(if order == .Flipped { x.width() } else { x.height() }, vectors.rows)
+    sanguine.product(x, sanguine.turned(x), order == .Flipped, vectors.transpose().data, vectors.rows, mut along.data)
     m.means(along, count)?.labels
 }
 
-pub fn SpectralBiclustering.fit(mut m: SpectralBiclustering, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
-    if x.rows == 0 || x.cols == 0 { fail .Empty }
-    x.check_finite()?
-    if m.row_count == 0 || m.row_count > x.rows { fail .InvalidParameter { name: "row_count" } }
-    if m.column_count == 0 || m.column_count > x.cols { fail .InvalidParameter { name: "column_count" } }
+pub fn SpectralBiclustering.fit<X: sanguine.Table>(mut m: SpectralBiclustering, x: X) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    x.check()?
+    if m.row_count == 0 || m.row_count > x.height() { fail .InvalidParameter { name: "row_count" } }
+    if m.column_count == 0 || m.column_count > x.width() { fail .InvalidParameter { name: "column_count" } }
     if m.best == 0 || m.best > m.width { fail .InvalidParameter { name: "best" } }
-    let table = match m.leveling {
-        .Both => evenly_scaled(x)
-        .Once => leveled(x).0
-        .Logs => logs_of(x)
-    }
     // The first vector only says how large rows and columns are, unless their means are gone.
     let skipped: u64 = if m.leveling == .Logs { 0 } else { 1 }
-    let parts = sanguine.utils.randomized_svd(table, m.width + skipped, m.seed)?
+    let count = m.width + skipped
+    let parts = match m.leveling {
+        .Both => sanguine.utils.randomized_svd(evenly_scaled(x)?, count, m.seed)?
+        .Once => sanguine.utils.randomized_svd(leveled(x)?.0, count, m.seed)?
+        .Logs => {
+            if !x.full() { fail .InvalidParameter { name: "leveling" } }
+            sanguine.utils.randomized_svd(logs_of(sanguine.with_zeros(x)), count, m.seed)?
+        }
+    }
     let kept = [t + skipped for t in 0..m.width]
     let (over_rows, over_columns) = (parts.u.transpose().select_rows(kept), parts.vt.select_rows(kept))
     m.row_labels = m.name(x, .AsStored, m.steps(over_columns, m.column_count)?, m.row_count)?

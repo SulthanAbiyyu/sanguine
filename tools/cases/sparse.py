@@ -1059,3 +1059,9 @@ def sparse_ClassifierChain():
 def sparse_TransformedTargetRegressor():
     x, y = thin_line(10_000, 2_000, 40)
     return lambda: compose.TransformedTargetRegressor(linear_model.Ridge(tol=1e-10), func=np.cbrt, inverse_func=lambda v: v**3).fit(x, y).predict(x)
+
+
+@case("20000 rows, 2000 columns, 40 values a row", features=['cluster.SpectralCoclustering'], tolerance=0)
+def sparse_SpectralCoclustering():
+    x, _ = thin(20_000, 2_000, 40, 5)
+    return lambda: cluster.SpectralCoclustering(5, random_state=0).fit(x).row_labels_

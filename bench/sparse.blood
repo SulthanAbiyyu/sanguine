@@ -1176,3 +1176,10 @@ fn sparse_TransformedTargetRegressor(mut c: Case) needs { sanguine.linalg.Produc
     c.run() { { let m = sanguine.compose.TransformedTargetRegressor.fit<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>({ v => v.cbrt() }, { v => v * v * v }, x, y, { a, b => line_of(1.0, a, b)? })?
  m.predict<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, { m, a => m.predict(a)? })? } }?
 }
+
+fn sparse_SpectralCoclustering(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.cluster.SpectralCoclustering { count: 5 }
+ m.fit(x)?
+ m.row_labels.clone() }?
+}
