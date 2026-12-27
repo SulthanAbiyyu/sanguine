@@ -7,6 +7,7 @@ from sklearn import preprocessing
 from sklearn import metrics
 from sklearn import neighbors
 from sklearn import cluster
+from sklearn import decomposition
 
 from cases import case
 
@@ -550,3 +551,9 @@ def sparse_MiniBatchKMeans():
 def sparse_BisectingKMeans():
     x, _ = thin(50_000, 2_000, 50, 5)
     return lambda: [cluster.BisectingKMeans(8, max_iter=20, random_state=0).fit(x).inertia_]
+
+
+@case("20000 rows, 5000 columns, 50 values a row", features=['decomposition.TruncatedSVD'], tolerance=1e-06)
+def sparse_TruncatedSVD():
+    x, _ = thin(20_000, 5_000, 50, 5)
+    return lambda: (lambda m: [*m.singular_values_, *m.explained_variance_ratio_])(decomposition.TruncatedSVD(10, random_state=0).fit(x))

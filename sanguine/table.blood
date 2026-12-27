@@ -236,3 +236,52 @@ pub fn whole_row<X: Table>(x: X, i: u64) -> Vec<f64> {
     x.add_row(i, 1.0, mut out)
     out
 }
+
+/// The columns of a table as rows, for `product` with a turned table. Nothing when it is stored in full,
+/// where that does not help.
+pub fn turned<X: Table>(x: X) -> Option<Sparse> {
+    if x.full() { return .None }
+    .Some(x.flipped(Vec.filled<f64>(x.height(), 1.0)))
+}
+
+/// Writes `x b`, or `x^T b` when `flips`, for a table `b` with `many` columns. `back` is what `turned` gives.
+pub fn product<X: Table>(x: X, back: Option<Sparse>, flips: bool, b: [f64], many: u64, mut out: [f64]) needs { linalg.Products, std.tasks.Tasks } {
+    if x.full() {
+        let (rows, cols) = if flips { (x.width(), x.height()) } else { (x.height(), x.width()) }
+        linalg.Products.multiply(rows, cols, many, x.stored(), if flips { .Flipped } else { .AsStored }, b, .AsStored, mut out)
+        return
+    }
+    if !flips { thin_product(x, b, many, mut out) }
+    else if back is .Some(t) { thin_product(t, b, many, mut out) }
+}
+
+/// `product` without `linalg.Products`, which is best for tables with few values.
+pub fn thin_product<X: Table>(x: X, b: [f64], many: u64, mut out: [f64]) needs { std.tasks.Tasks } {
+    if out.is_empty() { return }
+    let size = parallel.block_rows(x.stored().len() / x.height() * many)
+    std.tasks.par_for_chunks_mut(mut out, size * many) { index, mut block =>
+        for v in mut block { v = 0.0 }
+        if many == 1 { x.add_lines(index * size, b, mut block) }
+        else { for t in 0..block.len() / many { x.mix(index * size + t, b, many, mut block[t * many..][..many]) } }
+    }
+}
+
+/// The table with its zeros.
+pub fn with_zeros<X: Table>(x: X) -> Matrix {
+    if x.full() { return Matrix { rows: x.height(), cols: x.width(), data: x.stored().to_vec() } }
+    let out = Matrix.zeros(x.height(), x.width())
+    for i in 0..out.rows { x.add_row(i, 1.0, mut out.data[i * out.cols..][..out.cols]) }
+    out
+}
+
+/// The mean and the variance of every column.
+pub fn column_moments<X: Table>(x: X) -> (Vec<f64>, Vec<f64>) {
+    let ones: Vec<f64> = Vec.filled(x.height(), 1.0)
+    let mean: Vec<f64> = Vec.filled(x.width(), 0.0)
+    x.gather(0, ones, mut mean)
+    let n = x.height().to_f64()
+    kernel.divide(mut mean, n)
+    let spread = x.spread(ones, mean)
+    kernel.divide(mut spread, n)
+    (mean, spread)
+}

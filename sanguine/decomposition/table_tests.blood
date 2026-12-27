@@ -1,0 +1,27 @@
+namespace sanguine.decomposition
+
+/// A table with two of three values zero, stored in both ways. Some columns are larger than others.
+fn holes() -> (sanguine.Matrix, sanguine.Sparse) {
+    let r = sanguine.random.State.seeded(6)
+    let (chance, size) = (r.units(150 * 70), r.units(150 * 70))
+    let x = sanguine.Matrix { rows: 150, cols: 70, data: [if chance[k] < 0.33 { (0.5 + size[k]) * (1.0 + 20.0 / (1 + k % 70).to_f64()) } else { 0.0 } for k in 0u64..150 * 70] }
+    (x, sanguine.Sparse.from_dense(x))
+}
+
+fn alike(a: [f64], b: [f64]) -> bool {
+    if a.len() != b.len() { return false }
+    for k in 0..a.len() { if !((a[k] - b[k]).abs() <= 1e-7 * (1.0 + a[k].abs())) { return false } }
+    true
+}
+
+test "TruncatedSVD learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few) = holes()
+        for exact in [false, true] {
+            let (m, thin) = (TruncatedSVD { count: 3, exact }, TruncatedSVD { count: 3, exact })
+            assert alike(m.fit_transform(x)?.data, thin.fit_transform(few)?.data)
+            assert alike(m.components.data, thin.components.data) && alike(m.shares, thin.shares) && alike(m.singular, thin.singular)
+            assert alike(m.transform(x)?.data, thin.transform(few)?.data)
+        }
+    }
+}

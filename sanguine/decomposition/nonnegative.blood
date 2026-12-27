@@ -50,7 +50,7 @@ priv struct Halves {
     h: sanguine.Matrix
 }
 
-priv fn starting_parts(x: sanguine.Matrix, count: u64, start: NmfStart, seed: u64) -> Halves needs { sanguine.linalg.Products } fails { sanguine.Error } {
+priv fn starting_parts(x: sanguine.Matrix, count: u64, start: NmfStart, seed: u64) -> Halves needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let fits = count <= std.num.min(x.rows, x.cols)
     if start == .Random || (start == .Auto && !fits) {
         let size = (sanguine.kernel.mean(x.data, []) / count.to_f64()).sqrt()
@@ -481,7 +481,7 @@ pub struct MiniBatchNMF {
     pub kept: f64 = 0.0
 }
 
-priv fn MiniBatchNMF.begin(mut m: MiniBatchNMF, x: sanguine.Matrix) -> Halves needs { sanguine.linalg.Products } fails { sanguine.Error } {
+priv fn MiniBatchNMF.begin(mut m: MiniBatchNMF, x: sanguine.Matrix) -> Halves needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let count = m.count.unwrap_or(x.cols)
     if count == 0 { fail .InvalidParameter { name: "count" } }
     if m.batch == 0 { fail .InvalidParameter { name: "batch" } }

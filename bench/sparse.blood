@@ -600,3 +600,12 @@ fn sparse_BisectingKMeans(mut c: Case) needs { sanguine.linalg.Products, std.tas
  m.fit(x, [])?
  [m.inertia] }?
 }
+
+fn sparse_TruncatedSVD(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.decomposition.TruncatedSVD { count: 10 }
+ let _ = m.fit_transform(x)?
+ let out = m.singular.clone()
+ out.append_copy(m.shares)
+ out }?
+}

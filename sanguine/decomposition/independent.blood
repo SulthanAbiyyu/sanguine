@@ -180,7 +180,7 @@ pub fn FastICA.fit_transform(mut m: FastICA, x: sanguine.Matrix) -> sanguine.Mat
     }
     let signals = along(moved, Vec.filled<f64>(p, 0.0), if is_white { w } else { product(w, m.whitening) })
     if m.whiten == .UnitVariance {
-        let scale = [1.0 / v.sqrt() for v in spreads(signals)]
+        let scale = [1.0 / v.sqrt() for v in sanguine.column_moments(signals).1]
         for i in 0..n { for f in 0..count { signals.data[i * count + f] *= scale[f] } }
         for t in 0..count * count { w.data[t] *= scale[t / count] }
     }
