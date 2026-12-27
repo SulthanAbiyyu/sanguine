@@ -361,3 +361,9 @@ def sparse_manhattan_distances():
 def sparse_cosine_distances():
     x, y = thin(4000, 5_000, 50, 5)[0][:2000], thin(4000, 5_000, 50, 5)[0][2000:]
     return lambda: metrics.pairwise.cosine_distances(x, y)
+
+
+@case("2000 by 2000 rows, 5000 columns, 50 values a row", features=['metrics.pairwise_distances_chunked'], tolerance=1e-09)
+def sparse_pairwise_distances_chunked():
+    x, y = thin(4000, 5_000, 50, 5)[0][:2000], thin(4000, 5_000, 50, 5)[0][2000:]
+    return lambda: np.concatenate([part.sum(axis=1) for part in metrics.pairwise_distances_chunked(x, y)])

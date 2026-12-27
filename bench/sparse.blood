@@ -400,3 +400,11 @@ fn sparse_cosine_distances(mut c: Case) needs { std.tasks.Tasks } fails { sangui
     let (x, y) = (all.pick_rows([i for i in 0u64..2000]), all.pick_rows([i for i in 2000u64..4000]))
     c.run() { sanguine.metrics.cosine_distances(x, y)?.data }?
 }
+
+fn sparse_pairwise_distances_chunked(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (all, _) = thin(4000, 5_000, 50, 5)
+    let (x, y) = (all.pick_rows([i for i in 0u64..2000]), all.pick_rows([i for i in 2000u64..4000]))
+    c.run() { let out: Vec<f64> = []
+ sanguine.metrics.pairwise_distances_chunked(x, y, .Euclidean, 500) { _, part => for i in 0..part.rows { out.push(sanguine.kernel.sum(part.row(i))) } }?
+ out }?
+}

@@ -62,3 +62,16 @@ test "cosine_distances learns the same from a sparse table" {
         assert (try cosine_distances(a, gappy(4, 1).columns_only(3))).is_err()
     }
 }
+
+test "pairwise_distances_chunked learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        let (whole, from) = (pairwise_distances(x, y, .Euclidean)?, 0u64)
+        pairwise_distances_chunked(a, b, .Euclidean, 5) { start, part =>
+            assert start == from && same(part.data, [whole.data[start * 18..][..part.data.len()].to_vec()])
+            from += part.rows
+        }?
+        assert from == 23
+    }
+}

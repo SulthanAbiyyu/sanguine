@@ -55,15 +55,15 @@ pub fn haversine_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.M
 /// that the whole matrix never has to fit in memory.
 /// sklearn: metrics.pairwise_distances_chunked
 @inline
-pub fn pairwise_distances_chunked(x: sanguine.Matrix, y: sanguine.Matrix, metric: sanguine.distance.Metric, chunk_rows: u64, visit: (u64, sanguine.Matrix) -> ()) needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn pairwise_distances_chunked<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y, metric: sanguine.distance.Metric, chunk_rows: u64, visit: (u64, sanguine.Matrix) -> ()) needs { std.tasks.Tasks } fails { sanguine.Error } {
     if chunk_rows == 0 { fail .InvalidParameter { name: "chunk_rows" } }
     let reference = sanguine.distance.Reference.new(y, metric)?
     reference.check(x)?
-    let chunk = sanguine.Matrix.zeros(std.num.min(chunk_rows, x.rows), y.rows)
+    let chunk = sanguine.Matrix.zeros(std.num.min(chunk_rows, x.height()), y.height())
     let start: u64 = 0
-    while start < x.rows {
-        let count = std.num.min(chunk_rows, x.rows - start)
-        if count < chunk.rows { chunk = sanguine.Matrix.zeros(count, y.rows) }
+    while start < x.height() {
+        let count = std.num.min(chunk_rows, x.height() - start)
+        if count < chunk.rows { chunk = sanguine.Matrix.zeros(count, y.height()) }
         measure_rows(reference, x, start, mut chunk.data)
         visit(start, chunk)
         start += count
