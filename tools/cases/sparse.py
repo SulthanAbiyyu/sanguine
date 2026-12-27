@@ -324,3 +324,9 @@ def sparse_StandardScaler():
 def sparse_RobustScaler():
     x, _ = thin(50_000, 5_000, 50, 5)
     return lambda: preprocessing.RobustScaler(with_centering=False, quantile_range=(2.0, 98.0)).fit(x).transform(x).data
+
+
+@case("10000 rows, 500 columns, 50 values a row, 100 quantiles", features=['preprocessing.QuantileTransformer'], tolerance=1e-09)
+def sparse_QuantileTransformer():
+    x, _ = thin(10_000, 500, 50, 5)
+    return lambda: preprocessing.QuantileTransformer(n_quantiles=100).fit(x).transform(x).data

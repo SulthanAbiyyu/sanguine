@@ -360,3 +360,11 @@ fn sparse_RobustScaler(mut c: Case) fails { sanguine.Error } {
  let out = m.transform_sparse(x)?
  out.values }?
 }
+
+fn sparse_QuantileTransformer(mut c: Case) fails { sanguine.Error } {
+    let (x, _) = thin(10_000, 500, 50, 5)
+    c.run() { let m = sanguine.preprocessing.QuantileTransformer { count: 100 }
+ m.fit_sparse(x)?
+ let out = m.transform_sparse(x)?.transpose()
+ out.values }?
+}
