@@ -38,7 +38,7 @@ git commit                                                        # the hook run
 | `sanguine.random.State` reproduces NumPy's `RandomState` | Seeded algorithms can be compared with scikit-learn exactly, and both sides of a benchmark build the same data |
 | Loops over pairs of rows say `needs { std.tasks.Tasks }` | They run on all cores, and the program decides how many by choosing the task layer in `main`. This replaces `n_jobs` |
 | Models are plain structs, and model selection takes closures | Blood traits cannot use threads or BLAS, but a closure can use the services of its caller. Only `Transformer` and `FitCallback` are traits |
-| Matrix products say `needs { sanguine.linalg.Products }` | `main` picks `sanguine.linalg.Pure`, which is Blood, or `native.Blas`, which calls Accelerate or OpenBLAS |
+| Matrix products say `needs { sanguine.linalg.Products }` | `main` picks `sanguine.linalg.Pure`, which is Blood, or `native.Blas`, which calls Accelerate or OpenBLAS. `native.Blas` also hands LU factors to LAPACK: on Apple chips only Accelerate reaches the matrix coprocessor, and `fast_logdet` is about twice as slow without it |
 | `caps: [.Env, .Fs]` | Only the readers and writers in `datasets` use files, and they say so with `needs { std.sys.Fs }`. The library cannot touch the network or the clock |
 | The `fetch_*` functions and the two sample pictures are in the package `data` | Only programs that download need the network, `tar`, `zip` and `image`. `main` brings the network with `http.Client.Host` |
 
@@ -109,7 +109,6 @@ Speed is a goal for every feature, so these are open work, not accepted results.
 
 | Case | Speed | Why |
 |---|---|---|
-| `fast_logdet`, 200 x 200 | about 0.5x | NumPy calls Apple's LAPACK. Ours is Blood around BLAS products, and the copies, swaps and small triangles around them cost more than the products. No single one stands out |
 | `GammaRegressor` | about 1.0x | Even, not faster |
 | Eigenvectors of a 1000 x 1000 matrix | about 0.9x | Not a feature of its own. Smaller ones are faster than LAPACK |
 | `fetch_file` | about 1.0x | Nearly all of the time is the SHA-256 of the file. It takes 26 times less memory |

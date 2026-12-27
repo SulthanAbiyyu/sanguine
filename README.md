@@ -1,7 +1,7 @@
 # sanguine
 
 scikit-learn, rewritten in [Blood](https://github.com/anomalyco/blood). The library is pure Blood with no FFI.
-The optional `data` package downloads scikit-learn's datasets. The optional `native` package hands matrix products to the system's BLAS (Accelerate or OpenBLAS), and the benchmarks use it.
+The optional `data` package downloads scikit-learn's datasets. The optional `native` package hands matrix products and LU factors to the system's BLAS and LAPACK (Accelerate or OpenBLAS), and the benchmarks use it.
 
 **Status:** 523 of the 582 public names of scikit-learn work here, listed in [docs/FEATURES.md](docs/FEATURES.md). [docs/PLAN.md](docs/PLAN.md) says what is missing and why. Blood itself is pre-alpha, so expect breaking changes and do not use this in production.
 
