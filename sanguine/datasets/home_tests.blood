@@ -15,5 +15,6 @@ test "clear_data_home deletes the folder and nothing next to it" {
         std.sys.Fs.write("/data/sk/file", [1])?
         clear_data_home("/data/sk")?
         assert !std.sys.Fs.exists("/data/sk")? && std.sys.Fs.exists("/data/other")?
+        clear_data_home("/data/sk")?
     }
 }
