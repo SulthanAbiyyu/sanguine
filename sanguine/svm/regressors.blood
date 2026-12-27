@@ -10,7 +10,7 @@ priv enum Tube {
 }
 
 /// Runs one machine on the rows that count, and keeps the ones that matter.
-priv fn alone(x: sanguine.Matrix, weights: [f64], kernel: Kernel, effort: Effort, task: Vec<u64> -> Task) -> (Support, Machine) fails { sanguine.Error } {
+priv fn alone<X: sanguine.Table>(x: X, weights: [f64], kernel: Kernel, effort: Effort, task: Vec<u64> -> Task) -> (Support, Machine) fails { sanguine.Error } {
     check_effort(effort.tolerance)?
     let rows = counted(x, weights, kernel)?
     let settled = settled_kernel(kernel, x)?
@@ -26,7 +26,7 @@ priv fn alone(x: sanguine.Matrix, weights: [f64], kernel: Kernel, effort: Effort
 }
 
 /// Fits a tube around the targets. Every row has two variables: how far it pulls up, and down.
-priv fn tube(x: sanguine.Matrix, y: [f64], weights: [f64], c: f64, width: Tube, kernel: Kernel, effort: Effort) -> (Support, Machine) fails { sanguine.Error } {
+priv fn tube<X: sanguine.Table>(x: X, y: [f64], weights: [f64], c: f64, width: Tube, kernel: Kernel, effort: Effort) -> (Support, Machine) fails { sanguine.Error } {
     if !(c > 0.0) { fail .InvalidParameter { name: "c" } }
     alone(x, weights, kernel, effort) { rows =>
         let size = rows.len()
@@ -52,7 +52,7 @@ priv fn tube(x: sanguine.Matrix, y: [f64], weights: [f64], c: f64, width: Tube, 
     }?
 }
 
-priv fn Support.sums(s: Support, x: sanguine.Matrix, coef: [f64], intercept: f64) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+priv fn Support.sums<X: sanguine.Table>(s: Support, x: X, coef: [f64], intercept: f64) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
     if s.cols == 0 { fail .NotFitted }
     let out = scores_of(s, x, sanguine.Matrix { rows: 1, cols: coef.len(), data: coef.to_vec() })?.data.clone()
     for v in mut out { v += intercept }

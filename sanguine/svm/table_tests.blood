@@ -46,3 +46,16 @@ test "l1_min_c learns the same from a sparse table" {
         for loss in [MinLoss.SquaredHinge, .Log] { assert same_to([l1_min_c(x, y, loss, .Some(1.0))?], [l1_min_c(few, y, loss, .Some(1.0))?], 1e-12) }
     }
 }
+
+test "SVC learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, y, _) = sparse_groups()
+        let weights = [0.5 + (i % 4).to_f64() for i in 0u64..120]
+        for m in [SVC {  }, SVC { kernel: .Linear, tolerance: 1e-9 }, SVC { kernel: .Polynomial { degree: 2, gamma: .Scale, coef0: 1.0 }, has_chances: true }, SVC { kernel: .Sigmoid { gamma: .Auto, coef0: 0.0 } }] {
+            let (full, thin) = (m.clone(), m.clone())
+            full.fit(x, y, weights)?
+            thin.fit(few, y, weights)?
+            assert same_to(full.decision_function(x)?.data, thin.decision_function(few)?.data, 1e-6)
+        }
+    }
+}

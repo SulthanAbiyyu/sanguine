@@ -46,7 +46,7 @@ priv struct Duel {
 }
 
 /// Parts `first` rows from the rest.
-priv fn part(mut shelf: Shelf, weights: [f64], first: u64, aim: Aim, prices: (f64, f64), effort: Effort) -> Machine fails { sanguine.Error } {
+priv fn part<X: sanguine.Table>(mut shelf: Shelf<X>, weights: [f64], first: u64, aim: Aim, prices: (f64, f64), effort: Effort) -> Machine fails { sanguine.Error } {
     let size = weights.len()
     let t = Task { pull: [], at: Vec.filled(size, 0.0), low: Vec.filled(size, 0.0), high: Vec.filled(size, 0.0), ends: [size] }
     if aim is .Share(nu) {
@@ -77,9 +77,9 @@ priv fn part(mut shelf: Shelf, weights: [f64], first: u64, aim: Aim, prices: (f6
 }
 
 /// Scores of the held rows of a machine that saw only the others.
-priv fn Duel.unseen(d: Duel, x: sanguine.Matrix, kernel: Option<sanguine.similarity.Kernel>, m: Machine) -> Vec<f64> fails { sanguine.Error } {
+priv fn Duel.unseen<X: sanguine.Table>(d: Duel, x: X, kernel: Option<sanguine.similarity.Kernel>, m: Machine) -> Vec<f64> fails { sanguine.Error } {
     if kernel is .Some(k) {
-        let reference = sanguine.similarity.Reference.new(x.select_rows(d.rows), k)?
+        let reference = sanguine.similarity.Reference.new(x.pick_rows(d.rows), k)?
         let near: Vec<f64> = Vec.filled(d.rows.len(), 0.0)
         let out = Vec.with_capacity<f64>(d.held.len())
         for h in d.held {
@@ -91,14 +91,14 @@ priv fn Duel.unseen(d: Duel, x: sanguine.Matrix, kernel: Option<sanguine.similar
     let out = Vec.with_capacity<f64>(d.held.len())
     for h in d.held {
         let sum: f64 = 0.0
-        for k in 0..d.rows.len() { sum += m.coef[k] * x.at(h, d.rows[k]) }
+        for k in 0..d.rows.len() { sum += m.coef[k] * x.values_at(h)[d.rows[k]] }
         out.push(sum - m.offset)
     }
     out
 }
 
 /// The numbers a duel ends with: its machine and the scores of the held rows.
-priv fn Duel.run(d: Duel, x: sanguine.Matrix, kernel: Option<sanguine.similarity.Kernel>, weights: [f64], aim: Aim, effort: Effort) -> (Machine, Vec<f64>) fails { sanguine.Error } {
+priv fn Duel.run<X: sanguine.Table>(d: Duel, x: X, kernel: Option<sanguine.similarity.Kernel>, weights: [f64], aim: Aim, effort: Effort) -> (Machine, Vec<f64>) fails { sanguine.Error } {
     let none = Machine { coef: Vec.filled(d.rows.len(), 0.0), offset: 0.0, steps: 0, is_settled: true }
     // Without a second class every held row goes to the only one.
     if d.first == 0 || d.first == d.rows.len() {
@@ -165,8 +165,8 @@ priv fn fit_curve(scores: [f64], first: u64) -> (f64, f64) {
 }
 
 /// `chances` holds the seed for five parts that take turns in checking the scores, if chances are wanted.
-priv fn Duels.fit(x: sanguine.Matrix, y: [f64], weights: [f64], balance: sanguine.utils.ClassWeight, aim: Aim, kernel: Kernel, chances: Option<u64>, effort: Effort) -> Duels needs { std.tasks.Tasks } fails { sanguine.Error } {
-    sanguine.check_paired(x.rows, y.len())?
+priv fn Duels.fit<X: sanguine.Table>(x: X, y: [f64], weights: [f64], balance: sanguine.utils.ClassWeight, aim: Aim, kernel: Kernel, chances: Option<u64>, effort: Effort) -> Duels needs { std.tasks.Tasks } fails { sanguine.Error } {
+    sanguine.check_paired(x.height(), y.len())?
     check_effort(effort.tolerance)?
     let live = counted(x, weights, kernel)?
     let classes = sanguine.labels.distinct(y)?
@@ -216,13 +216,13 @@ priv fn Duels.fit(x: sanguine.Matrix, y: [f64], weights: [f64], balance: sanguin
     let found: Vec<(Machine, Vec<f64>)> = []
     for r in results { found.push(r.clone()?) }
     // The place of each row among the support vectors.
-    let matters: Vec<bool> = Vec.filled(x.rows, false)
+    let matters: Vec<bool> = Vec.filled(x.height(), false)
     let out = Duels { classes, counts: Vec.filled(count, 0) }
     for p in 0..duels.len() / turns {
         let (rows, own) = (duels[p * turns].rows.clone(), found[p * turns].0.coef.clone())
         for k in 0..rows.len() { if own[k] != 0.0 { matters[rows[k]] = true } }
     }
-    let place: Vec<u64> = Vec.filled(x.rows, NOWHERE)
+    let place: Vec<u64> = Vec.filled(x.height(), NOWHERE)
     let chosen: Vec<u64> = []
     for c in 0..count {
         for r in groups[c] {
@@ -287,7 +287,7 @@ priv fn Duels.shares(m: Duels) -> sanguine.Matrix {
 }
 
 /// A column for each pair of classes, positive for the first. With two classes positive for the second.
-priv fn Duels.pair_scores(m: Duels, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+priv fn Duels.pair_scores<X: sanguine.Table>(m: Duels, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     if m.classes.is_empty() { fail .NotFitted }
     let out = scores_of(m.support, x, m.shares())?
     let wide = out.cols
@@ -295,13 +295,13 @@ priv fn Duels.pair_scores(m: Duels, x: sanguine.Matrix) -> sanguine.Matrix needs
     out
 }
 
-priv fn Duels.decision_function(m: Duels, x: sanguine.Matrix, shape: Shape) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+priv fn Duels.decision_function<X: sanguine.Table>(m: Duels, x: X, shape: Shape) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     let pairs = m.pair_scores(x)?
     let count = m.classes.len()
     if count == 2 || shape == .PerPair { return pairs }
-    let out = sanguine.Matrix.zeros(x.rows, count)
+    let out = sanguine.Matrix.zeros(x.height(), count)
     let sums: Vec<f64> = Vec.filled(count, 0.0)
-    for r in 0..x.rows {
+    for r in 0..x.height() {
         for v in mut sums { v = 0.0 }
         let at = r * pairs.cols
         for i in 0..count {
@@ -326,17 +326,17 @@ priv fn largest_place(xs: [f64]) -> u64 {
 
 /// The class with the most wins. When `breaks_ties`, how clear the wins were settles draws; otherwise the
 /// first class gets them.
-priv fn Duels.predict(m: Duels, x: sanguine.Matrix, breaks_ties: bool) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+priv fn Duels.predict<X: sanguine.Table>(m: Duels, x: X, breaks_ties: bool) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
     let count = m.classes.len()
     if count > 2 && breaks_ties {
         let scores = m.decision_function(x, .PerClass)?
-        return [m.classes[largest_place(scores.row(r))] for r in 0..x.rows]
+        return [m.classes[largest_place(scores.row(r))] for r in 0..x.height()]
     }
     let pairs = m.pair_scores(x)?
     if count == 2 { return [m.classes[if v < 0.0 { 0u64 } else { 1 }] for v in pairs.data] }
-    let out = Vec.with_capacity<f64>(x.rows)
+    let out = Vec.with_capacity<f64>(x.height())
     let wins: Vec<f64> = Vec.filled(count, 0.0)
-    for r in 0..x.rows {
+    for r in 0..x.height() {
         for v in mut wins { v = 0.0 }
         let at = r * pairs.cols
         for i in 0..count {
@@ -385,14 +385,14 @@ priv fn joined(pairs: [f64], count: u64, mut out: [f64]) {
 }
 
 /// The chance of each class.
-priv fn Duels.predict_proba(m: Duels, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+priv fn Duels.predict_proba<X: sanguine.Table>(m: Duels, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     if m.curves.is_empty() { fail .NotFitted }
     let scores = m.pair_scores(x)?
     let count = m.classes.len()
     let sign = if count == 2 { -1.0 } else { 1.0 }
-    let out = sanguine.Matrix.zeros(x.rows, count)
+    let out = sanguine.Matrix.zeros(x.height(), count)
     let pairs: Vec<f64> = Vec.filled(count * count, 0.0)
-    for r in 0..x.rows {
+    for r in 0..x.height() {
         let at: u64 = 0
         for i in 0..count {
             for j in i + 1..count {
@@ -446,22 +446,22 @@ pub struct SVC {
     pub fitted: Duels = Duels {}
 }
 
-pub fn SVC.fit(mut m: SVC, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn SVC.fit<X: sanguine.Table>(mut m: SVC, x: X, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
     if !(m.c > 0.0) { fail .InvalidParameter { name: "c" } }
     let seed: Option<u64> = if m.has_chances { .Some(m.seed) } else { .None }
     m.fitted = Duels.fit(x, y, weights, m.class_weight, .Price(m.c), m.kernel, seed, effort_of(m.tolerance, m.max_steps, m.is_shrinking, m.cache_mb))?
 }
 
 /// How far each row is on the side of each class. Two classes give one column, positive for the second.
-pub fn SVC.decision_function(m: SVC, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.fitted.decision_function(x, m.shape)? }
+pub fn SVC.decision_function<X: sanguine.Table>(m: SVC, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.fitted.decision_function(x, m.shape)? }
 
-pub fn SVC.predict(m: SVC, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { m.fitted.predict(x, m.breaks_ties)? }
+pub fn SVC.predict<X: sanguine.Table>(m: SVC, x: X) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { m.fitted.predict(x, m.breaks_ties)? }
 
 /// A column for every class. Needs `has_chances`.
-pub fn SVC.predict_proba(m: SVC, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.fitted.predict_proba(x)? }
+pub fn SVC.predict_proba<X: sanguine.Table>(m: SVC, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.fitted.predict_proba(x)? }
 
 /// Logarithm of `predict_proba`.
-pub fn SVC.predict_log_proba(m: SVC, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn SVC.predict_log_proba<X: sanguine.Table>(m: SVC, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     let found = m.predict_proba(x)?
     for v in mut found.data { v = v.ln() }
     found

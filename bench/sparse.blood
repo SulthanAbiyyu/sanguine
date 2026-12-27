@@ -869,3 +869,10 @@ fn sparse_l1_min_c(mut c: Case) fails { sanguine.Error } {
     let (x, y) = thin(20_000, 5_000, 50, 5)
     c.run() { [sanguine.svm.l1_min_c(x, y, .SquaredHinge, .Some(1.0))?] }?
 }
+
+fn sparse_SVC(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin_real(1_200, 1_000, 50, 5)
+    c.run() { let m = sanguine.svm.SVC { c: 0.5 }
+ m.fit(x, y, [])?
+ m.decision_function(x)?.data.clone() }?
+}
