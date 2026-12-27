@@ -134,3 +134,9 @@ def sparse_LinearRegression():
 def sparse_Ridge():
     x, y = thin_line(10_000, 2_000, 40)
     return lambda: linear_model.Ridge(tol=1e-10).fit(x, y).predict(x)
+
+
+@case("10000 rows, 2000 columns, 40 values a row, 5 classes", features=['linear_model.RidgeClassifier'], tolerance=1e-05)
+def sparse_RidgeClassifier():
+    x, y = thin(10_000, 2_000, 40, 5)
+    return lambda: linear_model.RidgeClassifier(tol=1e-8).fit(x, y).decision_function(x)

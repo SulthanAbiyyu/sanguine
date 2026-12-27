@@ -373,7 +373,7 @@ pub struct RidgeClassifier {
     pub intercept: Vec<f64> = []
 }
 
-pub fn RidgeClassifier.fit(mut m: RidgeClassifier, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn RidgeClassifier.fit<X: sanguine.Table>(mut m: RidgeClassifier, x: X, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let (classes, targets, share) = class_targets(x.height(), y, weights, m.class_weight)?
     let (lines, intercepts) = shrink(x, targets, share, m.alpha, m.fit_intercept, m.tolerance)?
     let coef = sanguine.Matrix { rows: lines.len(), cols: x.width(), data: Vec.with_capacity<f64>(lines.len() * x.width()) }
@@ -405,11 +405,11 @@ priv fn class_targets(rows: u64, y: [f64], weights: [f64], balance: sanguine.uti
 }
 
 /// How far each row is on the side of each class. Two classes give one column, positive for the second.
-pub fn RidgeClassifier.decision_function(m: RidgeClassifier, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn RidgeClassifier.decision_function<X: sanguine.Table>(m: RidgeClassifier, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     scores(x, m.coef, m.intercept)?
 }
 
-pub fn RidgeClassifier.predict(m: RidgeClassifier, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn RidgeClassifier.predict<X: sanguine.Table>(m: RidgeClassifier, x: X) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
     pick(scores(x, m.coef, m.intercept)?, m.classes)
 }
 

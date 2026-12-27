@@ -154,3 +154,10 @@ fn sparse_Ridge(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine
  m.fit(x, y, [])?
  m.predict(x)? }?
 }
+
+fn sparse_RidgeClassifier(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(10_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.linear_model.RidgeClassifier { tolerance: 1e-8 }
+ m.fit(x, y, [])?
+ m.decision_function(x)?.data.clone() }?
+}
