@@ -1102,3 +1102,9 @@ fn sparse_RFECV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine
     let plan = sanguine.model_selection.KFold {}.split(2_000)?
     c.run() { sanguine.feature_selection.RFECV { step: .Count(10) }.search<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => line_of(1.0, a, b)? }, { m => weights_of(m) }, { m, a, b => worth(m, a, b)? })?.scores.data }?
 }
+
+fn sparse_SequentialFeatureSelector(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(1_000, 12, 4)
+    let plan = sanguine.model_selection.KFold {}.split(1_000)?
+    c.run() { [v.to_f64() for v in sanguine.feature_selection.SequentialFeatureSelector { until: .Keep(.Count(3)) }.search<sanguine.Sparse, sanguine.Error>(x, { part => sanguine.kernel.sum(sanguine.model_selection.cross_val_score<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(part, y, plan, { a, b => line_of(1.0, a, b)? }, { m, a, b => worth(m, a, b)? })?) })?.places()] }?
+}

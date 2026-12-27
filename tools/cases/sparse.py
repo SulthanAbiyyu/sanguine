@@ -992,3 +992,9 @@ def sparse_RFE():
 def sparse_RFECV():
     x, y = thin_line(2_000, 60, 6)
     return lambda: (m := feature_selection.RFECV(linear_model.Ridge(tol=1e-10), step=10, cv=model_selection.KFold(5)).fit(x, y)) and np.ravel([m.cv_results_[f'split{i}_test_score'] for i in range(5)])
+
+
+@case("1000 rows, 3 of 12 columns, 4 values a row, Ridge, 5 splits", features=['feature_selection.SequentialFeatureSelector'], tolerance=0)
+def sparse_SequentialFeatureSelector():
+    x, y = thin_line(1_000, 12, 4)
+    return lambda: feature_selection.SequentialFeatureSelector(linear_model.Ridge(tol=1e-10), n_features_to_select=3, cv=model_selection.KFold(5)).fit(x, y).get_support(indices=True)

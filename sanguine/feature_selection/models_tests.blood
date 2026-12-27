@@ -138,3 +138,13 @@ test "RFECV learns the same from a sparse table" {
         assert alike(full, thin)
     }
 }
+
+test "SequentialFeatureSelector learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, y, _) = thin_line()
+        let plan = sanguine.model_selection.KFold { splits: 4 }.split(60)?
+        let full = SequentialFeatureSelector { until: .Keep(.Count(3)) }.search<sanguine.Matrix, sanguine.Error>(x, { part => sanguine.kernel.sum(sanguine.model_selection.cross_val_score<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(part, y, plan, { a, b => line_of(1.0, a, b)? }, { m, a, b => worth(m, a, b)? })?) })?.kept
+        let thin = SequentialFeatureSelector { until: .Keep(.Count(3)) }.search<sanguine.Sparse, sanguine.Error>(few, { part => sanguine.kernel.sum(sanguine.model_selection.cross_val_score<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(part, y, plan, { a, b => line_of(1.0, a, b)? }, { m, a, b => worth(m, a, b)? })?) })?.kept
+        assert full == thin && !full.is_empty()
+    }
+}
