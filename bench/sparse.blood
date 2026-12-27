@@ -1221,3 +1221,10 @@ fn sparse_StackingRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sangu
  { let got = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeRegressor, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, y, [], 2, plan, { k, a, b, w => count_tree(a, b, w, .Some(3 * k + 3), 0)? }, { m, a => column_of(m.predict(a)?) }, { a, b, w => count_tree(a, b, w, .Some(3), 0)? })?
  got.predict<sanguine.Sparse, sanguine.tree.DecisionTreeRegressor, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, { m, a => column_of(m.predict(a)?) }, { m, a => m.predict(a)? })? } }?
 }
+
+fn sparse_TunedThresholdClassifierCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(10_000, 2_000, 40, 2)
+    let plan = sanguine.model_selection.StratifiedKFold {}.split(y)?
+    c.run() { { let got = sanguine.model_selection.TunedThresholdClassifierCV { count: 100 }.search<sanguine.Sparse, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, y, plan, { a, b => sides_of(a, b)? }, { m, a => m.decision_function(a)?.data.clone() }, { t, p => sanguine.metrics.balanced_accuracy_score(t, p, [], false)? })?
+ [got.decision.threshold, got.best_score] } }?
+}

@@ -1097,3 +1097,9 @@ def sparse_StackingClassifier():
 def sparse_StackingRegressor():
     x, y = thin(5_000, 2_000, 40, 5)
     return lambda: ensemble.StackingRegressor([('a', tree.DecisionTreeRegressor(max_depth=3, random_state=0)), ('b', tree.DecisionTreeRegressor(max_depth=6, random_state=0))], tree.DecisionTreeRegressor(max_depth=3, random_state=0)).fit(x, y).predict(x)
+
+
+@case("10000 rows, 2000 columns, 40 values a row, 2 classes, LogisticRegression", features=['model_selection.TunedThresholdClassifierCV'], tolerance=0.0001)
+def sparse_TunedThresholdClassifierCV():
+    x, y = thin(10_000, 2_000, 40, 2)
+    return lambda: (m := model_selection.TunedThresholdClassifierCV(linear_model.LogisticRegression(tol=1e-8, max_iter=1000), response_method='decision_function').fit(x, y)) and [m.best_threshold_, m.best_score_]

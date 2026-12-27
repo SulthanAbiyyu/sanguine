@@ -24,3 +24,22 @@ test "TunedThresholdClassifierCV matches scikit-learn" {
         assert try { TunedThresholdClassifierCV {}.search<sanguine.Matrix, sanguine.linear_model.RidgeClassifier, sanguine.Error>(x, y, plan, { a, b => fitted_classes(a, b)? }, { m, a => m.decision_function(a)?.data.clone() }, { t, p => sanguine.metrics.accuracy_score(t, p, [])? })? } is .Err(.InvalidTarget)
     }
 }
+
+fn sides_of<X: sanguine.Table>(x: X, y: [f64]) -> sanguine.linear_model.LogisticRegression needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let m = sanguine.linear_model.LogisticRegression { tolerance: 1e-10, max_rounds: 1000 }
+    m.fit(x, y, [])?
+    m
+}
+
+test "TunedThresholdClassifierCV learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, y, _) = thin_line()
+        let two = [if v > 0.5 { 1.0f64 } else { 0.0 } for v in y]
+        let plan = StratifiedKFold { splits: 4 }.split(two)?
+        let full = { let got = TunedThresholdClassifierCV { count: 20 }.search<sanguine.Matrix, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, two, plan, { a, b => sides_of(a, b)? }, { m, a => m.decision_function(a)?.data.clone() }, { t, p => sanguine.metrics.balanced_accuracy_score(t, p, [], false)? })?
+ [got.decision.threshold, got.best_score] }
+        let thin = { let got = TunedThresholdClassifierCV { count: 20 }.search<sanguine.Sparse, sanguine.linear_model.LogisticRegression, sanguine.Error>(few, two, plan, { a, b => sides_of(a, b)? }, { m, a => m.decision_function(a)?.data.clone() }, { t, p => sanguine.metrics.balanced_accuracy_score(t, p, [], false)? })?
+ [got.decision.threshold, got.best_score] }
+        assert alike(full, thin)
+    }
+}
