@@ -974,3 +974,9 @@ def sparse_HalvingGridSearchCV():
 def sparse_HalvingRandomSearchCV():
     x, y = thin_line(5_000, 500, 20)
     return lambda: model_selection.HalvingRandomSearchCV(linear_model.Ridge(tol=1e-10), {"alpha": [0.1, 1.0, 10.0]}, min_resources=500, random_state=0, cv=model_selection.KFold(5)).fit(x, y).cv_results_['mean_test_score'][-1:]
+
+
+@case("10000 rows, 2000 columns, 40 values a row, Ridge", features=['feature_selection.SelectFromModel'], tolerance=0.0001)
+def sparse_SelectFromModel():
+    x, y = thin_line(10_000, 2_000, 40)
+    return lambda: feature_selection.SelectFromModel(linear_model.Ridge(tol=1e-10)).fit(x, y).estimator_.coef_
