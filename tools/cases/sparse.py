@@ -900,3 +900,9 @@ def sparse_BaggingClassifier():
 def sparse_BaggingRegressor():
     x, y = thin(5_000, 2_000, 40, 5)
     return lambda: ensemble.BaggingRegressor(random_state=0).fit(x, y).predict(x)
+
+
+@case("5000 rows, 2000 columns, 40 values a row", features=['ensemble.AdaBoostClassifier'], tolerance=1e-08)
+def sparse_AdaBoostClassifier():
+    x, y = thin(5_000, 2_000, 40, 5)
+    return lambda: ensemble.AdaBoostClassifier(random_state=0).fit(x, y).predict_proba(x)

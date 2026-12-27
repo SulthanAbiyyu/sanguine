@@ -1002,3 +1002,10 @@ fn sparse_BaggingRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sangui
  let got = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, y, [], { b => count_tree(b.x, b.y, b.weights, .None, b.seed)? }, { m, a => column_of(m.predict(a)?) })?
  got.mean<sanguine.Sparse, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, { m, a => column_of(m.predict(a)?) })?.data.clone() }?
 }
+
+fn sparse_AdaBoostClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.ensemble.AdaBoostClassifier {  }
+ let got = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, y, [], { a, b, w, s => sort_tree(a, b, w, .Some(1), s)? }, { m, a => m.predict(a)? })?
+ got.predict_proba<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, .None, { m, a => m.predict(a)? })?.data.clone() }?
+}
