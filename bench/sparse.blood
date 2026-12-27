@@ -835,3 +835,10 @@ fn sparse_MLPClassifier(mut c: Case) needs { sanguine.linalg.Products } fails { 
  m.fit(x, y, [])?
  m.predict_proba(x)?.data.clone() }?
 }
+
+fn sparse_MLPRegressor(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 2_000, 50, 5)
+    c.run() { let m = sanguine.neural_network.MLPRegressor { training: sanguine.neural_network.Training { hidden: [50], max_rounds: 3 } }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}

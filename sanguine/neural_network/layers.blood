@@ -522,15 +522,15 @@ pub struct MLPRegressor {
 }
 
 /// `weights` may be empty.
-pub fn MLPRegressor.fit(mut m: MLPRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } { m.train(x, y, weights, false)? }
+pub fn MLPRegressor.fit<X: sanguine.Table>(mut m: MLPRegressor, x: X, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } { m.train(x, y, weights, false)? }
 
 /// Goes through these rows once, from where the last call ended.
-pub fn MLPRegressor.partial_fit(mut m: MLPRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } { m.train(x, y, weights, true)? }
+pub fn MLPRegressor.partial_fit<X: sanguine.Table>(mut m: MLPRegressor, x: X, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } { m.train(x, y, weights, true)? }
 
-priv fn MLPRegressor.train(mut m: MLPRegressor, x: sanguine.Matrix, y: [f64], weights: [f64], once: bool) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+priv fn MLPRegressor.train<X: sanguine.Table>(mut m: MLPRegressor, x: X, y: [f64], weights: [f64], once: bool) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     check_training(m.training, x, y, weights)?
     if m.counts { for v in y { if v < 0.0 { fail .InvalidTarget } } }
     train(mut m.network, m.training, x, Wanted { numbers: y.to_vec(), weights: weights.to_vec() }, 1, if m.counts { .Count } else { .Number }, once)?
 }
 
-pub fn MLPRegressor.predict(m: MLPRegressor, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } { answers(m.network, x)?.data.clone() }
+pub fn MLPRegressor.predict<X: sanguine.Table>(m: MLPRegressor, x: X) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } { answers(m.network, x)?.data.clone() }

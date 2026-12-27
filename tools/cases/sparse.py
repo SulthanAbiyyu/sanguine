@@ -752,3 +752,9 @@ def sparse_CalibratedClassifierCV():
 def sparse_MLPClassifier():
     x, y = thin(5_000, 2_000, 50, 5)
     return lambda: neural_network.MLPClassifier(hidden_layer_sizes=[50], max_iter=3, random_state=0).fit(x, y).predict_proba(x)
+
+
+@case("5000 rows, 2000 columns, 50 values a row", features=['neural_network.MLPRegressor'], tolerance=1e-06)
+def sparse_MLPRegressor():
+    x, y = thin(5_000, 2_000, 50, 5)
+    return lambda: neural_network.MLPRegressor(hidden_layer_sizes=[50], max_iter=3, random_state=0).fit(x, y).predict(x)
