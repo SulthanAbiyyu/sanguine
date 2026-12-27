@@ -76,3 +76,20 @@ fn l1_min_c(mut c: Case) fails { sanguine.Error } {
     let y: Vec<f64> = [if x.at(i, 0) + 0.5 * e[i] > 0.7 { 2.0 } else if x.at(i, 3) > 0.0 { 1.0 } else { 0.0 } for i in 0u64..20_000]
     c.run() { [sanguine.svm.l1_min_c(x, y, .SquaredHinge, .Some(1.0))?] }?
 }
+
+/// One over one plus the squared distance times `pull`.
+struct Fading { pull: f64 }
+
+impl sanguine.svm.Likeness for Fading {
+    fn between(k: Self, a: [f64], b: [f64]) -> f64 { 1.0 / (1.0 + k.pull * sanguine.kernel.sum_pairs(a, b, []) { v, w => (v - w) * (v - w) }) }
+}
+
+fn own_SVC(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 4000, cols: 10, data: r.normals(40_000) }
+    let e = r.normals(4000)
+    let y: Vec<f64> = [if x.at(i, 0) * x.at(i, 1) + x.at(i, 2) + 0.5 * e[i] > 0.7 { 2.0 } else if x.at(i, 3) + 0.5 * e[i] > 0.0 { 1.0 } else { 0.0 } for i in 0u64..4000]
+    c.run() { let (m, k) = (sanguine.svm.SVC {}, Fading { pull: 0.1 })
+ m.fit_by(x, y, [], k)?
+ m.predict(m.fitted.support.table(x, k)?)? }?
+}

@@ -46,7 +46,7 @@ priv struct Duel {
 }
 
 /// Parts `first` rows from the rest.
-priv fn part<X: sanguine.Table>(mut shelf: Shelf<X>, weights: [f64], first: u64, aim: Aim, prices: (f64, f64), effort: Effort) -> Machine fails { sanguine.Error } {
+priv fn part<X: sanguine.Table>(x: X, mut shelf: Shelf<X>, weights: [f64], first: u64, aim: Aim, prices: (f64, f64), effort: Effort) -> Machine fails { sanguine.Error } {
     let size = weights.len()
     let t = Task { pull: [], at: Vec.filled(size, 0.0), low: Vec.filled(size, 0.0), high: Vec.filled(size, 0.0), ends: [size] }
     if aim is .Share(nu) {
@@ -66,13 +66,13 @@ priv fn part<X: sanguine.Table>(mut shelf: Shelf<X>, weights: [f64], first: u64,
                 right += t.at[i]
             }
         }
-        let found = solve(t, mut shelf, effort)
+        let found = solve(t, x, mut shelf, effort)
         let scale = (found.levels[0] - found.levels[1]) / 2.0
         return Machine { coef: [v / scale for v in found.at], offset: (found.levels[0] + found.levels[1]) / 2.0 / scale, steps: found.steps, is_settled: found.is_settled }
     }
     t.pull = [if i < first { 1.0 } else { -1.0 } for i in 0..size]
     for i in 0..size { if i < first { t.high[i] = weights[i] * prices.0 } else { t.low[i] = -weights[i] * prices.1 } }
-    let found = solve(t, mut shelf, effort)
+    let found = solve(t, x, mut shelf, effort)
     Machine { coef: found.at, offset: found.levels[0], steps: found.steps, is_settled: found.is_settled }
 }
 
@@ -106,7 +106,7 @@ priv fn Duel.run<X: sanguine.Table>(d: Duel, x: X, kernel: Option<sanguine.simil
         return (none, Vec.filled(d.held.len(), side))
     }
     let shelf = shelf_of(x, d.rows, kernel, effort.room)?
-    let m = part(mut shelf, [if weights.is_empty() { 1.0 } else { weights[r] } for r in d.rows], d.first, aim, d.prices, effort)?
+    let m = part(x, mut shelf, [if weights.is_empty() { 1.0 } else { weights[r] } for r in d.rows], d.first, aim, d.prices, effort)?
     let scores = d.unseen(x, kernel, m)?
     (m, scores)
 }

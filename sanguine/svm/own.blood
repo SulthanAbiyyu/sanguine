@@ -1,0 +1,103 @@
+namespace sanguine.svm
+
+/// A kernel of your own. It has to give the same for `a` and `b` as for `b` and `a`.
+pub trait Likeness {
+    /// How alike two rows are.
+    fn between(k: Self, a: [f64], b: [f64]) -> f64;
+}
+
+/// How alike every row of `a` and every row of `b` are, by a kernel of the caller.
+priv fn compared<K: Likeness>(a: sanguine.Matrix, b: sanguine.Matrix, likeness: K) -> sanguine.Matrix needs { std.tasks.Tasks } {
+    let out = sanguine.Matrix.zeros(a.rows, b.rows)
+    if out.data.is_empty() { return out }
+    let rows = sanguine.parallel.block_rows((a.cols + 4) * b.rows)
+    std.tasks.par_for_chunks_mut(mut out.data, rows * b.rows) { index, mut block =>
+        for k in 0..block.len() { block[k] = likeness.between(a.row(index * rows + k / b.rows), b.row(k % b.rows)) }
+    }
+    out
+}
+
+priv fn similarities<K: Likeness>(x: sanguine.Matrix, likeness: K) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    x.check_finite()?
+    let out = compared(x, x, likeness)
+    out.check_finite()?
+    out
+}
+
+/// Keeps the support vectors themselves, so that `Support.table` can compare new rows with them.
+priv fn Support.adopt(mut s: Support, x: sanguine.Matrix) {
+    s.vectors = x.select_rows(s.rows)
+    s.is_compact = true
+    // One column of zeros stands in when nothing is needed.
+    s.cols = std.num.max(s.rows.len(), 1)
+}
+
+/// How alike new rows and the support vectors are, after `fit_by` with the same kernel. This goes in place
+/// of the rows into `predict` and the like, and can be used for several of them.
+pub fn Support.table<K: Likeness>(s: Support, x: sanguine.Matrix, likeness: K) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if !s.is_compact { fail .NotFitted }
+    if s.rows.is_empty() { return sanguine.Matrix.zeros(x.rows, 1) }
+    sanguine.check_paired(s.vectors.cols, x.cols)?
+    x.check_finite()?
+    compared(x, s.vectors, likeness)
+}
+
+/// `fit` with a kernel of your own instead of `kernel`. New rows then go through
+/// `fitted.support.table`.
+pub fn SVC.fit_by<K: Likeness>(mut m: SVC, x: sanguine.Matrix, y: [f64], weights: [f64], likeness: K) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let near = similarities(x, likeness)?
+    let usual = m.kernel
+    m.kernel = .Precomputed
+    let done = try m.fit(near, y, weights)
+    m.kernel = usual
+    done?
+    m.fitted.support.adopt(x)
+}
+
+/// `fit` with a kernel of your own instead of `kernel`. New rows then go through
+/// `fitted.support.table`.
+pub fn NuSVC.fit_by<K: Likeness>(mut m: NuSVC, x: sanguine.Matrix, y: [f64], weights: [f64], likeness: K) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let near = similarities(x, likeness)?
+    let usual = m.kernel
+    m.kernel = .Precomputed
+    let done = try m.fit(near, y, weights)
+    m.kernel = usual
+    done?
+    m.fitted.support.adopt(x)
+}
+
+/// `fit` with a kernel of your own instead of `kernel`. New rows then go through
+/// `support.table`.
+pub fn SVR.fit_by<K: Likeness>(mut m: SVR, x: sanguine.Matrix, y: [f64], weights: [f64], likeness: K) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let near = similarities(x, likeness)?
+    let usual = m.kernel
+    m.kernel = .Precomputed
+    let done = try m.fit(near, y, weights)
+    m.kernel = usual
+    done?
+    m.support.adopt(x)
+}
+
+/// `fit` with a kernel of your own instead of `kernel`. New rows then go through
+/// `support.table`.
+pub fn NuSVR.fit_by<K: Likeness>(mut m: NuSVR, x: sanguine.Matrix, y: [f64], weights: [f64], likeness: K) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let near = similarities(x, likeness)?
+    let usual = m.kernel
+    m.kernel = .Precomputed
+    let done = try m.fit(near, y, weights)
+    m.kernel = usual
+    done?
+    m.support.adopt(x)
+}
+
+/// `fit` with a kernel of your own instead of `kernel`. New rows then go through
+/// `support.table`.
+pub fn OneClassSVM.fit_by<K: Likeness>(mut m: OneClassSVM, x: sanguine.Matrix, weights: [f64], likeness: K) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let near = similarities(x, likeness)?
+    let usual = m.kernel
+    m.kernel = .Precomputed
+    let done = try m.fit(near, weights)
+    m.kernel = usual
+    done?
+    m.support.adopt(x)
+}

@@ -550,6 +550,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "targets_GaussianProcessRegressor" => targets_GaussianProcessRegressor(mut c)?
             "GaussianProcessClassifier" => GaussianProcessClassifier(mut c)?
             "SVC" => SVC(mut c)?
+            "own_SVC" => own_SVC(mut c)?
             "NuSVC" => NuSVC(mut c)?
             "SVR" => SVR(mut c)?
             "NuSVR" => NuSVR(mut c)?

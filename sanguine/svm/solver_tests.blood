@@ -32,7 +32,7 @@ fn halves(limit: u64) -> Answer fails { sanguine.Error } {
     let shelf = shelf_of(x, [0u64 + i for i in 0..12], .Some(.Linear), 1)?
     shelf.limit = limit
     let t = Task { pull: [if i < 6 { 1.0 } else { -1.0 } for i in 0u64..12], at: Vec.filled(12, 0.0), low: [if i < 6 { 0.0 } else { -1.0 } for i in 0u64..12], high: [if i < 6 { 1.0 } else { 0.0 } for i in 0u64..12], ends: [12] }
-    solve(t, mut shelf, Effort { tolerance: 1e-10, max_steps: 1000, is_shrinking: true, room: 1 })
+    solve(t, x, mut shelf, Effort { tolerance: 1e-10, max_steps: 1000, is_shrinking: true, room: 1 })
 }
 
 test "solve balances both sides with room for all rows or only four" {
