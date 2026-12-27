@@ -755,3 +755,11 @@ fn sparse_KernelRidge(mut c: Case) needs { sanguine.linalg.Products, std.tasks.T
  m.fit(x, y, [])?
  m.predict(x)? }?
 }
+
+fn sparse_MissingIndicator(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 5_000, 50, 5)
+    for k in 0..x.values.len() { if k % 10 == 3 { x.values[k] = std.f64.NAN } }
+    c.run() { let m = sanguine.impute.MissingIndicator {}
+ m.fit_sparse(x)?
+ [v.to_f64() for v in m.transform_sparse(x)?.places] }?
+}

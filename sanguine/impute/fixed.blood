@@ -29,10 +29,12 @@ pub struct MissingIndicator {
 const STRETCH: u64 = 4096
 
 /// All of `x` must be finite, except for missing values.
-priv fn check_values(x: sanguine.Matrix, missing: f64) fails { sanguine.Error } {
-    if x.rows == 0 || x.cols == 0 { fail .Empty }
-    if sanguine.kernel.all_finite(x.data) { return () }
-    for v in x.data { if !(v.abs() < std.f64.INFINITY) && !(v.is_nan() && missing.is_nan()) { fail .NonFinite } }
+priv fn check_values<X: sanguine.Table>(x: X, missing: f64) fails { sanguine.Error } {
+    if x.height() == 0 || x.width() == 0 { fail .Empty }
+    // Zeros of a sparse table are not stored, so they cannot stand for something else.
+    if !x.full() && missing == 0.0 { fail .InvalidParameter { name: "missing" } }
+    if sanguine.kernel.all_finite(x.stored()) { return () }
+    for v in x.stored() { if !(v.abs() < std.f64.INFINITY) && !(v.is_nan() && missing.is_nan()) { fail .NonFinite } }
 }
 
 /// Whether `v` is missing. Values were checked, so a NaN always is.
@@ -80,6 +82,54 @@ pub fn MissingIndicator.fit(mut m: MissingIndicator, x: sanguine.Matrix) needs {
     m.cols = x.cols
     let counts = present(x, m.missing).counts
     m.places = [j for j in 0..x.cols if m.which == .All || counts[j] < x.rows.to_f64()]
+}
+
+/// Where the missing values of a sparse table are stored. The zeros of the table are there.
+priv fn missing_at(x: sanguine.Sparse, missing: f64) -> Vec<u64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if x.rows == 0 || x.cols == 0 { fail .Empty }
+    if missing == 0.0 { fail .InvalidParameter { name: "missing" } }
+    let only_nan = missing.is_nan()
+    let parts = std.tasks.par_map([t * 65_536 for t in 0..(x.values.len() + 65_535) / 65_536]) { from =>
+        let (own, is_fine): (Vec<u64>, bool) = ([], true)
+        for k in from..std.num.min(from + 65_536, x.values.len()) {
+            let v = x.values[k]
+            if v.abs() < std.f64.INFINITY && v != missing { continue }
+            if v.is_infinite() || (v.is_nan() && !only_nan) { is_fine = false }
+            own.push(k)
+        }
+        (own, is_fine)
+    }
+    let out: Vec<u64> = []
+    for (own, is_fine) in parts {
+        if !is_fine { fail .NonFinite }
+        out.append_copy(own)
+    }
+    out
+}
+
+/// `fit` for a sparse table, whose zeros are there.
+pub fn MissingIndicator.fit_sparse(mut m: MissingIndicator, x: sanguine.Sparse) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    m.cols = x.cols
+    let holes: Vec<bool> = Vec.filled(x.cols, m.which == .All)
+    for k in missing_at(x, m.missing)? { holes[x.places[k]] = true }
+    m.places = [j for j in 0..x.cols if holes[j]]
+}
+
+/// `transform` that keeps the table sparse.
+pub fn MissingIndicator.transform_sparse(m: MissingIndicator, x: sanguine.Sparse) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if m.cols == 0 { fail .NotFitted }
+    if x.cols != m.cols { fail .Shape { expected: m.cols, actual: x.cols } }
+    let new: Vec<u64> = Vec.filled(x.cols, std.u64.MAX)
+    for t in 0..m.places.len() { new[m.places[t]] = t }
+    let out = sanguine.Sparse { rows: x.rows, cols: m.places.len(), starts: [0], places: [], values: [] }
+    for k in missing_at(x, m.missing)? {
+        while x.starts[out.starts.len()] <= k { out.starts.push(out.places.len()) }
+        if new[x.places[k]] < std.u64.MAX { out.places.push(new[x.places[k]]) }
+        else if m.surprise == .Fail { fail .InvalidParameter { name: "x" } }
+    }
+    while out.starts.len() <= x.rows { out.starts.push(out.places.len()) }
+    out.values = Vec.filled(out.places.len(), 1.0)
+    out
 }
 
 pub fn MissingIndicator.transform(m: MissingIndicator, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {

@@ -12,6 +12,7 @@ from sklearn import manifold
 from sklearn import kernel_approximation
 from sklearn import random_projection
 from sklearn import kernel_ridge
+from sklearn import impute
 
 from cases import case
 
@@ -682,3 +683,10 @@ def sparse_SparseRandomProjection():
 def sparse_KernelRidge():
     x, y = thin(3_000, 5_000, 50, 5)
     return lambda: kernel_ridge.KernelRidge(kernel='rbf', gamma=0.001).fit(x, y).predict(x)
+
+
+@case("20000 rows, 5000 columns, 50 values a row", features=['impute.MissingIndicator'], tolerance=0)
+def sparse_MissingIndicator():
+    x, y = thin(20_000, 5_000, 50, 5)
+    x.data[3::10] = np.nan
+    return lambda: impute.MissingIndicator().fit_transform(x).tocsr().sorted_indices().indices

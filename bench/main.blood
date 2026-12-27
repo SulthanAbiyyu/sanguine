@@ -684,6 +684,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_GaussianRandomProjection" => sparse_GaussianRandomProjection(mut c)?
             "sparse_SparseRandomProjection" => sparse_SparseRandomProjection(mut c)?
             "sparse_KernelRidge" => sparse_KernelRidge(mut c)?
+            "sparse_MissingIndicator" => sparse_MissingIndicator(mut c)?
             "safe_mask" => safe_mask(mut c)
             "safe_indexing" => safe_indexing(mut c)
             "check_random_state" => check_random_state(mut c)
