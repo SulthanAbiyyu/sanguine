@@ -48,7 +48,9 @@ priv fn limits_for(l: sanguine.tree.Limits, breadth: Breadth, cols: u64) -> sang
             .Some(std.num.max((v * p).to_u64(), 1))
         }
     }
-    sanguine.tree.Limits { max_depth: l.max_depth, min_split: l.min_split, min_leaf: l.min_leaf, min_leaf_share: l.min_leaf_share, max_features: count, max_leaves: l.max_leaves, min_decrease: l.min_decrease, pruning: l.pruning }
+    let out = l.clone()
+    out.max_features = count
+    out
 }
 
 priv fn rows_to_draw(sample: Sample, rows: u64, weights: [f64]) -> Option<u64> fails { sanguine.Error } {

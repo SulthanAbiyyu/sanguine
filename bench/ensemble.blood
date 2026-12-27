@@ -217,3 +217,14 @@ fn HistGradientBoostingClassifier(mut c: Case) needs { std.tasks.Tasks } fails {
  m.fit(x, y, [])?
  m.predict_proba(x)?.data.clone() }?
 }
+
+fn trends_RandomForestClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, raw) = hills(10_000, 20)
+    let y: Vec<f64> = [if v > 1.0 { 1.0 } else { 0.0 } for v in raw]
+    let trends: Vec<i8> = Vec.filled(20, 0)
+    trends[2] = 1
+    trends[3] = -1
+    c.run() { let m = sanguine.ensemble.RandomForestClassifier { limits: sanguine.tree.Limits { trends: trends.clone() } }
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}

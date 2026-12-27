@@ -122,3 +122,10 @@ def HistGradientBoostingRegressor():
 def HistGradientBoostingClassifier():
     x, y = valleys(100_000, 20)
     return lambda: ensemble.HistGradientBoostingClassifier(random_state=0).fit(x, y).predict_proba(x)
+
+
+@case("10000 rows, 20 columns, one pushing up and one down, 2 classes, 100 trees, fit and predict", features=['ensemble.RandomForestClassifier'], tolerance=1e-9)
+def trends_RandomForestClassifier():
+    x, y = hills(10_000, 20)
+    trends = [0, 0, 1, -1] + 16 * [0]
+    return lambda: ensemble.RandomForestClassifier(monotonic_cst=trends, random_state=0).fit(x, y > 1.0).predict_proba(x)
