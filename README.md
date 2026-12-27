@@ -31,24 +31,20 @@ sanguine is a native rewrite of scikit-learn. It has the same models, parameters
 
 ## Get started
 
-Install [Blood 0.0.23](https://github.com/anomalyco/blood#get-started) on macOS (Apple Silicon) or Linux, and make a folder with two files.
+On macOS (Apple Silicon) or Linux, this makes a new project, and installs [Blood](https://github.com/anomalyco/blood) if you do not have it:
 
-`package.blood`
-
-```blood
-Package {
-    name: "iris"
-    entry: "iris.main"
-    deps: [Dep { name: "sanguine", source: .Git { url: "https://github.com/SulthanAbiyyu/sanguine", branch: "main", path: "sanguine" }, caps: [.Env, .Fs, .Scheduler] }]
-    caps: [.Env, .Fs, .Scheduler, .Stdio]
-}
+```sh
+curl -fsSL https://raw.githubusercontent.com/SulthanAbiyyu/sanguine/main/install.sh | sh -s my_project
 ```
 
-`main.blood`
+```sh
+cd my_project
+blood run
+```
+
+It trains a random forest on the iris flowers and prints `accuracy: 0.9736842105263158`. The program is in `main.blood`:
 
 ```blood
-namespace iris
-
 pub fn main() -> u8 fails { sanguine.Error, std.sys.IoError } {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let iris = sanguine.datasets.load_iris()
@@ -64,16 +60,15 @@ pub fn main() -> u8 fails { sanguine.Error, std.sys.IoError } {
 }
 ```
 
+scikit-learn gives the same accuracy for this data and seed. CI runs this program on every change.
+
+To add sanguine to a project that you already have:
+
 ```sh
-blood pkg lock
-blood run
+blood pkg add https://github.com/SulthanAbiyyu/sanguine --path=sanguine --branch=main --caps=.Env,.Fs,.Scheduler
 ```
 
-```
-accuracy: 0.9736842105263158
-```
-
-scikit-learn gives the same accuracy for this data and seed. This program is in [examples/iris](examples/iris), and CI runs it on every change.
+Your own `package.blood` also needs these in its `caps`.
 
 ## Compared with the scikit-learn API
 
@@ -150,10 +145,4 @@ No. All numbers here are from the CPU.
 
 ## Contributing
 
-```sh
-git clone https://github.com/SulthanAbiyyu/sanguine && cd sanguine
-git config core.hooksPath .githooks
-blood test
-```
-
-Each feature comes with tests and a benchmark. [The plan](docs/PLAN.md) has the design, the workflow and what is next. The benchmarks also need [uv](https://docs.astral.sh/uv/).
+[CONTRIBUTING.md](CONTRIBUTING.md) explains the setup, the tests and how a change gets merged. [The plan](docs/PLAN.md) has the design and what is next. Everyone who takes part follows the [code of conduct](CODE_OF_CONDUCT.md).

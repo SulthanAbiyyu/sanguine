@@ -1,14 +1,13 @@
 #!/bin/sh
-# Runs examples/iris against the current commit, the way a program outside of the workspace would. The tests
-# inside the workspace cannot tell whether the packages allow that.
+# Installs the current commit the way install.sh does for users, and runs the example. The tests inside the
+# workspace cannot tell whether programs outside of it can use the library.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
-copy=$(mktemp -d)
-trap 'rm -rf "$copy"' EXIT
-sed "s|https://github.com/SulthanAbiyyu/sanguine\", branch: \"main\"|file://$root\", rev: \"$(git -C "$root" rev-parse HEAD)\"|" "$root/examples/iris/package.blood" > "$copy/package.blood"
-cp "$root/examples/iris/main.blood" "$copy"
-cd "$copy"
-blood pkg lock
+folder=$(mktemp -d)
+trap 'rm -rf "$folder"' EXIT
+cd "$folder"
+SANGUINE_REPO="file://$root" SANGUINE_FILES="file://$root" SANGUINE_REF="--rev=$(git -C "$root" rev-parse HEAD)" sh "$root/install.sh" flowers
+cd flowers
 out=$(blood run)
 echo "$out"
 # The same as scikit-learn gives for these rows, trees and seeds.

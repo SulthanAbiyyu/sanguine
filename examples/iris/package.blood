@@ -1,7 +1,0 @@
-/// A program of its own, outside of the workspace, that takes the library from GitHub.
-Package {
-    name: "iris"
-    entry: "iris.main"
-    deps: [Dep { name: "sanguine", source: .Git { url: "https://github.com/SulthanAbiyyu/sanguine", branch: "main", path: "sanguine" }, caps: [.Env, .Fs, .Scheduler] }]
-    caps: [.Env, .Fs, .Scheduler, .Stdio]
-}
