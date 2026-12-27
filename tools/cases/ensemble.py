@@ -195,3 +195,11 @@ def warm_HistGradientBoostingRegressor():
         m = ensemble.HistGradientBoostingRegressor(max_iter=50, warm_start=True, random_state=0).fit(x, y)
         return m.set_params(max_iter=100).fit(x, y).predict(x)
     return run
+
+
+@case("80000 rows to learn from and 20000 to watch, 20 columns, up to 100 trees, fit and predict", features=['ensemble.HistGradientBoostingRegressor'], tolerance=1e-6)
+def watching_HistGradientBoostingRegressor():
+    x, y = hills(100_000, 20)
+    y = stepped(y)
+    n = 80_000
+    return lambda: ensemble.HistGradientBoostingRegressor(random_state=0).fit(x[:n], y[:n], X_val=x[n:], y_val=y[n:]).predict(x)

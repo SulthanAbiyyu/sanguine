@@ -526,6 +526,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "warm_GradientBoostingRegressor" => warm_GradientBoostingRegressor(mut c)?
             "GradientBoostingClassifier" => GradientBoostingClassifier(mut c)?
             "HistGradientBoostingRegressor" => HistGradientBoostingRegressor(mut c)?
+            "watching_HistGradientBoostingRegressor" => watching_HistGradientBoostingRegressor(mut c)?
             "warm_HistGradientBoostingRegressor" => warm_HistGradientBoostingRegressor(mut c)?
             "HistGradientBoostingClassifier" => HistGradientBoostingClassifier(mut c)?
             "Hyperparameter" => Hyperparameter(mut c)
