@@ -128,3 +128,15 @@ test "paired_euclidean_distances learns the same from a sparse table" {
         assert same(whole, [paired_euclidean_distances(a, c)?, paired_euclidean_distances(a, z)?, paired_euclidean_distances(x, c)?])
     }
 }
+
+test "paired_manhattan_distances learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        let z = gappy(23, 5)
+        let c = sanguine.Sparse.from_dense(z)
+        let whole: Vec<f64> = []
+        whole = paired_manhattan_distances(x, z)?
+        assert same(whole, [paired_manhattan_distances(a, c)?, paired_manhattan_distances(a, z)?, paired_manhattan_distances(x, c)?])
+    }
+}

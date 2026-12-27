@@ -172,7 +172,7 @@ pub fn paired_euclidean_distances<X: sanguine.Table, Y: sanguine.Table>(x: X, y:
 
 /// Sum of absolute differences between each row of `x` and the same row of `y`.
 /// sklearn: metrics.pairwise.paired_manhattan_distances
-pub fn paired_manhattan_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn paired_manhattan_distances<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
     paired_distances(x, y, .Manhattan)?
 }
 
