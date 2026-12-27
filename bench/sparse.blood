@@ -320,3 +320,11 @@ fn sparse_SelectFwe(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Erro
  m.fit(x, y)?
  m.transform(x)?.values.clone() }?
 }
+
+fn sparse_Binarizer(mut c: Case) fails { sanguine.Error } {
+    let (x, _) = thin(50_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.preprocessing.Binarizer { threshold: 1.5 }
+ m.fit_sparse(x)?
+ let out = m.transform_sparse(x)?
+ out.values }?
+}

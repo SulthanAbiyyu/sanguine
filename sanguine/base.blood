@@ -8,6 +8,13 @@ pub trait Transformer {
     fn transform(m: Self, x: Matrix) -> Matrix fails { Error };
 }
 
+/// A `Transformer` that takes tables without their zeros too, and gives such tables.
+pub trait SparseTransformer {
+    /// Forgets anything learned before.
+    fn fit_sparse(mut m: Self, x: Sparse) fails { Error };
+    fn transform_sparse(m: Self, x: Sparse) -> Sparse fails { Error };
+}
+
 pub fn fit_transform<T: Transformer>(mut m: T, x: Matrix) -> Matrix fails { Error } {
     m.fit(x)?
     m.transform(x)?

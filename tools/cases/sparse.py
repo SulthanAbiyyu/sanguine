@@ -3,6 +3,7 @@ import numpy as np
 from scipy.sparse import csr_matrix
 from sklearn import linear_model, naive_bayes
 from sklearn import feature_selection
+from sklearn import preprocessing
 
 from cases import case
 
@@ -293,3 +294,9 @@ def sparse_SelectFdr():
 def sparse_SelectFwe():
     x, y = thin(50_000, 5_000, 50, 5)
     return lambda: feature_selection.SelectFwe(feature_selection.f_classif, alpha=0.9).fit(x, y).transform(x).data
+
+
+@case("50000 rows, 5000 columns, 50 values a row", features=['preprocessing.Binarizer'], tolerance=1e-12)
+def sparse_Binarizer():
+    x, _ = thin(50_000, 5_000, 50, 5)
+    return lambda: preprocessing.Binarizer(threshold=1.5).fit(x).transform(x).data

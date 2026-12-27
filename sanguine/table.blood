@@ -180,7 +180,17 @@ impl Table for Sparse {
     /// Fails below zero, where the values that are not stored would count as well.
     fn above(x: Sparse, limit: f64) -> Sparse fails { Error } {
         if !(limit >= 0.0) { fail .InvalidParameter { name: "threshold" } }
-        Sparse { values: [if v > limit { 1.0 } else { 0.0 } for v in x.values], ..x.clone() }
+        let (starts, places): (Vec<u64>, Vec<u64>) = (Vec.filled(x.rows + 1, 0), Vec.filled(x.places.len() + 1, 0))
+        let count: u64 = 0
+        for i in 0..x.rows {
+            for k in x.starts[i]..x.starts[i + 1] {
+                places[count] = x.places[k]
+                count += if x.values[k] > limit { 1 } else { 0 }
+            }
+            starts[i + 1] = count
+        }
+        places.truncate(count)
+        Sparse { rows: x.rows, cols: x.cols, starts, places, values: Vec.filled(count, 1.0) }
     }
 }
 

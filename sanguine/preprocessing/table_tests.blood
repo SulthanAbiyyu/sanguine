@@ -1,0 +1,30 @@
+namespace sanguine.preprocessing
+
+/// Four of five values are zero. One row and one column have none at all.
+fn gappy() -> sanguine.Sparse {
+    let r = sanguine.random.State.seeded(8)
+    let (chance, size) = (r.units(40 * 6), r.units(40 * 6))
+    sanguine.Sparse.from_dense(sanguine.Matrix { rows: 40, cols: 6, data: [if k / 6 == 7 || k % 6 == 4 { 0.0 } else if chance[k] < 0.3 { 0.2 + 2.0 * size[k] } else { 0.0 } for k in 0u64..40 * 6] })
+}
+
+fn same(a: sanguine.Sparse, b: sanguine.Matrix) -> bool {
+    if (try a.check()).is_err() || a.rows != b.rows || a.cols != b.cols { return false }
+    let full = a.to_dense()
+    for k in 0..full.data.len() { if !((full.data[k] - b.data[k]).abs() <= 1e-12) { return false } }
+    true
+}
+
+test "Binarizer learns the same from a sparse table" {
+    let few = gappy()
+    let x = few.to_dense()
+    let all = [Binarizer { threshold: 0.0 }, Binarizer { threshold: 1.5 }]
+    for m in mut all {
+        m.fit_sparse(few)?
+        let thin = m.transform_sparse(few)?
+        m.fit(x)?
+        assert same(thin, m.transform(x)?)
+        assert same(m.transform_sparse(few)?, m.transform(x)?)
+    }
+    let below = Binarizer { threshold: -1.0 }
+    assert (try below.transform_sparse(few)).is_err()
+}
