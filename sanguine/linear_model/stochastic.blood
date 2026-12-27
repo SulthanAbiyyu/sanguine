@@ -487,7 +487,7 @@ pub struct SGDClassifier {
     pub walks: Vec<Walk> = []
 }
 
-pub fn SGDClassifier.fit(mut m: SGDClassifier, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn SGDClassifier.fit<X: sanguine.Table>(mut m: SGDClassifier, x: X, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
     m.walks = []
     m.classes = sanguine.labels.distinct(y)?
     m.advance(x, y, weights, m.steps.max_rounds)?
@@ -495,7 +495,7 @@ pub fn SGDClassifier.fit(mut m: SGDClassifier, x: sanguine.Matrix, y: [f64], wei
 
 /// Learns from more rows, once each. `classes` holds all classes there will ever be, and counts only the
 /// first time.
-pub fn SGDClassifier.partial_fit(mut m: SGDClassifier, x: sanguine.Matrix, y: [f64], weights: [f64], classes: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn SGDClassifier.partial_fit<X: sanguine.Table>(mut m: SGDClassifier, x: X, y: [f64], weights: [f64], classes: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
     // How common classes are can not be known yet.
     if m.class_weight is .Balanced { fail .InvalidParameter { name: "class_weight" } }
     if m.walks.is_empty() { m.classes = sanguine.labels.distinct(classes)? }
@@ -573,16 +573,16 @@ priv fn SGDClassifier.advance<X: sanguine.Table>(mut m: SGDClassifier, x: X, y: 
 }
 
 /// How far each row is on the side of each class. Two classes give one column, positive for the second.
-pub fn SGDClassifier.decision_function(m: SGDClassifier, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn SGDClassifier.decision_function<X: sanguine.Table>(m: SGDClassifier, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     scores(x, m.coef, m.intercept)?
 }
 
-pub fn SGDClassifier.predict(m: SGDClassifier, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn SGDClassifier.predict<X: sanguine.Table>(m: SGDClassifier, x: X) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
     pick(m.decision_function(x)?, m.classes)
 }
 
 /// Probability of each class, for the losses that know probabilities.
-pub fn SGDClassifier.predict_proba(m: SGDClassifier, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn SGDClassifier.predict_proba<X: sanguine.Table>(m: SGDClassifier, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     if m.loss != .Logistic && m.loss != .ModifiedHuber { fail .InvalidParameter { name: "loss" } }
     let found = m.decision_function(x)?
     for v in mut found.data { v = if m.loss == .Logistic { 1.0 / (1.0 + (-v).exp()) } else { (std.f64.max(std.f64.min(v, 1.0), -1.0) + 1.0) / 2.0 } }

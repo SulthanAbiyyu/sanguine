@@ -182,3 +182,10 @@ fn sparse_SGDRegressor(mut c: Case) fails { sanguine.Error } {
  m.fit(x, y, [])?
  m.predict(x)? }?
 }
+
+fn sparse_SGDClassifier(mut c: Case) needs { std.tasks.Tasks, sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.linear_model.SGDClassifier { steps: sanguine.linear_model.Steps { max_rounds: 20, tolerance: -std.f64.INFINITY } }
+ m.fit(x, y, [])?
+ m.decision_function(x)?.data.clone() }?
+}
