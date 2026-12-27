@@ -1065,3 +1065,11 @@ def sparse_TransformedTargetRegressor():
 def sparse_SpectralCoclustering():
     x, _ = thin(20_000, 2_000, 40, 5)
     return lambda: cluster.SpectralCoclustering(5, random_state=0).fit(x).row_labels_
+
+
+@case("20000 rows, 2000 columns, 40 values a row, 5 by 5 fields, scaled once", features=['cluster.SpectralBiclustering'], tolerance=0)
+def sparse_SpectralBiclustering():
+    x, _ = thin(20_000, 2_000, 40, 5)
+    row = np.arange(x.nnz) // 40 % 5
+    x.data = x.data + (x.indices % 5 == row) * (40.0 + 20 * row)
+    return lambda: cluster.SpectralBiclustering((5, 5), method='scale', n_components=4, n_best=4, random_state=0).fit(x).row_labels_

@@ -1183,3 +1183,11 @@ fn sparse_SpectralCoclustering(mut c: Case) needs { sanguine.linalg.Products, st
  m.fit(x)?
  m.row_labels.clone() }?
 }
+
+fn sparse_SpectralBiclustering(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 2_000, 40, 5)
+    for k in 0..x.places.len() { if x.places[k] % 5 == k / 40 % 5 { x.values[k] = x.values[k] + 40.0 + (20 * (k / 40 % 5)).to_f64() } }
+    c.run() { let m = sanguine.cluster.SpectralBiclustering { row_count: 5, column_count: 5, width: 4, best: 4, leveling: .Once }
+ m.fit(x)?
+ m.row_labels.clone() }?
+}
