@@ -182,3 +182,9 @@ def sparse_SGDOneClassSVM():
 def sparse_HuberRegressor():
     x, y = thin_line(5_000, 200, 20)
     return lambda: linear_model.HuberRegressor(tol=1e-7, max_iter=10000).fit(x, y).predict(x)
+
+
+@case("500 rows, 50 columns, 10 values a row", features=['linear_model.QuantileRegressor'], tolerance=1e-05)
+def sparse_QuantileRegressor():
+    x, y = thin_line(500, 50, 10)
+    return lambda: linear_model.QuantileRegressor(alpha=0.01).fit(x, y).predict(x)

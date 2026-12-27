@@ -231,7 +231,7 @@ pub struct QuantileRegressor {
 
 /// The penalty on a coefficient equals two more rows, one that is above the line when the coefficient is
 /// negative and one when it is positive. What is left is a linear program over the rows.
-pub fn QuantileRegressor.fit(mut m: QuantileRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn QuantileRegressor.fit<X: sanguine.Table>(mut m: QuantileRegressor, x: X, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     if !(m.quantile > 0.0 && m.quantile < 1.0) { fail .InvalidParameter { name: "quantile" } }
     if !(m.alpha >= 0.0) { fail .InvalidParameter { name: "alpha" } }
     if x.width() == 0 { fail .Empty }
@@ -442,7 +442,7 @@ priv fn corner<X: sanguine.Table>(x: X, y: [f64], place: [f64]) -> Option<Vec<f6
     .None
 }
 
-pub fn QuantileRegressor.predict(m: QuantileRegressor, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
+pub fn QuantileRegressor.predict<X: sanguine.Table>(m: QuantileRegressor, x: X) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
 
 /// How to measure the error of a row.
 @derive(std.Eq)
