@@ -28,3 +28,23 @@ fn BernoulliRBM(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine
  m.fit(x)?
  m.components.data.clone() }?
 }
+
+fn targets_MLPClassifier(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 4000, cols: 20, data: r.normals(80_000) }
+    let y = sanguine.Matrix.zeros(4000, 5)
+    for i in 0u64..4000 { for t in 0u64..5 { y.set(i, t, if x.at(i, t) * x.at(i, t + 1) + x.at(i, t + 2) > 0.3 { 1.0 } else { 0.0 }) } }
+    c.run() { let m = sanguine.neural_network.MLPClassifier { training: sanguine.neural_network.Training { max_rounds: 20 } }
+ m.fit_targets(x, y, [])?
+ m.predict_proba_targets(x)?.data.clone() }?
+}
+
+fn targets_MLPRegressor(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 4000, cols: 20, data: r.normals(80_000) }
+    let y = sanguine.Matrix.zeros(4000, 5)
+    for i in 0u64..4000 { for t in 0u64..5 { y.set(i, t, ((x.at(i, t) * x.at(i, t + 1) + x.at(i, t + 2)) * 1024.0).floor() / 1024.0) } }
+    c.run() { let m = sanguine.neural_network.MLPRegressor { training: sanguine.neural_network.Training { max_rounds: 20 } }
+ m.fit_targets(x, y, [])?
+ m.predict_targets(x)?.data.clone() }?
+}

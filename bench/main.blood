@@ -563,6 +563,8 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "TSNE" => TSNE(mut c)?
             "MLPClassifier" => MLPClassifier(mut c)?
             "MLPRegressor" => MLPRegressor(mut c)?
+            "targets_MLPClassifier" => targets_MLPClassifier(mut c)?
+            "targets_MLPRegressor" => targets_MLPRegressor(mut c)?
             "BernoulliRBM" => BernoulliRBM(mut c)?
             "CountVectorizer" => CountVectorizer(mut c)?
             "TfidfTransformer" => TfidfTransformer(mut c)?

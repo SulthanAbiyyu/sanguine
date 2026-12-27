@@ -97,7 +97,6 @@ A tick means that the feature works and matches scikit-learn on what it covers. 
 | Trees, forests, boosting | Only histogram boosting takes columns with categories |
 | SVM | Kernels of your own |
 | Gaussian processes | Several targets, optimizers of your own, warm starts |
-| Neural networks | Several targets |
 | Mixture, NMF, dictionary learning | Given starting values |
 | Cluster | `algorithm="elkan"` in `KMeans`, sparse distances in `HDBSCAN` |
 | Covariance | `mode="lars"` in `GraphicalLasso` |
