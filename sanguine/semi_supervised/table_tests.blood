@@ -19,3 +19,16 @@ fn bayes_thin<X: sanguine.Table>(x: X, y: [f64], w: [f64]) -> sanguine.naive_bay
     m.fit(x, y, w)?
     m
 }
+
+test "LabelPropagation learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, y) = thin_groups()
+        let some = [if i % 6 < 3 { y[i] } else { -1.0 } for i in 0..y.len()]
+        for closeness in [Closeness.Kernel(.Rbf(.Some(2.0))), .Nearest(7)] {
+            let (full, thin) = (LabelPropagation { closeness }, LabelPropagation { closeness })
+            full.fit(x, some)?
+            thin.fit(few, some)?
+            assert full.spread.labels == thin.spread.labels && alike(full.spread.shares.data, thin.spread.shares.data) && alike(full.predict_proba(x)?.data, thin.predict_proba(few)?.data)
+        }
+    }
+}

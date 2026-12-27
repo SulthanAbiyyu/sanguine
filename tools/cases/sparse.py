@@ -13,6 +13,7 @@ from sklearn import kernel_approximation
 from sklearn import random_projection
 from sklearn import kernel_ridge
 from sklearn import impute
+from sklearn import semi_supervised
 
 from cases import case
 
@@ -716,3 +717,10 @@ def sparse_trustworthiness():
 def sparse_TSNE():
     x, y = thin_lumps(2_000, 1_000, 50, 5)
     return lambda: [manifold.trustworthiness(x, manifold.TSNE(init='random', random_state=0).fit_transform(x))]
+
+
+@case("2000 rows, 5000 columns, 50 values a row", features=['semi_supervised.LabelPropagation'], tolerance=1e-06)
+def sparse_LabelPropagation():
+    x, y = thin_real(2_000, 5_000, 50, 5)
+    y = np.where(np.arange(len(y)) % 7 == 0, y, -1)
+    return lambda: semi_supervised.LabelPropagation(gamma=0.001, max_iter=30).fit(x, y).predict_proba(x)

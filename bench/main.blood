@@ -689,6 +689,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_Isomap" => sparse_Isomap(mut c)?
             "sparse_trustworthiness" => sparse_trustworthiness(mut c)?
             "sparse_TSNE" => sparse_TSNE(mut c)?
+            "sparse_LabelPropagation" => sparse_LabelPropagation(mut c)?
             "safe_mask" => safe_mask(mut c)
             "safe_indexing" => safe_indexing(mut c)
             "check_random_state" => check_random_state(mut c)
