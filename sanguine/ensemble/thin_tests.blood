@@ -146,3 +146,19 @@ test "GradientBoostingClassifier learns the same from a sparse table" {
         }
     }
 }
+
+test "BaggingClassifier learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks } {
+        let (x, few, z) = sparse_grove()
+        let y = [(v.abs() % 3.0) for v in z]
+        let weights = [(i % 4).to_f64() for i in 0u64..160]
+        for m in [BaggingClassifier { bags: Bags { count: 4, scores_unseen: true } }, BaggingClassifier { bags: Bags { count: 4, handing: .Repeated, breadth: .Share(0.5) } }, BaggingClassifier { bags: Bags { count: 3, repeats_columns: true } }] {
+            let full = m.train<sanguine.Matrix, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, y, weights, { b => sort_tree(b.x, b.y, b.weights, .None, b.seed)? }, { m, a => m.predict_proba(a)? })?
+            let thin = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(few, y, weights, { b => sort_tree(b.x, b.y, b.weights, .None, b.seed)? }, { m, a => m.predict_proba(a)? })?
+            let a = full.mean<sanguine.Matrix, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, { m, a => m.predict_proba(a)? })?.data.clone()
+            let b = thin.mean<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(few, { m, a => m.predict_proba(a)? })?.data.clone()
+            assert full.models.len() == thin.models.len() && a.len() == b.len()
+            for k in 0..a.len() { assert (a[k] - b[k]).abs() < 1e-9 }
+        }
+    }
+}

@@ -988,3 +988,10 @@ fn sparse_GradientBoostingClassifier(mut c: Case) needs { std.tasks.Tasks } fail
  m.fit(x, y, [])?
  m.predict_proba(x)?.data.clone() }?
 }
+
+fn sparse_BaggingClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.ensemble.BaggingClassifier {  }
+ let got = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, y, [], { b => sort_tree(b.x, b.y, b.weights, .None, b.seed)? }, { m, a => m.predict_proba(a)? })?
+ got.mean<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, { m, a => m.predict_proba(a)? })?.data.clone() }?
+}

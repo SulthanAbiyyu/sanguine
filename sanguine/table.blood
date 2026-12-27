@@ -35,7 +35,7 @@ pub trait Table {
     fn flipped(x: Self, scale: [f64]) -> Sparse;
     /// The given rows, in the given order.
     fn pick_rows(x: Self, rows: [u64]) -> Self;
-    /// These columns, in this order. None may come twice.
+    /// These columns, in this order.
     fn pick_columns(x: Self, columns: [u64]) -> Self;
     /// Column `j` with its zeros.
     fn column_at(x: Self, j: u64) -> Vec<f64>;
@@ -121,6 +121,11 @@ impl Table for Sparse {
         kernel.add_at(mut out, scale, x.row_values(i), x.row_places(i))
     }
     fn pick_columns(x: Sparse, columns: [u64]) -> Sparse {
+        let seen: Vec<bool> = Vec.filled(x.cols, false)
+        for j in columns {
+            if seen[j] { return x.transpose().pick_rows(columns).transpose() }
+            seen[j] = true
+        }
         // Where each column goes. Those that go nowhere are written too, but the next value takes their place.
         let to: Vec<u64> = Vec.filled(x.cols, columns.len())
         for t in 0..columns.len() { to[columns[t]] = t }
