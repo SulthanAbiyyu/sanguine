@@ -151,3 +151,18 @@ test "PoissonRegressor learns the same from a sparse table" {
         }
     }
 }
+
+test "GammaRegressor learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let y = [v.abs() + 0.1 for v in y]
+            let m = GammaRegressor { alpha: 0.02, tolerance: 1e-11, max_rounds: 1000 }
+            let other = m.clone()
+            m.fit(x, y, w)?
+            other.fit(few, y, w)?
+            assert alike(m.coef, other.coef, 1e-8) && alike(m.predict(x)?, other.predict(few)?, 1e-8)
+        }
+    }
+}

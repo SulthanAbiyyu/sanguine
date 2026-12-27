@@ -337,7 +337,7 @@ pub struct GammaRegressor {
     pub rounds: u64 = 0
 }
 
-pub fn GammaRegressor.fit(mut m: GammaRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn GammaRegressor.fit<X: sanguine.Table>(mut m: GammaRegressor, x: X, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     check_spread(y, 2.0)?
     let found = fit_curve(x, y, weights, .Log(2.0), m.alpha, 0.0, m.fit_intercept, [], sanguine.optimize.Goal { tolerance: m.tolerance, max_rounds: m.max_rounds }, { _, _ => false })?
     m.coef = found.coef.clone()
@@ -345,7 +345,7 @@ pub fn GammaRegressor.fit(mut m: GammaRegressor, x: sanguine.Matrix, y: [f64], w
     m.rounds = found.rounds
 }
 
-pub fn GammaRegressor.predict(m: GammaRegressor, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { grow(x, m.coef, m.intercept)? }
+pub fn GammaRegressor.predict<X: sanguine.Table>(m: GammaRegressor, x: X) -> Vec<f64> fails { sanguine.Error } { grow(x, m.coef, m.intercept)? }
 
 /// What the line stands for.
 @derive(Copy, Eq)

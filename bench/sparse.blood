@@ -109,3 +109,11 @@ fn sparse_PoissonRegressor(mut c: Case) needs { sanguine.linalg.Products } fails
  m.fit(x, y, [])?
  m.predict(x)? }?
 }
+
+fn sparse_GammaRegressor(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 5_000, 50, 5)
+    let y = [v + 1.0 for v in y]
+    c.run() { let m = sanguine.linear_model.GammaRegressor { alpha: 0.1, tolerance: 1e-7 }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
