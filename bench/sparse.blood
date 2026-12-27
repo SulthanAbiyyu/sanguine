@@ -1284,3 +1284,8 @@ fn sparse_silhouette_samples(mut c: Case) needs { std.tasks.Tasks } fails { sang
     let (x, y) = thin(5_000, 2_000, 40, 5)
     c.run() { sanguine.metrics.silhouette_samples(x, y, .Euclidean)? }?
 }
+
+fn sparse_silhouette_score(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 2_000, 40, 5)
+    c.run() { [sanguine.metrics.silhouette_score(x, y, .Euclidean)?] }?
+}

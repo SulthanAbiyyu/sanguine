@@ -1160,3 +1160,9 @@ def sparse_shuffle():
 def sparse_silhouette_samples():
     x, y = thin(5_000, 2_000, 40, 5)
     return lambda: metrics.silhouette_samples(x, y)
+
+
+@case("5000 rows, 2000 columns, 40 values a row", features=['metrics.silhouette_score'], tolerance=1e-08)
+def sparse_silhouette_score():
+    x, y = thin(5_000, 2_000, 40, 5)
+    return lambda: [metrics.silhouette_score(x, y)]
