@@ -188,7 +188,7 @@ pub struct BernoulliNB {
 }
 
 /// Learns from more rows. The first call needs all `classes` that will ever come.
-pub fn BernoulliNB.partial_fit(mut m: BernoulliNB, x: sanguine.Matrix, y: [f64], weights: [f64], classes: [f64]) fails { sanguine.Error } {
+pub fn BernoulliNB.partial_fit<X: sanguine.Table>(mut m: BernoulliNB, x: X, y: [f64], weights: [f64], classes: [f64]) fails { sanguine.Error } {
     check_alpha(m.alpha)?
     x.check()?
     let places = m.tally.open(x.height(), x.width(), y, weights, classes)?
@@ -207,7 +207,7 @@ pub fn BernoulliNB.feature_log_prob(m: BernoulliNB) -> sanguine.Matrix {
 }
 
 /// Logarithm of the chance of each row together with each class.
-pub fn BernoulliNB.predict_joint_log_proba(m: BernoulliNB, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn BernoulliNB.predict_joint_log_proba<X: sanguine.Table>(m: BernoulliNB, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     if m.tally.classes.is_empty() { fail .NotFitted }
     x.check()?
     let on = m.feature_log_prob()
@@ -223,23 +223,23 @@ pub fn BernoulliNB.predict_joint_log_proba(m: BernoulliNB, x: sanguine.Matrix) -
 }
 
 /// `weights` may be empty, for equal ones.
-pub fn BernoulliNB.fit(mut m: BernoulliNB, x: sanguine.Matrix, y: [f64], weights: [f64]) fails { sanguine.Error } {
+pub fn BernoulliNB.fit<X: sanguine.Table>(mut m: BernoulliNB, x: X, y: [f64], weights: [f64]) fails { sanguine.Error } {
     m.tally = Tally {}
     m.partial_fit(x, y, weights, y)?
 }
 
-pub fn BernoulliNB.predict(m: BernoulliNB, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn BernoulliNB.predict<X: sanguine.Table>(m: BernoulliNB, x: X) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
     sanguine.scores.leaders(m.predict_joint_log_proba(x)?, m.tally.classes)
 }
 
 /// The chance of each class, with a row per sample.
-pub fn BernoulliNB.predict_proba(m: BernoulliNB, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn BernoulliNB.predict_proba<X: sanguine.Table>(m: BernoulliNB, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let out = m.predict_joint_log_proba(x)?
     sanguine.scores.to_shares(mut out)
     out
 }
 
-pub fn BernoulliNB.predict_log_proba(m: BernoulliNB, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn BernoulliNB.predict_log_proba<X: sanguine.Table>(m: BernoulliNB, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let out = m.predict_joint_log_proba(x)?
     sanguine.scores.to_log_shares(mut out)
     out

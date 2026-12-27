@@ -26,3 +26,9 @@ def sparse_MultinomialNB():
 def sparse_ComplementNB():
     x, y = thin(20_000, 5_000, 50, 5)
     return lambda: naive_bayes.ComplementNB().fit(x, y).predict_proba(x)
+
+
+@case("20000 rows, 5000 columns, 50 values a row, 5 classes", features=['naive_bayes.BernoulliNB'], tolerance=1e-10)
+def sparse_BernoulliNB():
+    x, y = thin(20_000, 5_000, 50, 5)
+    return lambda: naive_bayes.BernoulliNB().fit(x, y).predict_proba(x)
