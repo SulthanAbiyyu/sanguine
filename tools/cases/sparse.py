@@ -89,3 +89,10 @@ def sparse_MultiTaskLassoCV():
     x, y = thin_line(3_000, 1_000, 30)
     both = np.column_stack([y, np.arange(len(y)) % 5 - y])
     return lambda: linear_model.MultiTaskLassoCV(alphas=20, eps=0.01, tol=1e-7).fit(x, both).predict(x)
+
+
+@case("20000 rows, 5000 columns, 50 values a row", features=['linear_model.PoissonRegressor'], tolerance=1e-05)
+def sparse_PoissonRegressor():
+    x, y = thin(20_000, 5_000, 50, 5)
+    y = y + 1
+    return lambda: linear_model.PoissonRegressor(alpha=0.1, tol=1e-7).fit(x, y).predict(x)

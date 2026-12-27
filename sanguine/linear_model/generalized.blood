@@ -313,7 +313,7 @@ pub struct PoissonRegressor {
     pub rounds: u64 = 0
 }
 
-pub fn PoissonRegressor.fit(mut m: PoissonRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn PoissonRegressor.fit<X: sanguine.Table>(mut m: PoissonRegressor, x: X, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     check_spread(y, 1.0)?
     let found = fit_curve(x, y, weights, .Log(1.0), m.alpha, 0.0, m.fit_intercept, [], sanguine.optimize.Goal { tolerance: m.tolerance, max_rounds: m.max_rounds }, { _, _ => false })?
     m.coef = found.coef.clone()
@@ -321,7 +321,7 @@ pub fn PoissonRegressor.fit(mut m: PoissonRegressor, x: sanguine.Matrix, y: [f64
     m.rounds = found.rounds
 }
 
-pub fn PoissonRegressor.predict(m: PoissonRegressor, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { grow(x, m.coef, m.intercept)? }
+pub fn PoissonRegressor.predict<X: sanguine.Table>(m: PoissonRegressor, x: X) -> Vec<f64> fails { sanguine.Error } { grow(x, m.coef, m.intercept)? }
 
 /// For amounts above zero whose spread grows with their size: the logarithm of the mean is a line.
 /// sklearn: linear_model.GammaRegressor
