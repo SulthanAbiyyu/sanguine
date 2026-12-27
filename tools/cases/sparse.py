@@ -644,3 +644,9 @@ def sparse_Birch():
 def sparse_Nystroem():
     x, y = thin(5_000, 5_000, 50, 5)
     return lambda: kernel_approximation.Nystroem(gamma=0.001, random_state=0).fit_transform(x)
+
+
+@case("20000 rows, 5000 columns, 50 values a row", features=['kernel_approximation.RBFSampler'], tolerance=1e-10)
+def sparse_RBFSampler():
+    x, y = thin(20_000, 5_000, 50, 5)
+    return lambda: kernel_approximation.RBFSampler(gamma='scale', random_state=0).fit_transform(x)

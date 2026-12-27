@@ -2,10 +2,11 @@
 namespace sanguine.kernel_approximation
 
 /// Random waves over the rows: a direction and a shift per new column.
-priv fn waves(x: sanguine.Matrix, directions: sanguine.Matrix, shifts: [f64]) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } {
+priv fn waves<X: sanguine.Table>(x: X, directions: sanguine.Matrix, shifts: [f64]) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } {
     let k = shifts.len()
-    let out = sanguine.Matrix.zeros(x.rows, k)
-    sanguine.linalg.Products.multiply(x.rows, x.cols, k, x.data, .AsStored, directions.data, .AsStored, mut out.data)
+    let out = sanguine.Matrix.zeros(x.height(), k)
+    if x.full() { sanguine.linalg.Products.multiply(x.height(), x.width(), k, x.stored(), .AsStored, directions.data, .AsStored, mut out.data) }
+    else { sanguine.thin_product(x, directions.data, k, mut out.data) }
     let size = std.simd.f64x4.splat((2.0 / k.to_f64()).sqrt())
     // The cosine is the sine a quarter turn on.
     let turned = [s + 1.5707963267948966 for s in shifts]
@@ -37,29 +38,31 @@ pub struct RBFSampler {
     pub offsets: Vec<f64> = []
 }
 
-pub fn RBFSampler.fit(mut m: RBFSampler, x: sanguine.Matrix) fails { sanguine.Error } {
-    if x.rows == 0 || x.cols == 0 { fail .Empty }
+pub fn RBFSampler.fit<X: sanguine.Table>(mut m: RBFSampler, x: X) fails { sanguine.Error } {
+    if x.height() == 0 || x.width() == 0 { fail .Empty }
     if m.count == 0 { fail .InvalidParameter { name: "count" } }
-    x.check_finite()?
+    x.check()?
     let gamma = match m.gamma {
         .Value(v) => v
         .Scale => {
-            let mean = sanguine.kernel.sum(x.data) / x.data.len().to_f64()
-            let variance = sanguine.kernel.sum_pairs(x.data, x.data, []) { a, _ => (a - mean) * (a - mean) } / x.data.len().to_f64()
-            if variance == 0.0 { 1.0 } else { 1.0 / (x.cols.to_f64() * variance) }
+            let (values, all) = (x.stored(), (x.height() * x.width()).to_f64())
+            let mean = sanguine.kernel.sum(values) / all
+            let zeros = (all - values.len().to_f64()) * mean * mean
+            let variance = (sanguine.kernel.sum_pairs(values, values, []) { a, _ => (a - mean) * (a - mean) } + zeros) / all
+            if variance == 0.0 { 1.0 } else { 1.0 / (x.width().to_f64() * variance) }
         }
     }
     if !(gamma >= 0.0) { fail .InvalidParameter { name: "gamma" } }
     let r = sanguine.random.State.seeded(m.seed)
-    let data = r.normals(x.cols * m.count)
+    let data = r.normals(x.width() * m.count)
     for v in mut data { v *= (2.0 * gamma).sqrt() }
-    m.weights = sanguine.Matrix { rows: x.cols, cols: m.count, data }
+    m.weights = sanguine.Matrix { rows: x.width(), cols: m.count, data }
     m.offsets = [2.0 * std.f64.PI * u for u in r.units(m.count)]
 }
 
-pub fn RBFSampler.transform(m: RBFSampler, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+pub fn RBFSampler.transform<X: sanguine.Table>(m: RBFSampler, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     if m.offsets.is_empty() { fail .NotFitted }
-    if x.cols != m.weights.rows { fail .Shape { expected: m.weights.rows, actual: x.cols } }
+    if x.width() != m.weights.rows { fail .Shape { expected: m.weights.rows, actual: x.width() } }
     waves(x, m.weights, m.offsets)
 }
 

@@ -31,3 +31,21 @@ test "Nystroem learns the same from a sparse table" {
         }
     }
 }
+
+test "RBFSampler learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few) = both_tables()
+        {
+            let (full, thin) = (RBFSampler { count: 20 }, RBFSampler { count: 20 })
+            full.fit(x)?
+            thin.fit(few)?
+            assert all_near(full.transform(x)?.data, thin.transform(few)?.data)
+        }
+        {
+            let (full, thin) = (RBFSampler { count: 7, gamma: .Scale }, RBFSampler { count: 7, gamma: .Scale })
+            full.fit(x)?
+            thin.fit(few)?
+            assert all_near(full.transform(x)?.data, thin.transform(few)?.data)
+        }
+    }
+}
