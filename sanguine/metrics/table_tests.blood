@@ -171,3 +171,12 @@ test "pairwise_kernels learns the same from a sparse table" {
         assert (try pairwise_kernels(a, gappy(4, 1).columns_only(3), .Sigmoid { gamma: .Some(0.2), coef0: 0.5 })).is_err()
     }
 }
+
+test "linear_kernel learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        assert same(linear_kernel(x, y)?.data, [linear_kernel(a, b)?.data, linear_kernel(a, y)?.data, linear_kernel(x, b)?.data])
+        assert (try linear_kernel(a, gappy(4, 1).columns_only(3))).is_err()
+    }
+}
