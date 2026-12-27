@@ -1110,3 +1110,9 @@ def sparse_TunedThresholdClassifierCV():
 def sparse_Pipeline():
     x, _ = thin(50_000, 5_000, 50, 5)
     return lambda: pipeline.make_pipeline(preprocessing.MaxAbsScaler(), preprocessing.Normalizer()).fit_transform(x).tocsr().data
+
+
+@case("50000 rows, 5000 columns, 50 values a row, MaxAbsScaler and Binarizer", features=['pipeline.FeatureUnion'], tolerance=1e-12)
+def sparse_FeatureUnion():
+    x, _ = thin(50_000, 5_000, 50, 5)
+    return lambda: pipeline.make_union(preprocessing.MaxAbsScaler(), preprocessing.Binarizer()).fit_transform(x).tocsr().data

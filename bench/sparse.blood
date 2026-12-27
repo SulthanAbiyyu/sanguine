@@ -1235,3 +1235,10 @@ fn sparse_Pipeline(mut c: Case) fails { sanguine.Error } {
  m.fit_sparse(x)?
  m.transform_sparse(x)?.values.clone() }?
 }
+
+fn sparse_FeatureUnion(mut c: Case) fails { sanguine.Error } {
+    let (x, _) = thin(50_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.pipeline.FeatureUnion { first: sanguine.preprocessing.MaxAbsScaler {}, second: sanguine.preprocessing.Binarizer {} }
+ m.fit_sparse(x)?
+ m.transform_sparse(x)?.values.clone() }?
+}

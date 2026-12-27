@@ -52,6 +52,40 @@ impl<A: sanguine.Transformer, B: sanguine.Transformer> sanguine.Transformer for 
     }
 }
 
+impl<A: sanguine.SparseTransformer, B: sanguine.SparseTransformer> sanguine.SparseTransformer for FeatureUnion<A, B> {
+    fn fit_sparse(mut m: Self, x: sanguine.Sparse) fails { sanguine.Error } {
+        m.first.fit_sparse(x)?
+        m.second.fit_sparse(x)?
+    }
+
+    fn transform_sparse(m: Self, x: sanguine.Sparse) -> sanguine.Sparse fails { sanguine.Error } {
+        beside_sparse([m.first.transform_sparse(x)?, m.second.transform_sparse(x)?])?
+    }
+}
+
+/// `beside` for tables without their zeros.
+pub fn beside_sparse(tables: [sanguine.Sparse]) -> sanguine.Sparse fails { sanguine.Error } {
+    if tables.is_empty() { fail .Empty }
+    let rows = tables[0].rows
+    let (cols, size) = (0u64, 0u64)
+    for t in tables {
+        if t.rows != rows { fail .Shape { expected: rows, actual: t.rows } }
+        cols += t.cols
+        size += t.values.len()
+    }
+    let (starts, places, values): (Vec<u64>, Vec<u64>, Vec<f64>) = ([0], Vec.with_capacity<u64>(size), Vec.with_capacity<f64>(size))
+    for i in 0..rows {
+        let before: u64 = 0
+        for t in tables {
+            for j in t.row_places(i) { places.push(before + j) }
+            for v in t.row_values(i) { values.push(v) }
+            before += t.cols
+        }
+        starts.push(values.len())
+    }
+    sanguine.Sparse { rows, cols, starts, places, values }
+}
+
 /// One table from tables with the same rows.
 pub fn beside(tables: [sanguine.Matrix]) -> sanguine.Matrix fails { sanguine.Error } {
     if tables.is_empty() { fail .Empty }

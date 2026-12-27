@@ -48,3 +48,15 @@ test "Pipeline learns the same from a sparse table" {
     let (a, b) = (full.transform(x)?, thin.transform_sparse(few)?.to_dense())
     assert a.rows == b.rows && a.cols == b.cols && a.data == b.data
 }
+
+test "FeatureUnion learns the same from a sparse table" {
+    let x = sanguine.Matrix { rows: 5, cols: 3, data: [1.0, 0.0, -2.0, 0.0, 3.0, 0.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 1.0, 1.0] }
+    let few = sanguine.Sparse.from_dense(x)
+    let full = FeatureUnion { first: sanguine.preprocessing.MaxAbsScaler {}, second: sanguine.preprocessing.Binarizer {} }
+    let thin = FeatureUnion { first: sanguine.preprocessing.MaxAbsScaler {}, second: sanguine.preprocessing.Binarizer {} }
+    assert try { thin.transform_sparse(few)? } is .Err(.NotFitted)
+    full.fit(x)?
+    thin.fit_sparse(few)?
+    let (a, b) = (full.transform(x)?, thin.transform_sparse(few)?.to_dense())
+    assert a.rows == b.rows && a.cols == b.cols && a.data == b.data
+}
