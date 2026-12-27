@@ -15,6 +15,10 @@ pub service Products {
     /// Subtracts `a op(b)` from the `rows` by `cols` corner of a bigger matrix. `out` starts at the
     /// corner, and its rows are `stride` apart.
     fn subtract(rows: u64, inner: u64, cols: u64, a: [f64], b: [f64], b_order: Order, mut out: [f64], stride: u64);
+
+    /// Turns the `n` by `n` matrix `a` into the factors of `Lu`, and records in `swaps` which column each
+    /// pivot came from. Returns false, and touches nothing, if this layer leaves that to the library.
+    fn factor(n: u64, mut a: [f64], mut swaps: [u64]) -> bool;
 }
 
 /// The transpose of a `rows` by `cols` matrix.
@@ -69,6 +73,8 @@ pub layer Pure: Products needs { std.tasks.Tasks } {
     fn subtract(rows: u64, inner: u64, cols: u64, a: [f64], b: [f64], b_order: Order, mut out: [f64], stride: u64) {
         subtract_pure(rows, inner, cols, a, b, b_order, mut out, stride)
     }
+
+    fn factor(_n: u64, mut _a: [f64], mut _swaps: [u64]) -> bool { false }
 }
 
 /// The lower triangle `l` with `l l^T = a`, for solving systems with a symmetric positive definite `a`.
@@ -206,7 +212,7 @@ pub struct Lu {
 pub fn Lu.new(a: [f64], n: u64) -> Lu needs { Products } requires a.len() == n * n {
     let factors = a.to_vec()
     let swaps = [i for i in 0..n]
-    eliminate(mut factors, n, 0, n, mut swaps)
+    if !Products.factor(n, mut factors, mut swaps) { eliminate(mut factors, n, 0, n, mut swaps) }
     let order = [i for i in 0..n]
     let odd = false
     for k in 0..n {

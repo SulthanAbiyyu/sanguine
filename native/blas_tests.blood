@@ -26,7 +26,7 @@ fn check_products(seed: u64) needs { sanguine.linalg.Products } {
 }
 
 test "Blas multiplies every shape and orientation" (seed: u64) {
-    provide { std.tasks.PoolTasks, blas.cblas.Sys, blas.cblas.Live, Blas } { check_products(seed) }
+    provide { std.tasks.PoolTasks, blas.cblas.Sys, blas.cblas.Live, Lapack, Blas } { check_products(seed) }
 }
 
 /// Compares a corner of a wider matrix with the textbook sum, and the rest with what was there.
@@ -54,5 +54,26 @@ fn check_subtract(seed: u64) needs { sanguine.linalg.Products } {
 }
 
 test "Blas subtracts from a corner and leaves the rest alone" (seed: u64) {
-    provide { std.tasks.PoolTasks, blas.cblas.Sys, blas.cblas.Live, Blas } { check_subtract(seed) }
+    provide { std.tasks.PoolTasks, blas.cblas.Sys, blas.cblas.Live, Lapack, Blas } { check_subtract(seed) }
+}
+
+/// Undoes the factors of `Lu`.
+fn check_factor(seed: u64) needs { sanguine.linalg.Products } {
+    let r = sanguine.random.State.seeded(seed)
+    for n in [1u64, 2, 9, 40] {
+        let a = r.normals(n * n)
+        let m = sanguine.linalg.Lu.new(a, n)
+        for i in 0..n { for j in 0..n {
+            let sum: f64 = 0.0
+            for k in 0..std.num.min(i, j) + 1 { sum += m.factors[i * n + k] * (if k == j { 1.0 } else { m.factors[k * n + j] }) }
+            assert (sum - a[i * n + m.order[j]]).abs() < 1e-12
+        } }
+    }
+    let flat = sanguine.linalg.Lu.new([1.0, 2.0, 2.0, 4.0], 2)
+    assert flat.log_det().0 == 0.0
+}
+
+test "LAPACK and the library factor in the same way" (seed: u64) {
+    provide { std.tasks.PoolTasks, blas.cblas.Sys, blas.cblas.Live, Lapack, Blas } { check_factor(seed) }
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } { check_factor(seed) }
 }

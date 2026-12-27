@@ -240,7 +240,10 @@ priv fn fit_curve(x: sanguine.Matrix, y: [f64], weights: [f64], curve: Curve, l2
     let block = std.num.max(8_000 / p, 64) & ~3
     let height: Vec<f64> = Vec.filled(block, 0.0)
     let (slope, turn) = (Vec.filled(block, 0.0f64), Vec.filled(block, 0.0f64))
-    let found = sanguine.optimize.settle_with<Bowl, sanguine.Error>(first, goal, { w =>
+    let stride = if p > std.num.min(x.rows, 1000) { 1 } else { std.num.max(x.rows / std.num.max(100 * p, 2000), 1) }
+    // A sample costs little next to a round, so it is taken again while the point still moves far.
+    let ways = sanguine.optimize.Goal { tolerance: goal.tolerance, max_rounds: goal.max_rounds, least_gain: goal.least_gain, refresh: if stride >= 4 { 1 } else { 0 } }
+    let found = sanguine.optimize.settle_with<Bowl, sanguine.Error>(first, ways, { w =>
         let out: Vec<f64> = Vec.filled(p + 1, 0.0)
         let at: u64 = 0
         // Few enough rows at a time that they stay in the fastest cache for the second product.
@@ -250,7 +253,7 @@ priv fn fit_curve(x: sanguine.Matrix, y: [f64], weights: [f64], curve: Curve, l2
             for v in mut height { v = w[p] }
             sanguine.kernel.add_lines(mut height[..count], rows, w[..p])
             bend(curve, height[..count], y[at..][..count], mut slope[..count], mut turn[..count])
-            for i in 0..count { slope[i] = slope[i] * share[at + i] }
+            sanguine.kernel.blend(mut slope[..count], share[at..][..count]) { s, w => s * w }
             sanguine.kernel.add_rows(mut out[..p], rows, slope[..count])
             if intercept { out[p] += sanguine.kernel.sum(slope[..count]) }
             at += count
@@ -258,13 +261,19 @@ priv fn fit_curve(x: sanguine.Matrix, y: [f64], weights: [f64], curve: Curve, l2
         sanguine.kernel.add_scaled(mut out[..p], l2, w[..p])
         out
     }, { w, careful =>
-        let line: Vec<f64> = Vec.filled(x.rows, w[p])
-        sanguine.kernel.add_lines(mut line, x.data, w[..p])
-        let (rise, sizes) = (Vec.filled(x.rows, 0.0f64), Vec.filled(x.rows, 0.0f64))
-        bend(curve, line, y, mut rise, mut sizes)
+        // An even sample of the rows is enough unless it has to be exact.
+        let every = if careful { 1 } else { stride }
+        let rows = [i for i in 0..x.rows if i % every == 0]
+        let some = if every == 1 { x.clone() } else { x.select_rows(rows) }
+        let line: Vec<f64> = Vec.filled(some.rows, w[p])
+        sanguine.kernel.add_lines(mut line, some.data, w[..p])
+        let (rise, sizes) = (Vec.filled(some.rows, 0.0f64), Vec.filled(some.rows, 0.0f64))
+        bend(curve, line, if every == 1 { y.to_vec() } else { [y[i] for i in rows] }, mut rise, mut sizes)
+        let total = 0.0
+        for i in rows { total += share[i] }
         // Rows far out on the curve have almost no curvature left. This keeps the total above zero.
-        for i in 0..x.rows { sizes[i] = share[i] * std.f64.max(sizes[i], 1e-12) }
-        carve(x, sizes, l2, intercept, careful)?
+        for i in 0..some.rows { sizes[i] = share[rows[i]] * std.f64.max(sizes[i], 1e-12) / total }
+        carve(some, sizes, l2, intercept, true)?
     }, { bowl, v => climb(bowl, v) }, { round, w => watch(round, w) })?
     if !sanguine.kernel.all_finite(found.at) { fail .NonFinite }
     Bent { coef: found.at[..p].to_vec(), intercept: found.at[p], rounds: found.rounds }

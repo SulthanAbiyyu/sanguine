@@ -73,11 +73,12 @@ pub fn weighted_mode(xs: [f64], weights: [f64]) -> (f64, f64) fails { sanguine.E
 pub fn murmurhash3_32(bytes: [u8], seed: u32) -> u32 {
     let h = seed
     let blocks = bytes.len() / 4
+    // Each step is `x * 5 + c` and waits for the one before. As `(x + c) + (x << 2)` it is one cycle in five
+    // shorter, but the compiler turns that back into the slower form if it knows the 2.
+    let two: u32 = if std.bool.black_box(true) { 2 } else { 3 }
     for b in 0..blocks {
-        let at = b * 4
-        let word = bytes[at].to_u32() | (bytes[at + 1].to_u32() << 8) | (bytes[at + 2].to_u32() << 16) | (bytes[at + 3].to_u32() << 24)
-        h ^= scramble(word)
-        h = h.rotate_left(13) * 5 + 0xe6546b64
+        let x = (h ^ scramble(std.bytes.load_u32_le(bytes, b * 4))).rotate_left(13)
+        h = (x + 0xe6546b64) + (x << two)
     }
     let rest: u32 = 0
     for i in 0..bytes.len() % 4 { rest |= bytes[blocks * 4 + i].to_u32() << (8 * i.to_u32()) }

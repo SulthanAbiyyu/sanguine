@@ -40,6 +40,8 @@ pub struct Remote {
 }
 
 const CHUNK: u64 = 262_144
+/// Big enough that handing a piece to another core costs next to nothing.
+const AHEAD: u64 = 1_048_576
 
 priv fn hex(bytes: [u8]) -> str {
     let out = ""
@@ -62,10 +64,37 @@ fn each_chunk(path: str, each: |[u8]| -> Result<(), Error>) needs { std.sys.Fs }
     }
 }
 
-fn sha256_of(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, Error } {
-    let h = std.crypto.Sha256.new()
-    each_chunk(path, { piece => { h.update(piece); .Ok(()) } })?
-    hex(h.finish())
+/// One of two workers: the first hashes its piece while the second reads the next one.
+priv struct Hand {
+    h: std.crypto.Sha256
+    piece: std.bytes.Bytes
+    failed: Option<std.sys.IoError>
+}
+
+fn sha256_of(path: str) -> str needs { std.tasks.Tasks, std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let hands: Vec<Hand> = []
+    for _ in 0u64..2 { hands.push(Hand { h: std.crypto.Sha256.new(), piece: std.bytes.Bytes.with_capacity(AHEAD), failed: .None }) }
+    let left = std.sys.Fs.read_some(fd, mut hands[0].piece)?
+    while left > 0 {
+        std.tasks.par_for_chunks_mut(mut hands, 1) { k, mut hand =>
+            if k == 0 {
+                let piece = std.mem.replace(mut hand[0].piece, std.bytes.Bytes.with_capacity(0))
+                hand[0].h.update(piece)
+                hand[0].piece = move piece
+            } else {
+                hand[0].piece.clear()
+                try { let _ = std.sys.Fs.read_some(fd, mut hand[0].piece)? } catch { e => { hand[0].failed = .Some(e) } }
+            }
+        }
+        if hands[1].failed is .Some(e) { fail e.clone() }
+        let next = std.mem.replace(mut hands[1].piece, std.bytes.Bytes.with_capacity(0))
+        let done = std.mem.replace(mut hands[0].piece, move next)
+        hands[1].piece = move done
+        left = hands[0].piece.len()
+    }
+    hex(hands[0].h.finish())
 }
 
 /// Writes what a server answers to a file as it comes in, and returns its hash.
@@ -91,7 +120,7 @@ priv fn receive(url: str, path: str) -> Result<str, Error> needs { http.Client, 
 
 /// Puts a file into `folder` unless it is there already, and returns its path. The file only gets its name
 /// once all of it is there and its hash is right.
-pub fn save(remote: Remote, folder: str, source: Source) -> str needs { http.Client, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Error } {
+pub fn save(remote: Remote, folder: str, source: Source) -> str needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Error } {
     if !(source.delay >= 0.0) { fail Error.InvalidParameter { name: "delay" } }
     let path = std.path.join(folder, remote.name)
     if std.sys.Fs.exists(path)? && (remote.sha256 == "" || sha256_of(path)? == remote.sha256) { return path }
@@ -170,7 +199,7 @@ pub struct FileFetch {
 
 /// Downloads a file unless it is there already, and returns its path.
 /// sklearn: datasets.fetch_file
-pub fn fetch_file(url: str, o: FileFetch, source: Source) -> str needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, Error } {
+pub fn fetch_file(url: str, o: FileFetch, source: Source) -> str needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, Error } {
     let (folder, name) = place_of(url) ?? fail Error.InvalidParameter { name: "url" }
     if o.name != "" {
         if o.name == ".." || o.name == "." || std.text.contains(o.name, "/") { fail Error.InvalidParameter { name: "name" } }
