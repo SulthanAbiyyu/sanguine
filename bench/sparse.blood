@@ -1294,3 +1294,8 @@ fn sparse_ridge_regression(mut c: Case) needs { sanguine.linalg.Products } fails
     let (x, y) = thin_line(20_000, 300, 20)
     c.run() { sanguine.linear_model.ridge_regression(x, y, 1.0, [])? }?
 }
+
+fn sparse_enet_path(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(10_000, 300, 20)
+    c.run() { sanguine.linear_model.enet_path(x, y, 0.5, sanguine.linear_model.PathOptions { tolerance: 1e-8, max_rounds: 10_000 })?.coefs.data }?
+}
