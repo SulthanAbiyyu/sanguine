@@ -122,6 +122,17 @@ priv fn chi2_term(sum: simd<f64, 4>, a: simd<f64, 4>, b: simd<f64, 4>) -> simd<f
     sum - gap * gap / std.simd.f64x4.select(total == zero, std.simd.f64x4.splat(1.0), total)
 }
 
+/// The kernel of every row of `x` with every reference row.
+pub fn Reference.table<X: sanguine.Table>(r: Reference, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    r.check(x)?
+    let out = sanguine.Matrix.zeros(x.height(), r.rows)
+    let rows = sanguine.parallel.block_rows(r.row_work())
+    std.tasks.par_for_chunks_mut(mut out.data, rows * r.rows) { index, mut block =>
+        r.evaluate(x, index * rows, block.len() / r.rows, mut block)
+    }
+    out
+}
+
 /// Writes the kernel of rows `start..start + count` of `x` with every reference row. `x` must have
 /// passed `check`.
 pub fn Reference.evaluate<X: sanguine.Table>(r: Reference, x: X, start: u64, count: u64, mut out: [f64])

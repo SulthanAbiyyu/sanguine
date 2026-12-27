@@ -581,3 +581,9 @@ def sparse_PCA():
 def sparse_IncrementalPCA():
     x, _ = thin(5_000, 500, 25, 5)
     return lambda: (lambda m: [*m.explained_variance_, *m.explained_variance_ratio_])(decomposition.IncrementalPCA(10, batch_size=1000).fit(x))
+
+
+@case("2000 rows, 5000 columns, 50 values a row", features=['decomposition.KernelPCA'], tolerance=1e-08)
+def sparse_KernelPCA():
+    x, _ = thin(2_000, 5_000, 50, 5)
+    return lambda: decomposition.KernelPCA(5, kernel='rbf', gamma=0.001, random_state=0).fit(x).eigenvalues_

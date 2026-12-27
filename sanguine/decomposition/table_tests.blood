@@ -79,3 +79,14 @@ test "IncrementalPCA learns the same from a sparse table" {
         }
     }
 }
+
+test "KernelPCA learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few) = holes()
+        for m in [KernelPCA { count: .Some(3) }, KernelPCA { count: .Some(4), kernel: .Rbf(.Some(0.01)), back: .Some(0.5) }, KernelPCA { count: .Some(3), kernel: .Cosine }] {
+            let (full, thin) = (m.clone(), m.clone())
+            assert alike(full.fit_transform(x)?.data, thin.fit_transform(few)?.data)
+            assert alike(full.values, thin.values) && alike(full.transform(x)?.data, thin.transform(few)?.data)
+        }
+    }
+}
