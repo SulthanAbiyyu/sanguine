@@ -292,3 +292,10 @@ fn sparse_SelectPercentile(mut c: Case) needs { std.tasks.Tasks } fails { sangui
  m.fit(x, y)?
  m.transform(x)?.values.clone() }?
 }
+
+fn sparse_SelectKBest(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(50_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.feature_selection.SelectKBest { rating: .Counts, count: 500 }
+ m.fit(x, y)?
+ m.transform(x)?.values.clone() }?
+}

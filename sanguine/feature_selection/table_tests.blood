@@ -107,3 +107,16 @@ test "SelectPercentile learns the same from a sparse table" {
         }
     }
 }
+
+test "SelectKBest learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y, few) = counts()
+        for rating in [Rating.Classes, .Counts, .Lines, .SharedWithClasses] {
+            let m = SelectKBest { rating: rating, count: 3 }
+            let other = SelectKBest { rating: rating, count: 3 }
+            m.fit(x, y)?
+            other.fit(few, y)?
+            if rating != .SharedWithClasses { assert m.selection.kept == other.selection.kept && m.transform(x)?.data == other.transform(few)?.to_dense().data }
+        }
+    }
+}

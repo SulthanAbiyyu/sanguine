@@ -619,6 +619,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_mutual_info_regression" => sparse_mutual_info_regression(mut c)?
             "sparse_GenericUnivariateSelect" => sparse_GenericUnivariateSelect(mut c)?
             "sparse_SelectPercentile" => sparse_SelectPercentile(mut c)?
+            "sparse_SelectKBest" => sparse_SelectKBest(mut c)?
             "safe_mask" => safe_mask(mut c)
             "safe_indexing" => safe_indexing(mut c)
             "check_random_state" => check_random_state(mut c)
