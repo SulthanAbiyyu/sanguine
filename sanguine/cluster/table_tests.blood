@@ -149,3 +149,16 @@ test "HDBSCAN learns the same from a sparse table" {
         }
     }
 }
+
+test "Birch learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, weights) = sparse_lumps()
+        let (full, thin) = (Birch { threshold: 1.0, width: 8, count: 4 }, Birch { threshold: 1.0, width: 8, count: 4 })
+        full.fit(x)?
+        thin.fit(few)?
+        assert full.labels == thin.labels && near_all(full.centers.data, thin.centers.data) && near_all(full.transform(x)?.data, thin.transform(few)?.data)
+        full.partial_fit(x)?
+        thin.partial_fit(few)?
+        assert full.labels == thin.labels && full.predict(x)? == thin.predict(few)?
+    }
+}

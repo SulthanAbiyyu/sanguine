@@ -676,6 +676,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_SpectralEmbedding" => sparse_SpectralEmbedding(mut c)?
             "sparse_SpectralClustering" => sparse_SpectralClustering(mut c)?
             "sparse_HDBSCAN" => sparse_HDBSCAN(mut c)?
+            "sparse_Birch" => sparse_Birch(mut c)?
             "safe_mask" => safe_mask(mut c)
             "safe_indexing" => safe_indexing(mut c)
             "check_random_state" => check_random_state(mut c)

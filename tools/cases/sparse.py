@@ -631,3 +631,9 @@ def sparse_SpectralClustering():
 def sparse_HDBSCAN():
     x, _ = thin_lumps(4_000, 1_000, 50, 5)
     return lambda: (lambda m: [*m.labels_, *m.probabilities_])(cluster.HDBSCAN(copy=True, min_cluster_size=5).fit(x))
+
+
+@case("2000 rows, 1000 columns, 50 values a row", features=['cluster.Birch'], tolerance=0)
+def sparse_Birch():
+    x, _ = thin_real(2_000, 1_000, 50, 5)
+    return lambda: cluster.Birch(threshold=15.0, n_clusters=5).fit(x).labels_
