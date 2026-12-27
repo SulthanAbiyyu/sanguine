@@ -1,0 +1,53 @@
+namespace sanguine.datasets
+
+fn decoded(text: str) -> Vec<u8> fails { std.Malformed } { std.enc.base64_decode_vec(text, .Standard)? }
+
+/// Two packed files after each other: a table, and long runs of one byte.
+const PAIR: str = "QlpoOTFBWSZTWabBxWIAAAPZgAAQSAN6EAAAxAAgADEAAAiepjUbSaHntsjLWh0PTgKzWYfi7kinChIU2DisQEJaaDkxQVkmU1ndvmOyAAAM0YHgAAAgOAAAEACAAAigACEkmmaBADDFPgKgL1hbyUNRadQEtbwu5IpwoSG7fMdk"
+
+test "unpack_bz2 undoes bzip2" {
+    let raw = unpack_bz2(decoded(PAIR)?)?
+    let bytes: [u8] = "# top\n1 0:0.5 3:-2\n-1 1:1\n"
+    assert raw.len() == 1344 && raw[..26] == bytes
+    let at: u64 = 26
+    let expected: Vec<(u64, u8)> = [(3, 97), (4, 98), (5, 99), (300, 97), (1000, 0), (5, 255), (1, 122)]
+    for (count, byte) in expected {
+        for _ in 0..count {
+            assert raw[at] == byte
+            at += 1
+        }
+    }
+    assert unpack_bz2(decoded("QlpoORdyRThQkAAAAAA=")?)?.is_empty()
+    // The checksums in the file cover every byte. All bytes are as likely here, which gives long tables.
+    assert unpack_bz2(decoded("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")?)?.len() == 2500
+    // Codes of very different lengths.
+    assert unpack_bz2(decoded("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")?)?.len() == 4000
+}
+
+test "unpack_bz2 refuses broken files" {
+    let good = decoded(PAIR)?
+    for k in 0..good.len() {
+        for change in [1u8, 0x80] {
+            let bad = good.clone()
+            bad[k] ^= change
+            // The last bits only fill up a byte, and what follows the first file may be something else.
+            if (try unpack_bz2(bad)).ok() is .Some(raw) { assert raw.len() == 26 || raw == unpack_bz2(good)? }
+        }
+    }
+    for size in 0..64 { assert (try unpack_bz2(good[..size])).is_err() }
+}
+
+test "load_svmlight_file unpacks files" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        let text: [u8] = "# top\n1 0:0.5 3:-2\n-1 1:1\n"
+        std.sys.Fs.write("/a.gz", std.compress.gzip.compress(text))?
+        std.sys.Fs.write("/a.bz2", decoded("QlpoOTFBWSZTWabBxWIAAAPZgAAQSAN6EAAAxAAgADEAAAiepjUbSaHntsjLWh0PTgKzWYfi7kinChIU2DisQA==")?)?
+        for all in load_svmlight_files(["/a.gz", "/a.bz2"], SvmlightReader {})? { assert all.y == [1.0, -1.0] && all.x.places == [0, 3, 1] && all.x.values == [0.5, -2.0, 1.0] }
+        std.sys.Fs.write("/b.gz", text.to_vec())?
+        std.sys.Fs.write("/b.bz2", text.to_vec())?
+        for path in ["/b.gz", "/b.bz2"] {
+            let found: Option<Svmlight> = try load_svmlight_file(path, SvmlightReader {})
+            assert found is .None
+        }
+    }
+}

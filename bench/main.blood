@@ -389,6 +389,8 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "load_digits" => load_digits(mut c)
             "dump_svmlight_file" => dump_svmlight_file(mut c)?
             "load_svmlight_file" => load_svmlight_file(mut c)?
+            "gz_load_svmlight_file" => gz_load_svmlight_file(mut c)?
+            "bz2_load_svmlight_file" => bz2_load_svmlight_file(mut c)?
             "load_svmlight_files" => load_svmlight_files(mut c)?
             "load_files" => load_files(mut c)?
             "get_data_home" => get_data_home(mut c)?

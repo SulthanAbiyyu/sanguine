@@ -99,7 +99,6 @@ A tick means that the feature works and matches scikit-learn on what it covers. 
 | Text features | Regular expressions. A function can cut words instead |
 | Callbacks | Only `LogisticRegression` reports its steps |
 | Charts | Choice of colors and styles |
-| `load_svmlight_file` and friends | Compressed files |
 
 `algorithm="elkan"` of `KMeans` is not on the list. It finds the same clusters by another way, and `KMeans` here is faster than it, also with [many clusters](benchmarks/cluster/many_KMeans.md).
 
