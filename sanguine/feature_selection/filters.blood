@@ -227,12 +227,12 @@ pub struct SelectPercentile {
     pub selection: SelectorMixin = SelectorMixin {}
 }
 
-pub fn SelectPercentile.fit(mut m: SelectPercentile, x: sanguine.Matrix, y: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn SelectPercentile.fit<X: sanguine.Table>(mut m: SelectPercentile, x: X, y: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
     m.rated = m.rating.rate(x, y)?
     m.selection = Rule.Percentile(m.percentile).apply(m.rated)?
 }
 
-pub fn SelectPercentile.transform(m: SelectPercentile, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } { m.selection.transform(x)? }
+pub fn SelectPercentile.transform<X: sanguine.Table>(m: SelectPercentile, x: X) -> X fails { sanguine.Error } { m.selection.transform(x)? }
 
 /// Keeps the columns with the highest scores.
 /// sklearn: feature_selection.SelectKBest

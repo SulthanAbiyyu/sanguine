@@ -285,3 +285,10 @@ fn sparse_GenericUnivariateSelect(mut c: Case) needs { std.tasks.Tasks } fails {
  m.fit(x, y)?
  m.transform(x)?.values.clone() }?
 }
+
+fn sparse_SelectPercentile(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(50_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.feature_selection.SelectPercentile { rating: .Counts, percentile: 20.0 }
+ m.fit(x, y)?
+ m.transform(x)?.values.clone() }?
+}

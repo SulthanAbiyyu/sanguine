@@ -263,3 +263,9 @@ def sparse_mutual_info_regression():
 def sparse_GenericUnivariateSelect():
     x, y = thin(50_000, 5_000, 50, 5)
     return lambda: feature_selection.GenericUnivariateSelect(feature_selection.chi2, mode='k_best', param=500).fit(x, y).transform(x).data
+
+
+@case("50000 rows, 5000 columns, 50 values a row", features=['feature_selection.SelectPercentile'], tolerance=1e-09)
+def sparse_SelectPercentile():
+    x, y = thin(50_000, 5_000, 50, 5)
+    return lambda: feature_selection.SelectPercentile(feature_selection.chi2, percentile=20).fit(x, y).transform(x).data

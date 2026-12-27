@@ -94,3 +94,16 @@ test "GenericUnivariateSelect learns the same from a sparse table" {
         }
     }
 }
+
+test "SelectPercentile learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y, few) = counts()
+        for rating in [Rating.Classes, .Counts, .Lines, .SharedWithClasses] {
+            let m = SelectPercentile { rating: rating, percentile: 50.0 }
+            let other = SelectPercentile { rating: rating, percentile: 50.0 }
+            m.fit(x, y)?
+            other.fit(few, y)?
+            if rating != .SharedWithClasses { assert m.selection.kept == other.selection.kept && m.transform(x)?.data == other.transform(few)?.to_dense().data }
+        }
+    }
+}
