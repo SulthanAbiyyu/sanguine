@@ -790,3 +790,9 @@ def sparse_l1_min_c():
 def sparse_SVC():
     x, y = thin_real(1_200, 1_000, 50, 5)
     return lambda: svm.SVC(C=0.5).fit(x, y).decision_function(x)
+
+
+@case("1200 rows in 5 groups, 1000 columns, 50 values a row", features=['svm.NuSVC'], tolerance=0.01)
+def sparse_NuSVC():
+    x, y = thin_real(1_200, 1_000, 50, 5)
+    return lambda: svm.NuSVC(nu=0.3).fit(x, y).decision_function(x)

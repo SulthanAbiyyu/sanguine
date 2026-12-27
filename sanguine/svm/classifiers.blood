@@ -495,22 +495,22 @@ pub struct NuSVC {
     pub fitted: Duels = Duels {}
 }
 
-pub fn NuSVC.fit(mut m: NuSVC, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn NuSVC.fit<X: sanguine.Table>(mut m: NuSVC, x: X, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
     if !(m.nu > 0.0 && m.nu <= 1.0) { fail .InvalidParameter { name: "nu" } }
     let seed: Option<u64> = if m.has_chances { .Some(m.seed) } else { .None }
     m.fitted = Duels.fit(x, y, weights, m.class_weight, .Share(m.nu), m.kernel, seed, effort_of(m.tolerance, m.max_steps, m.is_shrinking, m.cache_mb))?
 }
 
 /// How far each row is on the side of each class. Two classes give one column, positive for the second.
-pub fn NuSVC.decision_function(m: NuSVC, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.fitted.decision_function(x, m.shape)? }
+pub fn NuSVC.decision_function<X: sanguine.Table>(m: NuSVC, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.fitted.decision_function(x, m.shape)? }
 
-pub fn NuSVC.predict(m: NuSVC, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { m.fitted.predict(x, m.breaks_ties)? }
+pub fn NuSVC.predict<X: sanguine.Table>(m: NuSVC, x: X) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { m.fitted.predict(x, m.breaks_ties)? }
 
 /// A column for every class. Needs `has_chances`.
-pub fn NuSVC.predict_proba(m: NuSVC, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.fitted.predict_proba(x)? }
+pub fn NuSVC.predict_proba<X: sanguine.Table>(m: NuSVC, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.fitted.predict_proba(x)? }
 
 /// Logarithm of `predict_proba`.
-pub fn NuSVC.predict_log_proba(m: NuSVC, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn NuSVC.predict_log_proba<X: sanguine.Table>(m: NuSVC, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     let found = m.predict_proba(x)?
     for v in mut found.data { v = v.ln() }
     found
