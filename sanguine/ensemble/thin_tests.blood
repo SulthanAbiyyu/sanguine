@@ -1,5 +1,8 @@
 namespace sanguine.ensemble
 
+/// Numbers as a table of one column.
+fn column_of(v: Vec<f64>) -> sanguine.Matrix { sanguine.Matrix { rows: v.len(), cols: 1, data: v.clone() } }
+
 /// Rows with many zeros in both forms, and targets that are whole numbers, whose sums have no rounding.
 fn sparse_grove() -> (sanguine.Matrix, sanguine.Sparse, Vec<f64>) {
     let r = sanguine.random.State.seeded(5)
@@ -157,6 +160,22 @@ test "BaggingClassifier learns the same from a sparse table" {
             let thin = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(few, y, weights, { b => sort_tree(b.x, b.y, b.weights, .None, b.seed)? }, { m, a => m.predict_proba(a)? })?
             let a = full.mean<sanguine.Matrix, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, { m, a => m.predict_proba(a)? })?.data.clone()
             let b = thin.mean<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(few, { m, a => m.predict_proba(a)? })?.data.clone()
+            assert full.models.len() == thin.models.len() && a.len() == b.len()
+            for k in 0..a.len() { assert (a[k] - b[k]).abs() < 1e-9 }
+        }
+    }
+}
+
+test "BaggingRegressor learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks } {
+        let (x, few, z) = sparse_grove()
+        let y = [v for v in z]
+        let weights = [(i % 4).to_f64() for i in 0u64..160]
+        for m in [BaggingRegressor { bags: Bags { count: 4, scores_unseen: true } }, BaggingRegressor { bags: Bags { count: 4, sample: .Share(0.5), breadth: .Share(0.7) } }] {
+            let full = m.train<sanguine.Matrix, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, y, weights, { b => count_tree(b.x, b.y, b.weights, .None, b.seed)? }, { m, a => column_of(m.predict(a)?) })?
+            let thin = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(few, y, weights, { b => count_tree(b.x, b.y, b.weights, .None, b.seed)? }, { m, a => column_of(m.predict(a)?) })?
+            let a = full.mean<sanguine.Matrix, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, { m, a => column_of(m.predict(a)?) })?.data.clone()
+            let b = thin.mean<sanguine.Sparse, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(few, { m, a => column_of(m.predict(a)?) })?.data.clone()
             assert full.models.len() == thin.models.len() && a.len() == b.len()
             for k in 0..a.len() { assert (a[k] - b[k]).abs() < 1e-9 }
         }

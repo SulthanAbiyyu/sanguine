@@ -47,6 +47,9 @@ fn IsolationForest(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error
  m.score_samples(x)? }?
 }
 
+/// Numbers as a table of one column.
+fn column_of(v: Vec<f64>) -> sanguine.Matrix { sanguine.Matrix { rows: v.len(), cols: 1, data: v.clone() } }
+
 /// A tree for classes, at most `depth` deep.
 fn sort_tree<X: sanguine.Table>(x: X, y: [f64], weights: [f64], depth: Option<u64>, seed: u64) -> sanguine.tree.DecisionTreeClassifier needs { std.tasks.Tasks } fails { sanguine.Error } {
     let m = sanguine.tree.DecisionTreeClassifier { limits: sanguine.tree.Limits { max_depth: depth }, seed }
