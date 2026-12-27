@@ -77,23 +77,23 @@ pub struct Nearest {
 
 /// The closest row of `y` to each row of `x`, and how far it is. Ties go to the lower index.
 /// sklearn: metrics.pairwise_distances_argmin_min
-pub fn pairwise_distances_argmin_min(x: sanguine.Matrix, y: sanguine.Matrix, metric: sanguine.distance.Metric) -> Nearest needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn pairwise_distances_argmin_min<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y, metric: sanguine.distance.Metric) -> Nearest needs { std.tasks.Tasks } fails { sanguine.Error } {
     // Squared distances have the same order, so only the smallest needs a square root.
     let is_euclidean = metric == .Euclidean
     let reference = sanguine.distance.Reference.new(y, if is_euclidean { .SquaredEuclidean } else { metric })?
     reference.check(x)?
     // Two values for each row: the index and the distance.
-    let found: Vec<f64> = Vec.filled(2 * x.rows, 0.0)
-    let rows = sanguine.parallel.block_rows(x.cols * y.rows)
+    let found: Vec<f64> = Vec.filled(2 * x.height(), 0.0)
+    let rows = sanguine.parallel.block_rows(reference.row_work())
     std.tasks.par_for_chunks_mut(mut found, rows * 2) { index, mut block =>
         let first = index * rows
-        let distances: Vec<f64> = Vec.filled(2 * y.rows, 0.0)
+        let distances: Vec<f64> = Vec.filled(2 * y.height(), 0.0)
         let done: u64 = 0
         while done < block.len() / 2 {
             let count = std.num.min(2, block.len() / 2 - done)
-            reference.measure(x, first + done, count, mut distances[..count * y.rows])
+            reference.measure(x, first + done, count, mut distances[..count * y.height()])
             for i in 0..count {
-                let row = distances[i * y.rows..][..y.rows]
+                let row = distances[i * y.height()..][..y.height()]
                 let j = sanguine.kernel.min_index(row)
                 block[2 * (done + i)] = j.to_f64()
                 block[2 * (done + i) + 1] = if is_euclidean { row[j].sqrt() } else { row[j] }
@@ -102,8 +102,8 @@ pub fn pairwise_distances_argmin_min(x: sanguine.Matrix, y: sanguine.Matrix, met
         }
     }
     Nearest {
-        indices: [found[2 * i].to_u64() for i in 0..x.rows]
-        distances: [found[2 * i + 1] for i in 0..x.rows]
+        indices: [found[2 * i].to_u64() for i in 0..x.height()]
+        distances: [found[2 * i + 1] for i in 0..x.height()]
     }
 }
 

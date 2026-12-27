@@ -75,3 +75,14 @@ test "pairwise_distances_chunked learns the same from a sparse table" {
         assert from == 23
     }
 }
+
+test "pairwise_distances_argmin_min learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        for metric in [sanguine.distance.Metric.Euclidean, .Manhattan, .Cosine] {
+            let (whole, few) = (pairwise_distances_argmin_min(x, y, metric)?, pairwise_distances_argmin_min(a, b, metric)?)
+            assert whole.indices == few.indices && same(whole.distances, [few.distances])
+        }
+    }
+}

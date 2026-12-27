@@ -367,3 +367,9 @@ def sparse_cosine_distances():
 def sparse_pairwise_distances_chunked():
     x, y = thin(4000, 5_000, 50, 5)[0][:2000], thin(4000, 5_000, 50, 5)[0][2000:]
     return lambda: np.concatenate([part.sum(axis=1) for part in metrics.pairwise_distances_chunked(x, y)])
+
+
+@case("2000 by 2000 rows, 5000 columns, 50 values a row", features=['metrics.pairwise_distances_argmin_min'], tolerance=1e-09)
+def sparse_pairwise_distances_argmin_min():
+    x, y = thin(4000, 5_000, 50, 5)[0][:2000], thin(4000, 5_000, 50, 5)[0][2000:]
+    return lambda: metrics.pairwise_distances_argmin_min(x, y)[1]
