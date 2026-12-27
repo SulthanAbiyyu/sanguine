@@ -58,3 +58,21 @@ test "AdditiveChi2Sampler learns the same from a sparse table" {
         }
     }
 }
+
+test "PolynomialCountSketch learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few) = both_tables()
+        {
+            let (full, thin) = (PolynomialCountSketch { count: 16 }, PolynomialCountSketch { count: 16 })
+            full.fit(x)?
+            thin.fit(few)?
+            assert all_near(full.transform(x)?.data, thin.transform(few)?.data)
+        }
+        {
+            let (full, thin) = (PolynomialCountSketch { count: 11, degree: 3, coef0: 1.0 }, PolynomialCountSketch { count: 11, degree: 3, coef0: 1.0 })
+            full.fit(x)?
+            thin.fit(few)?
+            assert all_near(full.transform(x)?.data, thin.transform(few)?.data)
+        }
+    }
+}

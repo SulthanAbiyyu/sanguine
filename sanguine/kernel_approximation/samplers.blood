@@ -201,37 +201,42 @@ pub struct PolynomialCountSketch {
     pub cols: u64 = 0
 }
 
-pub fn PolynomialCountSketch.fit(mut m: PolynomialCountSketch, x: sanguine.Matrix) fails { sanguine.Error } {
-    if x.rows == 0 || x.cols == 0 { fail .Empty }
+pub fn PolynomialCountSketch.fit<X: sanguine.Table>(mut m: PolynomialCountSketch, x: X) fails { sanguine.Error } {
+    if x.height() == 0 || x.width() == 0 { fail .Empty }
     if m.count == 0 { fail .InvalidParameter { name: "count" } }
     if m.degree == 0 { fail .InvalidParameter { name: "degree" } }
     if !(m.gamma >= 0.0) { fail .InvalidParameter { name: "gamma" } }
     if !(m.coef0 >= 0.0) { fail .InvalidParameter { name: "coef0" } }
-    x.check_finite()?
-    let wide = x.cols + (if m.coef0 == 0.0 { 0 } else { 1 })
+    x.check()?
+    let wide = x.width() + (if m.coef0 == 0.0 { 0 } else { 1 })
     let r = sanguine.random.State.seeded(m.seed)
     m.places = r.integers(m.count, m.degree * wide)
     m.signs = [if v == 1 { 1.0 } else { -1.0 } for v in r.integers(2, m.degree * wide)]
-    m.cols = x.cols
+    m.cols = x.width()
 }
 
 /// Up to this many products per output, adding them up beats the Fourier transform.
 const FEW: u64 = 192
 
-pub fn PolynomialCountSketch.transform(m: PolynomialCountSketch, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn PolynomialCountSketch.transform<X: sanguine.Table>(m: PolynomialCountSketch, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     if m.cols == 0 { fail .NotFitted }
-    if x.cols != m.cols { fail .Shape { expected: m.cols, actual: x.cols } }
+    if x.width() != m.cols { fail .Shape { expected: m.cols, actual: x.width() } }
     let (k, wide) = (m.count, m.places.len() / m.degree)
     let (scale, own) = (m.gamma.sqrt(), m.coef0.sqrt())
     let waves: Option<sanguine.fourier.Waves> = if std.num.min(k, wide) > FEW { .Some(sanguine.fourier.Waves.at_least(2 * k - 1)) } else { .None }
-    let out = sanguine.Matrix.zeros(x.rows, k)
+    let out = sanguine.Matrix.zeros(x.height(), k)
     std.tasks.par_for_chunks_mut(mut out.data, 32 * k) { index, mut part =>
         let (one, twice): (Vec<f64>, Vec<f64>) = (Vec.filled(k, 0.0), Vec.filled(2 * k, 0.0))
         for i in 0..part.len() / k {
-            let (row, line) = (x.row(index * 32 + i), i * k)
+            let (row, at, line) = (x.values_at(index * 32 + i), x.places_at(index * 32 + i), i * k)
             for d in 0..m.degree {
                 for v in mut one { v = 0.0 }
-                for j in 0..wide { one[m.places[d * wide + j]] += m.signs[d * wide + j] * (if j < x.cols { row[j] * scale } else { own }) }
+                let (places, signs) = (m.places[d * wide..][..wide], m.signs[d * wide..][..wide])
+                match at {
+                    .Some(few) => for t in 0..few.len() { one[places[few[t]]] += signs[few[t]] * row[t] * scale }
+                    .None => for j in 0..row.len() { one[places[j]] += signs[j] * (row[j] * scale) }
+                }
+                if wide > x.width() { one[places[x.width()]] += signs[x.width()] * own }
                 if d == 0 {
                     for t in 0..k { part[line + t] = one[t] }
                     continue

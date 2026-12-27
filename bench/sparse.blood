@@ -727,3 +727,10 @@ fn sparse_AdditiveChi2Sampler(mut c: Case) needs { std.tasks.Tasks } fails { san
     let (x, _) = thin(20_000, 5_000, 50, 5)
     c.run() { sanguine.kernel_approximation.AdditiveChi2Sampler {}.transform_sparse(x)?.values.clone() }?
 }
+
+fn sparse_PolynomialCountSketch(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.kernel_approximation.PolynomialCountSketch {  }
+ m.fit(x)?
+ m.transform(x)?.data.clone() }?
+}
