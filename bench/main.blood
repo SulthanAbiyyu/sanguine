@@ -605,6 +605,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_SGDRegressor" => sparse_SGDRegressor(mut c)?
             "sparse_SGDClassifier" => sparse_SGDClassifier(mut c)?
             "sparse_Perceptron" => sparse_Perceptron(mut c)?
+            "sparse_SGDOneClassSVM" => sparse_SGDOneClassSVM(mut c)?
             "safe_mask" => safe_mask(mut c)
             "safe_indexing" => safe_indexing(mut c)
             "check_random_state" => check_random_state(mut c)

@@ -328,3 +328,17 @@ test "Perceptron learns the same from a sparse table" {
         }
     }
 }
+
+test "SGDOneClassSVM learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let m = SGDOneClassSVM { fit_intercept: false }
+            let other = m.clone()
+            m.fit(x, w)?
+            other.fit(few, w)?
+            assert y.len() == x.rows && alike(m.coef, other.coef, 1e-9)
+        }
+    }
+}

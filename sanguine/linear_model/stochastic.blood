@@ -651,13 +651,13 @@ pub struct SGDOneClassSVM {
     pub walk: Vec<Walk> = []
 }
 
-pub fn SGDOneClassSVM.fit(mut m: SGDOneClassSVM, x: sanguine.Matrix, weights: [f64]) fails { sanguine.Error } {
+pub fn SGDOneClassSVM.fit<X: sanguine.Table>(mut m: SGDOneClassSVM, x: X, weights: [f64]) fails { sanguine.Error } {
     m.walk = []
     m.advance(x, weights, m.steps.max_rounds)?
 }
 
 /// Learns from more rows, once each.
-pub fn SGDOneClassSVM.partial_fit(mut m: SGDOneClassSVM, x: sanguine.Matrix, weights: [f64]) fails { sanguine.Error } { m.advance(x, weights, 1)? }
+pub fn SGDOneClassSVM.partial_fit<X: sanguine.Table>(mut m: SGDOneClassSVM, x: X, weights: [f64]) fails { sanguine.Error } { m.advance(x, weights, 1)? }
 
 priv fn SGDOneClassSVM.advance<X: sanguine.Table>(mut m: SGDOneClassSVM, x: X, weights: [f64], max_rounds: u64) fails { sanguine.Error } {
     if !(m.nu > 0.0 && m.nu <= 1.0) { fail .InvalidParameter { name: "nu" } }
@@ -683,9 +683,9 @@ priv fn SGDOneClassSVM.advance<X: sanguine.Table>(mut m: SGDOneClassSVM, x: X, w
 }
 
 /// Height of each row above the plane. Negative for outliers.
-pub fn SGDOneClassSVM.decision_function(m: SGDOneClassSVM, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, -m.offset)? }
+pub fn SGDOneClassSVM.decision_function<X: sanguine.Table>(m: SGDOneClassSVM, x: X) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, -m.offset)? }
 
 /// -1 for outliers and 1 for the rest.
-pub fn SGDOneClassSVM.predict(m: SGDOneClassSVM, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } {
+pub fn SGDOneClassSVM.predict<X: sanguine.Table>(m: SGDOneClassSVM, x: X) -> Vec<f64> fails { sanguine.Error } {
     [if v >= 0.0 { 1.0 } else { -1.0 } for v in m.decision_function(x)?]
 }
