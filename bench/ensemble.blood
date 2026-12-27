@@ -278,3 +278,13 @@ fn warm_ExtraTreesRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sangu
  m.fit(x, y, [])?
  m.predict(x)? }?
 }
+
+fn warm_GradientBoostingRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, raw) = hills(20_000, 20)
+    let y = stepped(raw)
+    c.run() { let m = sanguine.ensemble.GradientBoostingRegressor { boost: sanguine.ensemble.Boost { count: 50, starts_warm: true } }
+ m.fit(x, y, [])?
+ m.boost.count = 100
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}

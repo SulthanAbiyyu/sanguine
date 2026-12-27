@@ -253,6 +253,9 @@ pub struct Boost {
     pub held: f64 = 0.1
     /// How much lower the loss has to get to count as progress.
     pub tolerance: f64 = 1e-4
+    /// Keeps the stages of the last fit and only grows the missing ones. With `patience`, progress counts from the
+    /// first new stage.
+    pub starts_warm: bool = false
     pub seed: u64 = 0
 }
 
@@ -271,6 +274,8 @@ pub struct Stages {
     pub unseen_losses: Vec<f64> = []
     /// How much each stage lowered the loss on the rows it did not draw.
     pub gains: Vec<f64> = []
+    /// Where the random numbers go on.
+    priv source: Option<sanguine.random.State> = .None
 }
 
 priv fn Boost.check(b: Boost) fails { sanguine.Error } {
@@ -291,8 +296,8 @@ priv fn Boost.parted(b: Boost, y: [f64], is_classes: bool) -> (Vec<u64>, Vec<u64
     (one.train.list(), one.held.list())
 }
 
-/// Grows the stages. `y` holds class numbers when the loss is about classes.
-priv fn Boost.grow<X: sanguine.Table>(b: Boost, x: X, y: [f64], weights: [f64], shape: Slope, outputs: u64) -> Stages needs { std.tasks.Tasks } fails { sanguine.Error } {
+/// Grows the stages that `out` is missing. `y` holds class numbers when the loss is about classes.
+priv fn Boost.grow<X: sanguine.Table>(b: Boost, x: X, y: [f64], weights: [f64], shape: Slope, outputs: u64, mut out: Stages) needs { std.tasks.Tasks } fails { sanguine.Error } {
     b.check()?
     sanguine.check_paired(x.height(), y.len())?
     b.limits.check(x.height(), weights)?
@@ -303,29 +308,49 @@ priv fn Boost.grow<X: sanguine.Table>(b: Boost, x: X, y: [f64], weights: [f64], 
         if is_classes {
             if sanguine.labels.distinct([y[i] for i in learn])?.len() != sanguine.labels.distinct(y)?.len() { fail .InvalidTarget }
         }
-        return b.climb(x.pick_rows(learn), [y[i] for i in learn], picked(weights, learn), shape, outputs, x.pick_rows(watch), [y[i] for i in watch], picked(weights, watch))?
+        return b.climb(x.pick_rows(learn), [y[i] for i in learn], picked(weights, learn), shape, outputs, x.pick_rows(watch), [y[i] for i in watch], picked(weights, watch), mut out)?
     }
-    b.climb(x, y, weights, shape, outputs, x.pick_rows([]), [], [])?
+    b.climb(x, y, weights, shape, outputs, x.pick_rows([]), [], [], mut out)?
 }
 
 /// The weights of some rows, or nothing when there are none.
 priv fn picked(weights: [f64], rows: [u64]) -> Vec<f64> { if weights.is_empty() { [] } else { [weights[i] for i in rows] } }
 
-priv fn Boost.climb<X: sanguine.Table>(b: Boost, x: X, y: [f64], weights: [f64], how: Slope, outputs: u64, x_watch: X, y_watch: [f64], w_watch: [f64]) -> Stages needs { std.tasks.Tasks } fails { sanguine.Error } {
+priv fn Boost.climb<X: sanguine.Table>(b: Boost, x: X, y: [f64], weights: [f64], how: Slope, outputs: u64, x_watch: X, y_watch: [f64], w_watch: [f64], mut out: Stages) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let n = x.height()
     let slope = Slope { shape: how.shape, level: how.level }
     let limits = limits_for(b.limits, b.breadth, x.width())?
-    let out = Stages { outputs, start: if b.start == .Zero { Vec.filled(outputs, 0.0) } else { first_raw(slope, y, weights, outputs)? }, learning_rate: b.learning_rate }
+    let known: u64 = 0
+    if b.starts_warm && !out.trees.is_empty() {
+        sanguine.check_paired(out.outputs, outputs)?
+        out.trees[0].check(x)?
+        known = out.trees.len() / outputs
+        if known > b.count { fail .InvalidParameter { name: "count" } }
+    } else {
+        let start = if b.start == .Zero { Vec.filled(outputs, 0.0) } else { first_raw(slope, y, weights, outputs)? }
+        out.trees = []
+        out.outputs = outputs
+        out.start = start
+        out.losses = []
+        out.unseen_losses = []
+        out.gains = []
+        out.source = .None
+    }
+    out.learning_rate = b.learning_rate
+    if b.share < 1.0 { while out.gains.len() < known {
+        out.gains.push(0.0)
+        out.unseen_losses.push(0.0)
+    } }
     let columns = sanguine.tree.Columns.new(x)?
     columns.sort()
-    let raw = out.begin(n)
-    let watched = out.begin(x_watch.height())
-    let r = sanguine.random.State.seeded(b.seed)
+    let raw = if known > 0 { out.raw(x, .None)? } else { out.begin(n) }
+    let watched = if known > 0 && x_watch.height() > 0 { out.raw(x_watch, .None)? } else { out.begin(x_watch.height()) }
+    let r = if out.source is .Some(kept) { kept.clone() } else { sanguine.random.State.seeded(b.seed) }
     let count = std.num.max((b.share * n.to_f64()).to_u64(), 1)
     let everyone: Vec<u64> = [i for i in 0..n]
     let watchers: Vec<u64> = [i for i in 0..x_watch.height()]
     let history: Vec<f64> = Vec.filled(b.patience ?? 0, std.f64.INFINITY)
-    for stage in 0..b.count {
+    for stage in known..b.count {
         let in_bag: Vec<bool> = []
         let (seen, unseen): (Vec<u64>, Vec<u64>) = ([], [])
         let own = weights.to_vec()
@@ -375,7 +400,7 @@ priv fn Boost.climb<X: sanguine.Table>(b: Boost, x: X, y: [f64], weights: [f64],
             history[stage % patience] = loss
         }
     }
-    out
+    out.source = .Some(r)
 }
 
 /// A table with the start for each row.
@@ -452,7 +477,7 @@ pub struct GradientBoostingRegressor {
 
 /// `weights` may be empty.
 pub fn GradientBoostingRegressor.fit<X: sanguine.Table>(mut m: GradientBoostingRegressor, x: X, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
-    m.stages = m.boost.grow(x, y, weights, m.loss.slope()?, 1)?
+    m.boost.grow(x, y, weights, m.loss.slope()?, 1, mut m.stages)?
 }
 
 pub fn GradientBoostingRegressor.predict<X: sanguine.Table>(m: GradientBoostingRegressor, x: X) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { m.stages.raw(x, .None)?.data.clone() }
@@ -483,7 +508,8 @@ pub fn GradientBoostingClassifier.fit<X: sanguine.Table>(mut m: GradientBoosting
     if known < 2 { fail .InvalidTarget }
     if m.loss == .Exponential && count > 2 { fail .InvalidParameter { name: "loss" } }
     let slope = Slope { shape: if m.loss == .Exponential { .Exponential } else if count == 2 { .Binomial } else { .Multinomial } }
-    m.stages = m.boost.grow(x, codes, weights, slope, if count == 2 { 1 } else { count })?
+    if m.boost.starts_warm && !m.stages.trees.is_empty() && classes != m.classes { fail .InvalidTarget }
+    m.boost.grow(x, codes, weights, slope, if count == 2 { 1 } else { count }, mut m.stages)?
     m.classes = classes
 }
 

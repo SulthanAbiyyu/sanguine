@@ -121,3 +121,54 @@ test "GradientBoostingClassifier matches scikit-learn" {
         assert (try m.fit(t.x, t.y, [])).is_err() && (try m.fit(t.x, [1.0 for _ in 0u64..400], [])).is_err()
     }
 }
+
+test "gradient boosting goes on from the stages it has" {
+    provide { std.tasks.PoolTasks } {
+        let t = hilly()
+        let limits = sanguine.tree.Limits { max_depth: .Some(3), min_leaf: 12 }
+        {
+            let (m, whole) = (GradientBoostingClassifier { boost: Boost { count: 4, limits: limits.clone(), share: 0.6, starts_warm: true, seed: 7 } }, GradientBoostingClassifier { boost: Boost { count: 9, limits: limits.clone(), share: 0.6, seed: 7 } })
+            m.fit(t.x, t.y, [])?
+            m.boost.count = 9
+            m.fit(t.x, t.y, [])?
+            whole.fit(t.x, t.y, [])?
+            assert m.stages.trees.len() == 27 && m.decision_function(t.q)?.data == whole.decision_function(t.q)?.data
+            assert m.stages.losses == whole.stages.losses && m.stages.unseen_losses == whole.stages.unseen_losses && m.stages.gains == whole.stages.gains
+            // With as many stages as before nothing changes.
+            m.fit(t.x, t.y, [])?
+            assert m.decision_function(t.q)?.data == whole.decision_function(t.q)?.data
+            assert (try m.fit(t.x, t.b, [])).is_err() && (try m.fit(sanguine.Matrix.zeros(400, 3), t.y, [])).is_err()
+            m.boost.count = 8
+            assert (try m.fit(t.x, t.y, [])).is_err() && m.stages.trees.len() == 27
+            m.boost.starts_warm = false
+            m.fit(t.x, t.b, [])?
+            assert m.stages.trees.len() == 8
+        }
+        // The later stages can learn in another way.
+        let m = GradientBoostingRegressor { boost: Boost { count: 4, limits: limits.clone(), starts_warm: true, seed: 7 } }
+        m.fit(t.x, t.z, [])?
+        m.boost.count = 9
+        m.boost.learning_rate = 0.3
+        m.boost.share = 0.5
+        m.fit(t.x, t.z, t.w)?
+        assert near(m.predict(t.q)?, [-2.7895065465313906, 2.0240975750839807, 0.40550601804150044, -2.7671194424876786, 4.661068414417167, 3.0231232135399977, -1.3375181245849324, 3.504415910380713, -0.11318141775120735], 1e-9)
+        assert near(m.stages.losses, [8.718365030738717, 7.639354245968361, 6.714875564481174, 5.9415762667257805, 2.810708046743622, 1.6412499755397931, 1.7147049454257566, 1.3137887947234057, 1.5853522811662077], 1e-9)
+        assert near(m.stages.unseen_losses, [0.0, 0.0, 0.0, 0.0, 1.8970340551310363, 2.3602774816790784, 2.192588251524062, 2.1598089043197386, 1.5514918469423693], 1e-9)
+        assert near(m.stages.gains, [0.0, 0.0, 0.0, 0.0, -1.8970340551310363, -0.46324342654804207, 0.16768923015501658, 0.032779347204323184, 0.6083170573773693], 1e-9)
+        let c = GradientBoostingClassifier { boost: Boost { count: 4, limits: limits.clone(), share: 0.7, starts_warm: true, seed: 7 } }
+        c.fit(t.x, t.y, [])?
+        c.boost.count = 9
+        c.boost.share = 0.4
+        c.fit(t.x, t.y, t.w)?
+        assert near(c.decision_function(t.q)?.data, [0.30988166335417544, -0.5620699861395404, 0.2600993472959779, -0.6362802860226319, -0.5521248357778281, 1.0021468371454854, -0.6474541523311312, -0.5386061750730727, 1.0253498669446721, 1.0132557143317684, -0.6491067273476302, -0.5154675967902528, -0.6119965955752859, 1.0467664020705503, -0.7846741410872841, -0.30306062076506723, -0.4279891393215448, 0.5880566126952056, 0.8803890432081969, -0.7225047626352123, -0.5157680895826834, -0.12611830636943308, 0.8584919165827769, -0.7521074028348785, -0.40275423568442886, -0.6952161044366298, 0.8950728766414038], 1e-9)
+        // Stages that stopped early go on where they were, and look for progress from there.
+        let s = GradientBoostingRegressor { boost: Boost { count: 3, limits: limits.clone(), learning_rate: 0.5, patience: .Some(2), starts_warm: true, seed: 7 } }
+        s.fit(t.x, t.z, [])?
+        let once = GradientBoostingRegressor { boost: Boost { count: 200, limits: limits.clone(), learning_rate: 0.5, patience: .Some(2), seed: 7 } }
+        once.fit(t.x, t.z, [])?
+        s.boost.count = 200
+        s.fit(t.x, t.z, [])?
+        assert once.stages.trees.len() < 200 && s.stages.trees.len() == once.stages.trees.len()
+        assert s.predict(t.q)? == once.predict(t.q)?
+    }
+}
