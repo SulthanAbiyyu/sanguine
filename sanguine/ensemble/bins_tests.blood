@@ -197,3 +197,45 @@ test "HistGradientBoostingClassifier matches scikit-learn" {
         assert (try m.fit(t.x, t.y, [])).is_err() && (try m.fit(t.x, [1.0 for _ in 0u64..400], [])).is_err()
     }
 }
+
+test "histogram boosting goes on from the stages it has" {
+    provide { std.tasks.PoolTasks } {
+        let t = hilly()
+        let limits = BinLimits { min_leaf: 5, share: 0.5 }
+        {
+            let o = holes(t)
+            let (m, whole) = (HistGradientBoostingClassifier { boost: BinBoost { count: 4, limits: limits.clone(), is_category: [false, false, false, true], stopping: .Always, starts_warm: true, seed: 7 } }, HistGradientBoostingClassifier { boost: BinBoost { count: 9, limits: limits.clone(), is_category: [false, false, false, true], stopping: .Always, seed: 7 } })
+            m.fit(o.x, t.y, [])?
+            m.boost.count = 9
+            m.fit(o.x, t.y, [])?
+            whole.fit(o.x, t.y, [])?
+            assert m.stages.trees.len() == 27 && m.decision_function(o.q)?.data == whole.decision_function(o.q)?.data
+            assert m.stages.losses == whole.stages.losses && m.stages.held_losses == whole.stages.held_losses
+            assert (try m.fit(o.x, t.b, [])).is_err() && (try m.fit(sanguine.Matrix.zeros(400, 3), t.y, [])).is_err()
+            // The categories have to stay the same.
+            assert (try m.fit(sanguine.Matrix.zeros(400, 4), t.y, [])).is_err()
+            m.boost.count = 8
+            assert (try m.fit(o.x, t.y, [])).is_err() && m.stages.trees.len() == 27
+            m.boost.starts_warm = false
+            m.fit(o.x, t.b, [])?
+            assert m.stages.trees.len() == 8
+        }
+        // The later stages can learn in another way.
+        let m = HistGradientBoostingRegressor { boost: BinBoost { count: 4, limits: limits.clone(), stopping: .Always, starts_warm: true, seed: 7 } }
+        m.fit(t.x, t.z, [])?
+        m.boost.count = 9
+        m.boost.learning_rate = 0.3
+        m.fit(t.x, t.z, [])?
+        assert near(m.predict(t.q)?, [-1.2160326676622293, 3.4109306562773667, 0.4952329957120637, -1.4695998259372252, 5.005338882485505, 2.4006876627627567, -1.983454539043206, 2.7298763086898563, 0.2889387840849757], 1e-9)
+        assert near(m.stages.losses, [4.977004114786784, 4.16648597516266, 3.5232608658414115, 3.0151340989082542, 2.568683428524511, 1.5655159359662358, 1.0425330920706968, 0.7316131945866402, 0.515528961057492, 0.39708468791475093], 1e-9)
+        assert near(m.stages.held_losses, [5.415558242797852, 4.454127022224026, 3.761472091610679, 3.3105979441392277, 2.8466200698963626, 1.810130631710822, 1.3435050093064091, 1.1511620644586102, 1.1072953086921156, 1.0731579054450617], 1e-9)
+        let c = HistGradientBoostingClassifier { boost: BinBoost { count: 4, limits: BinLimits { min_leaf: 5 }, starts_warm: true, seed: 7 } }
+        c.fit(t.x, t.y, [])?
+        c.boost.count = 9
+        c.boost.limits.shrink = 2.0
+        // Weights move the borders of the bins. These are scikit-learn's numbers when its old trees keep their own
+        // borders; as it is, it looks them up in the new bins.
+        c.fit(t.x, t.y, t.w)?
+        assert near(c.decision_function(t.q)?.data, [0.5486745800949847, -0.30891696858305634, -0.1433313936810739, -0.9603940846983017, -0.6704582877298193, 1.435069588668957, -0.9603940846983017, -0.7526871178269834, 1.0201801568729978, 1.2805590135298262, -0.946323396769619, -0.7819382259163539, -0.9604281897975395, 1.4459476369235227, -1.0686948121013335, -1.007031524865371, -0.9750617958783281, 1.1633105658759473, 1.2805590135298262, -0.946323396769619, -0.5223199480122431, -0.42317896784284725, 0.9558274831328697, -1.0686948121013335, -0.626770446131512, -1.043837232550214, 1.2011356976232104], 1e-9)
+    }
+}

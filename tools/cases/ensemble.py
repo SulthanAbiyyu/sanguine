@@ -184,3 +184,14 @@ def warm_GradientBoostingRegressor():
         m = ensemble.GradientBoostingRegressor(n_estimators=50, warm_start=True, random_state=0).fit(x, y)
         return m.set_params(n_estimators=100).fit(x, y).predict(x)
     return run
+
+
+@case("100000 rows, 20 columns, 50 trees and then 50 more, fit twice and predict", features=['ensemble.HistGradientBoostingRegressor'], tolerance=1e-6)
+def warm_HistGradientBoostingRegressor():
+    x, y = hills(100_000, 20)
+    y = stepped(y)
+
+    def run():
+        m = ensemble.HistGradientBoostingRegressor(max_iter=50, warm_start=True, random_state=0).fit(x, y)
+        return m.set_params(max_iter=100).fit(x, y).predict(x)
+    return run
