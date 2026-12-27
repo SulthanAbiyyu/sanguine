@@ -233,3 +233,9 @@ def sparse_chi2():
 def sparse_f_classif():
     x, y = thin(50_000, 5_000, 50, 5)
     return lambda: np.concatenate(feature_selection.f_classif(x, y))
+
+
+@case("50000 rows, 5000 columns, 50 values a row", features=['feature_selection.r_regression'], tolerance=1e-08)
+def sparse_r_regression():
+    x, y = thin(50_000, 5_000, 50, 5)
+    return lambda: feature_selection.r_regression(x, y)

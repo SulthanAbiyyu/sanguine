@@ -143,19 +143,32 @@ pub enum About { Means, Zero }
 
 /// The correlation of every column with the target. 0 for columns that do not vary.
 /// sklearn: feature_selection.r_regression
-pub fn r_regression(x: sanguine.Matrix, y: [f64], about: About) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn r_regression<X: sanguine.Table>(x: X, y: [f64], about: About) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
     check_table(x, y)?
-    let (n, p) = (x.rows, x.cols)
+    let (n, p) = (x.height(), x.width())
     let centered = about == .Means
-    let shift = if centered { x.row(0).to_vec() } else { Vec.filled(p, 0.0f64) }
+    let shift = if centered && x.full() { x.values_at(0).to_vec() } else { Vec.filled(p, 0.0f64) }
     let mean = if centered { sanguine.kernel.sum(y) / n.to_f64() } else { 0.0 }
     let target = [v - mean for v in y]
     let parts = std.tasks.par_map(stretches(n)) { start =>
         let end = std.num.min(start + STRETCH, n)
         let (sums, squares, products): (Vec<f64>, Vec<f64>, Vec<f64>) = (Vec.filled(p, 0.0), Vec.filled(p, 0.0), Vec.filled(p, 0.0))
-        let block = x.data[start * p..end * p]
-        sanguine.kernel.add_moments(mut sums, mut squares, block, shift)
-        sanguine.kernel.add_rows(mut products, block, target[start..end])
+        if x.full() {
+            let block = x.stored()[start * p..end * p]
+            sanguine.kernel.add_moments(mut sums, mut squares, block, shift)
+            sanguine.kernel.add_rows(mut products, block, target[start..end])
+        } else {
+            for i in start..end {
+                if x.places_at(i) is .Some(at) {
+                    let row = x.values_at(i)
+                    for k in 0..row.len() {
+                        sums[at[k]] += row[k]
+                        squares[at[k]] += row[k] * row[k]
+                        products[at[k]] += row[k] * target[i]
+                    }
+                }
+            }
+        }
         (sums, squares, products)
     }
     let (sums, squares, products): (Vec<f64>, Vec<f64>, Vec<f64>) = (Vec.filled(p, 0.0), Vec.filled(p, 0.0), Vec.filled(p, 0.0))

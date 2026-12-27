@@ -613,6 +613,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_VarianceThreshold" => sparse_VarianceThreshold(mut c)?
             "sparse_chi2" => sparse_chi2(mut c)?
             "sparse_f_classif" => sparse_f_classif(mut c)?
+            "sparse_r_regression" => sparse_r_regression(mut c)?
             "safe_mask" => safe_mask(mut c)
             "safe_indexing" => safe_indexing(mut c)
             "check_random_state" => check_random_state(mut c)

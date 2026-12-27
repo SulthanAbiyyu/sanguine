@@ -49,3 +49,10 @@ test "f_classif learns the same from a sparse table" {
         assert a.scores[5].is_nan() && b.scores[5].is_nan() && near(a.scores[..5], b.scores[..5], 1e-9) && near(a.chances[..5], b.chances[..5], 1e-9)
     }
 }
+
+test "r_regression learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y, few) = counts()
+        for about in [About.Means, .Zero] { assert near(r_regression(x, y, about)?, r_regression(few, y, about)?, 1e-12) }
+    }
+}
