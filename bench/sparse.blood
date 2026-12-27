@@ -336,3 +336,11 @@ fn sparse_Normalizer(mut c: Case) fails { sanguine.Error } {
  let out = m.transform_sparse(x)?
  out.values }?
 }
+
+fn sparse_MaxAbsScaler(mut c: Case) fails { sanguine.Error } {
+    let (x, _) = thin(50_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.preprocessing.MaxAbsScaler {  }
+ m.fit_sparse(x)?
+ let out = m.transform_sparse(x)?
+ out.values }?
+}

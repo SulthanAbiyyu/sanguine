@@ -1,6 +1,22 @@
 /// Puts columns on comparable scales. NaN means missing: `fit` skips it and `transform` keeps it.
 namespace sanguine.preprocessing
 
+/// `check_table` for sparse tables.
+priv fn check_thin(x: sanguine.Sparse, cols: u64) fails { sanguine.Error } {
+    if x.cols != cols { fail .Shape { expected: cols, actual: x.cols } }
+    let checked = try x.check()
+    // Missing values are fine, but the other checks came before the values.
+    if checked is .Err(e) { if !(e is .NonFinite) { fail e.clone() } }
+    for v in x.values { if v.is_infinite() { fail .NonFinite } }
+}
+
+/// Every column divided by its number.
+priv fn divided_thin(x: sanguine.Sparse, by: [f64]) -> sanguine.Sparse {
+    let values = Vec.with_capacity<f64>(x.values.len())
+    for k in 0..x.values.len() { values.push(x.values[k] / by[x.places[k]]) }
+    sanguine.Sparse { rows: x.rows, cols: x.cols, starts: x.starts.clone(), places: x.places.clone(), values }
+}
+
 /// Fails when `x` is empty, holds an infinity, or does not have `cols` columns.
 priv fn check_table(x: sanguine.Matrix, cols: u64) fails { sanguine.Error } {
     if x.rows == 0 || x.cols == 0 { fail .Empty }
@@ -298,6 +314,31 @@ impl sanguine.Transformer for MaxAbsScaler {
         check_table(x, m.max_abs.len())?
         let out = divided(x, Vec.filled(x.cols, 0.0f64), [usable(v) for v in m.max_abs])
         if m.clip { clip(mut out.data, -1.0, 1.0) }
+        out
+    }
+}
+
+/// `partial_fit` for sparse tables.
+pub fn MaxAbsScaler.partial_fit_sparse(mut m: MaxAbsScaler, x: sanguine.Sparse) fails { sanguine.Error } {
+    check_thin(x, if m.max_abs.is_empty() { x.cols } else { m.max_abs.len() })?
+    if m.max_abs.is_empty() { m.max_abs = Vec.filled(x.cols, 0.0) }
+    for k in 0..x.values.len() {
+        let (j, v) = (x.places[k], x.values[k].abs())
+        m.max_abs[j] = if v > m.max_abs[j] { v } else { m.max_abs[j] }
+    }
+}
+
+impl sanguine.SparseTransformer for MaxAbsScaler {
+    fn fit_sparse(mut m: Self, x: sanguine.Sparse) fails { sanguine.Error } {
+        m.max_abs = []
+        m.partial_fit_sparse(x)?
+    }
+
+    fn transform_sparse(m: Self, x: sanguine.Sparse) -> sanguine.Sparse fails { sanguine.Error } {
+        if m.max_abs.is_empty() { fail .NotFitted }
+        check_thin(x, m.max_abs.len())?
+        let out = divided_thin(x, [usable(v) for v in m.max_abs])
+        if m.clip { clip(mut out.values, -1.0, 1.0) }
         out
     }
 }

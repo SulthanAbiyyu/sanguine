@@ -41,3 +41,16 @@ test "Normalizer learns the same from a sparse table" {
         assert same(m.transform_sparse(few)?, m.transform(x)?)
     }
 }
+
+test "MaxAbsScaler learns the same from a sparse table" {
+    let few = gappy()
+    let x = few.to_dense()
+    let all = [MaxAbsScaler {  }, MaxAbsScaler { clip: true }]
+    for m in mut all {
+        m.fit_sparse(few)?
+        let thin = m.transform_sparse(few)?
+        m.fit(x)?
+        assert same(thin, m.transform(x)?)
+        assert same(m.transform_sparse(few)?, m.transform(x)?)
+    }
+}
