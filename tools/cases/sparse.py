@@ -882,3 +882,9 @@ def sparse_IsolationForest():
 def sparse_GradientBoostingRegressor():
     x, y = thin(5_000, 2_000, 40, 5)
     return lambda: ensemble.GradientBoostingRegressor(n_estimators=20, random_state=0).fit(x, y).predict(x)
+
+
+@case("5000 rows, 2000 columns, 40 values a row", features=['ensemble.GradientBoostingClassifier'], tolerance=1e-08)
+def sparse_GradientBoostingClassifier():
+    x, y = thin(5_000, 2_000, 40, 5)
+    return lambda: ensemble.GradientBoostingClassifier(n_estimators=10, random_state=0).fit(x, y).predict_proba(x)
