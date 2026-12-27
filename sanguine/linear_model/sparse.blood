@@ -509,7 +509,7 @@ pub struct LassoCV {
     pub errors: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
 }
 
-pub fn LassoCV.fit(mut m: LassoCV, x: sanguine.Matrix, y: [f64], plan: sanguine.model_selection.Plan) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn LassoCV.fit<X: sanguine.Table>(mut m: LassoCV, x: X, y: [f64], plan: sanguine.model_selection.Plan) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let net = ElasticNetCV { l1_ratios: [1.0], path: m.path.clone(), fit_intercept: m.fit_intercept }
     net.fit(x, y, plan)?
     m.alpha = net.alpha
@@ -519,7 +519,7 @@ pub fn LassoCV.fit(mut m: LassoCV, x: sanguine.Matrix, y: [f64], plan: sanguine.
     m.errors = net.errors[0].clone()
 }
 
-pub fn LassoCV.predict(m: LassoCV, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
+pub fn LassoCV.predict<X: sanguine.Table>(m: LassoCV, x: X) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
 
 /// `MultiTaskElasticNet` that picks its own penalty.
 /// sklearn: linear_model.MultiTaskElasticNetCV
