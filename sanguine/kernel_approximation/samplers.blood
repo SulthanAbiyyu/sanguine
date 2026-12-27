@@ -112,34 +112,67 @@ pub struct AdditiveChi2Sampler {
     pub interval: Option<f64> = .None
 }
 
-pub fn AdditiveChi2Sampler.transform(m: AdditiveChi2Sampler, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+/// How far the points of the spectrum are apart, and the size of the wave of each.
+priv fn AdditiveChi2Sampler.spectrum<X: sanguine.Table>(m: AdditiveChi2Sampler, x: X) -> (f64, Vec<f64>) fails { sanguine.Error } {
     if m.steps == 0 || (m.interval.is_none() && m.steps > 3) { fail .InvalidParameter { name: "steps" } }
     let gap = if m.interval is .Some(v) { v } else { [0.8f64, 0.5, 0.4][m.steps - 1] }
     if !(gap >= 0.0) { fail .InvalidParameter { name: "interval" } }
-    if x.rows == 0 || x.cols == 0 { fail .Empty }
-    x.check_finite()?
-    for v in x.data { if v < 0.0 { fail .InvalidParameter { name: "x" } } }
-    let (p, wide) = (x.cols, x.cols * (2 * m.steps - 1))
-    // The size of each wave.
+    if x.height() == 0 || x.width() == 0 { fail .Empty }
+    x.check()?
+    for v in x.stored() { if v < 0.0 { fail .InvalidParameter { name: "x" } } }
     let sizes: Vec<f64> = [{
         let a = std.f64.PI * j.to_f64() * gap
         if j == 0 { gap.sqrt() } else { (4.0 * gap / (a.exp() + (-a).exp())).sqrt() }
     } for j in 0..m.steps]
+    (gap, sizes)
+}
+
+/// The waves of some values, one wave after the other.
+priv fn waves_of(row: [f64], gap: f64, sizes: [f64], mut out: [f64]) {
+    let (p, quarter) = (row.len(), std.simd.f64x4.splat(1.5707963267948966))
+    for j in 0..sizes.len() {
+        let (size, turn) = (std.simd.f64x4.splat(sizes[j]), std.simd.f64x4.splat(j.to_f64() * gap))
+        if j == 0 {
+            sanguine.kernel.blend(mut out[..p], row) { _, v => size * sanguine.simd_math.sqrt(v) }
+        } else {
+            let at = (2 * j - 1) * p
+            sanguine.kernel.blend(mut out[at..][..p], row) { _, v => wave(v, size, turn, quarter) }
+            sanguine.kernel.blend(mut out[at + p..][..p], row) { _, v => wave(v, size, turn, std.simd.f64x4.splat(0.0)) }
+        }
+    }
+}
+
+/// `transform` that keeps the table sparse: a zero has only zeros as its waves.
+pub fn AdditiveChi2Sampler.transform_sparse(m: AdditiveChi2Sampler, x: sanguine.Sparse) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (gap, sizes) = m.spectrum(x)?
+    let many = 2 * m.steps - 1
+    let parts = std.tasks.par_map([t * 256 for t in 0..(x.rows + 255) / 256]) { from =>
+        let to = std.num.min(from + 256, x.rows)
+        let count = many * (x.starts[to] - x.starts[from])
+        let (places, values): (Vec<u64>, Vec<f64>) = (Vec.with_capacity<u64>(count), Vec.filled(count, 0.0))
+        for i in from..to {
+            let at = many * (x.starts[i] - x.starts[from])
+            for w in 0..many { for j in x.row_places(i) { places.push(w * x.cols + j) } }
+            waves_of(x.row_values(i), gap, sizes, mut values[at..][..many * x.row_values(i).len()])
+        }
+        (places, values)
+    }
+    let out = sanguine.Sparse { rows: x.rows, cols: many * x.cols, starts: [many * s for s in x.starts], places: Vec.with_capacity<u64>(many * x.values.len()), values: Vec.with_capacity<f64>(many * x.values.len()) }
+    for (places, values) in parts {
+        out.places.append_copy(places)
+        out.values.append_copy(values)
+    }
+    out
+}
+
+pub fn AdditiveChi2Sampler.transform(m: AdditiveChi2Sampler, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (gap, sizes) = m.spectrum(x)?
+    let (p, wide) = (x.cols, x.cols * (2 * m.steps - 1))
     let out = sanguine.Matrix.zeros(x.rows, wide)
     std.tasks.par_for_chunks_mut(mut out.data, 64 * wide) { index, mut part =>
         for i in 0..part.len() / wide {
             let row = x.row(index * 64 + i)
-            for j in 0..m.steps {
-                let (size, turn) = (std.simd.f64x4.splat(sizes[j]), std.simd.f64x4.splat(j.to_f64() * gap))
-                let quarter = std.simd.f64x4.splat(1.5707963267948966)
-                if j == 0 {
-                    sanguine.kernel.blend(mut part[i * wide..][..p], row) { _, v => size * sanguine.simd_math.sqrt(v) }
-                } else {
-                    let at = i * wide + (2 * j - 1) * p
-                    sanguine.kernel.blend(mut part[at..][..p], row) { _, v => wave(v, size, turn, quarter) }
-                    sanguine.kernel.blend(mut part[at + p..][..p], row) { _, v => wave(v, size, turn, std.simd.f64x4.splat(0.0)) }
-                }
-            }
+            waves_of(row, gap, sizes, mut part[i * wide..][..wide])
         }
     }
     out

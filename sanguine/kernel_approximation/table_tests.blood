@@ -49,3 +49,12 @@ test "RBFSampler learns the same from a sparse table" {
         }
     }
 }
+
+test "AdditiveChi2Sampler learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few) = both_tables()
+        for m in [AdditiveChi2Sampler {}, AdditiveChi2Sampler { steps: 3 }] {
+            assert all_near(m.transform(x)?.data, m.transform_sparse(few)?.to_dense().data) && m.transform_sparse(few)?.cols == 9 * (2 * m.steps - 1)
+        }
+    }
+}

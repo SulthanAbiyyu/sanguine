@@ -650,3 +650,9 @@ def sparse_Nystroem():
 def sparse_RBFSampler():
     x, y = thin(20_000, 5_000, 50, 5)
     return lambda: kernel_approximation.RBFSampler(gamma='scale', random_state=0).fit_transform(x)
+
+
+@case("20000 rows, 5000 columns, 50 values a row", features=['kernel_approximation.AdditiveChi2Sampler'], tolerance=1e-10)
+def sparse_AdditiveChi2Sampler():
+    x, y = thin(20_000, 5_000, 50, 5)
+    return lambda: kernel_approximation.AdditiveChi2Sampler().fit_transform(x).tocsr().sorted_indices().data
