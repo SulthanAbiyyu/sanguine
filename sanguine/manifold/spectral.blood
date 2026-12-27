@@ -17,14 +17,14 @@ pub enum Graph {
     Some(sanguine.Sparse)
 }
 
-pub fn Affinity.graph(a: Affinity, x: sanguine.Matrix) -> Graph needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+pub fn Affinity.graph<X: sanguine.Table>(a: Affinity, x: X) -> Graph needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     match a {
         .Kernel(k) => .Full(sanguine.metrics.pairwise_kernels(x, x, k)?)
         .Neighbors(k) => {
-            let count = if k > 0 { k } else { std.num.max(x.rows / 10, 1) }
+            let count = if k > 0 { k } else { std.num.max(x.height() / 10, 1) }
             .Some(evened(sanguine.neighbors.kneighbors_graph(x, count, .Euclidean, .Ones, true)?))
         }
-        .Given => .Full(x.clone())
+        .Given => if x.thinned() is .Some(links) { .Some(links) } else { .Full(sanguine.with_zeros(x)) }
     }
 }
 
@@ -168,7 +168,7 @@ pub struct SpectralEmbedding {
     pub embedding: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
 }
 
-pub fn SpectralEmbedding.fit(mut m: SpectralEmbedding, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
-    x.check_finite()?
+pub fn SpectralEmbedding.fit<X: sanguine.Table>(mut m: SpectralEmbedding, x: X) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    x.check()?
     m.embedding = spectral_embedding(m.affinity.graph(x)?, m.count, Outline {})?
 }

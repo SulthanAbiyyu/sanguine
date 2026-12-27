@@ -8,6 +8,7 @@ from sklearn import metrics
 from sklearn import neighbors
 from sklearn import cluster
 from sklearn import decomposition
+from sklearn import manifold
 
 from cases import case
 
@@ -612,3 +613,9 @@ def sparse_dbscan():
 def sparse_AffinityPropagation():
     x, _ = thin_real(1_000, 5_000, 50, 5)
     return lambda: cluster.AffinityPropagation(max_iter=30, random_state=0).fit(x).labels_
+
+
+@case("2000 rows, 5000 columns, 50 values a row", features=['manifold.SpectralEmbedding'], tolerance=1e-06)
+def sparse_SpectralEmbedding():
+    x, _ = thin_real(2_000, 5_000, 50, 5)
+    return lambda: manifold.SpectralEmbedding(affinity='rbf', gamma=0.001, random_state=0).fit(x).embedding_

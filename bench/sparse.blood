@@ -678,3 +678,10 @@ fn sparse_AffinityPropagation(mut c: Case) needs { std.tasks.Tasks } fails { san
  m.fit(x)?
  m.labels.clone() }?
 }
+
+fn sparse_SpectralEmbedding(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin_real(2_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.manifold.SpectralEmbedding { affinity: .Kernel(.Rbf(.Some(0.001))) }
+ m.fit(x)?
+ m.embedding.data.clone() }?
+}
