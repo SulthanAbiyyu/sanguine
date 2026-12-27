@@ -137,3 +137,14 @@ test "OneVsOneClassifier learns the same from a sparse table" {
         assert alike(full, thin)
     }
 }
+
+test "OutputCodeClassifier learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, _, y) = thin_line()
+        let full = { let m = OutputCodeClassifier.fit<sanguine.Matrix, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, y, 1.5, .Decisions, 0, { a, b => sides_of(a, b)? })?
+ m.predict<sanguine.Matrix, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, { m, a => m.decision_function(a)?.data.clone() })? }
+        let thin = { let m = OutputCodeClassifier.fit<sanguine.Sparse, sanguine.linear_model.LogisticRegression, sanguine.Error>(few, y, 1.5, .Decisions, 0, { a, b => sides_of(a, b)? })?
+ m.predict<sanguine.Sparse, sanguine.linear_model.LogisticRegression, sanguine.Error>(few, { m, a => m.decision_function(a)?.data.clone() })? }
+        assert alike(full, thin)
+    }
+}

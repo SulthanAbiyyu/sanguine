@@ -1011,3 +1011,9 @@ def sparse_OneVsRestClassifier():
 def sparse_OneVsOneClassifier():
     x, y = thin(5_000, 1_000, 30, 4)
     return lambda: multiclass.OneVsOneClassifier(linear_model.LogisticRegression(tol=1e-8, max_iter=1000)).fit(x, y).predict(x)
+
+
+@case("5000 rows, 1000 columns, 30 values a row, 4 classes, LogisticRegression", features=['multiclass.OutputCodeClassifier'], tolerance=0)
+def sparse_OutputCodeClassifier():
+    x, y = thin(5_000, 1_000, 30, 4)
+    return lambda: multiclass.OutputCodeClassifier(linear_model.LogisticRegression(tol=1e-8, max_iter=1000), random_state=0).fit(x, y).predict(x)
