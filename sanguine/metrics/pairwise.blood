@@ -246,7 +246,7 @@ pub fn laplacian_kernel<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y, gamma:
 
 /// `tanh(gamma x . y + coef0)`. `gamma` of `.None` means 1 over the number of columns.
 /// sklearn: metrics.pairwise.sigmoid_kernel
-pub fn sigmoid_kernel(x: sanguine.Matrix, y: sanguine.Matrix, gamma: Option<f64>, coef0: f64) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn sigmoid_kernel<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y, gamma: Option<f64>, coef0: f64) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     pairwise_kernels(x, y, .Sigmoid { gamma, coef0 })?
 }
 

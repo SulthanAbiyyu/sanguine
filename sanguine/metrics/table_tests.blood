@@ -207,3 +207,12 @@ test "laplacian_kernel learns the same from a sparse table" {
         assert (try laplacian_kernel(a, gappy(4, 1).columns_only(3), .None)).is_err()
     }
 }
+
+test "sigmoid_kernel learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        assert same(sigmoid_kernel(x, y, .None, 1.0)?.data, [sigmoid_kernel(a, b, .None, 1.0)?.data, sigmoid_kernel(a, y, .None, 1.0)?.data, sigmoid_kernel(x, b, .None, 1.0)?.data])
+        assert (try sigmoid_kernel(a, gappy(4, 1).columns_only(3), .None, 1.0)).is_err()
+    }
+}
