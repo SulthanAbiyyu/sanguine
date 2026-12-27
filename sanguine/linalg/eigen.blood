@@ -546,7 +546,7 @@ priv fn climb(n: u64, count: u64, tolerance: f64, seed: u64, known: sanguine.Mat
     let r = sanguine.random.State.seeded(seed)
     let (basis, diagonal, beside): (Vec<f64>, Vec<f64>, Vec<f64>) = ([], [], [0.0])
     let v = r.normals(n)
-    clear(mut v, known.data)
+    clear(mut v, known.data, [])
     let size = sanguine.kernel.dot(v, v).sqrt()
     for x in v { basis.push(x / size) }
     let (look, room) = (2 * count + 20, n - known.rows)
@@ -555,8 +555,7 @@ priv fn climb(n: u64, count: u64, tolerance: f64, seed: u64, known: sanguine.Mat
         let own = basis[k * n..][..n].to_vec()
         let next = times(own)
         diagonal.push(sanguine.kernel.dot(next, own))
-        clear(mut next, known.data)
-        clear(mut next, basis)
+        clear(mut next, known.data, basis)
         let left = sanguine.kernel.dot(next, next).sqrt()
         let steps = k + 1
         let is_done = steps == room || left <= 1e-300
@@ -592,14 +591,20 @@ priv fn climb(n: u64, count: u64, tolerance: f64, seed: u64, known: sanguine.Mat
     fail .Singular
 }
 
-/// Takes the parts along the rows of `basis` out of `v`. Twice, or rounding brings them back.
-priv fn clear(mut v: [f64], basis: [f64]) needs { Products } {
-    let n = v.len()
-    let k = basis.len() / n
-    if k == 0 { return }
+/// Takes the parts along the rows of `known` and `basis` out of `v`. Twice, or rounding brings them back.
+/// Both take turns: what little of `known` the basis has would grow with every step otherwise.
+priv fn clear(mut v: [f64], known: [f64], basis: [f64]) needs { Products } {
     for _ in 0..2 {
-        let along: Vec<f64> = Vec.filled(k, 0.0)
-        Products.multiply(k, n, 1, basis, .AsStored, v, .AsStored, mut along)
-        Products.subtract(1, k, n, along, basis, .AsStored, mut v, n)
+        clear_once(mut v, known)
+        clear_once(mut v, basis)
     }
+}
+
+priv fn clear_once(mut v: [f64], rows: [f64]) needs { Products } {
+    let n = v.len()
+    let k = rows.len() / n
+    if k == 0 { return }
+    let along: Vec<f64> = Vec.filled(k, 0.0)
+    Products.multiply(k, n, 1, rows, .AsStored, v, .AsStored, mut along)
+    Products.subtract(1, k, n, along, rows, .AsStored, mut v, n)
 }
