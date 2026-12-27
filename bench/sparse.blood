@@ -313,3 +313,10 @@ fn sparse_SelectFdr(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Erro
  m.fit(x, y)?
  m.transform(x)?.values.clone() }?
 }
+
+fn sparse_SelectFwe(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(50_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.feature_selection.SelectFwe { rating: .Classes, alpha: 0.9 }
+ m.fit(x, y)?
+ m.transform(x)?.values.clone() }?
+}

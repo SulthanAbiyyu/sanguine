@@ -291,9 +291,9 @@ pub struct SelectFwe {
     pub selection: SelectorMixin = SelectorMixin {}
 }
 
-pub fn SelectFwe.fit(mut m: SelectFwe, x: sanguine.Matrix, y: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn SelectFwe.fit<X: sanguine.Table>(mut m: SelectFwe, x: X, y: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
     m.rated = m.rating.rate(x, y)?
     m.selection = Rule.AnyError(m.alpha).apply(m.rated)?
 }
 
-pub fn SelectFwe.transform(m: SelectFwe, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } { m.selection.transform(x)? }
+pub fn SelectFwe.transform<X: sanguine.Table>(m: SelectFwe, x: X) -> X fails { sanguine.Error } { m.selection.transform(x)? }

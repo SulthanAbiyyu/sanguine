@@ -146,3 +146,16 @@ test "SelectFdr learns the same from a sparse table" {
         }
     }
 }
+
+test "SelectFwe learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y, few) = counts()
+        for rating in [Rating.Classes, .Counts, .Lines] {
+            let m = SelectFwe { rating: rating, alpha: 0.9 }
+            let other = SelectFwe { rating: rating, alpha: 0.9 }
+            m.fit(x, y)?
+            other.fit(few, y)?
+            assert m.selection.kept == other.selection.kept && m.transform(x)?.data == other.transform(few)?.to_dense().data
+        }
+    }
+}

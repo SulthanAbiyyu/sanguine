@@ -622,6 +622,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_SelectKBest" => sparse_SelectKBest(mut c)?
             "sparse_SelectFpr" => sparse_SelectFpr(mut c)?
             "sparse_SelectFdr" => sparse_SelectFdr(mut c)?
+            "sparse_SelectFwe" => sparse_SelectFwe(mut c)?
             "safe_mask" => safe_mask(mut c)
             "safe_indexing" => safe_indexing(mut c)
             "check_random_state" => check_random_state(mut c)
