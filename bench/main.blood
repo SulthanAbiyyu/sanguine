@@ -734,6 +734,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_RFE" => sparse_RFE(mut c)?
             "sparse_RFECV" => sparse_RFECV(mut c)?
             "sparse_SequentialFeatureSelector" => sparse_SequentialFeatureSelector(mut c)?
+            "sparse_OneVsRestClassifier" => sparse_OneVsRestClassifier(mut c)?
             "safe_mask" => safe_mask(mut c)
             "safe_indexing" => safe_indexing(mut c)
             "check_random_state" => check_random_state(mut c)

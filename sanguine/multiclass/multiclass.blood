@@ -20,27 +20,27 @@ pub enum Side<M> {
 }
 
 /// `low` stands for the first class in the answer of a model that never saw the other one.
-priv fn trained<M, E>(x: sanguine.Matrix, marks: Vec<f64>, low: f64, fit: (sanguine.Matrix, Vec<f64>) -> M fails E) -> Side<M> fails E {
+priv fn trained<X: sanguine.Table, M, E>(x: X, marks: Vec<f64>, low: f64, fit: (X, Vec<f64>) -> M fails E) -> Side<M> fails E {
     let first = marks[0]
     for v in marks { if v != first { return .Model(fit(x, marks)?) } }
     .Always(if first == 0.0 { low } else { first })
 }
 
-priv fn asked<M, E>(side: Side<M>, x: sanguine.Matrix, score: (M, sanguine.Matrix) -> Vec<f64> fails E) -> Vec<f64> fails { sanguine.Error, E } {
+priv fn asked<X: sanguine.Table, M, E>(side: Side<M>, x: X, score: (M, X) -> Vec<f64> fails E) -> Vec<f64> fails { sanguine.Error, E } {
     let out: Vec<f64> = match side {
-        .Always(v) => Vec.filled(x.rows, v)
+        .Always(v) => Vec.filled(x.height(), v)
         .Model(m) => score(m, x)?
     }
-    if out.len() != x.rows { fail sanguine.Error.Shape { expected: x.rows, actual: out.len() } }
+    if out.len() != x.height() { fail sanguine.Error.Shape { expected: x.height(), actual: out.len() } }
     out
 }
 
 /// The scores of all models, a column for each.
-priv fn table<M, E>(sides: [Side<M>], x: sanguine.Matrix, score: (M, sanguine.Matrix) -> Vec<f64> fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
-    let out = sanguine.Matrix.zeros(x.rows, sides.len())
+priv fn table<X: sanguine.Table, M, E>(sides: [Side<M>], x: X, score: (M, X) -> Vec<f64> fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
+    let out = sanguine.Matrix.zeros(x.height(), sides.len())
     for t in 0..sides.len() {
-        let own = asked<M, E>(sides[t], x, score)?
-        for i in 0..x.rows { out.set(i, t, own[i]) }
+        let own = asked<X, M, E>(sides[t], x, score)?
+        for i in 0..x.height() { out.set(i, t, own[i]) }
     }
     out
 }
@@ -63,57 +63,57 @@ pub struct OneVsRestClassifier<M> {
 }
 
 /// `fit` trains a model for the targets 0 and 1.
-pub fn OneVsRestClassifier.fit<M, E>(x: sanguine.Matrix, y: [f64], fit: (sanguine.Matrix, Vec<f64>) -> M fails E) -> OneVsRestClassifier<M> fails { sanguine.Error, E } {
-    sanguine.check_paired(x.rows, y.len())?
+pub fn OneVsRestClassifier.fit<X: sanguine.Table, M, E>(x: X, y: [f64], fit: (X, Vec<f64>) -> M fails E) -> OneVsRestClassifier<M> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.height(), y.len())?
     let classes = sanguine.labels.distinct(y)?
     let marks = sanguine.preprocessing.label_binarize(y, classes, 0.0, 1.0)?
     let models: Vec<Side<M>> = []
-    for t in 0..marks.cols { models.push(trained<M, E>(x, marks.column(t), 0.0, fit)?) }
+    for t in 0..marks.cols { models.push(trained<X, M, E>(x, marks.column(t), 0.0, fit)?) }
     OneVsRestClassifier<M> { classes, models, is_multilabel: false }
 }
 
 /// Takes a row of zeros and ones per row, with a column per class.
-pub fn OneVsRestClassifier.fit_multilabel<M, E>(x: sanguine.Matrix, y: sanguine.Matrix, fit: (sanguine.Matrix, Vec<f64>) -> M fails E) -> OneVsRestClassifier<M> fails { sanguine.Error, E } {
-    sanguine.check_paired(x.rows, y.rows)?
+pub fn OneVsRestClassifier.fit_multilabel<X: sanguine.Table, M, E>(x: X, y: sanguine.Matrix, fit: (X, Vec<f64>) -> M fails E) -> OneVsRestClassifier<M> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.height(), y.rows)?
     if y.cols == 0 { fail sanguine.Error.Empty }
     for v in y.data { if v != 0.0 && v != 1.0 { fail sanguine.Error.InvalidTarget } }
     let models: Vec<Side<M>> = []
-    for t in 0..y.cols { models.push(trained<M, E>(x, y.column(t), 0.0, fit)?) }
+    for t in 0..y.cols { models.push(trained<X, M, E>(x, y.column(t), 0.0, fit)?) }
     OneVsRestClassifier<M> { classes: [t.to_f64() for t in 0..y.cols], models, is_multilabel: true }
 }
 
 /// The scores of the models, a column for each.
-pub fn OneVsRestClassifier.decision_function<M, E>(m: OneVsRestClassifier<M>, x: sanguine.Matrix, score: (M, sanguine.Matrix) -> Vec<f64> fails E) -> sanguine.Matrix fails { sanguine.Error, E } { table<M, E>(m.models, x, score)? }
+pub fn OneVsRestClassifier.decision_function<X: sanguine.Table, M, E>(m: OneVsRestClassifier<M>, x: X, score: (M, X) -> Vec<f64> fails E) -> sanguine.Matrix fails { sanguine.Error, E } { table<X, M, E>(m.models, x, score)? }
 
 /// The class with the highest score.
-pub fn OneVsRestClassifier.predict<M, E>(m: OneVsRestClassifier<M>, x: sanguine.Matrix, told: Told, score: (M, sanguine.Matrix) -> Vec<f64> fails E) -> Vec<f64> fails { sanguine.Error, E } {
+pub fn OneVsRestClassifier.predict<X: sanguine.Table, M, E>(m: OneVsRestClassifier<M>, x: X, told: Told, score: (M, X) -> Vec<f64> fails E) -> Vec<f64> fails { sanguine.Error, E } {
     if m.is_multilabel { fail sanguine.Error.InvalidTarget }
-    let scores = table<M, E>(m.models, x, score)?
+    let scores = table<X, M, E>(m.models, x, score)?
     if m.models.len() == 1 { return [if v > told.cut() { m.classes[m.classes.len() - 1] } else { m.classes[0] } for v in scores.data] }
-    [m.classes[top(scores.row(i))] for i in 0..x.rows]
+    [m.classes[top(scores.row(i))] for i in 0..x.height()]
 }
 
 /// Zeros and ones, a column per class, after `fit_multilabel`.
-pub fn OneVsRestClassifier.predict_multilabel<M, E>(m: OneVsRestClassifier<M>, x: sanguine.Matrix, told: Told, score: (M, sanguine.Matrix) -> Vec<f64> fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
+pub fn OneVsRestClassifier.predict_multilabel<X: sanguine.Table, M, E>(m: OneVsRestClassifier<M>, x: X, told: Told, score: (M, X) -> Vec<f64> fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
     if !m.is_multilabel { fail sanguine.Error.InvalidTarget }
-    let out = table<M, E>(m.models, x, score)?
+    let out = table<X, M, E>(m.models, x, score)?
     for v in mut out.data { v = if v > told.cut() { 1.0 } else { 0.0 } }
     out
 }
 
 /// Chances that add up to 1, unless rows can have many classes. `chance` gives that of the second class.
-pub fn OneVsRestClassifier.predict_proba<M, E>(m: OneVsRestClassifier<M>, x: sanguine.Matrix, chance: (M, sanguine.Matrix) -> Vec<f64> fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
-    let own = table<M, E>(m.models, x, chance)?
+pub fn OneVsRestClassifier.predict_proba<X: sanguine.Table, M, E>(m: OneVsRestClassifier<M>, x: X, chance: (M, X) -> Vec<f64> fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
+    let own = table<X, M, E>(m.models, x, chance)?
     if m.is_multilabel { return own }
     let out = if m.models.len() > 1 { own } else {
-        let two = sanguine.Matrix.zeros(x.rows, 2)
-        for i in 0..x.rows {
+        let two = sanguine.Matrix.zeros(x.height(), 2)
+        for i in 0..x.height() {
             two.set(i, 0, 1.0 - own.data[i])
             two.set(i, 1, own.data[i])
         }
         two
     }
-    for i in 0..x.rows {
+    for i in 0..x.height() {
         let sum = sanguine.kernel.sum(out.row(i))
         if sum != 0.0 { for j in 0..out.cols { out.set(i, j, out.at(i, j) / sum) } }
     }
@@ -130,25 +130,25 @@ pub struct OneVsOneClassifier<M> {
 }
 
 /// `fit` trains a model for the targets 0 and 1.
-pub fn OneVsOneClassifier.fit<M, E>(x: sanguine.Matrix, y: [f64], fit: (sanguine.Matrix, Vec<f64>) -> M fails E) -> OneVsOneClassifier<M> fails { sanguine.Error, E } {
-    sanguine.check_paired(x.rows, y.len())?
+pub fn OneVsOneClassifier.fit<X: sanguine.Table, M, E>(x: X, y: [f64], fit: (X, Vec<f64>) -> M fails E) -> OneVsOneClassifier<M> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.height(), y.len())?
     let classes = sanguine.labels.distinct(y)?
     if classes.len() < 2 { fail sanguine.Error.InvalidTarget }
     let models: Vec<Side<M>> = []
     for a in 0..classes.len() { for b in a + 1..classes.len() {
         let rows = [i for i in 0..y.len() if y[i] == classes[a] || y[i] == classes[b]]
-        models.push(trained<M, E>(x.select_rows(rows), [if y[i] == classes[b] { 1.0 } else { 0.0 } for i in rows], 0.0, fit)?)
+        models.push(trained<X, M, E>(x.pick_rows(rows), [if y[i] == classes[b] { 1.0 } else { 0.0 } for i in rows], 0.0, fit)?)
     } }
     OneVsOneClassifier<M> { classes, models }
 }
 
 /// For each class the number of wins, plus less than half for the scores.
-pub fn OneVsOneClassifier.decision_function<M, E>(m: OneVsOneClassifier<M>, x: sanguine.Matrix, told: Told, score: (M, sanguine.Matrix) -> Vec<f64> fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
-    let scores = table<M, E>(m.models, x, score)?
+pub fn OneVsOneClassifier.decision_function<X: sanguine.Table, M, E>(m: OneVsOneClassifier<M>, x: X, told: Told, score: (M, X) -> Vec<f64> fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
+    let scores = table<X, M, E>(m.models, x, score)?
     let k = m.classes.len()
-    let out = sanguine.Matrix.zeros(x.rows, k)
+    let out = sanguine.Matrix.zeros(x.height(), k)
     let sums: Vec<f64> = Vec.filled(k, 0.0)
-    for i in 0..x.rows {
+    for i in 0..x.height() {
         for v in mut sums { v = 0.0 }
         let t: u64 = 0
         for a in 0..k { for b in a + 1..k {
@@ -164,10 +164,10 @@ pub fn OneVsOneClassifier.decision_function<M, E>(m: OneVsOneClassifier<M>, x: s
     out
 }
 
-pub fn OneVsOneClassifier.predict<M, E>(m: OneVsOneClassifier<M>, x: sanguine.Matrix, told: Told, score: (M, sanguine.Matrix) -> Vec<f64> fails E) -> Vec<f64> fails { sanguine.Error, E } {
-    let scores = m.decision_function<M, E>(x, told, score)?
-    if m.classes.len() == 2 { return [if scores.at(i, 1) > told.cut() { m.classes[1] } else { m.classes[0] } for i in 0..x.rows] }
-    [m.classes[top(scores.row(i))] for i in 0..x.rows]
+pub fn OneVsOneClassifier.predict<X: sanguine.Table, M, E>(m: OneVsOneClassifier<M>, x: X, told: Told, score: (M, X) -> Vec<f64> fails E) -> Vec<f64> fails { sanguine.Error, E } {
+    let scores = m.decision_function<X, M, E>(x, told, score)?
+    if m.classes.len() == 2 { return [if scores.at(i, 1) > told.cut() { m.classes[1] } else { m.classes[0] } for i in 0..x.height()] }
+    [m.classes[top(scores.row(i))] for i in 0..x.height()]
 }
 
 /// Gives every class a random word of zeros and ones, with a model per letter. The answer is the class whose
@@ -181,8 +181,8 @@ pub struct OutputCodeClassifier<M> {
 }
 
 /// `size` is the number of models per class. `fit` trains a model for the targets 0 and 1.
-pub fn OutputCodeClassifier.fit<M, E>(x: sanguine.Matrix, y: [f64], size: f64, told: Told, seed: u64, fit: (sanguine.Matrix, Vec<f64>) -> M fails E) -> OutputCodeClassifier<M> fails { sanguine.Error, E } {
-    sanguine.check_paired(x.rows, y.len())?
+pub fn OutputCodeClassifier.fit<X: sanguine.Table, M, E>(x: X, y: [f64], size: f64, told: Told, seed: u64, fit: (X, Vec<f64>) -> M fails E) -> OutputCodeClassifier<M> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.height(), y.len())?
     let classes = sanguine.labels.distinct(y)?
     let k = classes.len()
     if !(size > 0.0) || (k.to_f64() * size).to_u64() == 0 { fail sanguine.Error.InvalidParameter { name: "size" } }
@@ -192,14 +192,14 @@ pub fn OutputCodeClassifier.fit<M, E>(x: sanguine.Matrix, y: [f64], size: f64, t
     let code_book = sanguine.Matrix { rows: k, cols: count, data: [if u > 0.5 { 1.0f64 } else { low } for u in r.units(k * count)] }
     let places = sanguine.labels.Encoder.new(classes.clone()).encode(y)?
     let models: Vec<Side<M>> = []
-    for t in 0..count { models.push(trained<M, E>(x, [if code_book.at(c.to_u64(), t) == 1.0 { 1.0 } else { 0.0 } for c in places], low, fit)?) }
+    for t in 0..count { models.push(trained<X, M, E>(x, [if code_book.at(c.to_u64(), t) == 1.0 { 1.0 } else { 0.0 } for c in places], low, fit)?) }
     OutputCodeClassifier<M> { classes, models, code_book }
 }
 
-pub fn OutputCodeClassifier.predict<M, E>(m: OutputCodeClassifier<M>, x: sanguine.Matrix, score: (M, sanguine.Matrix) -> Vec<f64> fails E) -> Vec<f64> fails { sanguine.Error, E } {
-    let scores = table<M, E>(m.models, x, score)?
+pub fn OutputCodeClassifier.predict<X: sanguine.Table, M, E>(m: OutputCodeClassifier<M>, x: X, score: (M, X) -> Vec<f64> fails E) -> Vec<f64> fails { sanguine.Error, E } {
+    let scores = table<X, M, E>(m.models, x, score)?
     [{
         let far = [-sanguine.kernel.sum_pairs(scores.row(i), m.code_book.row(c), []) { a, b => (a - b) * (a - b) } for c in 0..m.classes.len()]
         m.classes[top(far)]
-    } for i in 0..x.rows]
+    } for i in 0..x.height()]
 }

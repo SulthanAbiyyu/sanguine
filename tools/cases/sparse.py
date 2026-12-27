@@ -21,6 +21,7 @@ from sklearn import tree
 from sklearn import ensemble
 from sklearn import model_selection
 from sklearn.experimental import enable_halving_search_cv  # noqa: F401
+from sklearn import multiclass
 
 from cases import case
 
@@ -998,3 +999,9 @@ def sparse_RFECV():
 def sparse_SequentialFeatureSelector():
     x, y = thin_line(1_000, 12, 4)
     return lambda: feature_selection.SequentialFeatureSelector(linear_model.Ridge(tol=1e-10), n_features_to_select=3, cv=model_selection.KFold(5)).fit(x, y).get_support(indices=True)
+
+
+@case("5000 rows, 1000 columns, 30 values a row, 4 classes, LogisticRegression", features=['multiclass.OneVsRestClassifier'], tolerance=0)
+def sparse_OneVsRestClassifier():
+    x, y = thin(5_000, 1_000, 30, 4)
+    return lambda: multiclass.OneVsRestClassifier(linear_model.LogisticRegression(tol=1e-8, max_iter=1000)).fit(x, y).predict(x)

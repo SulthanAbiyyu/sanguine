@@ -818,6 +818,12 @@ fn line_of<X: sanguine.Table>(alpha: f64, x: X, y: [f64]) -> sanguine.linear_mod
 
 fn worth<X: sanguine.Table>(m: sanguine.linear_model.Ridge, x: X, y: [f64]) -> f64 fails { sanguine.Error } { sanguine.metrics.r2_score(y, m.predict(x)?, [])? }
 
+fn sides_of<X: sanguine.Table>(x: X, y: [f64]) -> sanguine.linear_model.LogisticRegression needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let m = sanguine.linear_model.LogisticRegression { tolerance: 1e-8, max_rounds: 1000 }
+    m.fit(x, y, [])?
+    m
+}
+
 fn bayes_thin<X: sanguine.Table>(x: X, y: [f64], w: [f64]) -> sanguine.naive_bayes.MultinomialNB fails { sanguine.Error } {
     let m = sanguine.naive_bayes.MultinomialNB {}
     m.fit(x, y, w)?
@@ -1107,4 +1113,10 @@ fn sparse_SequentialFeatureSelector(mut c: Case) needs { sanguine.linalg.Product
     let (x, y) = thin_line(1_000, 12, 4)
     let plan = sanguine.model_selection.KFold {}.split(1_000)?
     c.run() { [v.to_f64() for v in sanguine.feature_selection.SequentialFeatureSelector { until: .Keep(.Count(3)) }.search<sanguine.Sparse, sanguine.Error>(x, { part => sanguine.kernel.sum(sanguine.model_selection.cross_val_score<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(part, y, plan, { a, b => line_of(1.0, a, b)? }, { m, a, b => worth(m, a, b)? })?) })?.places()] }?
+}
+
+fn sparse_OneVsRestClassifier(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 1_000, 30, 4)
+    c.run() { { let m = sanguine.multiclass.OneVsRestClassifier.fit<sanguine.Sparse, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, y, { a, b => sides_of(a, b)? })?
+ m.predict<sanguine.Sparse, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, .Decisions, { m, a => m.decision_function(a)?.data.clone() })? } }?
 }
