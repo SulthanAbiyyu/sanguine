@@ -180,3 +180,12 @@ test "linear_kernel learns the same from a sparse table" {
         assert (try linear_kernel(a, gappy(4, 1).columns_only(3))).is_err()
     }
 }
+
+test "polynomial_kernel learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        assert same(polynomial_kernel(x, y, 3, .None, 1.0)?.data, [polynomial_kernel(a, b, 3, .None, 1.0)?.data, polynomial_kernel(a, y, 3, .None, 1.0)?.data, polynomial_kernel(x, b, 3, .None, 1.0)?.data])
+        assert (try polynomial_kernel(a, gappy(4, 1).columns_only(3), 3, .None, 1.0)).is_err()
+    }
+}

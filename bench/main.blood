@@ -643,6 +643,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_paired_cosine_distances" => sparse_paired_cosine_distances(mut c)?
             "sparse_pairwise_kernels" => sparse_pairwise_kernels(mut c)?
             "sparse_linear_kernel" => sparse_linear_kernel(mut c)?
+            "sparse_polynomial_kernel" => sparse_polynomial_kernel(mut c)?
             "safe_mask" => safe_mask(mut c)
             "safe_indexing" => safe_indexing(mut c)
             "check_random_state" => check_random_state(mut c)
