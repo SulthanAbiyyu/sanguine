@@ -86,6 +86,8 @@ pub struct Cholesky {
 
 /// Columns factored at a time. The rest of the work then goes to `Products`.
 const BLOCK: u64 = 32
+/// Columns updated together while factoring a positive definite table.
+const COLUMNS: u64 = 256
 
 /// Copies `height` by `width` values out of a matrix whose rows are `stride` apart.
 priv fn cut(a: [f64], stride: u64, top: u64, left: u64, height: u64, width: u64) -> Vec<f64> {
@@ -136,8 +138,13 @@ priv fn invert_small(a: [f64], n: u64) -> Vec<f64> requires a.len() == n * n {
 /// Reads the lower triangle of `a`, which is `n` by `n`. Fails unless it is positive definite.
 pub fn Cholesky.new(a: [f64], n: u64) -> Cholesky needs { Products } fails { sanguine.Error }
     requires a.len() == n * n
+{ Cholesky.of(a.to_vec(), n)? }
+
+/// `new` for a table that is no longer needed, which saves a copy.
+pub fn Cholesky.of(move a: Vec<f64>, n: u64) -> Cholesky needs { Products } fails { sanguine.Error }
+    requires a.len() == n * n
 {
-    let lower = a.to_vec()
+    let lower = a
     let start: u64 = 0
     while start < n {
         let end = std.num.min(start + BLOCK, n)
@@ -158,7 +165,14 @@ pub fn Cholesky.new(a: [f64], n: u64) -> Cholesky needs { Products } fails { san
                 sanguine.kernel.add_scaled(mut panel, 1.0, more)
             }
             paste(mut lower, n, end, start, size, panel)
-            Products.subtract(n - end, size, n - end, panel, panel, .Flipped, mut lower[end * n + end..], n)
+            // Only what lies on and below the diagonal is needed, so strips of columns leave out most of the rest.
+            let first = end
+            while first < n {
+                let (wide, high) = (std.num.min(COLUMNS, n - first), n - first)
+                let rest = panel[(first - end) * size..]
+                Products.subtract(high, size, wide, rest, rest[..wide * size], .Flipped, mut lower[first * n + first..], n)
+                first += wide
+            }
         }
         start = end
     }
