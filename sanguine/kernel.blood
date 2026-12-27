@@ -506,6 +506,29 @@ priv fn exp_lanes(v: simd<f64, 4>) -> simd<f64, 4> {
     std.simd.f64x4.select(v > std.simd.f64x4.splat(709.782712893384), std.simd.f64x4.splat(std.f64.INFINITY), low)
 }
 
+/// `dot_at` with eight vectors at once. Their values for the same place are next to each other in `x`.
+pub fn dot_at_eight(values: [f64], places: [u64], x: [f64]) -> [f64; 8] requires places.len() == values.len() {
+    let zero = std.simd.f64x4.splat(0.0)
+    // Two values at a time, because each addition has to wait for the one before.
+    let (a, b, c, d) = (zero, zero, zero, zero)
+    let full = values.len() & ~1
+    let k: u64 = 0
+    while k < full {
+        let (first, second) = (std.simd.f64x4.splat(values[k]), std.simd.f64x4.splat(values[k + 1]))
+        a = std.simd.f64x4.fma(first, std.simd.f64x4.load_slice(x, 8 * places[k]), a)
+        b = std.simd.f64x4.fma(first, std.simd.f64x4.load_slice(x, 8 * places[k] + 4), b)
+        c = std.simd.f64x4.fma(second, std.simd.f64x4.load_slice(x, 8 * places[k + 1]), c)
+        d = std.simd.f64x4.fma(second, std.simd.f64x4.load_slice(x, 8 * places[k + 1] + 4), d)
+        k += 2
+    }
+    if k < values.len() {
+        a = std.simd.f64x4.fma(std.simd.f64x4.splat(values[k]), std.simd.f64x4.load_slice(x, 8 * places[k]), a)
+        b = std.simd.f64x4.fma(std.simd.f64x4.splat(values[k]), std.simd.f64x4.load_slice(x, 8 * places[k] + 4), b)
+    }
+    let (low, high) = (std.simd.f64x4.to_array(a + c), std.simd.f64x4.to_array(b + d))
+    [low[0], low[1], low[2], low[3], high[0], high[1], high[2], high[3]]
+}
+
 /// Replaces every value by its exponential.
 pub fn exp_all(mut xs: [f64]) {
     let full = xs.len() & ~3

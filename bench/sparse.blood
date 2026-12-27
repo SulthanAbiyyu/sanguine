@@ -573,3 +573,10 @@ fn sparse_kmeans_plusplus(mut c: Case) needs { sanguine.linalg.Products, std.tas
     let (x, _) = thin(50_000, 2_000, 50, 5)
     c.run() { [v.to_f64() for v in sanguine.cluster.kmeans_plusplus(x, [], 20, 0)?] }?
 }
+
+fn sparse_KMeans(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(50_000, 2_000, 50, 5)
+    c.run() { let m = sanguine.cluster.KMeans { max_rounds: 20 }
+ m.fit(x, [])?
+ [m.inertia, m.rounds.to_f64()] }?
+}

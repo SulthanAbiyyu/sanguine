@@ -20,3 +20,23 @@ test "kmeans_plusplus learns the same from a sparse table" {
         assert kmeans_plusplus(x, weights, 6, 3)? == kmeans_plusplus(few, weights, 6, 3)? && kmeans_plusplus(x, [], 1, 3)? == kmeans_plusplus(few, [], 1, 3)?
     }
 }
+
+test "KMeans learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, weights) = sparse_lumps()
+        {
+            let (m, thin) = (KMeans { count: 4 }, KMeans { count: 4 })
+            m.fit(x, weights)?
+            thin.fit(few, weights)?
+            assert m.labels == thin.labels && near_all(m.centers.data, thin.centers.data) && (m.inertia - thin.inertia).abs() < 1e-7 * m.inertia
+            assert m.predict(x)? == thin.predict(few)? && near_all(m.transform(x)?.data, thin.transform(few)?.data)
+        }
+        {
+            let (m, thin) = (KMeans { count: 5, seeding: .Random, tries: 3 }, KMeans { count: 5, seeding: .Random, tries: 3 })
+            m.fit(x, weights)?
+            thin.fit(few, weights)?
+            assert m.labels == thin.labels && near_all(m.centers.data, thin.centers.data) && (m.inertia - thin.inertia).abs() < 1e-7 * m.inertia
+            assert m.predict(x)? == thin.predict(few)? && near_all(m.transform(x)?.data, thin.transform(few)?.data)
+        }
+    }
+}

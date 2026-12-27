@@ -526,3 +526,9 @@ def sparse_NearestCentroid():
 def sparse_kmeans_plusplus():
     x, _ = thin(50_000, 2_000, 50, 5)
     return lambda: cluster.kmeans_plusplus(x, 20, random_state=0)[1]
+
+
+@case("50000 rows, 2000 columns, 50 values a row", features=['cluster.KMeans'], tolerance=1e-08)
+def sparse_KMeans():
+    x, _ = thin(50_000, 2_000, 50, 5)
+    return lambda: (lambda m: [m.inertia_, m.n_iter_])(cluster.KMeans(8, max_iter=20, random_state=0).fit(x))
