@@ -23,6 +23,8 @@ pub struct BayesianGaussianMixture {
     /// Added to all variances, so that no cloud gets flat.
     pub extra: f64 = 1e-6
     pub seed: u64 = 0
+    /// Goes on from the beliefs of the last fit, and tries nothing else.
+    pub starts_warm: bool = false
     pub weighing: Weighing = .Sticks
     /// Lower values use fewer clouds. One over their number when `.None`.
     pub concentration: Option<f64> = .None
@@ -46,6 +48,7 @@ pub struct BayesianGaussianMixture {
     pub settled: bool = false
     /// What to add to the logarithms of the chances for each cloud.
     base: Vec<f64> = []
+    last: Option<Beliefs> = .None
 }
 
 /// Beliefs after seeing the rows.
@@ -203,9 +206,14 @@ pub fn BayesianGaussianMixture.fit(mut m: BayesianGaussianMixture, x: sanguine.M
     let prior = m.prior(x)?
     let fixed = known(x, m.shape)
     let table = sanguine.Matrix.zeros(x.rows, m.count + 1)
-    for t in 0..m.tries {
-        let now = believe(estimate(x, fixed, first_shares(x, m.count, m.start, m.seed + t)?, m.shape, m.extra), prior, m.weighing)?
-        let (before, round, settled) = (-std.f64.INFINITY, 0u64, false)
+    let kept: Option<Beliefs> = if m.starts_warm { m.last.clone() } else { .None }
+    if kept is .Some(old) {
+        if old.clouds.means.rows != m.count || old.clouds.means.cols != x.cols { fail .Shape { expected: old.clouds.means.data.len(), actual: m.count * x.cols } }
+        if old.clouds.shape != m.shape { fail .InvalidParameter { name: "shape" } }
+    }
+    for t in 0..(if kept is .Some(_) { 1 } else { m.tries }) {
+        let now = if kept is .Some(old) { old.clone() } else { believe(estimate(x, fixed, first_shares(x, m.count, m.start, m.seed + t)?, m.shape, m.extra), prior, m.weighing)? }
+        let (before, round, settled) = (if kept is .Some(_) { m.bound } else { -std.f64.INFINITY }, 0u64, false)
         while round < m.max_rounds && !settled {
             round += 1
             grade(now.clouds, x, now.base(m.weighing), mut table)
@@ -232,6 +240,7 @@ pub fn BayesianGaussianMixture.fit(mut m: BayesianGaussianMixture, x: sanguine.M
         }
         let total = sanguine.kernel.sum(weights)
         m.weights = [v / total for v in weights]
+        m.last = .Some(now)
     }
     m.labels = m.predict(x)?
 }

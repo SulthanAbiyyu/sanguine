@@ -111,6 +111,29 @@ priv fn estimate(x: sanguine.Matrix, known: Known, shares: sanguine.Matrix, shap
     Clouds { shape, mass, means, covariances, factors: [] }
 }
 
+/// Whether there are as many numbers as the shape needs.
+priv fn check_form(parts: [sanguine.Matrix], shape: Shape, count: u64, cols: u64) fails { sanguine.Error } {
+    let wanted: u64 = if shape == .Full { count } else { 1 }
+    sanguine.check_paired(wanted, parts.len())?
+    for part in parts {
+        sanguine.check_paired(if shape == .Full || shape == .Tied { cols } else { count }, part.rows)?
+        sanguine.check_paired(if shape == .Round { 1 } else { cols }, part.cols)?
+        part.check_finite()?
+    }
+}
+
+/// Covariances from their inverses. Fails with `Singular` when those do not belong to a cloud.
+priv fn inverted(precisions: [sanguine.Matrix], shape: Shape) -> Vec<sanguine.Matrix> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let out: Vec<sanguine.Matrix> = []
+    for own in precisions {
+        if shape == .Full || shape == .Tied {
+            for i in 0..own.rows { for j in 0..i { if !((own.at(i, j) - own.at(j, i)).abs() <= 1e-8 + 1e-5 * own.at(j, i).abs()) { fail .Singular } } }
+            out.push(sanguine.Matrix { rows: own.rows, cols: own.rows, data: sanguine.linalg.Cholesky.new(own.data, own.rows)?.inverse() })
+        } else { out.push(sanguine.Matrix { rows: own.rows, cols: own.cols, data: [1.0 / v for v in own.data] }) }
+    }
+    out
+}
+
 /// Fails with `Singular` for a cloud that is flat.
 priv fn factors_of(covariances: [sanguine.Matrix], shape: Shape) -> Vec<sanguine.Matrix> needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let out: Vec<sanguine.Matrix> = []
