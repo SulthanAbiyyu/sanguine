@@ -937,3 +937,9 @@ def sparse_cross_val_predict():
 def sparse_learning_curve():
     x, y = thin_line(5_000, 500, 20)
     return lambda: model_selection.learning_curve(linear_model.Ridge(tol=1e-10), x, y, cv=model_selection.KFold(5), train_sizes=[1000, 2000, 4000])[2]
+
+
+@case("5000 rows, 500 columns, 20 values a row, Ridge, 3 penalties", features=['model_selection.validation_curve'], tolerance=1e-05)
+def sparse_validation_curve():
+    x, y = thin_line(5_000, 500, 20)
+    return lambda: model_selection.validation_curve(linear_model.Ridge(tol=1e-10), x, y, param_name='alpha', param_range=[0.1, 1.0, 10.0], cv=model_selection.KFold(5))[1]
