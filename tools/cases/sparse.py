@@ -968,3 +968,9 @@ def sparse_RandomizedSearchCV():
 def sparse_HalvingGridSearchCV():
     x, y = thin_line(5_000, 500, 20)
     return lambda: model_selection.HalvingGridSearchCV(linear_model.Ridge(tol=1e-10), {"alpha": [0.1, 1.0, 10.0]}, min_resources=500, random_state=0, cv=model_selection.KFold(5)).fit(x, y).cv_results_['mean_test_score'][-1:]
+
+
+@case("5000 rows, 500 columns, 20 values a row, Ridge, 3 penalties", features=['model_selection.HalvingRandomSearchCV'], tolerance=1e-05)
+def sparse_HalvingRandomSearchCV():
+    x, y = thin_line(5_000, 500, 20)
+    return lambda: model_selection.HalvingRandomSearchCV(linear_model.Ridge(tol=1e-10), {"alpha": [0.1, 1.0, 10.0]}, min_resources=500, random_state=0, cv=model_selection.KFold(5)).fit(x, y).cv_results_['mean_test_score'][-1:]

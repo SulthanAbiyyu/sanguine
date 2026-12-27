@@ -75,3 +75,13 @@ test "HalvingGridSearchCV learns the same from a sparse table" {
         assert alike(full, thin)
     }
 }
+
+test "HalvingRandomSearchCV learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, y, _) = thin_line()
+        let plan = KFold { splits: 4 }.split(60)?
+        let full = HalvingRandomSearchCV { grid: ParameterGrid { axes: [("alpha", [0.1, 1.0, 10.0])] }, halving: Halving { first_rows: .Some(20) } }.search<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { s, a, b => line_of(s.get("alpha")?, a, b)? }, { m, a, b => worth(m, a, b)? })?.mean_scores
+        let thin = HalvingRandomSearchCV { grid: ParameterGrid { axes: [("alpha", [0.1, 1.0, 10.0])] }, halving: Halving { first_rows: .Some(20) } }.search<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(few, y, plan, { s, a, b => line_of(s.get("alpha")?, a, b)? }, { m, a, b => worth(m, a, b)? })?.mean_scores
+        assert alike(full, thin)
+    }
+}
