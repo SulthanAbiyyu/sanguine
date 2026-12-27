@@ -137,8 +137,8 @@ fn Sorter.classes(s: Sorter, x: sanguine.Matrix) -> sanguine.Matrix needs { std.
 fn VotingClassifier(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let (x, y) = valleys(20_000, 20)
     c.run() { let m = sanguine.ensemble.VotingClassifier { voting: .Soft }
- let got = m.train<Sorter, sanguine.Error>(x, y, [], 3, { k, a, b, w => sorter(k, a, b, w)? })?
- m.predict_proba<Sorter, sanguine.Error>(got, x, { m, a => m.chances(a)? })?.data.clone() }?
+ let got = m.train<sanguine.Matrix, Sorter, sanguine.Error>(x, y, [], 3, { k, a, b, w => sorter(k, a, b, w)? })?
+ m.predict_proba<sanguine.Matrix, Sorter, sanguine.Error>(got, x, { m, a => m.chances(a)? })?.data.clone() }?
 }
 
 /// Kinds of models for numbers.
@@ -167,16 +167,16 @@ fn VotingRegressor(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Task
     let (x, raw) = hills(20_000, 20)
     let y = stepped(raw)
     c.run() { let m = sanguine.ensemble.VotingRegressor {}
- let got = m.train<Counter, sanguine.Error>(x, y, [], 2, { k, a, b, w => counter(k, a, b, w)? })?
- got.mean<Counter, sanguine.Error>(x, { m, a => m.numbers(a)? })? }?
+ let got = m.train<sanguine.Matrix, Counter, sanguine.Error>(x, y, [], 2, { k, a, b, w => counter(k, a, b, w)? })?
+ got.mean<sanguine.Matrix, Counter, sanguine.Error>(x, { m, a => m.numbers(a)? })? }?
 }
 
 fn StackingClassifier(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let (x, y) = valleys(20_000, 20)
     let plan = sanguine.model_selection.StratifiedKFold {}.split(y)?
     c.run() { let m = sanguine.ensemble.StackingClassifier {}
- let got = m.train<Sorter, Sorter, sanguine.Error>(x, y, [], 3, plan, { k, a, b, w => sorter(k, a, b, w)? }, { m, a => m.chances(a)? }, { a, b, w => sorter(0, a, b, w)? })?
- got.predict<Sorter, Sorter, sanguine.Error>(x, { m, a => m.chances(a)? }, { m, a => m.classes(a)?.data.clone() })? }?
+ let got = m.train<sanguine.Matrix, Sorter, Sorter, sanguine.Error>(x, y, [], 3, plan, { k, a, b, w => sorter(k, a, b, w)? }, { m, a => m.chances(a)? }, { a, b, w => sorter(0, a, b, w)? })?
+ got.predict<sanguine.Matrix, Sorter, Sorter, sanguine.Error>(x, { m, a => m.chances(a)? }, { m, a => m.classes(a)?.data.clone() })? }?
 }
 
 fn StackingRegressor(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
@@ -184,8 +184,8 @@ fn StackingRegressor(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Ta
     let y = stepped(raw)
     let plan = sanguine.model_selection.KFold {}.split(x.rows)?
     c.run() { let m = sanguine.ensemble.StackingRegressor {}
- let got = m.train<Counter, sanguine.linear_model.Ridge, sanguine.Error>(x, y, [], 2, plan, { k, a, b, w => counter(k, a, b, w)? }, { m, a => sanguine.Matrix { rows: a.rows, cols: 1, data: m.numbers(a)? } }, { a, b, _ => fitted(1.0, a, b)? })?
- got.predict<Counter, sanguine.linear_model.Ridge, sanguine.Error>(x, { m, a => sanguine.Matrix { rows: a.rows, cols: 1, data: m.numbers(a)? } }, { m, a => m.predict(a)? })? }?
+ let got = m.train<sanguine.Matrix, Counter, sanguine.linear_model.Ridge, sanguine.Error>(x, y, [], 2, plan, { k, a, b, w => counter(k, a, b, w)? }, { m, a => sanguine.Matrix { rows: a.rows, cols: 1, data: m.numbers(a)? } }, { a, b, _ => fitted(1.0, a, b)? })?
+ got.predict<sanguine.Matrix, Counter, sanguine.linear_model.Ridge, sanguine.Error>(x, { m, a => sanguine.Matrix { rows: a.rows, cols: 1, data: m.numbers(a)? } }, { m, a => m.predict(a)? })? }?
 }
 
 fn GradientBoostingRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {

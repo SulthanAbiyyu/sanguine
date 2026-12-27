@@ -460,8 +460,8 @@ pub struct VotingClassifier {
 
 /// `fit` trains the model of the given number, from 0 to `count - 1`, on rows, targets and weights. Use an
 /// enum for `M` to mix kinds.
-pub fn VotingClassifier.train<M, E>(m: VotingClassifier, x: sanguine.Matrix, y: [f64], weights: [f64], count: u64, fit: (u64, sanguine.Matrix, Vec<f64>, Vec<f64>) -> M fails E) -> Panel<M> fails { sanguine.Error, E } {
-    sanguine.check_paired(x.rows, y.len())?
+pub fn VotingClassifier.train<X: sanguine.Table, M, E>(m: VotingClassifier, x: X, y: [f64], weights: [f64], count: u64, fit: (u64, X, Vec<f64>, Vec<f64>) -> M fails E) -> Panel<M> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.height(), y.len())?
     check_panel(count, m.weights)?
     let out = Panel<M> { weights: m.weights.clone(), classes: sanguine.labels.distinct(y)? }
     for t in 0..count { out.models.push(fit(t, x, y.to_vec(), weights.to_vec())?) }
@@ -470,29 +470,29 @@ pub fn VotingClassifier.train<M, E>(m: VotingClassifier, x: sanguine.Matrix, y: 
 
 /// What each model says: the place of a class for `Hard`, and the chances of all classes for `Soft`. `tell`
 /// gives a column of classes for `Hard`, and a column of chances per class for `Soft`.
-pub fn VotingClassifier.transform<M, E>(m: VotingClassifier, p: Panel<M>, x: sanguine.Matrix, tell: (M, sanguine.Matrix) -> sanguine.Matrix fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
+pub fn VotingClassifier.transform<X: sanguine.Table, M, E>(m: VotingClassifier, p: Panel<M>, x: X, tell: (M, X) -> sanguine.Matrix fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
     if p.models.is_empty() { fail sanguine.Error.NotFitted }
     let wide = if m.voting == .Hard { 1 } else { p.classes.len() }
-    let out = sanguine.Matrix.zeros(x.rows, wide * p.models.len())
+    let out = sanguine.Matrix.zeros(x.height(), wide * p.models.len())
     let encoder = sanguine.labels.Encoder.new(p.classes.clone())
     for t in 0..p.models.len() {
         let told = tell(p.models[t], x)?
         if told.cols != wide { fail sanguine.Error.Shape { expected: wide, actual: told.cols } }
-        sanguine.check_paired(x.rows, told.rows)?
+        sanguine.check_paired(x.height(), told.rows)?
         let own = if m.voting == .Hard { [c.to_f64() for c in encoder.encode(told.data)?] } else { told.data.clone() }
-        for i in 0..x.rows { for c in 0..wide { out.set(i, t * wide + c, own[i * wide + c]) } }
+        for i in 0..x.height() { for c in 0..wide { out.set(i, t * wide + c, own[i * wide + c]) } }
     }
     out
 }
 
 /// The part of the votes for each class with `Hard`, and the mean chances with `Soft`.
-pub fn VotingClassifier.predict_proba<M, E>(m: VotingClassifier, p: Panel<M>, x: sanguine.Matrix, tell: (M, sanguine.Matrix) -> sanguine.Matrix fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
-    let told = m.transform<M, E>(p, x, tell)?
+pub fn VotingClassifier.predict_proba<X: sanguine.Table, M, E>(m: VotingClassifier, p: Panel<M>, x: X, tell: (M, X) -> sanguine.Matrix fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
+    let told = m.transform<X, M, E>(p, x, tell)?
     let (k, sum) = (p.classes.len(), sanguine.kernel.total_weight(p.models.len(), p.weights))
-    let out = sanguine.Matrix.zeros(x.rows, k)
+    let out = sanguine.Matrix.zeros(x.height(), k)
     for t in 0..p.models.len() {
         let w = if p.weights.is_empty() { 1.0 } else { p.weights[t] }
-        for i in 0..x.rows {
+        for i in 0..x.height() {
             if m.voting == .Hard { out.data[i * k + told.at(i, t).to_u64()] += w } else { for c in 0..k { out.data[i * k + c] += w * told.at(i, t * k + c) } }
         }
     }
@@ -500,7 +500,7 @@ pub fn VotingClassifier.predict_proba<M, E>(m: VotingClassifier, p: Panel<M>, x:
     out
 }
 
-pub fn VotingClassifier.predict<M, E>(m: VotingClassifier, p: Panel<M>, x: sanguine.Matrix, tell: (M, sanguine.Matrix) -> sanguine.Matrix fails E) -> Vec<f64> fails { sanguine.Error, E } { sanguine.scores.leaders(m.predict_proba<M, E>(p, x, tell)?, p.classes) }
+pub fn VotingClassifier.predict<X: sanguine.Table, M, E>(m: VotingClassifier, p: Panel<M>, x: X, tell: (M, X) -> sanguine.Matrix fails E) -> Vec<f64> fails { sanguine.Error, E } { sanguine.scores.leaders(m.predict_proba<X, M, E>(p, x, tell)?, p.classes) }
 
 /// Averages the numbers that models of different kinds predict.
 /// sklearn: ensemble.VotingRegressor
@@ -511,8 +511,8 @@ pub struct VotingRegressor {
 
 /// `fit` trains the model of the given number, from 0 to `count - 1`, on rows, targets and weights. Use an
 /// enum for `M` to mix kinds.
-pub fn VotingRegressor.train<M, E>(m: VotingRegressor, x: sanguine.Matrix, y: [f64], weights: [f64], count: u64, fit: (u64, sanguine.Matrix, Vec<f64>, Vec<f64>) -> M fails E) -> Panel<M> fails { sanguine.Error, E } {
-    sanguine.check_paired(x.rows, y.len())?
+pub fn VotingRegressor.train<X: sanguine.Table, M, E>(m: VotingRegressor, x: X, y: [f64], weights: [f64], count: u64, fit: (u64, X, Vec<f64>, Vec<f64>) -> M fails E) -> Panel<M> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.height(), y.len())?
     check_panel(count, m.weights)?
     let out = Panel<M> { weights: m.weights.clone() }
     for t in 0..count { out.models.push(fit(t, x, y.to_vec(), weights.to_vec())?) }
@@ -520,21 +520,21 @@ pub fn VotingRegressor.train<M, E>(m: VotingRegressor, x: sanguine.Matrix, y: [f
 }
 
 /// What each model predicts, with a column per model.
-pub fn Panel.answers<M, E>(p: Panel<M>, x: sanguine.Matrix, predict: (M, sanguine.Matrix) -> Vec<f64> fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
+pub fn Panel.answers<X: sanguine.Table, M, E>(p: Panel<M>, x: X, predict: (M, X) -> Vec<f64> fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
     if p.models.is_empty() { fail sanguine.Error.NotFitted }
-    let out = sanguine.Matrix.zeros(x.rows, p.models.len())
+    let out = sanguine.Matrix.zeros(x.height(), p.models.len())
     for t in 0..p.models.len() {
         let told = predict(p.models[t], x)?
-        sanguine.check_paired(x.rows, told.len())?
-        for i in 0..x.rows { out.set(i, t, told[i]) }
+        sanguine.check_paired(x.height(), told.len())?
+        for i in 0..x.height() { out.set(i, t, told[i]) }
     }
     out
 }
 
 /// The mean of all predictions.
-pub fn Panel.mean<M, E>(p: Panel<M>, x: sanguine.Matrix, predict: (M, sanguine.Matrix) -> Vec<f64> fails E) -> Vec<f64> fails { sanguine.Error, E } {
-    let told = p.answers<M, E>(x, predict)?
-    [sanguine.kernel.mean(told.row(i), p.weights) for i in 0..x.rows]
+pub fn Panel.mean<X: sanguine.Table, M, E>(p: Panel<M>, x: X, predict: (M, X) -> Vec<f64> fails E) -> Vec<f64> fails { sanguine.Error, E } {
+    let told = p.answers<X, M, E>(x, predict)?
+    [sanguine.kernel.mean(told.row(i), p.weights) for i in 0..x.height()]
 }
 
 /// Models of different kinds, and a last one that learned from what they say.
@@ -547,36 +547,36 @@ pub struct Stacked<M, F> {
 }
 
 /// What the models say side by side. Of the chances for two classes only the second is kept.
-priv fn beside_each_other(parts: [sanguine.Matrix], x: sanguine.Matrix, classes: u64, passthrough: bool) -> sanguine.Matrix fails { sanguine.Error } {
-    let cols = if passthrough { x.cols } else { 0 }
+priv fn beside_each_other<X: sanguine.Table>(parts: [sanguine.Matrix], x: X, classes: u64, passthrough: bool) -> sanguine.Matrix fails { sanguine.Error } {
+    let cols = if passthrough { x.width() } else { 0 }
     for part in parts {
-        sanguine.check_paired(x.rows, part.rows)?
+        sanguine.check_paired(x.height(), part.rows)?
         cols += part.cols - (if classes == 2 && part.cols == 2 { 1 } else { 0 })
     }
-    let data = Vec.with_capacity<f64>(x.rows * cols)
-    for i in 0..x.rows {
+    let data = Vec.with_capacity<f64>(x.height() * cols)
+    for i in 0..x.height() {
         for part in parts { for v in part.row(i)[(if classes == 2 && part.cols == 2 { 1u64 } else { 0 })..] { data.push(v) } }
-        if passthrough { for v in x.row(i) { data.push(v) } }
+        if passthrough { for v in sanguine.whole_row(x, i) { data.push(v) } }
     }
-    sanguine.Matrix { rows: x.rows, cols, data }
+    sanguine.Matrix { rows: x.height(), cols, data }
 }
 
-priv fn stack<M, F, E>(x: sanguine.Matrix, y: [f64], weights: [f64], classes: Vec<f64>, passthrough: bool, count: u64, plan: sanguine.model_selection.Plan, fit: (u64, sanguine.Matrix, Vec<f64>, Vec<f64>) -> M fails E, tell: (M, sanguine.Matrix) -> sanguine.Matrix fails E, finish: (sanguine.Matrix, Vec<f64>, Vec<f64>) -> F fails E) -> Stacked<M, F> fails { sanguine.Error, E } {
-    sanguine.check_paired(x.rows, y.len())?
+priv fn stack<X: sanguine.Table, M, F, E>(x: X, y: [f64], weights: [f64], classes: Vec<f64>, passthrough: bool, count: u64, plan: sanguine.model_selection.Plan, fit: (u64, X, Vec<f64>, Vec<f64>) -> M fails E, tell: (M, X) -> sanguine.Matrix fails E, finish: (sanguine.Matrix, Vec<f64>, Vec<f64>) -> F fails E) -> Stacked<M, F> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.height(), y.len())?
     check_panel(count, [])?
-    if !weights.is_empty() { sanguine.linear_model.check_weights(x.rows, weights)? }
+    if !weights.is_empty() { sanguine.linear_model.check_weights(x.height(), weights)? }
     let (models, parts): (Vec<M>, Vec<sanguine.Matrix>) = ([], [])
     for t in 0..count {
         models.push(fit(t, x, y.to_vec(), weights.to_vec())?)
         // What it says about rows that it did not learn from.
         let (told, filled) = (sanguine.Matrix { rows: 0, cols: 0, data: [] }, 0u64)
-        let done: Vec<bool> = Vec.filled(x.rows, false)
+        let done: Vec<bool> = Vec.filled(x.height(), false)
         for s in 0..plan.len() {
             let rows = plan.at(s)
             let model = fit(t, rows.train.take(x), rows.train.pick(y), if weights.is_empty() { [] } else { rows.train.pick(weights) })?
             let own = tell(model, rows.held.take(x))?
             sanguine.check_paired(rows.held.len(), own.rows)?
-            if s == 0 { told = sanguine.Matrix.zeros(x.rows, own.cols) }
+            if s == 0 { told = sanguine.Matrix.zeros(x.height(), own.cols) }
             if own.cols != told.cols { fail sanguine.Error.Shape { expected: told.cols, actual: own.cols } }
             for i in 0..own.rows {
                 let row = rows.held.at(i)
@@ -586,7 +586,7 @@ priv fn stack<M, F, E>(x: sanguine.Matrix, y: [f64], weights: [f64], classes: Ve
             }
             filled += own.rows
         }
-        if filled != x.rows { fail sanguine.Error.InvalidParameter { name: "plan" } }
+        if filled != x.height() { fail sanguine.Error.InvalidParameter { name: "plan" } }
         parts.push(told)
     }
     let last = finish(beside_each_other(parts, x, classes.len(), passthrough)?, y.to_vec(), weights.to_vec())?
@@ -594,14 +594,14 @@ priv fn stack<M, F, E>(x: sanguine.Matrix, y: [f64], weights: [f64], classes: Ve
 }
 
 /// What the last model sees for these rows.
-pub fn Stacked.transform<M, F, E>(m: Stacked<M, F>, x: sanguine.Matrix, tell: (M, sanguine.Matrix) -> sanguine.Matrix fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
+pub fn Stacked.transform<X: sanguine.Table, M, F, E>(m: Stacked<M, F>, x: X, tell: (M, X) -> sanguine.Matrix fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
     let parts: Vec<sanguine.Matrix> = []
     for model in m.models { parts.push(tell(model, x)?) }
     beside_each_other(parts, x, m.classes.len(), m.passthrough)?
 }
 
 /// `answer` is the prediction of the last model.
-pub fn Stacked.predict<M, F, E>(m: Stacked<M, F>, x: sanguine.Matrix, tell: (M, sanguine.Matrix) -> sanguine.Matrix fails E, answer: (F, sanguine.Matrix) -> Vec<f64> fails E) -> Vec<f64> fails { sanguine.Error, E } { answer(m.last, m.transform<M, F, E>(x, tell)?)? }
+pub fn Stacked.predict<X: sanguine.Table, M, F, E>(m: Stacked<M, F>, x: X, tell: (M, X) -> sanguine.Matrix fails E, answer: (F, sanguine.Matrix) -> Vec<f64> fails E) -> Vec<f64> fails { sanguine.Error, E } { answer(m.last, m.transform<X, M, F, E>(x, tell)?)? }
 
 /// Lets a last model decide on a class from what models of different kinds say.
 /// sklearn: ensemble.StackingClassifier
@@ -613,7 +613,7 @@ pub struct StackingClassifier {
 /// `fit` trains the model of the given number, from 0 to `count - 1`, on rows, targets and weights. Use an
 /// enum for `M` to mix kinds. `tell` gives chances, decisions or classes in columns. `finish` trains the last
 /// model on what the others say about rows that `plan` held back from them.
-pub fn StackingClassifier.train<M, F, E>(m: StackingClassifier, x: sanguine.Matrix, y: [f64], weights: [f64], count: u64, plan: sanguine.model_selection.Plan, fit: (u64, sanguine.Matrix, Vec<f64>, Vec<f64>) -> M fails E, tell: (M, sanguine.Matrix) -> sanguine.Matrix fails E, finish: (sanguine.Matrix, Vec<f64>, Vec<f64>) -> F fails E) -> Stacked<M, F> fails { sanguine.Error, E } { stack<M, F, E>(x, y, weights, sanguine.labels.distinct(y)?, m.passthrough, count, plan, fit, tell, finish)? }
+pub fn StackingClassifier.train<X: sanguine.Table, M, F, E>(m: StackingClassifier, x: X, y: [f64], weights: [f64], count: u64, plan: sanguine.model_selection.Plan, fit: (u64, X, Vec<f64>, Vec<f64>) -> M fails E, tell: (M, X) -> sanguine.Matrix fails E, finish: (sanguine.Matrix, Vec<f64>, Vec<f64>) -> F fails E) -> Stacked<M, F> fails { sanguine.Error, E } { stack<X, M, F, E>(x, y, weights, sanguine.labels.distinct(y)?, m.passthrough, count, plan, fit, tell, finish)? }
 
 /// Lets a last model predict a number from what models of different kinds predict.
 /// sklearn: ensemble.StackingRegressor
@@ -623,4 +623,4 @@ pub struct StackingRegressor {
 }
 
 /// Like `StackingClassifier.train`, but `tell` gives a single column of numbers.
-pub fn StackingRegressor.train<M, F, E>(m: StackingRegressor, x: sanguine.Matrix, y: [f64], weights: [f64], count: u64, plan: sanguine.model_selection.Plan, fit: (u64, sanguine.Matrix, Vec<f64>, Vec<f64>) -> M fails E, tell: (M, sanguine.Matrix) -> sanguine.Matrix fails E, finish: (sanguine.Matrix, Vec<f64>, Vec<f64>) -> F fails E) -> Stacked<M, F> fails { sanguine.Error, E } { stack<M, F, E>(x, y, weights, [], m.passthrough, count, plan, fit, tell, finish)? }
+pub fn StackingRegressor.train<X: sanguine.Table, M, F, E>(m: StackingRegressor, x: X, y: [f64], weights: [f64], count: u64, plan: sanguine.model_selection.Plan, fit: (u64, X, Vec<f64>, Vec<f64>) -> M fails E, tell: (M, X) -> sanguine.Matrix fails E, finish: (sanguine.Matrix, Vec<f64>, Vec<f64>) -> F fails E) -> Stacked<M, F> fails { sanguine.Error, E } { stack<X, M, F, E>(x, y, weights, [], m.passthrough, count, plan, fit, tell, finish)? }

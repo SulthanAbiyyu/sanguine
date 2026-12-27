@@ -1191,3 +1191,10 @@ fn sparse_SpectralBiclustering(mut c: Case) needs { sanguine.linalg.Products, st
  m.fit(x)?
  m.row_labels.clone() }?
 }
+
+fn sparse_VotingClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.ensemble.VotingClassifier { voting: .Soft }
+ { let got = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, y, [], 2, { k, a, b, w => sort_tree(a, b, w, .Some(3 * k + 3), 0)? })?
+ m.predict_proba<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(got, x, { m, a => m.predict_proba(a)? })?.data.clone() } }?
+}

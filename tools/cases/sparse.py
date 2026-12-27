@@ -1073,3 +1073,9 @@ def sparse_SpectralBiclustering():
     row = np.arange(x.nnz) // 40 % 5
     x.data = x.data + (x.indices % 5 == row) * (40.0 + 20 * row)
     return lambda: cluster.SpectralBiclustering((5, 5), method='scale', n_components=4, n_best=4, random_state=0).fit(x).row_labels_
+
+
+@case("5000 rows, 2000 columns, 40 values a row, trees of depth 3 and 6", features=['ensemble.VotingClassifier'], tolerance=1e-08)
+def sparse_VotingClassifier():
+    x, y = thin(5_000, 2_000, 40, 5)
+    return lambda: ensemble.VotingClassifier([('a', tree.DecisionTreeClassifier(max_depth=3, random_state=0)), ('b', tree.DecisionTreeClassifier(max_depth=6, random_state=0))], voting='soft').fit(x, y).predict_proba(x)
