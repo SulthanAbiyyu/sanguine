@@ -132,3 +132,11 @@ fn sparse_LogisticRegression(mut c: Case) needs { sanguine.linalg.Products } fai
  m.fit(x, y, [])?
  m.predict_proba(x)?.data.clone() }?
 }
+
+fn sparse_LogisticRegressionCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 1_000, 30, 2)
+    let plan = sanguine.model_selection.StratifiedKFold { splits: 5 }.split(y)?
+    c.run() { let m = sanguine.linear_model.LogisticRegressionCV { alphas: [1.0, 0.1], tolerance: 1e-7 }
+ m.fit(x, y, [], plan)?
+ m.predict_proba(x)?.data.clone() }?
+}

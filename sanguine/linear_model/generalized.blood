@@ -102,7 +102,9 @@ priv fn carve<X: sanguine.Table>(x: X, sizes: [f64], l2: f64, intercept: bool, c
     let factor: Option<sanguine.linalg.Cholesky> = .None
     let widths: Vec<f64> = []
     let center: Vec<f64> = []
-    if p > std.num.min(n, 1000) {
+    // With few values, many cheap steps beat a few that solve for all columns at once.
+    let few = !x.full() && p * p / 30 * p > 100 * x.stored().len()
+    if p > std.num.min(n, 1000) || few {
         // Too many columns to compare each with each.
         center = if intercept { column_means(x, sizes) } else { Vec.filled(p, 0.0) }
         widths = [l2 + v for v in x.spread(sizes, center)]

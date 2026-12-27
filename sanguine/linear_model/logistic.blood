@@ -299,7 +299,7 @@ pub struct LogisticRegressionCV {
     pub best: LogisticRegression = LogisticRegression {}
 }
 
-pub fn LogisticRegressionCV.fit(mut m: LogisticRegressionCV, x: sanguine.Matrix, y: [f64], weights: [f64], plan: sanguine.model_selection.Plan) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn LogisticRegressionCV.fit<X: sanguine.Table>(mut m: LogisticRegressionCV, x: X, y: [f64], weights: [f64], plan: sanguine.model_selection.Plan) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     sanguine.check_paired(x.height(), y.len())?
     if m.l1_ratios.is_empty() { fail .InvalidParameter { name: "l1_ratios" } }
     if plan.len() == 0 { fail .Empty }
@@ -347,9 +347,9 @@ pub fn LogisticRegressionCV.fit(mut m: LogisticRegressionCV, x: sanguine.Matrix,
     m.best.fit(x, y, share)?
 }
 
-pub fn LogisticRegressionCV.predict(m: LogisticRegressionCV, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } { m.best.predict(x)? }
+pub fn LogisticRegressionCV.predict<X: sanguine.Table>(m: LogisticRegressionCV, x: X) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } { m.best.predict(x)? }
 
-pub fn LogisticRegressionCV.predict_proba(m: LogisticRegressionCV, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } { m.best.predict_proba(x)? }
+pub fn LogisticRegressionCV.predict_proba<X: sanguine.Table>(m: LogisticRegressionCV, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } { m.best.predict_proba(x)? }
 
 /// Like `fit`, and hands over the model as it stands after every step. `true` stops there. `rounds` tells which step it is. An error ends the fit and comes back.
 /// Not for `l1_ratio` above 0.

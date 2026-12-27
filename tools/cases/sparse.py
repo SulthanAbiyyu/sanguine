@@ -116,3 +116,9 @@ def sparse_TweedieRegressor():
 def sparse_LogisticRegression():
     x, y = thin(20_000, 5_000, 50, 5)
     return lambda: linear_model.LogisticRegression(tol=1e-8, max_iter=1000).fit(x, y).predict_proba(x)
+
+
+@case("5000 rows, 1000 columns, 30 values a row, 2 classes, 5 splits, 2 penalties", features=['linear_model.LogisticRegressionCV'], tolerance=0.0001)
+def sparse_LogisticRegressionCV():
+    x, y = thin(5_000, 1_000, 30, 2)
+    return lambda: linear_model.LogisticRegressionCV(Cs=[1, 10], tol=1e-7, max_iter=1000, l1_ratios=(0,), use_legacy_attributes=False).fit(x, y).predict_proba(x)
