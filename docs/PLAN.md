@@ -109,7 +109,6 @@ Speed is a goal for every feature, so these are open work, not accepted results.
 
 | Case | Speed | Why |
 |---|---|---|
-| `GammaRegressor` | about 1.0x | Even, not faster |
 | Eigenvectors of a 1000 x 1000 matrix | about 0.9x | Not a feature of its own. Smaller ones are faster than LAPACK |
 | `fetch_file` | about 1.0x | Nearly all of the time is the SHA-256 of the file. It takes 26 times less memory |
 | `clear_data_home` | about 1.0x | Nearly all of the time is the system deleting files |

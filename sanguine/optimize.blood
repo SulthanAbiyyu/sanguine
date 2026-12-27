@@ -8,6 +8,8 @@ pub struct Goal {
     pub max_rounds: u64 = 100
     /// Also stops when a round lowers the value by no more than this part of it, or this much below 1.
     pub least_gain: f64 = 1.4210854715202004e-14
+    /// After how many of the first rounds `settle` measures the curvature again, though only roughly.
+    pub refresh: u64 = 0
 }
 
 pub struct Lowest {
@@ -98,6 +100,8 @@ pub fn settle_with<B, E>(start: Vec<f64>, goal: Goal, slope_at: (Vec<f64>) -> Ve
             mark = worst
             since = 0
             patience *= 2
+        } else if rounds > 0 && rounds <= goal.refresh {
+            bowl = carve(at, false)?
         }
         let way = memory.way(slope, 1.0, { v => scale(bowl, v) })
         let fall = sanguine.kernel.dot(slope, way)

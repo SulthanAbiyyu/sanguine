@@ -311,9 +311,17 @@ pub fn dot_rows(mut out: [f64], data: [f64], stride: u64, x: [f64]) {
             d1 = std.simd.f64x4.fma(std.simd.f64x4.load_slice(d, j + 4), x1, d1)
             j += 8
         }
+        if j + 4 <= cols {
+            let x0 = std.simd.f64x4.load_slice(x, j)
+            a0 = std.simd.f64x4.fma(std.simd.f64x4.load_slice(a, j), x0, a0)
+            b0 = std.simd.f64x4.fma(std.simd.f64x4.load_slice(b, j), x0, b0)
+            c0 = std.simd.f64x4.fma(std.simd.f64x4.load_slice(c, j), x0, c0)
+            d0 = std.simd.f64x4.fma(std.simd.f64x4.load_slice(d, j), x0, d0)
+            j += 4
+        }
         let (sa, sb) = (std.simd.f64x4.reduce_add(a0 + a1), std.simd.f64x4.reduce_add(b0 + b1))
         let (sc, sd) = (std.simd.f64x4.reduce_add(c0 + c1), std.simd.f64x4.reduce_add(d0 + d1))
-        for t in wide..cols {
+        for t in j..cols {
             sa += a[t] * x[t]
             sb += b[t] * x[t]
             sc += c[t] * x[t]
@@ -336,6 +344,32 @@ pub fn add_rows(mut out: [f64], data: [f64], scale: [f64]) requires data.len() =
     let cols = out.len()
     let wide = cols & ~3
     let i: u64 = 0
+    // Eight rows at a time load and store `out` half as often as four.
+    while i + 8 <= scale.len() {
+        let (a, b) = (data[i * cols..][..cols], data[(i + 1) * cols..][..cols])
+        let (c, d) = (data[(i + 2) * cols..][..cols], data[(i + 3) * cols..][..cols])
+        let (e, f) = (data[(i + 4) * cols..][..cols], data[(i + 5) * cols..][..cols])
+        let (g, h) = (data[(i + 6) * cols..][..cols], data[(i + 7) * cols..][..cols])
+        let (w0, w1) = (std.simd.f64x4.splat(scale[i]), std.simd.f64x4.splat(scale[i + 1]))
+        let (w2, w3) = (std.simd.f64x4.splat(scale[i + 2]), std.simd.f64x4.splat(scale[i + 3]))
+        let (w4, w5) = (std.simd.f64x4.splat(scale[i + 4]), std.simd.f64x4.splat(scale[i + 5]))
+        let (w6, w7) = (std.simd.f64x4.splat(scale[i + 6]), std.simd.f64x4.splat(scale[i + 7]))
+        let j: u64 = 0
+        while j < wide {
+            let ab = std.simd.f64x4.fma(w1, std.simd.f64x4.load_slice(b, j), w0 * std.simd.f64x4.load_slice(a, j))
+            let cd = std.simd.f64x4.fma(w3, std.simd.f64x4.load_slice(d, j), w2 * std.simd.f64x4.load_slice(c, j))
+            let ef = std.simd.f64x4.fma(w5, std.simd.f64x4.load_slice(f, j), w4 * std.simd.f64x4.load_slice(e, j))
+            let gh = std.simd.f64x4.fma(w7, std.simd.f64x4.load_slice(h, j), w6 * std.simd.f64x4.load_slice(g, j))
+            std.simd.f64x4.store_slice(std.simd.f64x4.load_slice(out, j) + ((ab + cd) + (ef + gh)), mut out, j)
+            j += 4
+        }
+        while j < cols {
+            let first = (scale[i] * a[j] + scale[i + 1] * b[j]) + (scale[i + 2] * c[j] + scale[i + 3] * d[j])
+            out[j] += first + ((scale[i + 4] * e[j] + scale[i + 5] * f[j]) + (scale[i + 6] * g[j] + scale[i + 7] * h[j]))
+            j += 1
+        }
+        i += 8
+    }
     while i + 4 <= scale.len() {
         let (a, b) = (data[i * cols..][..cols], data[(i + 1) * cols..][..cols])
         let (c, d) = (data[(i + 2) * cols..][..cols], data[(i + 3) * cols..][..cols])
