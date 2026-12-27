@@ -1045,3 +1045,10 @@ def sparse_RegressorChain():
     x, _ = thin(5_000, 1_000, 30, 5)
     y = four_targets(x, False)
     return lambda: multioutput.RegressorChain(linear_model.Ridge(tol=1e-10)).fit(x, y).predict(x)
+
+
+@case("5000 rows, 1000 columns, 30 values a row, 4 targets, LogisticRegression", features=['multioutput.ClassifierChain'], tolerance=0)
+def sparse_ClassifierChain():
+    x, _ = thin(5_000, 1_000, 30, 5)
+    y = four_targets(x, True)
+    return lambda: multioutput.ClassifierChain(linear_model.LogisticRegression(tol=1e-8, max_iter=1000)).fit(x, y).predict(x)
