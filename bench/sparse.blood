@@ -1055,3 +1055,8 @@ fn sparse_validation_curve(mut c: Case) needs { sanguine.linalg.Products } fails
     let plan = sanguine.model_selection.KFold {}.split(5_000)?
     c.run() { sanguine.model_selection.validation_curve<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, [0.1, 1.0, 10.0], { v, a, b => line_of(v, a, b)? }, { m, a, b => worth(m, a, b)? })?.test_scores.data }?
 }
+
+fn sparse_permutation_test_score(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(5_000, 500, 20)
+    c.run() { sanguine.model_selection.permutation_test_score<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, 5, 0, { t => sanguine.model_selection.KFold {}.split(t.len())? }, { a, b => line_of(1.0, a, b)? }, { m, a, b => worth(m, a, b)? })?.mixed_scores }?
+}

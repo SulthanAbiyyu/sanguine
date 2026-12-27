@@ -167,3 +167,12 @@ test "validation_curve learns the same from a sparse table" {
         assert alike(full, thin)
     }
 }
+
+test "permutation_test_score learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, y, _) = thin_line()
+        let full = permutation_test_score<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, 5, 0, { t => KFold { splits: 4 }.split(t.len())? }, { a, b => line_of(1.0, a, b)? }, { m, a, b => worth(m, a, b)? })?.mixed_scores
+        let thin = permutation_test_score<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(few, y, 5, 0, { t => KFold { splits: 4 }.split(t.len())? }, { a, b => line_of(1.0, a, b)? }, { m, a, b => worth(m, a, b)? })?.mixed_scores
+        assert alike(full, thin)
+    }
+}
