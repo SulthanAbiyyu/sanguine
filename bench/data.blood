@@ -3,7 +3,7 @@ namespace bench
 /// Datasets that `tools/downloads.py` has put there. The client answers nothing, so no case can reach the network.
 const DOWNLOADS: str = ".build/downloads"
 
-fn fetch_file(mut c: Case) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
+fn fetch_file(mut c: Case) needs { std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, data.Error } {
     let file = std.fs_ops.TempFile.create("sanguine")?
     let folder = "${file.path()}-files"
     defer file.remove()

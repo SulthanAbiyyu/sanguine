@@ -143,7 +143,7 @@ fn news(all: [(str, Vec<u8>)], o: NewsFetch, order: Order) -> News needs { std.t
     News { data, paths: [all[i].0.clone() for i in picked], y: [code_of(names, group_of(all[i].0)) for i in picked], target_names: names }
 }
 
-fn save_news(source: Source) -> str needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, Error } {
+fn save_news(source: Source) -> str needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, Error } {
     let file = Remote { name: "20news-bydate.tar.gz", url: "https://ndownloader.figshare.com/files/5975967", sha256: "8f1b2514ca22a5ade8fbb9cfa5727df95fa587f4c87b786e15c759fa66d95610" }
     save(file, sanguine.datasets.get_data_home(source.home)?, source)?
 }

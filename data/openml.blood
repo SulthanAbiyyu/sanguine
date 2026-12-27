@@ -86,7 +86,7 @@ fn openml_path(url: str, home: str) -> Option<str> {
 }
 
 /// What an address answers, from the disk if it is there. If `is_right` does not like that, it is loaded again.
-fn openml_get(url: str, home: str, is_right: |[u8]| -> bool, source: Source) -> Vec<u8> needs { http.Client, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Error } {
+fn openml_get(url: str, home: str, is_right: |[u8]| -> bool, source: Source) -> Vec<u8> needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Error } {
     let path = openml_path(url, home) ?? fail Error.Damaged { path: url.clone() }
     if std.sys.Fs.exists(path)? {
         let packed = std.sys.Fs.read(path)?
@@ -103,13 +103,13 @@ fn openml_get(url: str, home: str, is_right: |[u8]| -> bool, source: Source) -> 
     raw
 }
 
-priv fn openml_json(url: str, home: str, source: Source) -> std.json.Value needs { http.Client, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Error } {
+priv fn openml_json(url: str, home: str, source: Source) -> std.json.Value needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Error } {
     let raw = openml_get(url, home, { raw => (try std.json.decode_value_bytes(raw, 64)).ok() is .Some(_) }, source)?
     std.json.decode_value_bytes(raw, 64) ?? fail Error.Damaged { path: url.clone() }
 }
 
 /// The number of a dataset with this name. Adds to `warnings` if there are several.
-priv fn openml_id(name: str, version: Option<u64>, home: str, mut warnings: Vec<str>, source: Source) -> str needs { http.Client, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Error } {
+priv fn openml_id(name: str, version: Option<u64>, home: str, mut warnings: Vec<str>, source: Source) -> str needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Error } {
     let url = "$OPENML/list/data_name/"
     std.enc.push_percent(mut url, std.text.lower(name), .Component)
     url.push("/limit/2")
