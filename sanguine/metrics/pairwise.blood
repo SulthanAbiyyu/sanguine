@@ -29,7 +29,7 @@ pub fn euclidean_distances<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y) -> 
 
 /// Sums of absolute differences.
 /// sklearn: metrics.pairwise.manhattan_distances
-pub fn manhattan_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn manhattan_distances<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     pairwise_distances(x, y, .Manhattan)?
 }
 

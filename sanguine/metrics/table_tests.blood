@@ -44,3 +44,12 @@ test "euclidean_distances learns the same from a sparse table" {
         assert (try euclidean_distances(a, gappy(4, 1).columns_only(3))).is_err()
     }
 }
+
+test "manhattan_distances learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        assert same(manhattan_distances(x, y)?.data, [manhattan_distances(a, b)?.data, manhattan_distances(a, y)?.data, manhattan_distances(x, b)?.data])
+        assert (try manhattan_distances(a, gappy(4, 1).columns_only(3))).is_err()
+    }
+}
