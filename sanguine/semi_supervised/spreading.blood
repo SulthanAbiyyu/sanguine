@@ -177,7 +177,7 @@ pub struct LabelSpreading {
     pub spread: Spread = Spread {}
 }
 
-pub fn LabelSpreading.fit(mut m: LabelSpreading, x: sanguine.Matrix, y: [f64]) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+pub fn LabelSpreading.fit<X: sanguine.Table>(mut m: LabelSpreading, x: X, y: [f64]) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     if m.max_rounds == 0 { fail .InvalidParameter { name: "max_rounds" } }
     if !(m.alpha > 0.0 && m.alpha < 1.0) { fail .InvalidParameter { name: "alpha" } }
     let (classes, marks) = known(x, y)?
@@ -222,9 +222,9 @@ pub fn LabelSpreading.fit(mut m: LabelSpreading, x: sanguine.Matrix, y: [f64]) n
     m.spread.finish(x.width(), classes, now)
 }
 
-pub fn LabelSpreading.predict_proba(m: LabelSpreading, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { m.spread.predict_proba(x, m.closeness)? }
+pub fn LabelSpreading.predict_proba<X: sanguine.Table>(m: LabelSpreading, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { m.spread.predict_proba(x, m.closeness)? }
 
-pub fn LabelSpreading.predict(m: LabelSpreading, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { sanguine.scores.leaders(m.predict_proba(x)?, m.spread.classes) }
+pub fn LabelSpreading.predict<X: sanguine.Table>(m: LabelSpreading, x: X) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { sanguine.scores.leaders(m.predict_proba(x)?, m.spread.classes) }
 
 /// Which guesses to believe.
 @derive(Copy, Eq)

@@ -724,3 +724,10 @@ def sparse_LabelPropagation():
     x, y = thin_real(2_000, 5_000, 50, 5)
     y = np.where(np.arange(len(y)) % 7 == 0, y, -1)
     return lambda: semi_supervised.LabelPropagation(gamma=0.001, max_iter=30).fit(x, y).predict_proba(x)
+
+
+@case("2000 rows, 5000 columns, 50 values a row", features=['semi_supervised.LabelSpreading'], tolerance=1e-06)
+def sparse_LabelSpreading():
+    x, y = thin_real(2_000, 5_000, 50, 5)
+    y = np.where(np.arange(len(y)) % 7 == 0, y, -1)
+    return lambda: semi_supervised.LabelSpreading(gamma=0.001, max_iter=30).fit(x, y).predict_proba(x)
