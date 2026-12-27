@@ -355,3 +355,9 @@ def sparse_euclidean_distances():
 def sparse_manhattan_distances():
     x, y = thin(4000, 5_000, 50, 5)[0][:2000], thin(4000, 5_000, 50, 5)[0][2000:]
     return lambda: metrics.pairwise.manhattan_distances(x, y)
+
+
+@case("2000 by 2000 rows, 5000 columns, 50 values a row", features=['metrics.pairwise.cosine_distances'], tolerance=1e-09)
+def sparse_cosine_distances():
+    x, y = thin(4000, 5_000, 50, 5)[0][:2000], thin(4000, 5_000, 50, 5)[0][2000:]
+    return lambda: metrics.pairwise.cosine_distances(x, y)

@@ -53,3 +53,12 @@ test "manhattan_distances learns the same from a sparse table" {
         assert (try manhattan_distances(a, gappy(4, 1).columns_only(3))).is_err()
     }
 }
+
+test "cosine_distances learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        assert same(cosine_distances(x, y)?.data, [cosine_distances(a, b)?.data, cosine_distances(a, y)?.data, cosine_distances(x, b)?.data])
+        assert (try cosine_distances(a, gappy(4, 1).columns_only(3))).is_err()
+    }
+}

@@ -35,7 +35,7 @@ pub fn manhattan_distances<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y) -> 
 
 /// 1 minus the cosine of the angle between rows. A zero row is at distance 1 from everything.
 /// sklearn: metrics.pairwise.cosine_distances
-pub fn cosine_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn cosine_distances<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     pairwise_distances(x, y, .Cosine)?
 }
 
