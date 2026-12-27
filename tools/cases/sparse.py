@@ -75,3 +75,10 @@ def sparse_ElasticNetCV():
 def sparse_LassoCV():
     x, y = thin_line(3_000, 1_000, 30)
     return lambda: linear_model.LassoCV(alphas=20, eps=0.01, tol=1e-7).fit(x, y).predict(x)
+
+
+@case("3000 rows, 1000 columns, 30 values a row, 2 targets, 5 splits, 20 penalties", features=['linear_model.MultiTaskElasticNetCV'], tolerance=0.0001)
+def sparse_MultiTaskElasticNetCV():
+    x, y = thin_line(3_000, 1_000, 30)
+    both = np.column_stack([y, np.arange(len(y)) % 5 - y])
+    return lambda: linear_model.MultiTaskElasticNetCV(alphas=20, eps=0.01, tol=1e-7).fit(x, both).predict(x)

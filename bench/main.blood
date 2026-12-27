@@ -590,6 +590,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_MultiTaskLasso" => sparse_MultiTaskLasso(mut c)?
             "sparse_ElasticNetCV" => sparse_ElasticNetCV(mut c)?
             "sparse_LassoCV" => sparse_LassoCV(mut c)?
+            "sparse_MultiTaskElasticNetCV" => sparse_MultiTaskElasticNetCV(mut c)?
             "safe_mask" => safe_mask(mut c)
             "safe_indexing" => safe_indexing(mut c)
             "check_random_state" => check_random_state(mut c)

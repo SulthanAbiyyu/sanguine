@@ -535,7 +535,7 @@ pub struct MultiTaskElasticNetCV {
 }
 
 /// Each column of `y` is a target.
-pub fn MultiTaskElasticNetCV.fit(mut m: MultiTaskElasticNetCV, x: sanguine.Matrix, y: sanguine.Matrix, plan: sanguine.model_selection.Plan) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn MultiTaskElasticNetCV.fit<X: sanguine.Table>(mut m: MultiTaskElasticNetCV, x: X, y: sanguine.Matrix, plan: sanguine.model_selection.Plan) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     if y.cols == 0 { fail .Empty }
     if m.path.positive { fail .InvalidParameter { name: "positive" } }
     let best = choose(x, [y.column(t) for t in 0..y.cols], plan, m.l1_ratios, m.path, m.fit_intercept)?
@@ -547,7 +547,7 @@ pub fn MultiTaskElasticNetCV.fit(mut m: MultiTaskElasticNetCV, x: sanguine.Matri
     m.intercept = net.intercept.clone()
 }
 
-pub fn MultiTaskElasticNetCV.predict(m: MultiTaskElasticNetCV, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn MultiTaskElasticNetCV.predict<X: sanguine.Table>(m: MultiTaskElasticNetCV, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     scores(x, m.coef, m.intercept)?
 }
 
