@@ -40,3 +40,11 @@ test "KMeans learns the same from a sparse table" {
         }
     }
 }
+
+test "k_means learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, weights) = sparse_lumps()
+        let (m, thin) = (k_means(x, weights, 4, 2, 1)?, k_means(few, weights, 4, 2, 1)?)
+        assert m.labels == thin.labels && near_all(m.centers.data, thin.centers.data)
+    }
+}

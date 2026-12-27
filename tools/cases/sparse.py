@@ -532,3 +532,9 @@ def sparse_kmeans_plusplus():
 def sparse_KMeans():
     x, _ = thin(50_000, 2_000, 50, 5)
     return lambda: (lambda m: [m.inertia_, m.n_iter_])(cluster.KMeans(8, max_iter=20, random_state=0).fit(x))
+
+
+@case("10000 rows, 2000 columns, 50 values a row", features=['cluster.k_means'], tolerance=1e-08)
+def sparse_k_means():
+    x, _ = thin(10_000, 2_000, 50, 5)
+    return lambda: (lambda m: [m[2], m[3]])(cluster.k_means(x, 8, random_state=0, return_n_iter=True))

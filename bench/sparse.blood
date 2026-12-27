@@ -580,3 +580,9 @@ fn sparse_KMeans(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks 
  m.fit(x, [])?
  [m.inertia, m.rounds.to_f64()] }?
 }
+
+fn sparse_k_means(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(10_000, 2_000, 50, 5)
+    c.run() { let m = sanguine.cluster.k_means(x, [], 8, 0, 0)?
+ [m.inertia, m.rounds.to_f64()] }?
+}

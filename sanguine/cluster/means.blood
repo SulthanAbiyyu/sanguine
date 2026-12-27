@@ -499,7 +499,7 @@ pub fn KMeans.transform<X: sanguine.Table>(m: KMeans, x: X) -> sanguine.Matrix n
 
 /// `KMeans` in one call, with 0 `tries` for the usual number.
 /// sklearn: cluster.k_means
-pub fn k_means(x: sanguine.Matrix, weights: [f64], count: u64, tries: u64, seed: u64) -> KMeans needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+pub fn k_means<X: sanguine.Table>(x: X, weights: [f64], count: u64, tries: u64, seed: u64) -> KMeans needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let m = KMeans { count, tries, seed }
     m.fit(x, weights)?
     m

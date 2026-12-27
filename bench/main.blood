@@ -661,6 +661,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_NearestCentroid" => sparse_NearestCentroid(mut c)?
             "sparse_kmeans_plusplus" => sparse_kmeans_plusplus(mut c)?
             "sparse_KMeans" => sparse_KMeans(mut c)?
+            "sparse_k_means" => sparse_k_means(mut c)?
             "safe_mask" => safe_mask(mut c)
             "safe_indexing" => safe_indexing(mut c)
             "check_random_state" => check_random_state(mut c)
