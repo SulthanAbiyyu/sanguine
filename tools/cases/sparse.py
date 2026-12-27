@@ -778,3 +778,9 @@ def sparse_LinearSVC():
 def sparse_LinearSVR():
     x, y = thin(20_000, 5_000, 50, 5)
     return lambda: svm.LinearSVR(C=0.1, max_iter=50, random_state=0).fit(x, y).coef_
+
+
+@case("20000 rows, 5000 columns, 50 values a row", features=['svm.l1_min_c'], tolerance=1e-10)
+def sparse_l1_min_c():
+    x, y = thin(20_000, 5_000, 50, 5)
+    return lambda: [svm.l1_min_c(x, y)]

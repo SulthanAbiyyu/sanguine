@@ -39,3 +39,10 @@ test "LinearSVR learns the same from a sparse table" {
         }
     }
 }
+
+test "l1_min_c learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, y, _) = sparse_groups()
+        for loss in [MinLoss.SquaredHinge, .Log] { assert same_to([l1_min_c(x, y, loss, .Some(1.0))?], [l1_min_c(few, y, loss, .Some(1.0))?], 1e-12) }
+    }
+}

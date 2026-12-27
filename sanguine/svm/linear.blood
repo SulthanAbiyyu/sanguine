@@ -698,9 +698,9 @@ pub enum MinLoss { SquaredHinge, Log }
 
 /// Below this price, slopes that cost their size are all zero. `scaling` is that of the intercept, if there is one.
 /// sklearn: svm.l1_min_c
-pub fn l1_min_c(x: sanguine.Matrix, y: [f64], loss: MinLoss, scaling: Option<f64>) -> f64 fails { sanguine.Error } {
-    sanguine.check_paired(x.rows, y.len())?
-    x.check_finite()?
+pub fn l1_min_c<X: sanguine.Table>(x: X, y: [f64], loss: MinLoss, scaling: Option<f64>) -> f64 fails { sanguine.Error } {
+    sanguine.check_paired(x.height(), y.len())?
+    x.check()?
     if scaling is .Some(v) && !(v > 0.0) { fail .InvalidParameter { name: "scaling" } }
     let classes = sanguine.labels.distinct(y)?
     let most: f64 = 0.0
@@ -708,8 +708,8 @@ pub fn l1_min_c(x: sanguine.Matrix, y: [f64], loss: MinLoss, scaling: Option<f64
         // Two classes mirror each other.
         if classes.len() == 2 && k == 0 { continue }
         let sides: Vec<f64> = [if v == classes[k] && classes.len() > 1 { 1.0 } else { -1.0 } for v in y]
-        let sums: Vec<f64> = Vec.filled(x.cols, 0.0)
-        sanguine.kernel.add_rows(mut sums, x.data, sides)
+        let sums: Vec<f64> = Vec.filled(x.width(), 0.0)
+        x.gather(0, sides, mut sums)
         if scaling is .Some(v) { sums.push(v * sanguine.kernel.sum(sides)) }
         for v in sums { most = std.num.max(most, v.abs()) }
     }
