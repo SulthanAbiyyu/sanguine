@@ -23,10 +23,10 @@ pub fn drawn_rows(seed: u64, rows: u64, count: u64, weights: [f64]) -> Vec<u64> 
 
 /// Grows the trees, and gives them with their seeds. For a goal with numbers, `codes` is empty.
 pub fn Grove.grow<X: sanguine.Table>(f: Grove, x: X, goal: Goal, weights: [f64]) -> (Vec<Nodes>, Vec<u64>) needs { std.tasks.Tasks } fails { sanguine.Error } {
-    sanguine.check_paired(x.height(), std.num.max(goal.y.len(), goal.codes.len()))?
+    sanguine.check_paired(x.height(), std.num.max(goal.y.len(), goal.codes.len()) / std.num.max(goal.outputs, 1))?
     check_weights(x.height(), weights)?
     check_limits(f.limits)?
-    check_trends(f.limits, x.width(), goal.classes)?
+    check_trends(f.limits, x.width(), goal.classes, goal.outputs)?
     check_goal(goal)?
     if f.trees == 0 { fail .InvalidParameter { name: "trees" } }
     if f.draw is .Some(count) { if count == 0 { fail .InvalidParameter { name: "draw" } } }
@@ -46,16 +46,21 @@ pub fn Grove.grow<X: sanguine.Table>(f: Grove, x: X, goal: Goal, weights: [f64])
     (trees, seeds)
 }
 
-/// Gives all classes that occur the same total.
+/// Gives all classes that occur in a target the same total.
 priv fn balance(goal: Goal, mut weights: [f64]) {
-    let (sums, all, present): (Vec<f64>, f64, f64) = (Vec.filled(goal.classes, 0.0), 0.0, 0.0)
-    for i in 0..weights.len() { sums[goal.codes[i].to_u64()] += weights[i] }
-    for v in sums {
-        all += v
-        if v > 0.0 { present += 1.0 }
+    let many = goal.outputs
+    let (sums, factors): (Vec<f64>, Vec<f64>) = (Vec.filled(goal.classes, 0.0), Vec.filled(goal.classes, 0.0))
+    for i in 0..weights.len() { for c in goal.codes[i * many..][..many] { sums[c.to_u64()] += weights[i] } }
+    for t in 0..many {
+        let (from, to) = span_of(goal, t)
+        let (all, present) = (0.0f64, 0.0f64)
+        for v in sums[from..to] {
+            all += v
+            if v > 0.0 { present += 1.0 }
+        }
+        for c in from..to { if sums[c] > 0.0 { factors[c] = all / (present * sums[c]) } }
     }
-    let factors = [if v > 0.0 { all / (present * v) } else { 0.0 } for v in sums]
-    for i in 0..weights.len() { weights[i] *= factors[goal.codes[i].to_u64()] }
+    for i in 0..weights.len() { for c in goal.codes[i * many..][..many] { weights[i] *= factors[c.to_u64()] } }
 }
 
 /// Adds up what the leaves of all trees hold, for each row, and divides by the number of trees.

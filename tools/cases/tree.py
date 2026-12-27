@@ -74,3 +74,37 @@ def trends_DecisionTreeRegressor():
     x, y = hills(20_000, 20)
     trends = [0, 0, 1, -1] + 16 * [0]
     return lambda: tree.DecisionTreeRegressor(min_samples_leaf=5, monotonic_cst=trends, random_state=0).fit(x, y).predict(x)
+
+
+def ridges(rows, cols):
+    x, y = hills(rows, cols)
+    return x, np.floor(np.c_[y, x[:, 4] * x[:, 5] + x[:, 1], np.maximum(x[:, 6], x[:, 0])] * 1024) / 1024
+
+
+def gorges(rows, cols):
+    x, y = ridges(rows, cols)
+    return x, np.c_[np.digitize(y[:, 0], [0.0, 1.0]), y[:, 1] >= 0, y[:, 2] >= 0].astype(float)
+
+
+@case("20000 rows, 20 columns, 3 targets, at least 5 rows per leaf, fit and predict", features=['tree.DecisionTreeRegressor'], tolerance=1e-6)
+def targets_DecisionTreeRegressor():
+    x, y = ridges(20_000, 20)
+    return lambda: tree.DecisionTreeRegressor(min_samples_leaf=5, random_state=0).fit(x, y).predict(x)
+
+
+@case("20000 rows, 20 columns, 3 targets with 3, 2 and 2 classes, fully grown, fit and predict", features=['tree.DecisionTreeClassifier'], tolerance=1e-6)
+def targets_DecisionTreeClassifier():
+    x, y = gorges(20_000, 20)
+    return lambda: np.concatenate([p.ravel() for p in tree.DecisionTreeClassifier(random_state=0).fit(x, y).predict_proba(x)])
+
+
+@case("50000 rows, 20 columns, 3 targets, at least 5 rows per leaf, fit and predict", features=['tree.ExtraTreeRegressor'], tolerance=1e-6)
+def targets_ExtraTreeRegressor():
+    x, y = ridges(50_000, 20)
+    return lambda: tree.ExtraTreeRegressor(min_samples_leaf=5, max_features=None, random_state=0).fit(x, y).predict(x)
+
+
+@case("50000 rows, 20 columns, 3 targets with 3, 2 and 2 classes, fully grown, fit and predict", features=['tree.ExtraTreeClassifier'], tolerance=1e-6)
+def targets_ExtraTreeClassifier():
+    x, y = gorges(50_000, 20)
+    return lambda: np.concatenate([p.ravel() for p in tree.ExtraTreeClassifier(random_state=0).fit(x, y).predict_proba(x)])

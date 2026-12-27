@@ -1,0 +1,116 @@
+namespace sanguine.tree
+
+/// Three targets with numbers, and two with classes.
+fn several() -> (sanguine.Matrix, sanguine.Matrix, sanguine.Matrix, Vec<f64>) {
+    let (x, first, _, weights) = sample()
+    let (y, c): (Vec<f64>, Vec<f64>) = ([], [])
+    for i in 0u64..150 {
+        let second = ((x.at(i, 1) - x.at(i, 3)).abs() * 1000.0).floor() / 1000.0
+        for v in [first[i], second, ((x.at(i, 3) * x.at(i, 0) + 3.0).abs() * 1000.0).floor() / 1000.0] { y.push(v) }
+        c.push(if first[i] < 4.5 { 0.0 } else if first[i] < 5.5 { 1.0 } else { 2.0 })
+        c.push(if second > 1.0 { 3.0 } else { 0.0 })
+    }
+    (x, sanguine.Matrix { rows: 150, cols: 3, data: y }, sanguine.Matrix { rows: 150, cols: 2, data: c }, weights)
+}
+
+test "one tree learns several numbers like in scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y, _, weights) = several()
+        let cases: Vec<(Criterion, Splitter, Vec<f64>, Vec<f64>)> = [
+            (Criterion.SquaredError, Splitter.Best, [29.0, 1965.5469304110954, 17198.909877904036], [25.0, 1476.6396793747472, 13808.46438683605]),
+            (Criterion.SquaredError, Splitter.Random, [27.0, 1922.933825166299, 14858.3248509809], [21.0, 1435.6373008840496, 11101.239835777002]),
+            (Criterion.AbsoluteError, Splitter.Best, [33.0, 2023.9278309892588, 18480.518877551323], [37.0, 1591.2881370037358, 14629.504352432961]),
+            (Criterion.AbsoluteError, Splitter.Random, [29.0, 1948.795612217642, 15059.943518299311], [29.0, 1472.3414847931967, 10684.820581768152]),
+            (Criterion.Poisson, Splitter.Best, [31.0, 1975.7481605647308, 17258.366021751524], [19.0, 1378.2947610964984, 11418.442850096984]),
+            (Criterion.Poisson, Splitter.Random, [25.0, 1802.7995431266872, 13011.7845168516], [21.0, 1414.7333638546897, 10902.751657773206]),
+        ]
+        for (criterion, splitter, plain, weighted) in cases {
+            let m = DecisionTreeRegressor { criterion, splitter, limits: Limits { max_depth: .Some(5), min_leaf: 3 } }
+            m.fit_targets(x, y, [])?
+            assert near(digest(m.nodes), plain, 1e-9)
+            m.fit_targets(x, y, weights)?
+            assert near(digest(m.nodes), weighted, 1e-9)
+        }
+        let m = DecisionTreeRegressor { limits: Limits { max_depth: .Some(5), min_leaf: 3 } }
+        m.fit_targets(x, y, [])?
+        assert near(m.predict_targets(x.select_rows([0, 1, 2]))?.data, [3.428071428571429, 0.6991428571428572, 2.5870714285714285, 5.5811754385964925, 0.9667894736842108, 3.1045614035087716, 5.5811754385964925, 0.9667894736842108, 3.1045614035087716], 1e-12)
+        assert (try m.predict(x)) is .Err(_)
+        let short = DecisionTreeRegressor { limits: Limits { max_depth: .Some(1) } }
+        short.fit_targets(x, y, [])?
+        assert export_text(short.nodes, [], TextStyle {})? == "|--- feature_2 <= -0.09\n|   |--- value: [3.92, 1.07, 3.00]\n|--- feature_2 >  -0.09\n|   |--- value: [5.89, 1.22, 3.15]\n"
+    }
+}
+
+test "one tree learns several classes like in scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, _, c, weights) = several()
+        let cases: Vec<(Criterion, Splitter, Vec<f64>, Vec<f64>)> = [
+            (Criterion.Gini, Splitter.Best, [37.0, 1748.241992041769, 14920.35760930273], [31.0, 1248.4677866309346, 9481.887612476612]),
+            (Criterion.Gini, Splitter.Random, [31.0, 1747.1014626118122, 15822.789313077326], [27.0, 1261.3016317146485, 12183.655090567452]),
+            (Criterion.Entropy, Splitter.Best, [37.0, 1759.190684695382, 14681.184102722407], [31.0, 1257.8551121483986, 9588.7373017487]),
+            (Criterion.Entropy, Splitter.Random, [31.0, 1761.581703005499, 15951.501738249475], [21.0, 1269.982603520889, 10818.748556712375]),
+        ]
+        for (criterion, splitter, plain, weighted) in cases {
+            let m = DecisionTreeClassifier { criterion, splitter, limits: Limits { max_depth: .Some(5), min_leaf: 3 } }
+            m.fit_targets(x, c, [])?
+            assert near(digest(m.nodes), plain, 1e-9)
+            m.fit_targets(x, c, weights)?
+            assert near(digest(m.nodes), weighted, 1e-9)
+        }
+        let m = DecisionTreeClassifier { class_weight: .Balanced, limits: Limits { max_depth: .Some(5), min_leaf: 3 } }
+        assert (try m.predict_targets(x)) is .Err(_)
+        m.fit_targets(x, c, weights)?
+        assert near(digest(m.nodes), [31.0, 1251.1674619462724, 9471.424093370699], 1e-9)
+        let few = x.select_rows([0, 1, 2])
+        assert m.predict_targets(few)?.data == [0.0, 3.0, 1.0, 0.0, 1.0, 3.0]
+        let chances = m.predict_proba_targets(few)?
+        assert near(chances[0].data, [1.0, 0.0, 0.0, 0.10996119016817593, 0.7477360931435966, 0.14230271668822764, 0.0, 0.6296296296296297, 0.37037037037037035], 1e-12)
+        assert near(chances[1].data, [0.0, 1.0, 0.7263188155814287, 0.2736811844185712, 0.0, 1.0], 1e-12)
+        assert (try m.predict(x)) is .Err(_)
+    }
+}
+
+test "several targets work with sparse tables and missing values" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y, c, _) = several()
+        let limits = Limits { max_depth: .Some(5), min_leaf: 3 }
+        let thin = sanguine.Sparse.from_dense(sanguine.Matrix { rows: 150, cols: 4, data: [if v.abs() < 0.8 { 0.0 } else { v } for v in x.data] })
+        let numbers: Vec<(Criterion, Splitter, Vec<f64>)> = [
+            (Criterion.SquaredError, Splitter.Best, [27.0, 1943.0727775271428, 16875.594363070995]),
+            (Criterion.SquaredError, Splitter.Random, [21.0, 1854.236437306737, 15425.367750825028]),
+            (Criterion.AbsoluteError, Splitter.Best, [25.0, 1917.2107740755525, 16942.49669261649]),
+            (Criterion.AbsoluteError, Splitter.Random, [19.0, 1801.5263713309664, 15074.449126170206]),
+            (Criterion.Poisson, Splitter.Best, [29.0, 1970.90771714714, 19171.42729037437]),
+            (Criterion.Poisson, Splitter.Random, [21.0, 1846.6604038237135, 15107.526946624952]),
+        ]
+        for (criterion, splitter, wanted) in numbers {
+            let m = DecisionTreeRegressor { criterion, splitter, limits: limits.clone() }
+            m.fit_targets(thin, y, [])?
+            assert near(digest(m.nodes), wanted, 1e-9)
+        }
+        let sorts: Vec<(Splitter, Vec<f64>)> = [(Splitter.Best, [31.0, 1739.3852143697382, 14865.612622649744]), (Splitter.Random, [23.0, 1686.8548811218784, 13691.213387177258])]
+        for (splitter, wanted) in sorts {
+            let m = DecisionTreeClassifier { splitter, limits: limits.clone() }
+            m.fit_targets(thin, c, [])?
+            assert near(digest(m.nodes), wanted, 1e-9)
+        }
+        for i in 0u64..150 { if i % 7 == 0 { x.data[i * 4 + 2] = std.f64.NAN } }
+        let torn = DecisionTreeRegressor { limits: limits.clone() }
+        torn.fit_targets(x, y, [])?
+        assert near(digest(torn.nodes), [31.0, 1988.4009444480353, 15372.901314127186], 1e-9)
+    }
+}
+
+test "one target in a column is the same as a list" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y, c, weights) = several()
+        let (a, b) = (DecisionTreeRegressor {}, DecisionTreeRegressor {})
+        a.fit(x, y.column(0), weights)?
+        b.fit_targets(x, sanguine.Matrix { rows: 150, cols: 1, data: y.column(0) }, weights)?
+        assert describe(a.nodes) == describe(b.nodes)
+        let (d, e) = (DecisionTreeClassifier {}, DecisionTreeClassifier {})
+        d.fit(x, c.column(0), weights)?
+        e.fit_targets(x, sanguine.Matrix { rows: 150, cols: 1, data: c.column(0) }, weights)?
+        assert describe(d.nodes) == describe(e.nodes)
+    }
+}

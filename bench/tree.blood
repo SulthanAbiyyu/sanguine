@@ -79,3 +79,50 @@ fn trends_DecisionTreeRegressor(mut c: Case) needs { std.tasks.Tasks } fails { s
  m.fit(x, y, [])?
  m.predict(x)? }?
 }
+
+/// Three targets with numbers, a column each.
+fn ridges(rows: u64, cols: u64) -> (sanguine.Matrix, sanguine.Matrix) {
+    let (x, first) = hills(rows, cols)
+    let y: Vec<f64> = []
+    for i in 0..rows { for v in [first[i], x.at(i, 4) * x.at(i, 5) + x.at(i, 1), x.at(i, 6).max(x.at(i, 0))] { y.push((v * 1024.0).floor() / 1024.0) } }
+    (x, sanguine.Matrix { rows, cols: 3, data: y })
+}
+
+/// The same in three classes, and two for the others.
+fn gorges(rows: u64, cols: u64) -> (sanguine.Matrix, sanguine.Matrix) {
+    let (x, y) = ridges(rows, cols)
+    for i in 0..rows { for t in 0u64..3 { y.set(i, t, if y.at(i, t) < 0.0 { 0.0 } else if t > 0 || y.at(i, t) < 1.0 { 1.0 } else { 2.0 }) } }
+    (x, y)
+}
+
+fn targets_DecisionTreeRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = ridges(20_000, 20)
+    c.run() { let m = sanguine.tree.DecisionTreeRegressor { limits: sanguine.tree.Limits { min_leaf: 5 } }
+ m.fit_targets(x, y, [])?
+ m.predict_targets(x)?.data.clone() }?
+}
+
+fn targets_DecisionTreeClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = gorges(20_000, 20)
+    c.run() { let m = sanguine.tree.DecisionTreeClassifier {}
+ m.fit_targets(x, y, [])?
+ let out: Vec<f64> = []
+ for part in m.predict_proba_targets(x)? { for v in part.data { out.push(v) } }
+ out }?
+}
+
+fn targets_ExtraTreeRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = ridges(50_000, 20)
+    c.run() { let m = sanguine.tree.ExtraTreeRegressor { limits: sanguine.tree.Limits { min_leaf: 5 } }
+ m.fit_targets(x, y, [])?
+ m.predict_targets(x)?.data.clone() }?
+}
+
+fn targets_ExtraTreeClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = gorges(50_000, 20)
+    c.run() { let m = sanguine.tree.ExtraTreeClassifier { limits: sanguine.tree.Limits { max_features: .Some(4) } }
+ m.fit_targets(x, y, [])?
+ let out: Vec<f64> = []
+ for part in m.predict_proba_targets(x)? { for v in part.data { out.push(v) } }
+ out }?
+}

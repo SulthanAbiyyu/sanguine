@@ -178,13 +178,20 @@ priv fn pass_zeros(g: Goal, way: Way, weights: [f64], list: [u64], total: Sums, 
         }
         x += sum
     } else {
-        for c in 0..g.classes { b.rest[c] = total.parts[c] }
+        let many = g.outputs
+        for c in 0..b.rest.len() { b.rest[c] = total.parts[c] }
         for e in list {
             let step = weight_of(weights, row_of(e))
             rest -= step
-            b.rest[g.codes[row_of(e)].to_u64()] -= step
+            if way == .Sums { for t in 0..many { b.rest[t] = std.f64.fma(-step, g.y[row_of(e) * many + t], b.rest[t]) } }
+            else { for c in g.codes[row_of(e) * many..][..many] { b.rest[c.to_u64()] -= step } }
         }
-        if way == .Pair { x += b.rest[1] } else {
+        if way == .Pair { x += b.rest[1] } else if way == .Sums {
+            for t in 0..many {
+                b.left[t] += b.rest[t]
+                b.history[t * BLOCK] = b.left[t]
+            }
+        } else {
             for c in 0..g.classes {
                 let (before, step) = (b.left[c], b.rest[c])
                 let after = before + step
@@ -236,7 +243,8 @@ priv fn add_side(g: Goal, weights: [f64], list: [u64], edge: f32, is_left: bool,
         let w = weight_of(weights, row)
         count += 1
         side.weight += w
-        if g.classes > 0 { side.parts[g.codes[row].to_u64()] += w } else { side.parts[0] += w * g.y[row] }
+        if g.classes > 0 { for c in g.codes[row * g.outputs..][..g.outputs] { side.parts[c.to_u64()] += w } }
+        else { for t in 0..g.outputs { side.parts[t] += w * g.y[row * g.outputs + t] } }
     }
     count
 }
@@ -274,8 +282,8 @@ priv struct Rated {
 fn Grower.search_thin(mut w: Grower, c: Columns, t: Thin, g: Goal, weights: [f64], splitter: Splitter, start: u64, end: u64, known: u64) -> (Option<(u64, Found)>, u64) needs { std.tasks.Tasks } {
     let n = end - start
     let l = Lottery { known, found: 0, drawn: 0, visited: 0, end: c.cols }
+    let several = w.rank_rows(g, start, end)
     if w.way == .Median {
-        for k in start..end { w.rank[row_of(w.ranking[k])] = (k - start).to_u32() }
         if splitter == .Random { w.near.fill(g, weights, w.order[start..end]) }
     }
     // What the entries of the columns cost to go through, against those of the rows.
@@ -322,7 +330,7 @@ fn Grower.search_thin(mut w: Grower, c: Columns, t: Thin, g: Goal, weights: [f64
         w.file(mut l, at, is_constant)
         if is_constant { continue }
         let found = if is_wide { ratings[j].found } else if way == .Median {
-            w.rate_in_full(g, weights, j, splitter, start, end, count)
+            w.rate_in_full(g, weights, j, splitter, several, start, end, count)
         } else if splitter == .Best {
             scan_thin(g, way, weights, w.total, room.along(w.trends, j), w.list[..count], n, mut w.bench)
         } else {
@@ -362,7 +370,7 @@ fn Grower.threshold_between(mut w: Grower, least: f32, most: f32) -> f64 {
 }
 
 /// Rates column `j`, whose `count` entries are in `list`, with its zeros. Medians need every row.
-fn Grower.rate_in_full(mut w: Grower, g: Goal, weights: [f64], j: u64, splitter: Splitter, start: u64, end: u64, count: u64) -> Found {
+fn Grower.rate_in_full(mut w: Grower, g: Goal, weights: [f64], j: u64, splitter: Splitter, several: [u64], start: u64, end: u64, count: u64) -> Found {
     let n = end - start
     let (least, most) = reach(w.list[..count], n)
     let values: Vec<f32> = Vec.filled(n, 0.0)
@@ -370,11 +378,11 @@ fn Grower.rate_in_full(mut w: Grower, g: Goal, weights: [f64], j: u64, splitter:
     if splitter == .Random {
         for k in 0..n { w.values[k] = values[k] }
         let one = Trial { feature: j, threshold: w.threshold_between(least, most), missing: 0, missing_left: false }
-        return w.attempt(g, weights, one, start, end)
+        return w.attempt(g, weights, one, several, start, end)
     }
     let line = [pack(values[k], w.order[start + k].to_u64()) for k in 0..n]
     sort_entries(mut line)
-    scan(g, w.way, weights, w.total, w.room.along(w.trends, j), line, w.rank, w.ranking[start..end], mut w.bench)
+    scan(g, w.way, weights, w.total, w.room.along(w.trends, j), line, w.rank, if g.outputs > 1 { several } else { w.ranking[start..end] }, mut w.bench)
 }
 
 /// Finds leaves in several trees at once. For sparse tables it only lays out the columns that the trees ask about.

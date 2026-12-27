@@ -58,7 +58,7 @@ pub fn export_text(t: Nodes, classes: [f64], style: TextStyle) -> str fails { sa
         out.push_str(dashes)
         if t.is_leaf(node) {
             let shares = t.values.row(node)
-            if classes.is_empty() { out.push_str(" value: [${std.text.fmt_f64_fixed_ties_even(shares[0], style.decimals)}]") }
+            if classes.is_empty() { out.push_str(" value: [${std.text.join([std.text.fmt_f64_fixed_ties_even(v, style.decimals) for v in shares], ", ")}]") }
             else {
                 if style.show_weights {
                     let weights = [std.text.fmt_f64_fixed_ties_even(v * t.weight[node], style.decimals) for v in shares]

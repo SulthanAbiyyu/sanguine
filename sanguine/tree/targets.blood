@@ -1,0 +1,76 @@
+namespace sanguine.tree
+
+/// A goal with a number in each column of `y`.
+pub fn numbers_goal(criterion: Criterion, y: sanguine.Matrix) -> Goal fails { sanguine.Error } {
+    if y.cols == 0 { fail .Empty }
+    Goal { criterion, classes: 0, codes: [], y: y.data.clone(), outputs: y.cols }
+}
+
+/// A goal with a class in each column of `y`, and the classes of each.
+pub fn classes_goal(criterion: Criterion, y: sanguine.Matrix) -> (Vec<Vec<f64>>, Goal) fails { sanguine.Error } {
+    if y.cols == 0 { fail .Empty }
+    let codes: Vec<u32> = Vec.filled(y.data.len(), 0)
+    let (classes, spans): (Vec<Vec<f64>>, Vec<u64>) = ([], [0])
+    for t in 0..y.cols {
+        let own = y.column(t)
+        let known = sanguine.labels.distinct(own)?
+        let from = spans[t]
+        let found = sanguine.labels.Encoder.new(known.clone()).encode(own)?
+        for i in 0..y.rows { codes[i * y.cols + t] = from.to_u32() + found[i] }
+        spans.push(from + known.len())
+        classes.push(known)
+    }
+    let all = spans[y.cols]
+    (classes, Goal { criterion, classes: all, codes, y: [], outputs: y.cols, spans })
+}
+
+/// The weights of the rows times those of their classes in every column of `y`.
+pub fn weights_of_targets(balance: sanguine.utils.ClassWeight, y: sanguine.Matrix, weights: [f64]) -> Vec<f64> fails { sanguine.Error } {
+    if balance is .Equal { return weights.to_vec() }
+    // Each target has classes of its own, so one list of weights cannot stand for all.
+    if balance is .Given(_) { if y.cols > 1 { fail .InvalidParameter { name: "class_weight" } } }
+    if !weights.is_empty() { sanguine.check_paired(y.rows, weights.len())? }
+    let out: Vec<f64> = if weights.is_empty() { Vec.filled(y.rows, 1.0) } else { weights.to_vec() }
+    for t in 0..y.cols {
+        let own = sanguine.utils.compute_sample_weight(balance, y.column(t))?
+        for i in 0..y.rows { out[i] *= own[i] }
+    }
+    out
+}
+
+/// Cuts the chances of all classes into one table per target.
+pub fn chances_by_target(all: sanguine.Matrix, classes: [Vec<f64>]) -> Vec<sanguine.Matrix> fails { sanguine.Error } {
+    let wide: u64 = 0
+    for own in classes { wide += own.len() }
+    if wide == 0 { fail .NotFitted }
+    if wide != all.cols { fail .Shape { expected: wide, actual: all.cols } }
+    let from: u64 = 0
+    let out: Vec<sanguine.Matrix> = []
+    for own in classes {
+        out.push(all.select_columns([from + c for c in 0..own.len()]))
+        from += own.len()
+    }
+    out
+}
+
+/// The likeliest class of each target, in a column each.
+pub fn leaders_by_target(all: sanguine.Matrix, classes: [Vec<f64>]) -> sanguine.Matrix fails { sanguine.Error } {
+    let parts = chances_by_target(all, classes)?
+    let out = sanguine.Matrix.zeros(all.rows, classes.len())
+    for t in 0..classes.len() {
+        let own = sanguine.scores.leaders(parts[t], classes[t])
+        for i in 0..all.rows { out.set(i, t, own[i]) }
+    }
+    out
+}
+
+/// The answers of a model for one target.
+pub fn only_target(all: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } {
+    if all.cols != 1 { fail .Shape { expected: 1, actual: all.cols } }
+    all.data.clone()
+}
+
+/// Fails unless a table has a chance for each of these classes, as it does for one target.
+pub fn check_chances(all: sanguine.Matrix, classes: [f64]) fails { sanguine.Error } {
+    if all.cols != classes.len() { fail .Shape { expected: classes.len(), actual: all.cols } }
+}

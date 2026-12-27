@@ -50,36 +50,34 @@ priv fn inner_seed(seed: u64) -> u32 {
     r.below(2147483647).to_u32()
 }
 
-priv fn grow_numbers<X: sanguine.Table>(x: X, y: [f64], weights: [f64], criterion: Criterion, limits: Limits, splitter: Splitter, seed: u64) -> Nodes needs { std.tasks.Tasks } fails { sanguine.Error } {
-    sanguine.check_paired(x.height(), y.len())?
+/// Checks everything, and grows a tree.
+priv fn grow_towards<X: sanguine.Table>(x: X, goal: Goal, weights: [f64], limits: Limits, splitter: Splitter, seed: u64) -> Nodes needs { std.tasks.Tasks } fails { sanguine.Error } {
+    sanguine.check_paired(x.height(), std.num.max(goal.y.len(), goal.codes.len()) / goal.outputs)?
     check_weights(x.height(), weights)?
     check_limits(limits)?
-    check_trends(limits, x.width(), 0)?
-    let goal = Goal { criterion, classes: 0, codes: [], y: y.to_vec() }
+    check_trends(limits, x.width(), goal.classes, goal.outputs)?
     check_goal(goal)?
     let columns = Columns.new(x)?
     if splitter == .Best { columns.sort() }
     grow(columns, goal, weights, limits, splitter, inner_seed(seed))
 }
 
-priv fn grow_classes<X: sanguine.Table>(x: X, y: [f64], weights: [f64], balance: sanguine.utils.ClassWeight, criterion: Criterion, limits: Limits, splitter: Splitter, seed: u64) -> (Vec<f64>, Nodes) needs { std.tasks.Tasks } fails { sanguine.Error } {
-    sanguine.check_paired(x.height(), y.len())?
+/// Grows a tree for a table with one column of numbers per target.
+priv fn grow_numbers<X: sanguine.Table>(x: X, y: sanguine.Matrix, weights: [f64], criterion: Criterion, limits: Limits, splitter: Splitter, seed: u64) -> Nodes needs { std.tasks.Tasks } fails { sanguine.Error } {
+    sanguine.check_paired(x.height(), y.rows)?
+    grow_towards(x, numbers_goal(criterion, y)?, weights, limits, splitter, seed)?
+}
+
+/// The same for classes. Gives those of each target too.
+priv fn grow_classes<X: sanguine.Table>(x: X, y: sanguine.Matrix, weights: [f64], balance: sanguine.utils.ClassWeight, criterion: Criterion, limits: Limits, splitter: Splitter, seed: u64) -> (Vec<Vec<f64>>, Nodes) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    sanguine.check_paired(x.height(), y.rows)?
     check_weights(x.height(), weights)?
-    check_limits(limits)?
-    if criterion != .Gini && criterion != .Entropy { fail .InvalidParameter { name: "criterion" } }
-    let classes = sanguine.labels.distinct(y)?
-    check_trends(limits, x.width(), classes.len())?
-    let codes = sanguine.labels.Encoder.new(classes.clone()).encode(y)?
-    let own = weights.to_vec()
-    if balance is .Equal {} else {
-        own = sanguine.utils.compute_sample_weight(balance, y)?
-        if !weights.is_empty() { for i in 0..own.len() { own[i] *= weights[i] } }
-    }
-    let columns = Columns.new(x)?
-    if splitter == .Best { columns.sort() }
-    let nodes = grow(columns, Goal { criterion, classes: classes.len(), codes, y: [] }, own, limits, splitter, inner_seed(seed))
+    let (classes, goal) = classes_goal(criterion, y)?
+    let nodes = grow_towards(x, goal, weights_of_targets(balance, y, weights)?, limits, splitter, seed)?
     (classes, nodes)
 }
+
+priv fn as_column(y: [f64]) -> sanguine.Matrix { sanguine.Matrix { rows: y.len(), cols: 1, data: y.to_vec() } }
 
 /// Predicts numbers by asking one question about one column at a time.
 /// sklearn: tree.DecisionTreeRegressor
@@ -94,10 +92,18 @@ pub struct DecisionTreeRegressor {
 
 /// `weights` may be empty. NaN stands for a missing value.
 pub fn DecisionTreeRegressor.fit<X: sanguine.Table>(mut m: DecisionTreeRegressor, x: X, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    m.nodes = grow_numbers(x, as_column(y), weights, m.criterion, m.limits, m.splitter, m.seed)?
+}
+
+/// The same for several targets, a column each. One tree learns them all.
+pub fn DecisionTreeRegressor.fit_targets<X: sanguine.Table>(mut m: DecisionTreeRegressor, x: X, y: sanguine.Matrix, weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
     m.nodes = grow_numbers(x, y, weights, m.criterion, m.limits, m.splitter, m.seed)?
 }
 
-pub fn DecisionTreeRegressor.predict<X: sanguine.Table>(m: DecisionTreeRegressor, x: X) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { m.nodes.predict(x)?.data.clone() }
+pub fn DecisionTreeRegressor.predict<X: sanguine.Table>(m: DecisionTreeRegressor, x: X) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { only_target(m.nodes.predict(x)?)? }
+
+/// A column per target.
+pub fn DecisionTreeRegressor.predict_targets<X: sanguine.Table>(m: DecisionTreeRegressor, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.nodes.predict(x)? }
 
 /// The leaf that each row ends up in.
 pub fn DecisionTreeRegressor.apply<X: sanguine.Table>(m: DecisionTreeRegressor, x: X) -> Vec<u32> needs { std.tasks.Tasks } fails { sanguine.Error } {
@@ -121,20 +127,42 @@ pub struct DecisionTreeClassifier {
     pub class_weight: sanguine.utils.ClassWeight = .Equal
     pub seed: u64 = 0
     pub classes: Vec<f64> = []
+    /// The classes of each target after `fit_targets`.
+    pub target_classes: Vec<Vec<f64>> = []
     pub nodes: Nodes = Nodes {}
 }
 
 /// `weights` may be empty. NaN stands for a missing value.
 pub fn DecisionTreeClassifier.fit<X: sanguine.Table>(mut m: DecisionTreeClassifier, x: X, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (classes, nodes) = grow_classes(x, as_column(y), weights, m.class_weight, m.criterion, m.limits, m.splitter, m.seed)?
+    m.classes = classes[0].clone()
+    m.target_classes = []
+    m.nodes = nodes
+}
+
+/// The same for several targets, a column each. One tree learns them all, and `predict_proba` gives the chances
+/// for all of them side by side.
+pub fn DecisionTreeClassifier.fit_targets<X: sanguine.Table>(mut m: DecisionTreeClassifier, x: X, y: sanguine.Matrix, weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let (classes, nodes) = grow_classes(x, y, weights, m.class_weight, m.criterion, m.limits, m.splitter, m.seed)?
-    m.classes = classes
+    m.classes = []
+    m.target_classes = classes
     m.nodes = nodes
 }
 
 /// The share of each class among the training rows of the same leaf.
 pub fn DecisionTreeClassifier.predict_proba<X: sanguine.Table>(m: DecisionTreeClassifier, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.nodes.predict(x)? }
 
-pub fn DecisionTreeClassifier.predict<X: sanguine.Table>(m: DecisionTreeClassifier, x: X) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.scores.leaders(m.predict_proba(x)?, m.classes) }
+pub fn DecisionTreeClassifier.predict<X: sanguine.Table>(m: DecisionTreeClassifier, x: X) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let chances = m.predict_proba(x)?
+    check_chances(chances, m.classes)?
+    sanguine.scores.leaders(chances, m.classes)
+}
+
+/// The chances of the classes of each target.
+pub fn DecisionTreeClassifier.predict_proba_targets<X: sanguine.Table>(m: DecisionTreeClassifier, x: X) -> Vec<sanguine.Matrix> needs { std.tasks.Tasks } fails { sanguine.Error } { chances_by_target(m.predict_proba(x)?, m.target_classes)? }
+
+/// A column per target.
+pub fn DecisionTreeClassifier.predict_targets<X: sanguine.Table>(m: DecisionTreeClassifier, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { leaders_by_target(m.predict_proba(x)?, m.target_classes)? }
 
 /// The leaf that each row ends up in.
 pub fn DecisionTreeClassifier.apply<X: sanguine.Table>(m: DecisionTreeClassifier, x: X) -> Vec<u32> needs { std.tasks.Tasks } fails { sanguine.Error } {
@@ -161,10 +189,18 @@ pub struct ExtraTreeRegressor {
 
 /// `weights` may be empty. NaN stands for a missing value.
 pub fn ExtraTreeRegressor.fit<X: sanguine.Table>(mut m: ExtraTreeRegressor, x: X, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    m.nodes = grow_numbers(x, as_column(y), weights, m.criterion, m.limits, m.splitter, m.seed)?
+}
+
+/// The same for several targets, a column each. One tree learns them all.
+pub fn ExtraTreeRegressor.fit_targets<X: sanguine.Table>(mut m: ExtraTreeRegressor, x: X, y: sanguine.Matrix, weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
     m.nodes = grow_numbers(x, y, weights, m.criterion, m.limits, m.splitter, m.seed)?
 }
 
-pub fn ExtraTreeRegressor.predict<X: sanguine.Table>(m: ExtraTreeRegressor, x: X) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { m.nodes.predict(x)?.data.clone() }
+pub fn ExtraTreeRegressor.predict<X: sanguine.Table>(m: ExtraTreeRegressor, x: X) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { only_target(m.nodes.predict(x)?)? }
+
+/// A column per target.
+pub fn ExtraTreeRegressor.predict_targets<X: sanguine.Table>(m: ExtraTreeRegressor, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.nodes.predict(x)? }
 
 /// The leaf that each row ends up in.
 pub fn ExtraTreeRegressor.apply<X: sanguine.Table>(m: ExtraTreeRegressor, x: X) -> Vec<u32> needs { std.tasks.Tasks } fails { sanguine.Error } {
@@ -189,20 +225,42 @@ pub struct ExtraTreeClassifier {
     pub class_weight: sanguine.utils.ClassWeight = .Equal
     pub seed: u64 = 0
     pub classes: Vec<f64> = []
+    /// The classes of each target after `fit_targets`.
+    pub target_classes: Vec<Vec<f64>> = []
     pub nodes: Nodes = Nodes {}
 }
 
 /// `weights` may be empty. NaN stands for a missing value.
 pub fn ExtraTreeClassifier.fit<X: sanguine.Table>(mut m: ExtraTreeClassifier, x: X, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (classes, nodes) = grow_classes(x, as_column(y), weights, m.class_weight, m.criterion, m.limits, m.splitter, m.seed)?
+    m.classes = classes[0].clone()
+    m.target_classes = []
+    m.nodes = nodes
+}
+
+/// The same for several targets, a column each. One tree learns them all, and `predict_proba` gives the chances
+/// for all of them side by side.
+pub fn ExtraTreeClassifier.fit_targets<X: sanguine.Table>(mut m: ExtraTreeClassifier, x: X, y: sanguine.Matrix, weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let (classes, nodes) = grow_classes(x, y, weights, m.class_weight, m.criterion, m.limits, m.splitter, m.seed)?
-    m.classes = classes
+    m.classes = []
+    m.target_classes = classes
     m.nodes = nodes
 }
 
 /// The share of each class among the training rows of the same leaf.
 pub fn ExtraTreeClassifier.predict_proba<X: sanguine.Table>(m: ExtraTreeClassifier, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.nodes.predict(x)? }
 
-pub fn ExtraTreeClassifier.predict<X: sanguine.Table>(m: ExtraTreeClassifier, x: X) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.scores.leaders(m.predict_proba(x)?, m.classes) }
+pub fn ExtraTreeClassifier.predict<X: sanguine.Table>(m: ExtraTreeClassifier, x: X) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let chances = m.predict_proba(x)?
+    check_chances(chances, m.classes)?
+    sanguine.scores.leaders(chances, m.classes)
+}
+
+/// The chances of the classes of each target.
+pub fn ExtraTreeClassifier.predict_proba_targets<X: sanguine.Table>(m: ExtraTreeClassifier, x: X) -> Vec<sanguine.Matrix> needs { std.tasks.Tasks } fails { sanguine.Error } { chances_by_target(m.predict_proba(x)?, m.target_classes)? }
+
+/// A column per target.
+pub fn ExtraTreeClassifier.predict_targets<X: sanguine.Table>(m: ExtraTreeClassifier, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { leaders_by_target(m.predict_proba(x)?, m.target_classes)? }
 
 /// The leaf that each row ends up in.
 pub fn ExtraTreeClassifier.apply<X: sanguine.Table>(m: ExtraTreeClassifier, x: X) -> Vec<u32> needs { std.tasks.Tasks } fails { sanguine.Error } {
