@@ -194,17 +194,23 @@ priv fn size_at(w: [f64], places: [u64]) -> f64 {
 
 /// `dot_at` for two rows at once, which wait for memory together.
 priv fn dot_both(a: [f64], a_at: [u64], b: [f64], b_at: [u64], w: [f64]) -> (f64, f64) {
-    let both = std.num.min(a.len(), b.len()) & ~1
-    let (a0, a1, b0, b1) = (0.0f64, 0.0f64, 0.0f64, 0.0f64)
+    let both = std.num.min(a.len(), b.len()) & ~3
+    let (a0, a1, a2, a3) = (0.0f64, 0.0f64, 0.0f64, 0.0f64)
+    let (b0, b1, b2, b3) = (0.0f64, 0.0f64, 0.0f64, 0.0f64)
     let k: u64 = 0
     while k < both {
-        a0 += a[k] * w[a_at[k]]
-        b0 += b[k] * w[b_at[k]]
-        a1 += a[k + 1] * w[a_at[k + 1]]
-        b1 += b[k + 1] * w[b_at[k + 1]]
-        k += 2
+        let (u, u_at, v, v_at) = (a[k..][..4], a_at[k..][..4], b[k..][..4], b_at[k..][..4])
+        a0 = u[0].fma(w[u_at[0]], a0)
+        b0 = v[0].fma(w[v_at[0]], b0)
+        a1 = u[1].fma(w[u_at[1]], a1)
+        b1 = v[1].fma(w[v_at[1]], b1)
+        a2 = u[2].fma(w[u_at[2]], a2)
+        b2 = v[2].fma(w[v_at[2]], b2)
+        a3 = u[3].fma(w[u_at[3]], a3)
+        b3 = v[3].fma(w[v_at[3]], b3)
+        k += 4
     }
-    (a0 + a1 + sanguine.kernel.dot_at(a[both..], a_at[both..], w), b0 + b1 + sanguine.kernel.dot_at(b[both..], b_at[both..], w))
+    (a0 + a1 + (a2 + a3) + sanguine.kernel.dot_at(a[both..], a_at[both..], w), b0 + b1 + (b2 + b3) + sanguine.kernel.dot_at(b[both..], b_at[both..], w))
 }
 
 /// How much slower the intercept moves with sparse tables, where it would swing too far. The same as in

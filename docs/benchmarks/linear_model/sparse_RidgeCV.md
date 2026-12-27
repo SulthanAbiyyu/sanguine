@@ -10,8 +10,8 @@ blood: 0.0.23
 scikit_learn: 1.10.0
 numpy: 2.5.5
 tolerance: 1e-06
-max_abs_error: 2.42e-13
-max_rel_error: 1.96e-13
+max_abs_error: 2.45e-13
+max_rel_error: 1.99e-13
 heap_allocs_per_run: 362
 heap_bytes_per_run: 22182288
 ---
@@ -24,9 +24,9 @@ heap_bytes_per_run: 22182288
 
 | impl | runs | wall_ms_median | wall_ms_min | wall_ms_p95 | cpu_ms | cpu_util_pct | minstructions | mcycles | peak_rss_mib | work_rss_mib |
 |---|---|---|---|---|---|---|---|---|---|---|
-| sanguine | 15 | 20.7812 | 19.5737 | 21.4079 | 20.8536 | 100.479 | 248.523 | 48.637 | 17.2656 | 2.9375 |
-| sklearn | 7 | 45.1193 | 44.6938 | 46.2845 | 14.4555 | 31.8807 | 471.311 | 142.833 | 171.016 | 24.25 |
-| sklearn_1t | 8 | 41.7582 | 40.8413 | 43.2899 | 0 | 0 | 467.123 | 140.58 | 170.906 | 24.1406 |
+| sanguine | 29 | 10.3853 | 10.329 | 10.8848 | 10.506 | 99.988 | 195.828 | 41.3704 | 17.375 | 3.03125 |
+| sklearn | 8 | 40.8728 | 39.8218 | 42.0412 | 36.966 | 90.3948 | 496.396 | 152.349 | 172.859 | 24.7344 |
+| sklearn_1t | 8 | 40.226 | 39.591 | 41.1302 | 35.7338 | 88.7709 | 473.839 | 147.928 | 172.469 | 24.3594 |
 
 ## Ratios
 
@@ -34,8 +34,8 @@ Above 1 means sanguine used less.
 
 | metric | sklearn_over_sanguine | sklearn_1t_over_sanguine |
 |---|---|---|
-| wall_ms_median | 2.17116 | 2.00942 |
-| cpu_ms | 0.693191 | 0 |
-| minstructions | 1.89645 | 1.8796 |
-| peak_rss_mib | 9.90498 | 9.89864 |
-| work_rss_mib | 8.25532 | 8.21809 |
+| wall_ms_median | 3.93563 | 3.87335 |
+| cpu_ms | 3.51855 | 3.40126 |
+| minstructions | 2.53485 | 2.41966 |
+| peak_rss_mib | 9.94874 | 9.92626 |
+| work_rss_mib | 8.15979 | 8.03608 |
