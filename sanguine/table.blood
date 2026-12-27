@@ -27,7 +27,8 @@ pub trait Table {
     fn add_lines(x: Self, from: u64, coef: [f64], mut out: [f64]);
     /// Adds `scale[k]` times row `from + k` to `out`, for every k.
     fn gather(x: Self, from: u64, scale: [f64], mut out: [f64]);
-    /// Adds `scale` times the product of every two values of row `i` to the square `out`.
+    /// Adds `scale` times the product of every two values of row `i` to the square `out`, on and right of its
+    /// diagonal. `row_squares` fills in the other half.
     fn add_square(x: Self, i: u64, scale: f64, mut out: [f64]);
     /// The sum of `sizes[i] (x[i, j] - center[j])^2` over the rows, for every column.
     fn spread(x: Self, sizes: [f64], center: [f64]) -> Vec<f64>;
@@ -81,7 +82,7 @@ impl Table for Matrix {
     fn gather(x: Matrix, from: u64, scale: [f64], mut out: [f64]) { kernel.add_rows(mut out, x.data[from * x.cols..][..scale.len() * x.cols], scale) }
     fn add_square(x: Matrix, i: u64, scale: f64, mut out: [f64]) {
         let row = x.row(i)
-        for j in 0..x.cols { kernel.add_scaled(mut out[j * x.cols..][..x.cols], scale * row[j], row) }
+        for j in 0..x.cols { kernel.add_scaled(mut out[j * x.cols + j..][..x.cols - j], scale * row[j], row[j..]) }
     }
     fn spread(x: Matrix, sizes: [f64], center: [f64]) -> Vec<f64> {
         let out: Vec<f64> = Vec.filled(x.cols, 0.0)
@@ -191,7 +192,14 @@ impl Table for Sparse {
         for r in 0..scale.len() { x.add_row(from + r, scale[r], mut out) }
     }
     fn add_square(x: Sparse, i: u64, scale: f64, mut out: [f64]) {
-        for k in x.starts[i]..x.starts[i + 1] { x.add_row(i, scale * x.values[k], mut out[x.places[k] * x.cols..][..x.cols]) }
+        let (places, values) = (x.row_places(i), x.row_values(i))
+        let rises = true
+        for k in 1..places.len() { rises = rises && places[k - 1] < places[k] }
+        for k in 0..places.len() {
+            let from = places[k] * x.cols
+            if rises { kernel.add_at(mut out[from..][..x.cols], scale * values[k], values[k..], places[k..]) }
+            else { for l in 0..places.len() { if places[l] >= places[k] { out[from + places[l]] += scale * values[k] * values[l] } } }
+        }
     }
     fn spread(x: Sparse, sizes: [f64], center: [f64]) -> Vec<f64> {
         // As if every value were zero, and then what those that are not change.
@@ -337,6 +345,13 @@ pub fn with_zeros<X: Table>(x: X) -> Matrix {
     let out = Matrix.zeros(x.height(), x.width())
     for i in 0..out.rows { x.add_row(i, 1.0, mut out.data[i * out.cols..][..out.cols]) }
     out
+}
+
+/// Adds `x^T x` to the square `out`, with row `i` counted `weights[i]` times, or once without weights.
+pub fn row_squares<X: Table>(x: X, weights: [f64], mut out: [f64]) {
+    let p = x.width()
+    for i in 0..x.height() { x.add_square(i, if weights.is_empty() { 1.0 } else { weights[i] }, mut out) }
+    for i in 0..p { for j in i + 1..p { out[j * p + i] = out[i * p + j] } }
 }
 
 /// The mean and the variance of every column.

@@ -121,7 +121,7 @@ priv fn measure<X: sanguine.Table>(x: X, y: Vec<Vec<f64>>, weights: [f64], inter
     let gram: Vec<f64> = Vec.filled(n * n, 0.0)
     let products: Vec<Vec<f64>> = [Vec.filled(n, 0.0) for _ in y]
     if !x.full() {
-        for i in 0..rows { x.add_square(i, if weights.is_empty() { 1.0 } else { weights[i] }, mut gram) }
+        sanguine.row_squares(x, weights, mut gram)
         for t in 0..y.len() { x.gather(0, [(y[t][i] - y_mean[t]) * (if weights.is_empty() { 1.0 } else { weights[i] }) for i in 0..rows], mut products[t]) }
         let total = if weights.is_empty() { rows.to_f64() } else { sanguine.kernel.sum(weights) }
         for i in 0..n { sanguine.kernel.add_scaled(mut gram[i * n..][..n], -total * x_mean[i], x_mean) }
