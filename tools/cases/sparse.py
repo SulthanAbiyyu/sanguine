@@ -557,3 +557,9 @@ def sparse_BisectingKMeans():
 def sparse_TruncatedSVD():
     x, _ = thin(20_000, 5_000, 50, 5)
     return lambda: (lambda m: [*m.singular_values_, *m.explained_variance_ratio_])(decomposition.TruncatedSVD(10, random_state=0).fit(x))
+
+
+@case("20000 rows, 5000 columns, 50 values a row", features=['decomposition.NMF'], tolerance=1e-06)
+def sparse_NMF():
+    x, _ = thin(20_000, 5_000, 50, 5)
+    return lambda: decomposition.NMF(10, max_iter=50, random_state=0).fit(x).components_

@@ -25,3 +25,15 @@ test "TruncatedSVD learns the same from a sparse table" {
         }
     }
 }
+
+test "NMF learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few) = holes()
+        for m in [NMF { count: .Some(4), max_rounds: 30 }, NMF { count: .Some(3), start: .Random, shuffle: true, alpha_w: 0.001, l1_ratio: 0.5, max_rounds: 20 }, NMF { count: .Some(4), solver: .Multiplicative, max_rounds: 25 }, NMF { count: .Some(3), solver: .Multiplicative, beta: 1.0, max_rounds: 25 }, NMF { count: .Some(3), solver: .Multiplicative, beta: 0.5, max_rounds: 12, alpha_w: 0.001 }, NMF { count: .Some(3), solver: .Multiplicative, beta: 1.5, max_rounds: 12 }, NMF { count: .Some(3), solver: .Multiplicative, beta: 2.5, max_rounds: 12 }] {
+            let (full, thin) = (m.clone(), m.clone())
+            assert alike(full.fit_transform(x)?.data, thin.fit_transform(few)?.data)
+            assert alike(full.components.data, thin.components.data) && alike([full.error], [thin.error]) && full.rounds == thin.rounds
+            assert alike(full.transform(x)?.data, thin.transform(few)?.data)
+        }
+    }
+}
