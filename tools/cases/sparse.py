@@ -1129,3 +1129,9 @@ def sparse_ColumnTransformer():
 def sparse_DummyClassifier():
     x, y = thin(20_000, 5_000, 50, 5)
     return lambda: dummy.DummyClassifier(strategy='stratified', random_state=0).fit(x, y).predict_proba(x)
+
+
+@case("20000 rows, 5000 columns, 50 values a row", features=['dummy.DummyRegressor'], tolerance=0)
+def sparse_DummyRegressor():
+    x, y = thin(20_000, 5_000, 50, 5)
+    return lambda: dummy.DummyRegressor(strategy='median').fit(x, y).predict(x)
