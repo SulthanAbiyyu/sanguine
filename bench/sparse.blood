@@ -1,5 +1,13 @@
 namespace bench
 
+/// `thin`, and a target that depends on every value.
+fn thin_line(rows: u64, cols: u64, few: u64) -> (sanguine.Sparse, Vec<f64>) {
+    let (x, _) = thin(rows, cols, few, 5)
+    let coef = [(j % 7).to_f64() - 3.0 for j in 0..cols]
+    let y = [sanguine.kernel.dot_at(x.row_values(i), x.row_places(i), coef) + (i % 11).to_f64() for i in 0..rows]
+    (x, y)
+}
+
 /// A table with `few` values per row, spread over all columns, and a class for every row.
 fn thin(rows: u64, cols: u64, few: u64, classes: u64) -> (sanguine.Sparse, Vec<f64>) {
     let r = sanguine.random.State.seeded(0)
@@ -28,4 +36,11 @@ fn sparse_BernoulliNB(mut c: Case) needs { sanguine.linalg.Products } fails { sa
     c.run() { let m = sanguine.naive_bayes.BernoulliNB {}
  m.fit(x, y, [])?
  m.predict_proba(x)?.data.clone() }?
+}
+
+fn sparse_ElasticNet(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(10_000, 2_000, 40)
+    c.run() { let m = sanguine.linear_model.ElasticNet { alpha: 0.05, tolerance: 1e-8 }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
 }

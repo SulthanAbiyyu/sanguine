@@ -15,6 +15,18 @@ pub trait Table {
     fn full(x: Self) -> bool;
     /// Adds the product of row `i` with a table to `out`, for `many` columns of that table.
     fn mix(x: Self, i: u64, by: [f64], many: u64, mut out: [f64]);
+    /// Adds the products of the rows from `from` on with `coef` to `out`.
+    fn add_lines(x: Self, from: u64, coef: [f64], mut out: [f64]);
+    /// Adds `scale[k]` times row `from + k` to `out`, for every k.
+    fn gather(x: Self, from: u64, scale: [f64], mut out: [f64]);
+    /// Adds `scale` times the product of every two values of row `i` to the square `out`.
+    fn add_square(x: Self, i: u64, scale: f64, mut out: [f64]);
+    /// The sum of `sizes[i] (x[i, j] - center[j])^2` over the rows, for every column.
+    fn spread(x: Self, sizes: [f64], center: [f64]) -> Vec<f64>;
+    /// The columns as rows, with row `i` times `scale[i]`.
+    fn flipped(x: Self, scale: [f64]) -> Sparse;
+    /// The given rows, in the given order.
+    fn pick_rows(x: Self, rows: [u64]) -> Self;
     /// 1 where a value is above the limit, and 0 elsewhere.
     fn above(x: Self, limit: f64) -> Self fails { Error };
 }
@@ -30,6 +42,22 @@ impl Table for Matrix {
         let row = x.row(i)
         for j in 0..x.cols { kernel.add_scaled(mut out, row[j], by[j * many..][..many]) }
     }
+    fn add_lines(x: Matrix, from: u64, coef: [f64], mut out: [f64]) { kernel.add_lines(mut out, x.data[from * x.cols..][..out.len() * x.cols], coef) }
+    fn gather(x: Matrix, from: u64, scale: [f64], mut out: [f64]) { kernel.add_rows(mut out, x.data[from * x.cols..][..scale.len() * x.cols], scale) }
+    fn add_square(x: Matrix, i: u64, scale: f64, mut out: [f64]) {
+        let row = x.row(i)
+        for j in 0..x.cols { kernel.add_scaled(mut out[j * x.cols..][..x.cols], scale * row[j], row) }
+    }
+    fn spread(x: Matrix, sizes: [f64], center: [f64]) -> Vec<f64> {
+        let out: Vec<f64> = Vec.filled(x.cols, 0.0)
+        for i in 0..x.rows {
+            let row = x.row(i)
+            for j in 0..x.cols { out[j] += sizes[i] * (row[j] - center[j]) * (row[j] - center[j]) }
+        }
+        out
+    }
+    fn flipped(x: Matrix, scale: [f64]) -> Sparse { Sparse.from_dense(x).flipped(scale) }
+    fn pick_rows(x: Matrix, rows: [u64]) -> Matrix { x.select_rows(rows) }
     fn above(x: Matrix, limit: f64) -> Matrix fails { Error } { Matrix { rows: x.rows, cols: x.cols, data: [if v > limit { 1.0 } else { 0.0 } for v in x.data] } }
 }
 
@@ -54,6 +82,49 @@ impl Table for Sparse {
     fn full(_x: Sparse) -> bool { false }
     fn mix(x: Sparse, i: u64, by: [f64], many: u64, mut out: [f64]) {
         for k in x.starts[i]..x.starts[i + 1] { kernel.add_scaled(mut out, x.values[k], by[x.places[k] * many..][..many]) }
+    }
+    fn add_lines(x: Sparse, from: u64, coef: [f64], mut out: [f64]) {
+        for r in 0..out.len() {
+            let (start, end) = (x.starts[from + r], x.starts[from + r + 1])
+            out[r] += kernel.dot_at(x.values[start..end], x.places[start..end], coef)
+        }
+    }
+    fn gather(x: Sparse, from: u64, scale: [f64], mut out: [f64]) {
+        for r in 0..scale.len() { x.add_row(from + r, scale[r], mut out) }
+    }
+    fn add_square(x: Sparse, i: u64, scale: f64, mut out: [f64]) {
+        for k in x.starts[i]..x.starts[i + 1] { x.add_row(i, scale * x.values[k], mut out[x.places[k] * x.cols..][..x.cols]) }
+    }
+    fn spread(x: Sparse, sizes: [f64], center: [f64]) -> Vec<f64> {
+        // As if every value were zero, and then what those that are not change.
+        let total = kernel.sum(sizes)
+        let out = [total * c * c for c in center]
+        for i in 0..x.rows {
+            for k in x.starts[i]..x.starts[i + 1] {
+                let (j, v) = (x.places[k], x.values[k])
+                out[j] += sizes[i] * v * (v - 2.0 * center[j])
+            }
+        }
+        [std.f64.max(v, 0.0) for v in out]
+    }
+    fn flipped(x: Sparse, scale: [f64]) -> Sparse {
+        let out = x.transpose()
+        for k in 0..out.values.len() { out.values[k] *= scale[out.places[k]] }
+        out
+    }
+    fn pick_rows(x: Sparse, rows: [u64]) -> Sparse {
+        let starts: Vec<u64> = [0]
+        let count: u64 = 0
+        for i in rows {
+            count += x.starts[i + 1] - x.starts[i]
+            starts.push(count)
+        }
+        let (places, values): (Vec<u64>, Vec<f64>) = (Vec.filled(count, 0), Vec.filled(count, 0.0))
+        for r in 0..rows.len() {
+            std.slice.copy_from(mut places[starts[r]..starts[r + 1]], x.row_places(rows[r]))
+            std.slice.copy_from(mut values[starts[r]..starts[r + 1]], x.row_values(rows[r]))
+        }
+        Sparse { rows: rows.len(), cols: x.cols, starts, places, values }
     }
     /// Fails below zero, where the values that are not stored would count as well.
     fn above(x: Sparse, limit: f64) -> Sparse fails { Error } {

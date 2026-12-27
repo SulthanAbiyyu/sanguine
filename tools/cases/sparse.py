@@ -1,7 +1,7 @@
 """Models that take tables without their zeros."""
 import numpy as np
 from scipy.sparse import csr_matrix
-from sklearn import naive_bayes
+from sklearn import linear_model, naive_bayes
 
 from cases import case
 
@@ -14,6 +14,11 @@ def thin(rows, cols, few, classes):
     values = np.ceil(size * (2 + (k // few % classes + places) % 5))
     x = csr_matrix((values, places.astype(np.int32), np.arange(rows + 1, dtype=np.int32) * few), shape=(rows, cols))
     return x, (np.arange(rows) % classes).astype(float)
+
+
+def thin_line(rows, cols, few):
+    x, _ = thin(rows, cols, few, 5)
+    return x, x @ (np.arange(cols) % 7 - 3.0) + np.arange(rows) % 11
 
 
 @case("20000 rows, 5000 columns, 50 values a row, 5 classes", features=['naive_bayes.MultinomialNB'], tolerance=1e-10)
@@ -32,3 +37,9 @@ def sparse_ComplementNB():
 def sparse_BernoulliNB():
     x, y = thin(20_000, 5_000, 50, 5)
     return lambda: naive_bayes.BernoulliNB().fit(x, y).predict_proba(x)
+
+
+@case("10000 rows, 2000 columns, 40 values a row", features=['linear_model.ElasticNet'], tolerance=1e-5)
+def sparse_ElasticNet():
+    x, y = thin_line(10_000, 2_000, 40)
+    return lambda: linear_model.ElasticNet(alpha=0.05, tol=1e-8).fit(x, y).predict(x)

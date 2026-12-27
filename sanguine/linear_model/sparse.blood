@@ -16,37 +16,88 @@ priv struct Quadratic {
     x_mean: Vec<f64>
     y_mean: Vec<f64>
     rows: f64
+    /// Row j is column j of `x` times `roots`, without the zeros and without taking off the mean. Takes the
+    /// place of `lines` when it has any rows.
+    columns: sanguine.Sparse = sanguine.Sparse { rows: 0, cols: 0, starts: [0], places: [], values: [] }
+    /// Root of the weight of every row, for `columns`.
+    roots: Vec<f64> = []
+}
+
+/// Residuals. With `columns`, `shift` times the roots has to be added to `at`, which saves touching every row
+/// each time that the mean of a column plays a role.
+priv struct Left {
+    at: Vec<f64>
+    shift: f64 = 0.0
+}
+
+/// The product of column `j` with the residuals.
+priv fn Quadratic.slope(q: Quadratic, j: u64, left: Left) -> f64 {
+    if q.columns.rows == 0 { return sanguine.kernel.dot(q.lines[j * q.len..][..q.len], left.at) }
+    // The residuals add up to zero, so the mean of the column does nothing here.
+    sanguine.kernel.dot_at(q.columns.row_values(j), q.columns.row_places(j), left.at) + left.shift * q.x_mean[j] * q.rows
+}
+
+/// Adds `by` times column `j` to the residuals.
+priv fn Quadratic.move_along(q: Quadratic, j: u64, by: f64, mut left: Left) {
+    if q.columns.rows == 0 {
+        sanguine.kernel.add_scaled(mut left.at, by, q.lines[j * q.len..][..q.len])
+        return
+    }
+    q.columns.add_row(j, by, mut left.at)
+    left.shift -= by * q.x_mean[j]
 }
 
 /// Weights are scaled to a mean of 1.
-priv fn describe(x: sanguine.Matrix, y: Vec<Vec<f64>>, weights: [f64], intercept: bool) -> Quadratic needs { sanguine.linalg.Products } fails { sanguine.Error } {
-    if x.cols == 0 { fail .Empty }
-    let rows = x.rows.to_f64()
+priv fn describe<X: sanguine.Table>(x: X, y: Vec<Vec<f64>>, weights: [f64], intercept: bool) -> Quadratic needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (n, p) = (x.height(), x.width())
+    if p == 0 { fail .Empty }
+    let rows = n.to_f64()
     let even: Vec<f64> = []
     if !weights.is_empty() {
-        check_weights(x.rows, weights)?
+        check_weights(n, weights)?
         let total = sanguine.kernel.sum(weights)
         even = [w * rows / total for w in weights]
     }
-    if x.cols <= x.rows {
+    if p <= n && (x.full() || p <= 500) {
         let m = measure(x, y, even, intercept)?
         let y_square: f64 = 0.0
         for t in 0..y.len() {
-            for i in 0..x.rows {
+            for i in 0..n {
                 let v = y[t][i] - m.y_mean[t]
                 y_square += v * v * (if even.is_empty() { 1.0 } else { even[i] })
             }
         }
-        let squares = [m.gram[j * x.cols + j] for j in 0..x.cols]
-        return Quadratic { lines: m.gram.clone(), len: x.cols, compact: true, squares, products: m.products.clone(), y: [], y_square, x_mean: m.x_mean.clone(), y_mean: m.y_mean.clone(), rows }
+        let squares = [m.gram[j * p + j] for j in 0..p]
+        return Quadratic { lines: m.gram.clone(), len: p, compact: true, squares, products: m.products.clone(), y: [], y_square, x_mean: m.x_mean.clone(), y_mean: m.y_mean.clone(), rows }
     }
+    if !x.full() { return describe_thin(x, y, even, intercept)? }
     let ready = prepare(x, y, even, intercept)?
-    let lines = sanguine.linalg.flip(ready.x.data, x.rows, x.cols)
+    let lines = sanguine.linalg.flip(ready.x.data, n, p)
     let y_square: f64 = 0.0
     for target in ready.y { y_square += sanguine.kernel.dot(target, target) }
-    let squares = [sanguine.kernel.dot(lines[j * x.rows..][..x.rows], lines[j * x.rows..][..x.rows]) for j in 0..x.cols]
-    let products = [[sanguine.kernel.dot(lines[j * x.rows..][..x.rows], target) for j in 0..x.cols] for target in ready.y]
-    Quadratic { lines, len: x.rows, compact: false, squares, products, y: ready.y.clone(), y_square, x_mean: ready.x_mean.clone(), y_mean: ready.y_mean.clone(), rows }
+    let squares = [sanguine.kernel.dot(lines[j * n..][..n], lines[j * n..][..n]) for j in 0..p]
+    let products = [[sanguine.kernel.dot(lines[j * n..][..n], target) for j in 0..p] for target in ready.y]
+    Quadratic { lines, len: n, compact: false, squares, products, y: ready.y.clone(), y_square, x_mean: ready.x_mean.clone(), y_mean: ready.y_mean.clone(), rows }
+}
+
+/// `describe` for many columns that are mostly zeros. `weights` add up to the number of rows.
+priv fn describe_thin<X: sanguine.Table>(x: X, y: Vec<Vec<f64>>, weights: [f64], intercept: bool) -> Quadratic fails { sanguine.Error } {
+    let n = x.height()
+    x.check()?
+    for target in y {
+        sanguine.check_paired(n, target.len())?
+        if !sanguine.kernel.all_finite(target) { fail .NonFinite }
+    }
+    let roots: Vec<f64> = if weights.is_empty() { Vec.filled(n, 1.0) } else { [w.sqrt() for w in weights] }
+    let x_mean = if intercept { column_means(x, weights) } else { Vec.filled(x.width(), 0.0) }
+    let y_mean = [if intercept { sanguine.kernel.mean(target, weights) } else { 0.0 } for target in y]
+    let columns = x.flipped(roots)
+    let ready = [[(y[t][i] - y_mean[t]) * roots[i] for i in 0..n] for t in 0..y.len()]
+    let y_square: f64 = 0.0
+    for target in ready { y_square += sanguine.kernel.dot(target, target) }
+    let squares = [sanguine.kernel.dot(columns.row_values(j), columns.row_values(j)) - n.to_f64() * x_mean[j] * x_mean[j] for j in 0..x.width()]
+    let products = [[sanguine.kernel.dot_at(columns.row_values(j), columns.row_places(j), target) for j in 0..x.width()] for target in ready]
+    Quadratic { lines: [], len: n, compact: false, squares: [std.f64.max(v, 0.0) for v in squares], products, y: ready, y_square, x_mean, y_mean, rows: n.to_f64(), columns, roots }
 }
 
 /// Mean squared error of the model with `coef`, a row per column of `x` and a column per target, that was
@@ -57,18 +108,19 @@ priv fn mean_error(q: Quadratic, coef: [f64], fitted: Quadratic) -> f64 {
     let sum: f64 = 0.0
     for t in 0..targets {
         let offset = q.y_mean[t] - fitted.y_mean[t]
-        let left: Vec<f64> = if q.compact { [-2.0 * v for v in q.products[t]] } else { q.y[t].clone() }
+        let left = Left { at: if q.compact { [-2.0 * v for v in q.products[t]] } else { q.y[t].clone() } }
         for j in 0..cols {
             let w = coef[j * targets + t]
             if w == 0.0 { continue }
             offset -= w * (q.x_mean[j] - fitted.x_mean[j])
-            sanguine.kernel.add_scaled(mut left, if q.compact { w } else { -w }, q.lines[j * q.len..][..q.len])
+            q.move_along(j, if q.compact { w } else { -w }, mut left)
         }
         sum += q.rows * offset * offset
         if q.compact {
-            for j in 0..cols { sum += coef[j * targets + t] * left[j] }
+            for j in 0..cols { sum += coef[j * targets + t] * left.at[j] }
         } else {
-            sum += sanguine.kernel.dot(left, left)
+            if left.shift != 0.0 { sanguine.kernel.add_scaled(mut left.at, left.shift, q.roots) }
+            sum += sanguine.kernel.dot(left.at, left.at)
         }
     }
     if q.compact { sum += q.y_square }
@@ -80,12 +132,12 @@ priv struct Descent {
     /// Row j holds the coefficients of column j for all targets.
     coef: Vec<f64>
     /// For every target the residuals, or `x^T` times them when compact.
-    left: Vec<Vec<f64>>
+    left: Vec<Left>
 }
 
 priv fn Descent.start(q: Quadratic) -> Descent {
     let targets = q.products.len()
-    let left = if q.compact { q.products.clone() } else { q.y.clone() }
+    let left = [Left { at: line.clone() } for line in if q.compact { q.products.view_of() } else { q.y.view_of() }]
     Descent { coef: Vec.filled(q.squares.len() * targets, 0.0), left }
 }
 
@@ -107,10 +159,9 @@ priv fn Descent.run(mut d: Descent, q: Quadratic, l1: f64, l2: f64, limits: Limi
                 for t in 0..targets { used = used || d.coef[row + t] != 0.0 }
                 if !used { continue }
             }
-            let line = q.lines[j * q.len..][..q.len]
             let norm: f64 = 0.0
             for t in 0..targets {
-                let slope = if q.compact { d.left[t][j] } else { sanguine.kernel.dot(line, d.left[t]) }
+                let slope = if q.compact { d.left[t].at[j] } else { q.slope(j, d.left[t]) }
                 next[t] = slope + d.coef[row + t] * square
                 norm += next[t] * next[t]
             }
@@ -119,7 +170,7 @@ priv fn Descent.run(mut d: Descent, q: Quadratic, l1: f64, l2: f64, limits: Limi
             for t in 0..targets {
                 let value = next[t] * scale
                 let step = value - d.coef[row + t]
-                if step != 0.0 { sanguine.kernel.add_scaled(mut d.left[t], -step, line) }
+                if step != 0.0 { q.move_along(j, -step, mut d.left[t]) }
                 d.coef[row + t] = value
                 most = std.f64.max(most, value.abs())
                 change = std.f64.max(change, step.abs())
@@ -144,7 +195,7 @@ priv fn Descent.gap(d: Descent, q: Quadratic, l1: f64, l2: f64, positive: bool) 
         let (slope_norm, coef_norm) = (0.0f64, 0.0f64)
         for t in 0..targets {
             let w = d.coef[j * targets + t]
-            let slope = if q.compact { d.left[t][j] } else { sanguine.kernel.dot(q.lines[j * q.len..][..q.len], d.left[t]) }
+            let slope = if q.compact { d.left[t].at[j] } else { q.slope(j, d.left[t]) }
             let v = slope - l2 * w
             slope_norm += if positive && v < 0.0 { 0.0 } else { v * v }
             coef_norm += w * w
@@ -181,12 +232,12 @@ priv fn check_penalty(alpha: f64, ratio: f64, tolerance: f64) fails { sanguine.E
     if !(tolerance >= 0.0) { fail .InvalidParameter { name: "tolerance" } }
 }
 
-priv fn fit_sparse(x: sanguine.Matrix, y: Vec<Vec<f64>>, weights: [f64], alpha: f64, ratio: f64, intercept: bool, limits: Limits) -> Sparse needs { sanguine.linalg.Products } fails { sanguine.Error } {
+priv fn fit_sparse<X: sanguine.Table>(x: X, y: Vec<Vec<f64>>, weights: [f64], alpha: f64, ratio: f64, intercept: bool, limits: Limits) -> Sparse needs { sanguine.linalg.Products } fails { sanguine.Error } {
     check_penalty(alpha, ratio, limits.tolerance)?
     let q = describe(x, y, weights, intercept)?
     let d = Descent.start(q)
     let rounds = d.run(q, alpha * ratio * q.rows, alpha * (1.0 - ratio) * q.rows, limits)
-    let coef = sanguine.Matrix { rows: x.cols, cols: y.len(), data: d.coef.clone() }
+    let coef = sanguine.Matrix { rows: x.width(), cols: y.len(), data: d.coef.clone() }
     Sparse { intercept: intercepts(q, coef), coef, rounds }
 }
 
@@ -211,7 +262,7 @@ pub struct ElasticNet {
     pub rounds: u64 = 0
 }
 
-pub fn ElasticNet.fit(mut m: ElasticNet, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn ElasticNet.fit<X: sanguine.Table>(mut m: ElasticNet, x: X, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let limits = Limits { tolerance: m.tolerance, rounds: m.max_rounds, positive: m.positive }
     let found = fit_sparse(x, [y.to_vec()], weights, m.alpha, m.l1_ratio, m.fit_intercept, limits)?
     m.coef = found.coef.data.clone()
@@ -219,7 +270,7 @@ pub fn ElasticNet.fit(mut m: ElasticNet, x: sanguine.Matrix, y: [f64], weights: 
     m.rounds = found.rounds
 }
 
-pub fn ElasticNet.predict(m: ElasticNet, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
+pub fn ElasticNet.predict<X: sanguine.Table>(m: ElasticNet, x: X) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
 
 /// `ElasticNet` with an `l1_ratio` of 1.
 /// sklearn: linear_model.Lasso
@@ -380,7 +431,7 @@ priv struct Choice {
     errors: Vec<sanguine.Matrix>
 }
 
-priv fn choose(x: sanguine.Matrix, y: Vec<Vec<f64>>, plan: sanguine.model_selection.Plan, ratios: [f64], options: PathOptions, intercept: bool) -> Choice needs { sanguine.linalg.Products } fails { sanguine.Error } {
+priv fn choose<X: sanguine.Table>(x: X, y: Vec<Vec<f64>>, plan: sanguine.model_selection.Plan, ratios: [f64], options: PathOptions, intercept: bool) -> Choice needs { sanguine.linalg.Products } fails { sanguine.Error } {
     if ratios.is_empty() { fail .InvalidParameter { name: "l1_ratios" } }
     if plan.len() == 0 { fail .Empty }
     let limits = Limits { tolerance: options.tolerance, rounds: options.max_rounds, positive: options.positive }
@@ -529,7 +580,7 @@ priv fn descend(q: Quadratic, start: [f64], l1: f64, l2: f64, limits: Limits) ->
     for j in 0..start.len() {
         if start[j] == 0.0 { continue }
         d.coef[j] = start[j]
-        sanguine.kernel.add_scaled(mut d.left[0], -start[j], q.lines[j * q.len..][..q.len])
+        q.move_along(j, -start[j], mut d.left[0])
     }
     d.run(q, l1, l2, limits)
     d.coef.clone()
@@ -539,7 +590,7 @@ priv fn descend(q: Quadratic, start: [f64], l1: f64, l2: f64, limits: Limits) ->
 priv fn lasso_from(q: Quadratic, start: [f64], l1: f64, limits: Limits) -> Vec<f64> {
     let d = Descent.start(q)
     for j in 0..start.len() {
-        if start[j] != 0.0 { sanguine.kernel.add_scaled(mut d.left[0], -start[j], q.lines[j * q.len..][..q.len]) }
+        if start[j] != 0.0 { q.move_along(j, -start[j], mut d.left[0]) }
         d.coef[j] = start[j]
     }
     let _ = d.run(q, l1, 0.0, limits)

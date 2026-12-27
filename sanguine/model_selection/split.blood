@@ -41,8 +41,7 @@ pub fn Rows.list(m: Rows) -> Vec<u64> { [m.at(i) for i in 0..m.len()] }
 pub fn Rows.pick(m: Rows, values: [f64]) -> Vec<f64> { m.gather(values, 1) }
 
 /// The table with only these rows.
-pub fn Rows.take(m: Rows, x: sanguine.Matrix) -> sanguine.Matrix {
-    sanguine.Matrix { rows: m.len(), cols: x.cols, data: m.gather(x.data, x.cols) }
+pub fn Rows.take<X: sanguine.Table>(m: Rows, x: X) -> X { x.pick_rows(m.list())
 }
 
 priv fn Rows.gather(m: Rows, data: [f64], cols: u64) -> Vec<f64> {

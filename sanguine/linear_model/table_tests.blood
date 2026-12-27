@@ -1,0 +1,32 @@
+namespace sanguine.linear_model
+
+/// Three of four values are zero. The target depends on some of the columns, and every row has a weight.
+fn holey(rows: u64, cols: u64) -> (sanguine.Matrix, Vec<f64>, Vec<f64>) {
+    let r = sanguine.random.State.seeded(3)
+    let (chance, size, noise) = (r.units(rows * cols), r.units(rows * cols), r.units(rows))
+    let x = sanguine.Matrix { rows, cols, data: [if chance[k] < 0.25 { 2.0 * size[k] - 0.5 } else { 0.0 } for k in 0..rows * cols] }
+    let y = [noise[i] + x.at(i, 0) - 2.0 * x.at(i, 2) + 0.5 * x.at(i, 5) for i in 0..rows]
+    (x, y, [0.5 + v for v in r.units(rows)])
+}
+
+fn alike(a: [f64], b: [f64], room: f64) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if !((a[i] - b[i]).abs() <= room) { return false } }
+    true
+}
+
+test "ElasticNet learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            for intercept in [true, false] {
+                let m = ElasticNet { alpha: 0.02, tolerance: 1e-12, max_rounds: 100_000, fit_intercept: intercept }
+                let other = m.clone()
+                m.fit(x, y, w)?
+                other.fit(few, y, w)?
+                assert alike(m.coef, other.coef, 1e-8) && alike(m.predict(x)?, other.predict(few)?, 1e-8)
+            }
+        }
+    }
+}

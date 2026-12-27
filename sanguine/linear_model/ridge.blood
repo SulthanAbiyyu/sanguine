@@ -12,33 +12,40 @@ struct Prepared {
 }
 
 /// `weights` may be empty.
-priv fn prepare(x: sanguine.Matrix, y: Vec<Vec<f64>>, weights: [f64], intercept: bool) -> Prepared fails { sanguine.Error } {
-    x.check_finite()?
+priv fn prepare<X: sanguine.Table>(x: X, y: Vec<Vec<f64>>, weights: [f64], intercept: bool) -> Prepared fails { sanguine.Error } {
+    let (rows, cols) = (x.height(), x.width())
+    x.check()?
     for target in y {
-        sanguine.check_paired(x.rows, target.len())?
+        sanguine.check_paired(rows, target.len())?
         if !sanguine.kernel.all_finite(target) { fail .NonFinite }
     }
-    check_weights(x.rows, weights)?
-    let x_mean = if intercept { column_means(x, weights) } else { Vec.filled(x.cols, 0.0) }
+    check_weights(rows, weights)?
+    let x_mean = if intercept { column_means(x, weights) } else { Vec.filled(cols, 0.0) }
     let y_mean = [if intercept { sanguine.kernel.mean(target, weights) } else { 0.0 } for target in y]
-    let data = x.data.clone()
-    for i in 0..x.rows {
+    let data: Vec<f64> = if x.full() { x.stored().to_vec() } else { Vec.filled(rows * cols, 0.0) }
+    let line: Vec<f64> = Vec.filled(cols, 0.0)
+    for i in 0..rows {
         let root = if weights.is_empty() { 1.0 } else { weights[i].sqrt() }
-        let start = i * x.cols
-        sanguine.kernel.shifted(mut data[start..][..x.cols], x.row(i), x_mean, root)
+        if x.full() {
+            sanguine.kernel.shifted(mut data[i * cols..][..cols], x.stored()[i * cols..][..cols], x_mean, root)
+        } else {
+            for v in mut line { v = 0.0 }
+            x.add_row(i, 1.0, mut line)
+            sanguine.kernel.shifted(mut data[i * cols..][..cols], line, x_mean, root)
+        }
     }
     let targets: Vec<Vec<f64>> = []
     for t in 0..y.len() {
-        targets.push([(y[t][i] - y_mean[t]) * (if weights.is_empty() { 1.0 } else { weights[i].sqrt() }) for i in 0..x.rows])
+        targets.push([(y[t][i] - y_mean[t]) * (if weights.is_empty() { 1.0 } else { weights[i].sqrt() }) for i in 0..rows])
     }
-    Prepared { x: sanguine.Matrix { rows: x.rows, cols: x.cols, data }, y: targets, x_mean, y_mean }
+    Prepared { x: sanguine.Matrix { rows, cols, data }, y: targets, x_mean, y_mean }
 }
 
 /// Weighted mean of every column.
-priv fn column_means(x: sanguine.Matrix, weights: [f64]) -> Vec<f64> {
-    let out: Vec<f64> = Vec.filled(x.cols, 0.0)
-    sanguine.kernel.add_rows(mut out, x.data, if weights.is_empty() { Vec.filled(x.rows, 1.0f64) } else { weights.to_vec() })
-    let total = if weights.is_empty() { x.rows.to_f64() } else { sanguine.kernel.sum(weights) }
+priv fn column_means<X: sanguine.Table>(x: X, weights: [f64]) -> Vec<f64> {
+    let out: Vec<f64> = Vec.filled(x.width(), 0.0)
+    x.gather(0, if weights.is_empty() { Vec.filled(x.height(), 1.0f64) } else { weights.to_vec() }, mut out)
+    let total = if weights.is_empty() { x.height().to_f64() } else { sanguine.kernel.sum(weights) }
     for v in mut out { v = v / total }
     out
 }
@@ -57,12 +64,12 @@ pub fn check_weights(rows: u64, weights: [f64]) fails { sanguine.Error } {
 }
 
 /// `x . coef + intercept` for every row.
-pub fn line(x: sanguine.Matrix, coef: [f64], intercept: f64) -> Vec<f64> fails { sanguine.Error } {
+pub fn line<X: sanguine.Table>(x: X, coef: [f64], intercept: f64) -> Vec<f64> fails { sanguine.Error } {
     if coef.is_empty() { fail .NotFitted }
-    if x.cols != coef.len() { fail .Shape { expected: coef.len(), actual: x.cols } }
-    x.check_finite()?
-    let out: Vec<f64> = Vec.filled(x.rows, intercept)
-    sanguine.kernel.add_lines(mut out, x.data, coef)
+    if x.width() != coef.len() { fail .Shape { expected: coef.len(), actual: x.width() } }
+    x.check()?
+    let out: Vec<f64> = Vec.filled(x.height(), intercept)
+    x.add_lines(0, coef, mut out)
     out
 }
 
@@ -95,20 +102,25 @@ struct Moments {
 }
 
 /// Works through `x` a few rows at a time, so that it never copies all of it.
-priv fn measure(x: sanguine.Matrix, y: Vec<Vec<f64>>, weights: [f64], intercept: bool) -> Moments needs { sanguine.linalg.Products } fails { sanguine.Error } {
+priv fn measure<X: sanguine.Table>(x: X, y: Vec<Vec<f64>>, weights: [f64], intercept: bool) -> Moments needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (rows, n) = (x.height(), x.width())
     for target in y {
-        sanguine.check_paired(x.rows, target.len())?
+        sanguine.check_paired(rows, target.len())?
         if !sanguine.kernel.all_finite(target) { fail .NonFinite }
     }
-    check_weights(x.rows, weights)?
-    let n = x.cols
+    check_weights(rows, weights)?
     let x_mean = if intercept { column_means(x, weights) } else { Vec.filled(n, 0.0) }
     let y_mean = [if intercept { sanguine.kernel.mean(target, weights) } else { 0.0 } for target in y]
     let gram: Vec<f64> = Vec.filled(n * n, 0.0)
     let products: Vec<Vec<f64>> = [Vec.filled(n, 0.0) for _ in y]
-    if !intercept && weights.is_empty() {
-        sanguine.linalg.Products.multiply(n, x.rows, n, x.data, .Flipped, x.data, .AsStored, mut gram)
-        for t in 0..y.len() { products[t] = sanguine.linalg.times_flipped(x, y[t]) }
+    if !x.full() {
+        for i in 0..rows { x.add_square(i, if weights.is_empty() { 1.0 } else { weights[i] }, mut gram) }
+        for t in 0..y.len() { x.gather(0, [(y[t][i] - y_mean[t]) * (if weights.is_empty() { 1.0 } else { weights[i] }) for i in 0..rows], mut products[t]) }
+        let total = if weights.is_empty() { rows.to_f64() } else { sanguine.kernel.sum(weights) }
+        for i in 0..n { sanguine.kernel.add_scaled(mut gram[i * n..][..n], -total * x_mean[i], x_mean) }
+    } else if !intercept && weights.is_empty() {
+        sanguine.linalg.Products.multiply(n, rows, n, x.stored(), .Flipped, x.stored(), .AsStored, mut gram)
+        for t in 0..y.len() { x.gather(0, y[t], mut products[t]) }
     } else {
         let step = std.num.max(512, n)
         let part: Vec<f64> = Vec.filled(step * n, 0.0)
@@ -116,12 +128,12 @@ priv fn measure(x: sanguine.Matrix, y: Vec<Vec<f64>>, weights: [f64], intercept:
         let aims: Vec<f64> = Vec.filled(step, 0.0)
         let part_gram: Vec<f64> = Vec.filled(n * n, 0.0)
         let start: u64 = 0
-        while start < x.rows {
-            let end = std.num.min(start + step, x.rows)
+        while start < rows {
+            let end = std.num.min(start + step, rows)
             let count = end - start
             for i in 0..count {
                 if !weights.is_empty() { roots[i] = weights[start + i].sqrt() }
-                sanguine.kernel.shifted(mut part[i * n..][..n], x.row(start + i), x_mean, roots[i])
+                sanguine.kernel.shifted(mut part[i * n..][..n], x.stored()[(start + i) * n..][..n], x_mean, roots[i])
             }
             for t in 0..y.len() {
                 for i in 0..count { aims[i] = (y[t][start + i] - y_mean[t]) * roots[i] }
@@ -133,7 +145,7 @@ priv fn measure(x: sanguine.Matrix, y: Vec<Vec<f64>>, weights: [f64], intercept:
         }
     }
     // A bad value in `x` always reaches the diagonal, so good inputs need no separate check.
-    if !sanguine.kernel.all_finite(gram) { x.check_finite()? }
+    if !sanguine.kernel.all_finite(gram) { x.check()? }
     Moments { gram, products, x_mean, y_mean }
 }
 
@@ -266,12 +278,11 @@ pub fn RidgeClassifier.predict(m: RidgeClassifier, x: sanguine.Matrix) -> Vec<f6
 }
 
 /// `x . coef + intercept` with a column per row of `coef`.
-pub fn scores(x: sanguine.Matrix, coef: sanguine.Matrix, intercept: [f64]) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn scores<X: sanguine.Table>(x: X, coef: sanguine.Matrix, intercept: [f64]) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     if coef.rows == 0 { fail .NotFitted }
-    if x.cols != coef.cols { fail .Shape { expected: coef.cols, actual: x.cols } }
-    x.check_finite()?
-    let out = sanguine.Matrix.zeros(x.rows, coef.rows)
-    sanguine.linalg.Products.multiply(x.rows, x.cols, coef.rows, x.data, .AsStored, coef.data, .Flipped, mut out.data)
+    if x.width() != coef.cols { fail .Shape { expected: coef.cols, actual: x.width() } }
+    x.check()?
+    let out = sanguine.against(x, coef)?
     for i in 0..out.data.len() { out.data[i] += intercept[i % coef.rows] }
     out
 }
