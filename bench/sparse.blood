@@ -1242,3 +1242,10 @@ fn sparse_FeatureUnion(mut c: Case) fails { sanguine.Error } {
  m.fit_sparse(x)?
  m.transform_sparse(x)?.values.clone() }?
 }
+
+fn sparse_ColumnTransformer(mut c: Case) fails { sanguine.Error } {
+    let (x, _) = thin(50_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.compose.ColumnTransformer { first: sanguine.preprocessing.MaxAbsScaler {}, first_columns: [j for j in 0u64..2_000], second: sanguine.preprocessing.Binarizer {}, second_columns: [j for j in 2_000u64..4_000], rest: .Keep }
+ m.fit_sparse(x)?
+ m.transform_sparse(x)?.values.clone() }?
+}

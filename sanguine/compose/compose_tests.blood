@@ -75,3 +75,15 @@ test "TransformedTargetRegressor learns the same from a sparse table" {
         assert alike(full, thin)
     }
 }
+
+test "ColumnTransformer learns the same from a sparse table" {
+    let x = sanguine.Matrix { rows: 5, cols: 3, data: [1.0, 0.0, -2.0, 0.0, 3.0, 0.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 1.0, 1.0] }
+    let few = sanguine.Sparse.from_dense(x)
+    let full = ColumnTransformer { first: sanguine.preprocessing.MaxAbsScaler {}, first_columns: [2], second: sanguine.preprocessing.Binarizer {}, second_columns: [0], rest: .Keep }
+    let thin = ColumnTransformer { first: sanguine.preprocessing.MaxAbsScaler {}, first_columns: [2], second: sanguine.preprocessing.Binarizer {}, second_columns: [0], rest: .Keep }
+    assert try { thin.transform_sparse(few)? } is .Err(.NotFitted)
+    full.fit(x)?
+    thin.fit_sparse(few)?
+    let (a, b) = (full.transform(x)?, thin.transform_sparse(few)?.to_dense())
+    assert a.rows == b.rows && a.cols == b.cols && a.data == b.data
+}

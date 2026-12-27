@@ -1116,3 +1116,9 @@ def sparse_Pipeline():
 def sparse_FeatureUnion():
     x, _ = thin(50_000, 5_000, 50, 5)
     return lambda: pipeline.make_union(preprocessing.MaxAbsScaler(), preprocessing.Binarizer()).fit_transform(x).tocsr().data
+
+
+@case("50000 rows, 5000 columns, 50 values a row, MaxAbsScaler and Binarizer", features=['compose.ColumnTransformer'], tolerance=1e-12)
+def sparse_ColumnTransformer():
+    x, _ = thin(50_000, 5_000, 50, 5)
+    return lambda: compose.ColumnTransformer([('a', preprocessing.MaxAbsScaler(), np.arange(2_000)), ('b', preprocessing.Binarizer(), np.arange(2_000, 4_000))], remainder='passthrough').fit_transform(x).tocsr().data

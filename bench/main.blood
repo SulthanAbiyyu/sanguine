@@ -751,6 +751,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_TunedThresholdClassifierCV" => sparse_TunedThresholdClassifierCV(mut c)?
             "sparse_Pipeline" => sparse_Pipeline(mut c)?
             "sparse_FeatureUnion" => sparse_FeatureUnion(mut c)?
+            "sparse_ColumnTransformer" => sparse_ColumnTransformer(mut c)?
             "safe_mask" => safe_mask(mut c)
             "safe_indexing" => safe_indexing(mut c)
             "check_random_state" => check_random_state(mut c)
