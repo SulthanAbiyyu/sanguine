@@ -42,3 +42,21 @@ test "RandomForestRegressor learns the same from a sparse table" {
         }
     }
 }
+
+test "ExtraTreesClassifier learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks } {
+        let (x, few, z) = sparse_grove()
+        let y = [(v.abs() % 3.0) for v in z]
+        let all: Vec<Vec<f64>> = [[], [(i % 4).to_f64() for i in 0u64..160]]
+        for m in [ExtraTreesClassifier { count: 6 }, ExtraTreesClassifier { count: 5, balances_trees: true, sample: .AsMany, limits: sanguine.tree.Limits { max_depth: .Some(4) } }] {
+            for w in all {
+                let (full, thin) = (m.clone(), m.clone())
+                full.fit(x, y, w)?
+                thin.fit(few, y, w)?
+                let (a, b) = (full.predict_proba(x)?.data.clone(), thin.predict_proba(few)?.data.clone())
+                assert a.len() == b.len() && !a.is_empty()
+                for k in 0..a.len() { assert (a[k] - b[k]).abs() < 1e-9 }
+            }
+        }
+    }
+}

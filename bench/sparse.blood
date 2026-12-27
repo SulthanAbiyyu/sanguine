@@ -946,3 +946,10 @@ fn sparse_RandomForestRegressor(mut c: Case) needs { std.tasks.Tasks } fails { s
  m.fit(x, y, [])?
  m.predict(x)? }?
 }
+
+fn sparse_ExtraTreesClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.ensemble.ExtraTreesClassifier { count: 20 }
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}
