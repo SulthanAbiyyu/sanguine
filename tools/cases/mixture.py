@@ -22,3 +22,9 @@ def GaussianMixture():
 def BayesianGaussianMixture():
     x = clouds(10_000, 10)
     return lambda: mixture.BayesianGaussianMixture(n_components=4, max_iter=20, random_state=0).fit(x).score_samples(x)
+
+@case("10000 rows, 10 columns, 4 clouds from given weights, means and precisions, 20 rounds, fit and score", features=['mixture.GaussianMixture'], tolerance=1e-6)
+def given_GaussianMixture():
+    x = clouds(10_000, 10)
+    start = dict(weights_init=np.full(4, 0.25), means_init=x[:4], precisions_init=np.stack([np.eye(10)] * 4))
+    return lambda: mixture.GaussianMixture(4, max_iter=20, random_state=0, **start).fit(x).score_samples(x)

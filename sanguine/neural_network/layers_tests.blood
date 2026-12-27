@@ -123,3 +123,75 @@ test "MLPRegressor takes the same steps as scikit-learn" {
         assert (try m.fit(t.x, t.y, [])).is_err() && (try m.predict(t.x)).is_err()
     }
 }
+
+test "networks learn several targets like in scikit-learn" {
+    provide { sanguine.linalg.Pure, std.tasks.PoolTasks } {
+        let t = dots()
+        let first = t.x.select_rows([0, 1, 2, 3, 4, 5])
+        let (numbers, counts, labels) = (sanguine.Matrix.zeros(90, 3), sanguine.Matrix.zeros(90, 2), sanguine.Matrix.zeros(90, 3))
+        for i in 0u64..90 {
+            numbers.set(i, 0, t.y[i])
+            numbers.set(i, 1, (t.x.at(i, 3) * t.x.at(i, 1) * 1024.0).floor() / 1024.0)
+            numbers.set(i, 2, t.y[89 - i])
+            for j in 0u64..2 { counts.set(i, j, std.f64.max((2.0 * numbers.at(i, j)).floor(), 0.0)) }
+            labels.set(i, 0, t.b[i])
+            labels.set(i, 1, if t.x.at(i, 3) > 0.2 { 1.0 } else { 0.0 })
+            labels.set(i, 2, if t.c[i] == 2.0 { 1.0 } else { 0.0 })
+        }
+        {
+            let m = MLPRegressor { training: Training { hidden: [12], max_rounds: 80, rate: 0.01, seed: 5 } }
+            m.fit_targets(t.x, numbers, [])?
+            assert ends(m.network, [0.4405864466411628, -0.3097509432445271, -0.23022596559429637], 0.3526264430429647, 80, 1e-07) && begins(m.predict_targets(first)?.data, [0.12892811839382512, -0.5081523557960953, -0.16509941878163759, 0.14317859496706037, -0.29418609959337433, -0.2571320522552179, -0.9938022214073687, -0.8763524704942737, 0.6470840291370663, -0.2986763897401951, 0.1889687572201189, 0.13305711909308093, 0.023196762317732544, -0.5893072842216653, -0.09579498979077108, -1.1226004950985005, 0.12301467570996111, 0.627718921459314], 1e-07)
+        }
+        {
+            let m = MLPRegressor { training: Training { hidden: [7, 5], bend: .Tanh, batch: .Some(16), max_rounds: 60, alpha: 0.1, holds_out: .Some(0.2), seed: 5 } }
+            m.fit_targets(t.x, numbers, t.w)?
+            assert ends(m.network, [0.4499451047068608, -0.5315337907523642, 0.14126284374791792], 0.6065407207640039, 60, 1e-07) && begins(m.predict_targets(first)?.data, [0.2020940481378352, 0.08922551737652729, -0.1621265927469867, 0.18765594203636005, 0.15101254841194112, 0.06049151269967244, 0.4181235338989232, -0.4462438826196212, -0.3798692857679073, 0.2898969043211808, 0.078442063877461, -0.2831723224506499, 0.270611270663632, -0.1199420915464634, -0.2982591575983702, 0.13056320268045923, 0.263510508954682, 0.07067751639974601], 1e-07)
+        }
+        {
+            let m = MLPRegressor { training: Training { hidden: [6], max_rounds: 40, rate: 0.01, seed: 5 }, counts: true }
+            m.fit_targets(t.x, counts, t.w)?
+            assert ends(m.network, [0.6736385141019933, 0.4287597120149957], 1.611955775627244, 40, 1e-07) && begins(m.predict_targets(first)?.data, [0.6454735204409534, 0.8031313479125438, 0.15673025269034424, 0.32067964227734963, 0.12138790660220304, 0.6874568289598497, 0.5143016258251852, 0.5819373553776123, 0.5343705732217446, 1.1237411824599328, 0.38758717034903145, 0.45282089864157565], 1e-07)
+        }
+        {
+            let m = MLPClassifier { training: Training { hidden: [9], by: .Sgd { pace: .Adaptive, momentum: 0.9, looks_ahead: true }, rate: 0.3, batch: .Some(20), bend: .Logistic, max_rounds: 60, seed: 5 } }
+            m.fit_targets(t.x, labels, t.w)?
+            assert ends(m.network, [-0.03722796181177487, -0.5218218485486367, -0.09340243742262422], 0.5263723649073423, 60, 1e-07) && begins(m.predict_proba_targets(first)?.data, [0.715081809354031, 1.7733225023715122e-07, 0.0006797063839126977, 0.4237401896572368, 6.05929890008336e-07, 6.557417393004016e-05, 0.9664113473345992, 0.974939929562518, 0.985686275351507, 0.5923795563192175, 0.0573243788031479, 2.18424757712529e-05, 0.8807306401160284, 0.9997957582569609, 0.053288478835707344, 0.44571395792063123, 1.6899917498440624e-05, 0.07093701966433258], 1e-07)
+        }
+        {
+            let m = MLPClassifier { training: Training { hidden: [8], rate: 0.02, max_rounds: 60, holds_out: .Some(0.2), seed: 5 } }
+            m.fit_targets(t.x, labels, [])?
+            assert ends(m.network, [0.4398466519842881, -0.6382720246414701, -0.24520096827044524], 1.5631890122641154, 13, 1e-07) && begins(m.predict_proba_targets(first)?.data, [0.7713317930701203, 0.4083805762669422, 0.5988653360538838, 0.6496939968866555, 0.48789437681082487, 0.689387561590009, 0.7053864963778393, 0.48019588479711867, 0.44000621740883195, 0.677283777531267, 0.4105702106866124, 0.477689776347017, 0.64564427984593, 0.46402999766548053, 0.4762845152822734, 0.8737215842590601, 0.38561510326065807, 0.5884566378692296], 1e-07)
+        }
+        {
+            let m = MLPClassifier { training: Training { hidden: [6], by: .Lbfgs, bend: .Tanh, max_rounds: 25, seed: 5 } }
+            m.fit_targets(t.x, labels, [])?
+            assert ends(m.network, [-1.1672820603495784, 0.5196736037254889, -2.0424346293329725], 0.3683919496259256, 25, 0.0001) && begins(m.predict_proba_targets(first)?.data, [0.9904012185506257, 7.492056614761821e-12, 2.516514843433133e-07, 0.8702640535962258, 3.4145041552554716e-09, 1.1129277000698299e-09, 0.7638591212562988, 0.9921773865355628, 0.9484506417541059, 0.13478172408236658, 4.1154993217157424e-05, 3.3451929828400157e-12, 0.8485893619218401, 0.9999999999982832, 0.24707378220874474, 0.06538944219296978, 1.8410048807951548e-11, 0.015260199799980808], 0.0001)
+        }
+        let m = MLPRegressor { training: Training { hidden: [5], seed: 5 } }
+        m.partial_fit_targets(t.x.select_rows([i for i in 0u64..40]), numbers.select_rows([i for i in 0u64..40]), [])?
+        m.partial_fit_targets(t.x.select_rows([i for i in 40u64..90]), numbers.select_rows([i for i in 40u64..90]), [])?
+        assert begins(m.predict_targets(first)?.data, [-0.8403609654764149, 0.19654135613563417, 1.177423353249064, -1.8127961907361105, 0.23430939644305537, 2.2342063428770578, 0.7208299798745924, 0.1654052966547233, 0.8545024358677892, -0.6695948585391658, 0.28171084954895553, 0.9715092273776628, -0.40805467101988013, 0.5916644448996046, 0.8831860720670608, -1.1625438914424837, -0.3921447692154276, 1.649377692791743], 1e-9)
+        assert (try m.predict(first)).is_err() && (try m.partial_fit(t.x, t.y, [])).is_err()
+        // All rows at once gets further than scikit-learn, which mixes a mean and the slope of a sum here.
+        let whole = MLPRegressor { training: Training { hidden: [6], by: .Lbfgs, bend: .Tanh, max_rounds: 2000, seed: 5 } }
+        whole.fit_targets(t.x, numbers, [])?
+        let sum: f64 = 0.0
+        let said = whole.predict_targets(t.x)?
+        for i in 0..said.data.len() { sum += (said.data[i] - numbers.data[i]) * (said.data[i] - numbers.data[i]) }
+        assert sum / 270.0 < 0.3760173022071857
+        let c = MLPClassifier { training: Training { hidden: [5], max_rounds: 3, seed: 5 } }
+        assert (try c.predict_targets(first)).is_err() && (try c.fit_targets(t.x, numbers, [])).is_err()
+        c.fit_targets(t.x, labels, [])?
+        let sure = c.predict_proba_targets(first)?
+        assert c.predict_targets(first)?.data == [if v > 0.5 { 1.0 } else { 0.0 } for v in sure.data]
+        assert (try c.predict(first)).is_err() && (try c.predict_proba(first)).is_err()
+        assert (try c.partial_fit(t.x, t.c, [], [])).is_err()
+        c.training.starts_warm = true
+        assert (try c.fit(t.x, t.c, [])).is_err()
+        c.fit_targets(t.x, labels, [])?
+        c.training.starts_warm = false
+        c.fit(t.x, t.c, [])?
+        assert c.predict(first)?.len() == 6 && (try c.predict_targets(first)).is_err()
+    }
+}

@@ -92,6 +92,12 @@ priv fn improve_words(mut words: sanguine.Matrix, x: sanguine.Matrix, mut code: 
     }
 }
 
+/// Puts as many of the given words as there is room for.
+priv fn copy_words(mut words: sanguine.Matrix, given: sanguine.Matrix) {
+    let size = std.num.min(words.data.len(), given.data.len())
+    sanguine.kernel.place(mut words.data[..size], given.data[..size])
+}
+
 /// `code^T code` and `code^T x`.
 priv fn code_products(x: sanguine.Matrix, code: sanguine.Matrix) -> (Vec<f64>, Vec<f64>) needs { sanguine.linalg.Products } {
     let k = code.cols
@@ -125,6 +131,10 @@ pub struct DictionaryLearning {
     /// Allow no negative numbers in the dictionary.
     pub positive_words: bool = false
     pub seed: u64 = 0
+    /// Words to begin with, one per row. Needs `first_code` too. Words that are missing begin as zeros.
+    pub first_words: sanguine.Matrix = sanguine.Matrix {}
+    /// How much of each word is in every row to begin with.
+    pub first_code: sanguine.Matrix = sanguine.Matrix {}
     /// One word per row.
     pub components: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
     /// The cost after every round.
@@ -138,13 +148,24 @@ pub fn DictionaryLearning.fit_transform(mut m: DictionaryLearning, x: sanguine.M
     let k = m.count.unwrap_or(x.cols)
     if k == 0 { fail .InvalidParameter { name: "count" } }
     let options = for_fitting(m.fit_by, m.options, m.alpha)?
-    let parts = sanguine.linalg.svd_blocked(x)?
-    parts.fix_signs(false)
-    let known = std.num.min(k, parts.s.len())
     let (code, words) = (sanguine.Matrix.zeros(x.rows, k), sanguine.Matrix.zeros(k, x.cols))
-    for t in 0..known {
-        for i in 0..x.rows { code.set(i, t, parts.u.at(i, t)) }
-        for j in 0..x.cols { words.set(t, j, parts.s[t] * parts.vt.at(t, j)) }
+    if m.first_words.rows > 0 || m.first_code.rows > 0 {
+        sanguine.check_paired(x.cols, m.first_words.cols)?
+        sanguine.check_paired(x.rows, m.first_code.rows)?
+        sanguine.check_paired(m.first_words.rows, m.first_code.cols)?
+        m.first_words.check_finite()?
+        m.first_code.check_finite()?
+        copy_words(mut words, m.first_words)
+        for i in 0..x.rows {
+            for t in 0..std.num.min(k, m.first_code.cols) { code.set(i, t, m.first_code.at(i, t)) }
+        }
+    } else {
+        let parts = sanguine.linalg.svd_blocked(x)?
+        parts.fix_signs(false)
+        for t in 0..std.num.min(k, parts.s.len()) {
+            for i in 0..x.rows { code.set(i, t, parts.u.at(i, t)) }
+            for j in 0..x.cols { words.set(t, j, parts.s[t] * parts.vt.at(t, j)) }
+        }
     }
     let r = sanguine.random.State.seeded(m.seed)
     m.errors = []
@@ -206,6 +227,8 @@ pub struct MiniBatchDictionaryLearning {
     pub signs: Signs = .Kept
     pub positive_words: bool = false
     pub seed: u64 = 0
+    /// Words to begin with, one per row. Words that are missing begin as zeros.
+    pub first_words: sanguine.Matrix = sanguine.Matrix {}
     pub components: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
     /// How many batches it has seen.
     pub steps: u64 = 0
@@ -220,16 +243,23 @@ priv fn MiniBatchDictionaryLearning.begin(mut m: MiniBatchDictionaryLearning, x:
     let k = m.count.unwrap_or(x.cols)
     if k == 0 { fail .InvalidParameter { name: "count" } }
     if m.batch == 0 { fail .InvalidParameter { name: "batch" } }
-    let short = std.num.min(x.rows, x.cols)
-    let known = std.num.min(k, short)
-    let parts = sanguine.utils.randomized_svd(x, known, m.seed)?
     m.random = sanguine.random.State.seeded(m.seed)
-    // The decomposition has used these.
-    let _ = m.random.normals(short * (k + 10))
-    m.components = sanguine.Matrix.zeros(k, x.cols)
-    for t in 0..known {
-        for j in 0..x.cols { m.components.set(t, j, parts.s[t] * parts.vt.at(t, j)) }
+    let words = sanguine.Matrix.zeros(k, x.cols)
+    if m.first_words.rows > 0 {
+        sanguine.check_paired(x.cols, m.first_words.cols)?
+        m.first_words.check_finite()?
+        copy_words(mut words, m.first_words)
+    } else {
+        let short = std.num.min(x.rows, x.cols)
+        let known = std.num.min(k, short)
+        let parts = sanguine.utils.randomized_svd(x, known, m.seed)?
+        // The decomposition has used these.
+        let _ = m.random.normals(short * (k + 10))
+        for t in 0..known {
+            for j in 0..x.cols { words.set(t, j, parts.s[t] * parts.vt.at(t, j)) }
+        }
     }
+    m.components = words
     m.gram = Vec.filled(k * k, 0.0)
     m.cross = Vec.filled(k * x.cols, 0.0)
     m.steps = 0

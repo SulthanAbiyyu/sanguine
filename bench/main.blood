@@ -360,6 +360,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "LinearDiscriminantAnalysis" => LinearDiscriminantAnalysis(mut c)?
             "QuadraticDiscriminantAnalysis" => QuadraticDiscriminantAnalysis(mut c)?
             "GaussianMixture" => GaussianMixture(mut c)?
+            "given_GaussianMixture" => given_GaussianMixture(mut c)?
             "BayesianGaussianMixture" => BayesianGaussianMixture(mut c)?
             "GraphicalLasso" => GraphicalLasso(mut c)?
             "graphical_lasso" => graphical_lasso(mut c)?
@@ -430,11 +431,13 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "safe_sparse_dot" => safe_sparse_dot(mut c)?
             "single_source_shortest_path_length" => single_source_shortest_path_length(mut c)?
             "NMF" => NMF(mut c)?
+            "given_NMF" => given_NMF(mut c)?
             "non_negative_factorization" => non_negative_factorization(mut c)?
             "MiniBatchNMF" => MiniBatchNMF(mut c)?
             "sparse_encode" => sparse_encode(mut c)?
             "SparseCoder" => SparseCoder(mut c)?
             "DictionaryLearning" => DictionaryLearning(mut c)?
+            "given_DictionaryLearning" => given_DictionaryLearning(mut c)?
             "dict_learning" => dict_learning(mut c)?
             "MiniBatchDictionaryLearning" => MiniBatchDictionaryLearning(mut c)?
             "dict_learning_online" => dict_learning_online(mut c)?
@@ -544,8 +547,10 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "PairwiseKernel" => PairwiseKernel(mut c)?
             "CompoundKernel" => CompoundKernel(mut c)?
             "GaussianProcessRegressor" => GaussianProcessRegressor(mut c)?
+            "targets_GaussianProcessRegressor" => targets_GaussianProcessRegressor(mut c)?
             "GaussianProcessClassifier" => GaussianProcessClassifier(mut c)?
             "SVC" => SVC(mut c)?
+            "own_SVC" => own_SVC(mut c)?
             "NuSVC" => NuSVC(mut c)?
             "SVR" => SVR(mut c)?
             "NuSVR" => NuSVR(mut c)?
@@ -563,6 +568,8 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "TSNE" => TSNE(mut c)?
             "MLPClassifier" => MLPClassifier(mut c)?
             "MLPRegressor" => MLPRegressor(mut c)?
+            "targets_MLPClassifier" => targets_MLPClassifier(mut c)?
+            "targets_MLPRegressor" => targets_MLPRegressor(mut c)?
             "BernoulliRBM" => BernoulliRBM(mut c)?
             "CountVectorizer" => CountVectorizer(mut c)?
             "TfidfTransformer" => TfidfTransformer(mut c)?

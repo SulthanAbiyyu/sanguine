@@ -15,7 +15,7 @@ priv fn alone<X: sanguine.Table>(x: X, weights: [f64], kernel: Kernel, effort: E
     let rows = counted(x, weights, kernel)?
     let settled = settled_kernel(kernel, x)?
     let shelf = shelf_of(x, rows, settled, effort.room)?
-    let found = solve(task(rows.clone()), mut shelf, effort)
+    let found = solve(task(rows.clone()), x, mut shelf, effort)
     let size = rows.len()
     let sums = [found.at[k] + (if found.at.len() > size { found.at[k + size] } else { 0.0 }) for k in 0..size]
     let offset: f64 = 0.0

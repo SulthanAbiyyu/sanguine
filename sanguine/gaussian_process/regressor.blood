@@ -8,7 +8,8 @@ pub struct GaussianProcessRegressor {
     pub alpha: f64 = 1e-10
     /// The same for each training row, instead of `alpha`.
     pub alphas: Vec<f64> = []
-    /// Whether to fit the numbers of the kernel.
+    /// Whether to fit the numbers of the kernel. To find them in your own way, turn this off, `fit`, look for the best
+    /// `theta` with `log_marginal_likelihood`, and `fit` again with `kernel.with_theta`.
     pub is_tuned: bool = true
     /// Other places to fit them from.
     pub restarts: u64 = 0
@@ -19,55 +20,86 @@ pub struct GaussianProcessRegressor {
     pub fitted: Kernel = .Constant(ConstantKernel {})
     /// How well the kernel explains the targets.
     pub log_likelihood: f64 = 0.0
-    /// How much each training row pulls on a prediction.
+    /// How much each training row pulls on a prediction, for one target after the other.
     pub dual_coef: Vec<f64> = []
     pub rows: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
-    pub mean: f64 = 0.0
-    pub scale: f64 = 1.0
+    /// What was taken off each target, and what it was divided by.
+    pub means: Vec<f64> = []
+    pub scales: Vec<f64> = []
+    /// One after the other.
     pub targets: Vec<f64> = []
     pub factor: sanguine.linalg.Cholesky = sanguine.linalg.Cholesky { n: 0, lower: [] }
 }
 
-pub fn GaussianProcessRegressor.fit(mut m: GaussianProcessRegressor, x: sanguine.Matrix, y: [f64]) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
-    sanguine.check_paired(x.rows, y.len())?
-    check_kernel(m.kernel, x)?
-    if !sanguine.kernel.all_finite(y) { fail .NonFinite }
-    if !(m.alpha >= 0.0 && m.alpha < std.f64.INFINITY) { fail .InvalidParameter { name: "alpha" } }
-    if !m.alphas.is_empty() && m.alphas.len() != x.rows { fail .Shape { expected: x.rows, actual: m.alphas.len() } }
-    m.mean = 0.0
-    m.scale = 1.0
-    if m.normalize_y {
-        m.mean = sanguine.kernel.mean(y, [])
-        let sum: f64 = 0.0
-        for v in y { sum += (v - m.mean) * (v - m.mean) }
-        m.scale = (sum / y.len().to_f64()).sqrt()
-        if m.scale < 10.0 * std.f64.EPSILON { m.scale = 1.0 }
-    }
-    m.targets = [(v - m.mean) / m.scale for v in y]
-    m.rows = x.clone()
+pub fn GaussianProcessRegressor.fit(mut m: GaussianProcessRegressor, x: sanguine.Matrix, y: [f64]) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { m.fit_targets(x, sanguine.Matrix { rows: y.len(), cols: 1, data: y.to_vec() })? }
+
+/// The same for several targets, a column each. They share one kernel.
+pub fn GaussianProcessRegressor.fit_targets(mut m: GaussianProcessRegressor, x: sanguine.Matrix, y: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    m.prepare(x, y)?
     let noise = m.noise()
     let table = table_of(m.kernel, x, .None)?
-    let own_y = m.targets.clone()
     if m.is_tuned && !m.kernel.theta().is_empty() {
+        let own_y = m.targets.clone()
         let (kernel, value) = tuned<sanguine.Error>(m.kernel, m.restarts, m.seed, { k => evidence(k, table, own_y, noise)? })?
-        m.fitted = kernel
-        m.log_likelihood = value
-    } else {
-        m.fitted = m.kernel.clone()
-        m.log_likelihood = evidence(m.kernel, table, own_y, noise)?.0
+        m.settle(table, kernel, .Some(value))?
+    } else { m.settle(table, m.kernel.clone(), .None)? }
+}
+
+/// Checks the rows, and shifts and scales the targets.
+priv fn GaussianProcessRegressor.prepare(mut m: GaussianProcessRegressor, x: sanguine.Matrix, y: sanguine.Matrix) fails { sanguine.Error } {
+    sanguine.check_paired(x.rows, y.rows)?
+    if y.cols == 0 { fail .Empty }
+    check_kernel(m.kernel, x)?
+    if !sanguine.kernel.all_finite(y.data) { fail .NonFinite }
+    if !(m.alpha >= 0.0 && m.alpha < std.f64.INFINITY) { fail .InvalidParameter { name: "alpha" } }
+    if !m.alphas.is_empty() && m.alphas.len() != x.rows { fail .Shape { expected: x.rows, actual: m.alphas.len() } }
+    m.means = []
+    m.scales = []
+    m.targets = []
+    for t in 0..y.cols {
+        let own = y.column(t)
+        let (mean, scale) = (0.0f64, 1.0f64)
+        if m.normalize_y {
+            mean = sanguine.kernel.mean(own, [])
+            let sum: f64 = 0.0
+            for v in own { sum += (v - mean) * (v - mean) }
+            scale = (sum / y.rows.to_f64()).sqrt()
+            if scale < 10.0 * std.f64.EPSILON { scale = 1.0 }
+        }
+        m.means.push(mean)
+        m.scales.push(scale)
+        for v in own { m.targets.push((v - mean) / scale) }
     }
+    m.rows = x.clone()
+}
+
+/// Works out what predictions need from the kernel.
+priv fn GaussianProcessRegressor.settle(mut m: GaussianProcessRegressor, table: Table, kernel: Kernel, value: Option<f64>) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (n, noise) = (m.rows.rows, m.noise())
+    m.fitted = kernel.clone()
+    m.log_likelihood = if value is .Some(v) { v } else { evidence(m.fitted, table, m.targets, noise)?.0 }
     let k = filled(table, grow_on(m.fitted, table)?.form.clone())
-    for i in 0..x.rows { k.data[i * x.rows + i] += noise[i] }
-    m.factor = sanguine.linalg.Cholesky.new(k.data, x.rows)?
-    m.factor.solve(mut own_y)
-    m.dual_coef = own_y
+    for i in 0..n { k.data[i * n + i] += noise[i] }
+    m.factor = sanguine.linalg.Cholesky.new(k.data, n)?
+    m.dual_coef = pulls(m.factor, m.targets)
+}
+
+/// How much each row pulls, for one target after the other.
+priv fn pulls(factor: sanguine.linalg.Cholesky, y: [f64]) -> Vec<f64> {
+    let (n, out) = (factor.n, Vec.with_capacity<f64>(y.len()))
+    for t in 0..y.len() / std.num.max(n, 1) {
+        let own = y[t * n..][..n].to_vec()
+        factor.solve(mut own)
+        out.append_move(own)
+    }
+    out
 }
 
 priv fn GaussianProcessRegressor.noise(m: GaussianProcessRegressor) -> Vec<f64> { if m.alphas.is_empty() { Vec.filled(m.rows.rows, m.alpha) } else { m.alphas.clone() } }
 
 /// How well a kernel explains `y`, and the slopes of that for its `theta`.
 priv fn evidence(k: Kernel, table: Table, y: [f64], noise: [f64]) -> (f64, Vec<f64>) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
-    let n = y.len()
+    let n = noise.len()
     let grown = grow_on(k, table)?
     let all = filled(table, grown.form.clone())
     for i in 0..n { all.data[i * n + i] += noise[i] }
@@ -77,12 +109,19 @@ priv fn evidence(k: Kernel, table: Table, y: [f64], noise: [f64]) -> (f64, Vec<f
 }
 
 priv fn explained(factor: sanguine.linalg.Cholesky, k: Kernel, table: Table, grown: Grown, y: [f64]) -> (f64, Vec<f64>) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
-    let n = y.len()
-    let pull = y.to_vec()
-    factor.solve(mut pull)
-    let value = -0.5 * sanguine.kernel.dot(y, pull) - factor.log_det() / 2.0 - n.to_f64() / 2.0 * (2.0 * std.f64.PI).ln()
+    let n = factor.n
+    let many = y.len() / n
+    let pull = pulls(factor, y)
+    let value = -0.5 * sanguine.kernel.dot(y, pull) - many.to_f64() * (factor.log_det() / 2.0 + n.to_f64() / 2.0 * (2.0 * std.f64.PI).ln())
     let weights = factor.inverse()
-    std.tasks.par_for_chunks_mut(mut weights, n) { i, mut row => for j in 0..n { row[j] = 0.5 * (pull[i] * pull[j] - row[j]) } }
+    if many == 1 {
+        std.tasks.par_for_chunks_mut(mut weights, n) { i, mut row => for j in 0..n { row[j] = 0.5 * (pull[i] * pull[j] - row[j]) } }
+    } else {
+        std.tasks.par_for_chunks_mut(mut weights, n) { i, mut row =>
+            for j in 0..n { row[j] *= -0.5 * many.to_f64() }
+            for t in 0..many { sanguine.kernel.add_scaled(mut row, 0.5 * pull[t * n + i], pull[t * n..][..n]) }
+        }
+    }
     (value, pulled_by(k, table, grown, weights)?)
 }
 
@@ -94,22 +133,44 @@ pub fn GaussianProcessRegressor.log_marginal_likelihood(m: GaussianProcessRegres
 }
 
 /// The most likely values. Zero before fitting.
-pub fn GaussianProcessRegressor.predict(m: GaussianProcessRegressor, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
-    if m.dual_coef.is_empty() { return Vec.filled(x.rows, 0.0) }
+pub fn GaussianProcessRegressor.predict(m: GaussianProcessRegressor, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { m.only(m.predict_targets(x)?)? }
+
+/// The same with a column per target.
+pub fn GaussianProcessRegressor.predict_targets(m: GaussianProcessRegressor, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if m.dual_coef.is_empty() { return sanguine.Matrix.zeros(x.rows, 1) }
     m.expected(m.fitted.between(x, m.rows)?)
 }
 
-priv fn GaussianProcessRegressor.expected(m: GaussianProcessRegressor, close: sanguine.Matrix) -> Vec<f64> { [m.scale * sanguine.kernel.dot(close.row(i), m.dual_coef) + m.mean for i in 0..close.rows] }
+/// The values of a single target.
+priv fn GaussianProcessRegressor.only(m: GaussianProcessRegressor, all: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } {
+    if all.cols != 1 { fail .Shape { expected: 1, actual: all.cols } }
+    all.data.clone()
+}
+
+priv fn GaussianProcessRegressor.expected(m: GaussianProcessRegressor, close: sanguine.Matrix) -> sanguine.Matrix {
+    let (n, many) = (close.cols, m.means.len())
+    let out = sanguine.Matrix { rows: close.rows, cols: many, data: Vec.with_capacity<f64>(close.rows * many) }
+    for i in 0..close.rows { for t in 0..many { out.data.push(m.scales[t] * sanguine.kernel.dot(close.row(i), m.dual_coef[t * n..][..n]) + m.means[t]) } }
+    out
+}
 
 /// The most likely values and their standard deviations.
 pub fn GaussianProcessRegressor.predict_std(m: GaussianProcessRegressor, x: sanguine.Matrix) -> (Vec<f64>, Vec<f64>) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
-    if m.dual_coef.is_empty() { return (Vec.filled(x.rows, 0.0), [v.sqrt() for v in m.kernel.diagonal(x)?]) }
+    let (mean, spread) = m.predict_std_targets(x)?
+    (m.only(mean)?, m.only(spread)?)
+}
+
+/// The same with a column per target.
+pub fn GaussianProcessRegressor.predict_std_targets(m: GaussianProcessRegressor, x: sanguine.Matrix) -> (sanguine.Matrix, sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if m.dual_coef.is_empty() { return (sanguine.Matrix.zeros(x.rows, 1), sanguine.Matrix { rows: x.rows, cols: 1, data: [v.sqrt() for v in m.kernel.diagonal(x)?] }) }
     let close = m.fitted.between(x, m.rows)?
     let known = m.known(close)
     let less: Vec<f64> = Vec.filled(x.rows, 0.0)
     for i in 0..m.rows.rows { sanguine.kernel.blend(mut less, known[i * x.rows..][..x.rows], { a, b => std.simd.f64x4.fma(b, b, a) }) }
     let all = m.fitted.diagonal(x)?
-    (m.expected(close), [m.scale * (all[i] - less[i]).max(0.0).sqrt() for i in 0..x.rows])
+    let out = sanguine.Matrix { rows: x.rows, cols: m.scales.len(), data: Vec.with_capacity<f64>(x.rows * m.scales.len()) }
+    for i in 0..x.rows { for scale in m.scales { out.data.push(scale * (all[i] - less[i]).max(0.0).sqrt()) } }
+    (m.expected(close), out)
 }
 
 /// What the training rows tell about each new row, one column for each.
@@ -121,27 +182,44 @@ priv fn GaussianProcessRegressor.known(m: GaussianProcessRegressor, close: sangu
 
 /// The most likely values and how they vary together.
 pub fn GaussianProcessRegressor.predict_cov(m: GaussianProcessRegressor, x: sanguine.Matrix) -> (Vec<f64>, sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
-    if m.dual_coef.is_empty() { return (Vec.filled(x.rows, 0.0), m.kernel.matrix(x)?) }
+    let (mean, together) = m.predict_cov_targets(x)?
+    (m.only(mean)?, together[0].clone())
+}
+
+/// The same with a column and a table per target.
+pub fn GaussianProcessRegressor.predict_cov_targets(m: GaussianProcessRegressor, x: sanguine.Matrix) -> (sanguine.Matrix, Vec<sanguine.Matrix>) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if m.dual_coef.is_empty() { return (sanguine.Matrix.zeros(x.rows, 1), [m.kernel.matrix(x)?]) }
     let close = m.fitted.between(x, m.rows)?
     let known = m.known(close)
     let less: Vec<f64> = Vec.filled(x.rows * x.rows, 0.0)
     sanguine.linalg.Products.multiply(x.rows, m.rows.rows, x.rows, known, .Flipped, known, .AsStored, mut less)
-    let out = m.fitted.matrix(x)?
-    for i in 0..less.len() { out.data[i] = m.scale * m.scale * (out.data[i] - less[i]) }
+    let left = m.fitted.matrix(x)?
+    for i in 0..less.len() { left.data[i] -= less[i] }
+    let out: Vec<sanguine.Matrix> = [sanguine.Matrix { rows: x.rows, cols: x.rows, data: [scale * scale * v for v in left.data] } for scale in m.scales]
     (m.expected(close), out)
 }
 
 /// Draws functions that fit: one in each column, with its value at each row of `x`.
 pub fn GaussianProcessRegressor.sample_y(m: GaussianProcessRegressor, x: sanguine.Matrix, count: u64, seed: u64) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
-    let (mean, together) = m.predict_cov(x)?
-    let own = sanguine.linalg.symmetric(together.data, x.rows)?
+    if m.means.len() > 1 { fail .Shape { expected: 1, actual: m.means.len() } }
+    m.sample_targets(x, count, seed)?[0].clone()
+}
+
+/// The same with a table per target.
+pub fn GaussianProcessRegressor.sample_targets(m: GaussianProcessRegressor, x: sanguine.Matrix, count: u64, seed: u64) -> Vec<sanguine.Matrix> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (mean, together) = m.predict_cov_targets(x)?
     let r = sanguine.random.State.seeded(seed)
-    let out = sanguine.Matrix.zeros(x.rows, count)
-    let draws = r.normals(count * x.rows)
-    for k in 0..x.rows { for c in 0..count { draws[c * x.rows + k] *= own.values[k].max(0.0).sqrt() } }
-    sanguine.linalg.Products.multiply(x.rows, x.rows, count, own.vectors.data, .Flipped, draws, .Flipped, mut out.data)
-    for i in 0..x.rows { for c in 0..count { out.data[i * count + c] += mean[i] } }
-    out
+    let all: Vec<sanguine.Matrix> = []
+    for t in 0..together.len() {
+        let own = sanguine.linalg.symmetric(together[t].data, x.rows)?
+        let out = sanguine.Matrix.zeros(x.rows, count)
+        let draws = r.normals(count * x.rows)
+        for k in 0..x.rows { for c in 0..count { draws[c * x.rows + k] *= own.values[k].max(0.0).sqrt() } }
+        sanguine.linalg.Products.multiply(x.rows, x.rows, count, own.vectors.data, .Flipped, draws, .Flipped, mut out.data)
+        for i in 0..x.rows { for c in 0..count { out.data[i * count + c] += mean.at(i, t) } }
+        all.push(out)
+    }
+    all
 }
 
 /// Finds the numbers that make `score` highest, from where they are and from `restarts` other places.

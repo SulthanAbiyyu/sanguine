@@ -95,10 +95,6 @@ A tick means that the feature works and matches scikit-learn on what it covers. 
 | `scale`, `maxabs_scale`, `robust_scale`, `add_dummy_feature`, `safe_sqr`, and `partial_fit` and `inverse_transform` of the scalers | Sparse input. The scalers themselves take it in `fit_sparse` and `transform_sparse` |
 | Sparse input | `f32` values and 32-bit column numbers |
 | Trees, forests, boosting | Only histogram boosting takes columns with categories |
-| SVM | Kernels of your own |
-| Gaussian processes | Several targets, optimizers of your own, warm starts |
-| Neural networks | Several targets |
-| Mixture, NMF, dictionary learning | Given starting values |
 | Cluster | `algorithm="elkan"` in `KMeans`, sparse distances in `HDBSCAN` |
 | Covariance | `mode="lars"` in `GraphicalLasso` |
 | Manifold | Distances of your own. t-SNE reaches the same quality along another path |

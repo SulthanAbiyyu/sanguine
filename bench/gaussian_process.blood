@@ -133,3 +133,16 @@ fn GaussianProcessClassifier(mut c: Case) needs { sanguine.linalg.Products, std.
  m.fit(x, y)?
  m.predict_proba(x)?.data.clone() }?
 }
+
+fn targets_GaussianProcessRegressor(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let r = sanguine.random.State.seeded(0)
+    let x = sanguine.Matrix { rows: 600, cols: 4, data: r.normals(2400) }
+    let e = r.normals(1800)
+    let y = sanguine.Matrix.zeros(600, 3)
+    for i in 0u64..600 { for t in 0u64..3 { y.set(i, t, (((x.at(i, t) * 1.5).sin() + x.at(i, t + 1) + 0.1 * e[3 * i + t]) * 1024.0).floor() / 1024.0) } }
+    c.run() { let m = sanguine.gaussian_process.GaussianProcessRegressor { kernel: .Sum(sanguine.gaussian_process.Sum { parts: [.Product(sanguine.gaussian_process.Product { parts: [.Constant(sanguine.gaussian_process.ConstantKernel { constant_value: 1.0 }), .Rbf(sanguine.gaussian_process.RBF { length_scale: [1.0] })] }), .White(sanguine.gaussian_process.WhiteKernel {})] }) }
+ m.fit_targets(x, y)?
+ let out = m.predict_std_targets(x)?
+ out.0.data.append_copy(out.1.data)
+ out.0.data.clone() }?
+}

@@ -102,9 +102,15 @@ priv struct Steps {
 
 /// What the network should say: numbers or the place of a class. `weights` may be empty.
 priv struct Wanted {
+    /// With several targets, those of a row are side by side.
     numbers: Vec<f64>
     weights: Vec<f64>
+    targets: u64 = 1
+    /// How much squares count in the loss.
+    share: f64 = 1.0
 }
+
+priv fn Wanted.rows(w: Wanted) -> u64 { w.numbers.len() / std.num.max(w.targets, 1) }
 
 /// The weights between layer `i` and the next, a row per input.
 pub fn Network.coef(n: Network, i: u64) -> [f64] from { n } { n.weights[n.coef_at[i]..][..n.sizes[i] * n.sizes[i + 1]] }
@@ -225,10 +231,10 @@ priv fn answers<X: sanguine.Table>(net: Network, x: X) -> sanguine.Matrix needs 
 
 /// How far off the answers are, on average, and in `out` how much each should change times its weight.
 priv fn mistakes(ending: Ending, wanted: Wanted, cols: u64, mut out: Vec<f64>) -> f64 {
-    let (rows, eps) = (wanted.numbers.len(), std.f64.EPSILON)
+    let eps = std.f64.EPSILON
     let sum: f64 = 0.0
-    for t in 0..rows {
-        let (w, y) = (if wanted.weights.is_empty() { 1.0 } else { wanted.weights[t] }, wanted.numbers[t])
+    for t in 0..wanted.numbers.len() {
+        let (w, y) = (if wanted.weights.is_empty() { 1.0 } else { wanted.weights[t / std.num.max(wanted.targets, 1)] }, wanted.numbers[t])
         match ending {
             .Number => {
                 let gap = out[t] - y
@@ -253,12 +259,12 @@ priv fn mistakes(ending: Ending, wanted: Wanted, cols: u64, mut out: Vec<f64>) -
             }
         }
     }
-    sum
+    if ending == .Number { sum * wanted.share } else { sum }
 }
 
 /// The loss for these rows, and its slope for every weight in `slope`.
 priv fn learn<X: sanguine.Table>(net: Network, x: X, wanted: Wanted, alpha: f64, mut slope: Vec<f64>) -> f64 needs { sanguine.linalg.Products } {
-    let (layers, rows) = (net.sizes.len() - 1, wanted.numbers.len())
+    let (layers, rows) = (net.sizes.len() - 1, wanted.rows())
     let total = sanguine.kernel.total_weight(rows, wanted.weights)
     // What comes out of each layer but the last.
     let values: Vec<Vec<f64>> = []
@@ -325,11 +331,13 @@ priv fn step(mut net: Network, by: Trainer, slope: [f64], rate: f64) {
     }
 }
 
-priv fn check_training<X: sanguine.Table>(t: Training, x: X, y: [f64], weights: [f64]) fails { sanguine.Error } {
-    if x.height() == 0 || x.width() == 0 { fail .Empty }
-    sanguine.check_paired(x.height(), y.len())?
+priv fn one_column(y: [f64]) -> sanguine.Matrix { sanguine.Matrix { rows: y.len(), cols: 1, data: y.to_vec() } }
+
+priv fn check_training<X: sanguine.Table>(t: Training, x: X, y: sanguine.Matrix, weights: [f64]) fails { sanguine.Error } {
+    if x.height() == 0 || x.width() == 0 || y.cols == 0 { fail .Empty }
+    sanguine.check_paired(x.height(), y.rows)?
     x.check()?
-    if !sanguine.kernel.all_finite(y) { fail .NonFinite }
+    if !sanguine.kernel.all_finite(y.data) { fail .NonFinite }
     sanguine.linear_model.check_weights(x.height(), weights)?
     for h in t.hidden { if h == 0 { fail .InvalidParameter { name: "hidden" } } }
     if !(t.alpha >= 0.0) { fail .InvalidParameter { name: "alpha" } }
@@ -343,7 +351,7 @@ priv fn check_training<X: sanguine.Table>(t: Training, x: X, y: [f64], weights: 
 priv fn held_out(count: u64, wanted: Wanted, ending: Ending, share: f64, mut r: sanguine.random.State) -> (Vec<u64>, Vec<u64>) fails { sanguine.Error } {
     let held = (share * count.to_f64()).ceil().to_u64()
     if held < 2 || held >= count { fail .InvalidParameter { name: "holds_out" } }
-    if ending is .Chance {
+    if ending is .Chance && wanted.targets == 1 {
         let rows = sanguine.Matrix { rows: count, cols: 1, data: [i.to_f64() for i in 0..count] }
         let parts = sanguine.model_selection.train_test_split(rows, wanted.numbers, .Count(count - held), .Count(held), .Stratified(r.next_u32().to_u64()))?
         return ([v.to_u64() for v in parts.x_train.data], [v.to_u64() for v in parts.x_test.data])
@@ -353,18 +361,27 @@ priv fn held_out(count: u64, wanted: Wanted, ending: Ending, share: f64, mut r: 
 }
 
 priv fn Wanted.pick(w: Wanted, rows: [u64]) -> Wanted {
-    Wanted { numbers: [w.numbers[i] for i in rows], weights: if w.weights.is_empty() { [] } else { [w.weights[i] for i in rows] } }
+    let numbers: Vec<f64> = Vec.with_capacity<f64>(rows.len() * w.targets)
+    for i in rows { for v in w.numbers[i * w.targets..][..w.targets] { numbers.push(v) } }
+    Wanted { numbers, targets: w.targets, share: w.share, weights: if w.weights.is_empty() { [] } else { [w.weights[i] for i in rows] } }
 }
 
 /// The share of classes that are right, or how much of the variance is explained.
 priv fn score_of<X: sanguine.Table>(net: Network, x: X, wanted: Wanted) -> f64 needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let out = answers(net, x)?
     let found: Vec<f64> = match net.ending {
-        .Number | .Count => return sanguine.metrics.r2_score(wanted.numbers, out.data, wanted.weights)?
+        .Number | .Count => {
+            let y = sanguine.Matrix { rows: out.rows, cols: out.cols, data: wanted.numbers.clone() }
+            let sum: f64 = 0.0
+            for t in 0..out.cols { sum += sanguine.metrics.r2_score(y.column(t), out.column(t), wanted.weights)? }
+            return sum / out.cols.to_f64()
+        }
         .Chance => [if v > 0.5 { 1.0 } else { 0.0 } for v in out.data]
         .Chances => [sanguine.kernel.furthest_index(out.row(i)).to_f64() for i in 0..out.rows]
     }
-    sanguine.kernel.mean([if found[i] == wanted.numbers[i] { 1.0 } else { 0.0 } for i in 0..found.len()], wanted.weights)
+    // With several targets all of them have to be right.
+    let many = wanted.targets
+    sanguine.kernel.mean([if found[i * many..][..many] == wanted.numbers[i * many..][..many] { 1.0 } else { 0.0 } for i in 0..wanted.rows()], wanted.weights)
 }
 
 /// Finds the weights. `once` goes through the rows a single time and remembers how far it was.
@@ -373,7 +390,7 @@ priv fn train<X: sanguine.Table>(mut net: Network, t: Training, x: X, wanted: Wa
     let goes_on = !net.sizes.is_empty() && (once || t.starts_warm)
     if goes_on {
         if net.sizes[0] != x.width() { fail .Shape { expected: net.sizes[0], actual: x.width() } }
-        if net.sizes[net.sizes.len() - 1] != outs { fail .InvalidTarget }
+        if net.sizes[net.sizes.len() - 1] != outs || net.ending != ending { fail .InvalidTarget }
     } else { begin(mut net, t, x.width(), outs, ending, mut r) }
     if t.by == .Lbfgs {
         if once { fail .InvalidParameter { name: "by" } }
@@ -471,16 +488,44 @@ pub struct MLPClassifier {
 
 /// `weights` may be empty.
 pub fn MLPClassifier.fit<X: sanguine.Table>(mut m: MLPClassifier, x: X, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
-    check_training(m.training, x, y, weights)?
+    check_training(m.training, x, one_column(y), weights)?
     let classes = sanguine.labels.distinct(y)?
-    if m.training.starts_warm && !m.classes.is_empty() && classes != m.classes { fail .InvalidTarget }
+    if m.training.starts_warm && !m.network.sizes.is_empty() && classes != m.classes { fail .InvalidTarget }
     m.classes = classes
     m.train(x, y, weights, false)?
 }
 
+/// Learns several labels at once: a column of zeros and ones for each. `classes` stays empty.
+pub fn MLPClassifier.fit_targets<X: sanguine.Table>(mut m: MLPClassifier, x: X, y: sanguine.Matrix, weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } { m.train_targets(x, y, weights, false)? }
+
+/// Goes through these rows once, with a column of zeros and ones per label.
+pub fn MLPClassifier.partial_fit_targets<X: sanguine.Table>(mut m: MLPClassifier, x: X, y: sanguine.Matrix, weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } { m.train_targets(x, y, weights, true)? }
+
+priv fn MLPClassifier.train_targets<X: sanguine.Table>(mut m: MLPClassifier, x: X, y: sanguine.Matrix, weights: [f64], once: bool) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    check_training(m.training, x, y, weights)?
+    for v in y.data { if v != 0.0 && v != 1.0 { fail .InvalidTarget } }
+    if !m.classes.is_empty() && (once || m.training.starts_warm) { fail .InvalidTarget }
+    train(mut m.network, m.training, x, Wanted { numbers: y.data.clone(), weights: weights.to_vec(), targets: y.cols }, y.cols, .Chance, once)?
+    m.classes = []
+}
+
+/// The chance of each label.
+pub fn MLPClassifier.predict_proba_targets<X: sanguine.Table>(m: MLPClassifier, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if !m.network.sizes.is_empty() && !m.classes.is_empty() { fail .InvalidTarget }
+    answers(m.network, x)?
+}
+
+/// Zeros and ones, a column per label.
+pub fn MLPClassifier.predict_targets<X: sanguine.Table>(m: MLPClassifier, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let out = m.predict_proba_targets(x)?
+    for v in mut out.data { v = if v > 0.5 { 1.0 } else { 0.0 } }
+    out
+}
+
 /// Goes through these rows once. `classes` says on the first call which there will be.
 pub fn MLPClassifier.partial_fit<X: sanguine.Table>(mut m: MLPClassifier, x: X, y: [f64], weights: [f64], classes: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
-    check_training(m.training, x, y, weights)?
+    check_training(m.training, x, one_column(y), weights)?
+    if m.classes.is_empty() && !m.network.sizes.is_empty() { fail .InvalidTarget }
     if m.classes.is_empty() { m.classes = sanguine.labels.distinct(if classes.is_empty() { y } else { classes })? }
     m.train(x, y, weights, true)?
 }
@@ -496,12 +541,14 @@ priv fn MLPClassifier.train<X: sanguine.Table>(mut m: MLPClassifier, x: X, y: [f
 /// The chance of each class, in the order of `classes`.
 pub fn MLPClassifier.predict_proba<X: sanguine.Table>(m: MLPClassifier, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let out = answers(m.network, x)?
+    if m.classes.is_empty() { fail .InvalidTarget }
     if m.classes.len() > 2 { return out }
     sanguine.Matrix { rows: x.height(), cols: 2, data: [if k % 2 == 1 { out.data[k / 2] } else { 1.0 - out.data[k / 2] } for k in 0..2 * x.height()] }
 }
 
 pub fn MLPClassifier.predict<X: sanguine.Table>(m: MLPClassifier, x: X) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let out = answers(m.network, x)?
+    if m.classes.is_empty() { fail .InvalidTarget }
     if m.classes.len() == 2 { return [if p > 0.5 { m.classes[1] } else { m.classes[0] } for p in out.data] }
     let found: Vec<f64> = []
     for i in 0..out.rows {
@@ -522,15 +569,31 @@ pub struct MLPRegressor {
 }
 
 /// `weights` may be empty.
-pub fn MLPRegressor.fit<X: sanguine.Table>(mut m: MLPRegressor, x: X, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } { m.train(x, y, weights, false)? }
+pub fn MLPRegressor.fit<X: sanguine.Table>(mut m: MLPRegressor, x: X, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } { m.train(x, one_column(y), weights, false)? }
+
+/// Learns several numbers at once, a column each.
+pub fn MLPRegressor.fit_targets<X: sanguine.Table>(mut m: MLPRegressor, x: X, y: sanguine.Matrix, weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } { m.train(x, y, weights, false)? }
 
 /// Goes through these rows once, from where the last call ended.
-pub fn MLPRegressor.partial_fit<X: sanguine.Table>(mut m: MLPRegressor, x: X, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } { m.train(x, y, weights, true)? }
+pub fn MLPRegressor.partial_fit<X: sanguine.Table>(mut m: MLPRegressor, x: X, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } { m.train(x, one_column(y), weights, true)? }
 
-priv fn MLPRegressor.train<X: sanguine.Table>(mut m: MLPRegressor, x: X, y: [f64], weights: [f64], once: bool) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+/// The same with several numbers, a column each.
+pub fn MLPRegressor.partial_fit_targets<X: sanguine.Table>(mut m: MLPRegressor, x: X, y: sanguine.Matrix, weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } { m.train(x, y, weights, true)? }
+
+priv fn MLPRegressor.train<X: sanguine.Table>(mut m: MLPRegressor, x: X, y: sanguine.Matrix, weights: [f64], once: bool) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     check_training(m.training, x, y, weights)?
-    if m.counts { for v in y { if v < 0.0 { fail .InvalidTarget } } }
-    train(mut m.network, m.training, x, Wanted { numbers: y.to_vec(), weights: weights.to_vec() }, 1, if m.counts { .Count } else { .Number }, once)?
+    if m.counts { for v in y.data { if v < 0.0 { fail .InvalidTarget } } }
+    // The loss is the mean over the targets, like in scikit-learn. Its slope is that of the sum, which `.Lbfgs` cannot
+    // work with, so there the loss is the sum too.
+    let share = if m.training.by == .Lbfgs { 1.0 } else { 1.0 / y.cols.to_f64() }
+    train(mut m.network, m.training, x, Wanted { numbers: y.data.clone(), weights: weights.to_vec(), targets: y.cols, share }, y.cols, if m.counts { .Count } else { .Number }, once)?
 }
 
-pub fn MLPRegressor.predict<X: sanguine.Table>(m: MLPRegressor, x: X) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } { answers(m.network, x)?.data.clone() }
+/// A column per target.
+pub fn MLPRegressor.predict_targets<X: sanguine.Table>(m: MLPRegressor, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } { answers(m.network, x)? }
+
+pub fn MLPRegressor.predict<X: sanguine.Table>(m: MLPRegressor, x: X) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let out = answers(m.network, x)?
+    if out.cols != 1 { fail .Shape { expected: 1, actual: out.cols } }
+    out.data.clone()
+}

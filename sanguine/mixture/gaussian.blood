@@ -14,6 +14,14 @@ pub struct GaussianMixture {
     /// Added to all variances, so that no cloud gets flat.
     pub extra: f64 = 1e-6
     pub seed: u64 = 0
+    /// Shares of the clouds to begin with. Empty to leave them to `start`, like the next two.
+    pub first_weights: Vec<f64> = []
+    /// Means to begin with, one row per cloud.
+    pub first_means: sanguine.Matrix = sanguine.Matrix {}
+    /// Inverses of covariances to begin with, in the form of `covariances`.
+    pub first_precisions: Vec<sanguine.Matrix> = []
+    /// Goes on from the clouds of the last fit, and tries nothing else.
+    pub starts_warm: bool = false
     /// The share of the rows in each cloud.
     pub weights: Vec<f64> = []
     /// One row per cloud.
@@ -35,17 +43,22 @@ pub fn GaussianMixture.fit(mut m: GaussianMixture, x: sanguine.Matrix) needs { s
     if m.count == 0 || m.count > x.rows { fail .InvalidParameter { name: "count" } }
     if m.tries == 0 || m.max_rounds == 0 { fail .InvalidParameter { name: if m.tries == 0 { "tries" } else { "max_rounds" } } }
     if !(m.extra >= 0.0) { fail .InvalidParameter { name: "extra" } }
+    m.check_first(x.cols)?
+    let goes_on = m.starts_warm && !m.weights.is_empty()
+    if goes_on {
+        if m.weights.len() != m.count || m.means.cols != x.cols { fail .Shape { expected: m.weights.len() * m.means.cols, actual: m.count * x.cols } }
+        check_form(m.covariances, m.shape, m.count, x.cols)?
+    }
     let fixed = known(x, m.shape)
     let best = -std.f64.INFINITY
     let table = sanguine.Matrix.zeros(x.rows, m.count + 1)
-    for t in 0..m.tries {
-        let clouds = estimate(x, fixed, first_shares(x, m.count, m.start, m.seed + t)?, m.shape, m.extra)
-        clouds.factors = factors_of(clouds.covariances, m.shape)?
-        let (before, round, settled) = (-std.f64.INFINITY, 0u64, false)
+    for t in 0..(if goes_on { 1 } else { m.tries }) {
+        let (clouds, first) = if goes_on { (Clouds { shape: m.shape, mass: [], means: m.means.clone(), covariances: [], factors: factors_of(m.covariances, m.shape)? }, m.weights.clone()) } else { m.begin(x, fixed, t)? }
+        let (before, round, settled) = (if goes_on { m.likelihood } else { -std.f64.INFINITY }, 0u64, false)
         while round < m.max_rounds && !settled {
             round += 1
-            let total = if round == 1 { x.rows.to_f64() } else { sanguine.kernel.sum(clouds.mass) }
-            grade(clouds, x, [(v / total).ln() for v in clouds.mass], mut table)
+            let total = sanguine.kernel.sum(clouds.mass)
+            grade(clouds, x, if round == 1 { [v.ln() for v in first] } else { [(v / total).ln() for v in clouds.mass] }, mut table)
             share(mut table)
             clouds = estimate(x, fixed, table, m.shape, m.extra)
             clouds.factors = factors_of(clouds.covariances, m.shape)?
@@ -65,6 +78,34 @@ pub fn GaussianMixture.fit(mut m: GaussianMixture, x: sanguine.Matrix) needs { s
         }
     }
     m.labels = m.predict(x)?
+}
+
+priv fn GaussianMixture.check_first(m: GaussianMixture, cols: u64) fails { sanguine.Error } {
+    if !m.first_weights.is_empty() {
+        sanguine.check_paired(m.count, m.first_weights.len())?
+        for v in m.first_weights { if !(v >= 0.0 && v <= 1.0) { fail .InvalidParameter { name: "first_weights" } } }
+        if !((sanguine.kernel.sum(m.first_weights) - 1.0).abs() < 1e-8) { fail .InvalidParameter { name: "first_weights" } }
+    }
+    if m.first_means.rows > 0 {
+        sanguine.check_paired(m.count, m.first_means.rows)?
+        sanguine.check_paired(cols, m.first_means.cols)?
+        m.first_means.check_finite()?
+    }
+    if !m.first_precisions.is_empty() { check_form(m.first_precisions, m.shape, m.count, cols)? }
+}
+
+/// The clouds to begin with, and their shares.
+priv fn GaussianMixture.begin(m: GaussianMixture, x: sanguine.Matrix, fixed: Known, turn: u64) -> (Clouds, Vec<f64>) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let out = Clouds { shape: m.shape, mass: [], means: m.first_means.clone(), covariances: [], factors: [] }
+    let weights = m.first_weights.clone()
+    if weights.is_empty() || m.first_means.rows == 0 || m.first_precisions.is_empty() {
+        let found = estimate(x, fixed, first_shares(x, m.count, m.start, m.seed + turn)?, m.shape, m.extra)
+        if weights.is_empty() { weights = [v / x.rows.to_f64() for v in found.mass] }
+        if m.first_means.rows == 0 { out.means = found.means.clone() }
+        if m.first_precisions.is_empty() { out.factors = factors_of(found.covariances, m.shape)? }
+    }
+    if !m.first_precisions.is_empty() { out.factors = factors_of(inverted(m.first_precisions, m.shape)?, m.shape)? }
+    (out, weights)
 }
 
 priv fn GaussianMixture.table(m: GaussianMixture, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {

@@ -95,6 +95,15 @@ fn NMF(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { 
  [m.error, sanguine.kernel.sum(w.data)] }?
 }
 
+fn given_NMF(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = topics(5_000, 200)
+    let (a, b) = (sanguine.random.State.seeded(1), sanguine.random.State.seeded(2))
+    let (w, h) = (a.units(50_000), b.units(2_000))
+    c.run() { let m = sanguine.decomposition.NMF { max_rounds: 50, first_w: sanguine.Matrix { rows: 5_000, cols: 10, data: w.clone() }, first_h: sanguine.Matrix { rows: 10, cols: 200, data: h.clone() } }
+ let found = m.fit_transform(x)?
+ [m.error, sanguine.kernel.sum(found.data)] }?
+}
+
 fn non_negative_factorization(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let x = topics(2_000, 200)
     c.run() { let f = sanguine.decomposition.non_negative_factorization(x, sanguine.decomposition.NMF { count: .Some(10), max_rounds: 50, solver: .Multiplicative, beta: 1.0 }, .None)?
@@ -139,6 +148,15 @@ fn SparseCoder(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } 
 fn DictionaryLearning(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let (x, _) = worded(1_000, 64, 20)
     c.run() { let m = sanguine.decomposition.DictionaryLearning { count: .Some(20), alpha: 0.1, max_rounds: 10 }
+ let _ = m.fit_transform(x)?
+ m.components.data.clone() }?
+}
+
+fn given_DictionaryLearning(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, words) = worded(1_000, 64, 20)
+    let r = sanguine.random.State.seeded(1)
+    let code = sanguine.Matrix { rows: 1_000, cols: 20, data: r.normals(20_000) }
+    c.run() { let m = sanguine.decomposition.DictionaryLearning { count: .Some(20), alpha: 0.1, max_rounds: 10, fit_by: .LassoDescent, first_words: words.clone(), first_code: code.clone() }
  let _ = m.fit_transform(x)?
  m.components.data.clone() }?
 }

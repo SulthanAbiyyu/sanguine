@@ -57,3 +57,62 @@ test "GaussianMixture starts like scikit-learn" {
         assert try { m.predict(x)? } is .Err(.NotFitted)
     }
 }
+
+test "GaussianMixture begins where the caller says" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = sample()
+        let (shares, middles): (Vec<f64>, sanguine.Matrix) = ([0.2, 0.3, 0.5], sanguine.Matrix { rows: 3, cols: 2, data: [6.0, 3.0, 0.0, 0.0, 3.0, 5.0] })
+        let cases: Vec<(Shape, Vec<sanguine.Matrix>, Vec<f64>, Vec<f64>, f64)> = [
+            (Shape.Full, [sanguine.Matrix { rows: 2, cols: 2, data: [1.0, -0.3, -0.3, 0.8] }, sanguine.Matrix { rows: 2, cols: 2, data: [0.5, 0.0, 0.0, 0.5] }, sanguine.Matrix { rows: 2, cols: 2, data: [2.0, 0.4, 0.4, 1.0] }], [6.315576137612473, 2.96628778016166, 0.03072643506771303, 0.17813826456662513, 3.1484831365740416, 5.724261743074947], [3.4179338757973285, 1.9685643250811882, 1.9685643250811882, 1.916803003494255, 0.7366323530963187, 0.41235785538635555, 0.41235785538635555, 1.5548843686021165, 1.7217348727829074, 0.6441559062304808, 0.6441559062304807, 1.2515510225692321], -4.159704558325734),
+            (Shape.Tied, [sanguine.Matrix { rows: 2, cols: 2, data: [1.0, -0.3, -0.3, 0.8] }], [6.574686491206686, 3.101170665377463, 0.2409181644755844, 0.16376568618485518, 3.09589662201833, 5.695412808060434], [1.9812274711390416, 0.9432274500627786, 0.9432274500627786, 1.3826256359782318], -4.182184762317157),
+            (Shape.Diagonal, [sanguine.Matrix { rows: 3, cols: 2, data: [1.0, 0.5, 0.7, 0.7, 2.0, 1.0] }], [6.231370919567966, 3.5110289115178253, 0.11194740606396418, 0.22775780944393434, 2.983935711858279, 5.657891809533893], [3.2401823321675236, 2.6243876742814907, 0.9556232222321474, 1.7677901900970538, 1.0859859376273657, 1.2414917492416204], -4.307211691716416),
+            (Shape.Round, [sanguine.Matrix { rows: 3, cols: 1, data: [1.0, 0.5, 2.0] }], [6.371319123475295, 3.4352494507952276, 0.17636171794914587, 0.19769747193069184, 3.0199267859722547, 5.685165618477216], [2.6061760100451616, 1.373241547222476, 1.3020462802291364], -4.319609710679205),
+        ]
+        for (shape, precisions, means, spreads, likelihood) in cases {
+            let m = GaussianMixture { count: 3, shape, first_weights: shares.clone(), first_means: middles.clone(), first_precisions: [p.clone() for p in precisions], max_rounds: 3 }
+            m.fit(x)?
+            assert near(m.means.data, means, 1e-8) && near(joined(m.covariances), spreads, 1e-8) && near([m.likelihood], [likelihood], 1e-10)
+            m.first_precisions[0].cols += 1
+            assert (try m.fit(x)).is_err()
+        }
+        // What is missing comes from `start`.
+        let some = GaussianMixture { count: 3, first_means: middles.clone(), max_rounds: 3 }
+        some.fit(x)?
+        assert near(some.means.data, [6.3246051597669295, 2.8736515300072116, 0.011072977784205077, 0.10107787124591197, 3.1439155498544733, 5.6559074282622674], 1e-8)
+        let others = GaussianMixture { count: 3, first_weights: shares.clone(), first_precisions: [p.clone() for p in cases[0].1], max_rounds: 3 }
+        others.fit(x)?
+        assert near(others.means.data, [3.146667332490386, 5.693484968700507, 0.1754197367264627, 0.14009517141200645, 6.51576897672308, 3.0441913632829705], 1e-8)
+        others.first_weights = [0.2, 0.3, 0.6]
+        assert try { others.fit(x)? } is .Err(.InvalidParameter { .. })
+        let odd = GaussianMixture { count: 1, first_precisions: [sanguine.Matrix { rows: 2, cols: 2, data: [1.0, 2.0, 2.0, 1.0] }] }
+        assert (try odd.fit(x)).is_err()
+        odd.first_precisions[0].data = [1.0, 0.5, 0.0, 1.0]
+        assert try { odd.fit(x)? } is .Err(.Singular)
+    }
+}
+
+test "mixtures go on from the last fit" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let x = sample()
+        for shape in [Shape.Full, Shape.Tied, Shape.Diagonal, Shape.Round] {
+            let (m, whole) = (GaussianMixture { count: 3, shape, start: .Random, max_rounds: 4, tolerance: 1e-12, starts_warm: true }, GaussianMixture { count: 3, shape, start: .Random, max_rounds: 8, tolerance: 1e-12 })
+            m.fit(x)?
+            m.fit(x)?
+            whole.fit(x)?
+            assert near(m.means.data, whole.means.data, 1e-10) && near(joined(m.covariances), joined(whole.covariances), 1e-10) && near([m.likelihood], [whole.likelihood], 1e-12) && m.rounds == 4
+            let (b, all) = (BayesianGaussianMixture { count: 3, shape, max_rounds: 4, tolerance: 1e-12, starts_warm: true }, BayesianGaussianMixture { count: 3, shape, max_rounds: 8, tolerance: 1e-12 })
+            b.fit(x)?
+            b.fit(x)?
+            all.fit(x)?
+            assert near(b.means.data, all.means.data, 1e-10) && near(b.weights, all.weights, 1e-10) && near([b.bound], [all.bound], 1e-10)
+            m.count = 2
+            b.count = 2
+            assert (try m.fit(x)).is_err() && (try b.fit(x)).is_err()
+        }
+        // A settled fit is done after one round.
+        let m = GaussianMixture { count: 3, starts_warm: true }
+        m.fit(x)?
+        m.fit(x)?
+        assert m.rounds == 1 && m.settled
+    }
+}

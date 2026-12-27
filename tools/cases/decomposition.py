@@ -64,6 +64,12 @@ def NMF():
     x = topics(5_000, 200)
     return lambda: (lambda m: (lambda w: [m.reconstruction_err_, w.sum()])(m.fit_transform(x)))(decomposition.NMF(10, max_iter=50, random_state=0))
 
+@case("5000 rows, 200 columns, 10 given parts, up to 50 rounds", features=['decomposition.NMF'], tolerance=1e-6)
+def given_NMF():
+    x = topics(5_000, 200)
+    w, h = np.random.RandomState(1).random_sample((5_000, 10)), np.random.RandomState(2).random_sample((10, 200))
+    return lambda: (lambda m: (lambda w: [m.reconstruction_err_, w.sum()])(m.fit_transform(x, W=w.copy(), H=h.copy())))(decomposition.NMF(10, init="custom", max_iter=50, random_state=0))
+
 @case("2000 rows, 200 columns, 10 parts, Kullback-Leibler, up to 50 rounds", features=['decomposition.non_negative_factorization'], tolerance=1e-6)
 def non_negative_factorization():
     x = topics(2_000, 200)
@@ -95,6 +101,12 @@ def SparseCoder():
 def DictionaryLearning():
     x, _ = worded(1_000, 64, 20)
     return lambda: decomposition.DictionaryLearning(20, alpha=0.1, max_iter=10, random_state=0).fit(x).components_
+
+@case("1000 rows, 64 columns, 20 given words, lasso by descent, 10 rounds", features=['decomposition.DictionaryLearning'], tolerance=1e-6)
+def given_DictionaryLearning():
+    x, words = worded(1_000, 64, 20)
+    code = np.random.RandomState(1).standard_normal((1_000, 20))
+    return lambda: decomposition.DictionaryLearning(20, alpha=0.1, max_iter=10, fit_algorithm="cd", dict_init=words.copy(), code_init=code.copy(), random_state=0).fit(x).components_
 
 @case("300 rows, 20 columns, 5 words, up to 100 rounds", features=['decomposition.dict_learning'], tolerance=1e-4)
 def dict_learning():

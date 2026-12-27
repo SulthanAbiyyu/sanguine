@@ -8,13 +8,15 @@ pub enum Rounds { OneAgainstRest, OneAgainstOne }
 /// sklearn: gaussian_process.GaussianProcessClassifier
 pub struct GaussianProcessClassifier {
     pub kernel: Kernel = .Product(Product { parts: [.Constant(ConstantKernel { range: .Fixed }), .Rbf(RBF { range: .Fixed })] })
-    /// Whether to fit the numbers of the kernel.
+    /// Whether to fit the numbers of the kernel. `log_marginal_likelihood` helps to find them in your own way.
     pub is_tuned: bool = true
     /// Other places to fit them from.
     pub restarts: u64 = 0
     /// Steps of Newton's method to find the function.
     pub max_steps: u64 = 100
     pub rounds: Rounds = .OneAgainstRest
+    /// Looks for the functions from those of the last fit, which saves steps when little changed.
+    pub starts_warm: bool = false
     pub seed: u64 = 0
     pub classes: Vec<f64> = []
     /// How well the kernels explain the classes, on average.
@@ -31,6 +33,9 @@ pub struct Laplace {
     gaps: Vec<f64>
     /// How much less is unknown for each pair of training rows.
     known: Vec<f64>
+    /// The function at the training rows, and their classes as 0 and 1.
+    f: Vec<f64>
+    y: Vec<f64>
 }
 
 /// Where the function is most likely, for one kernel.
@@ -122,11 +127,11 @@ priv fn class_evidence(k: Kernel, table: Table, y: [f64], mut f: Vec<f64>, max_s
     (mode.value, pulled_by(k, table, grown, weights)?)
 }
 
-priv fn GaussianProcessClassifier.part(m: GaussianProcessClassifier, x: sanguine.Matrix, y: [f64]) -> Laplace needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+priv fn GaussianProcessClassifier.part(m: GaussianProcessClassifier, x: sanguine.Matrix, y: [f64], start: [f64]) -> Laplace needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let table = table_of(m.kernel, x, .None)?
     let kernel = m.kernel.clone()
     let log_likelihood: f64 = 0.0
-    let f: Vec<f64> = Vec.filled(y.len(), 0.0)
+    let f: Vec<f64> = if start.len() == y.len() { start.to_vec() } else { Vec.filled(y.len(), 0.0) }
     let is_tuned = m.is_tuned && !m.kernel.theta().is_empty()
     if is_tuned {
         let found = tuned<sanguine.Error>(m.kernel, m.restarts, m.seed, { k => class_evidence(k, table, y, mut f, m.max_steps)? })?
@@ -135,7 +140,7 @@ priv fn GaussianProcessClassifier.part(m: GaussianProcessClassifier, x: sanguine
     }
     let mode = Mode.new(filled(table, grow_on(kernel, table)?.form.clone()).data, y, f, m.max_steps)?
     if !is_tuned { log_likelihood = mode.value }
-    Laplace { kernel, rows: x.clone(), log_likelihood, gaps: [y[i] - mode.chances[i] for i in 0..y.len()], known: mode.known() }
+    Laplace { kernel, rows: x.clone(), log_likelihood, gaps: [y[i] - mode.chances[i] for i in 0..y.len()], known: mode.known(), f: mode.f.clone(), y: y.to_vec() }
 }
 
 pub fn GaussianProcessClassifier.fit(mut m: GaussianProcessClassifier, x: sanguine.Matrix, y: [f64]) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
@@ -159,9 +164,29 @@ pub fn GaussianProcessClassifier.fit(mut m: GaussianProcessClassifier, x: sangui
             }
         }
     }
-    let parts = [m.part(x.select_rows(side.0), side.1)? for side in sides]
+    let parts: Vec<Laplace> = []
+    for i in 0..sides.len() {
+        let start: [f64] = if m.starts_warm && m.parts.len() == sides.len() { m.parts[i].f } else { [] }
+        parts.push(m.part(x.select_rows(sides[i].0), sides[i].1, start)?)
+    }
     m.log_likelihood = sanguine.kernel.mean([part.log_likelihood for part in parts], [])
     m.parts = parts
+}
+
+/// How well the kernel would explain the classes with another `theta`, and the slopes of that. With more than two
+/// classes, the mean over all models.
+pub fn GaussianProcessClassifier.log_marginal_likelihood(m: GaussianProcessClassifier, theta: [f64]) -> (f64, Vec<f64>) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if m.parts.is_empty() { fail .NotFitted }
+    let (value, slopes) = (0.0f64, Vec.filled(theta.len(), 0.0f64))
+    let share = 1.0 / m.parts.len().to_f64()
+    for part in m.parts {
+        let k = part.kernel.with_theta(theta)?
+        let f: Vec<f64> = Vec.filled(part.y.len(), 0.0)
+        let own = class_evidence(k, table_of(k, part.rows, .None)?, part.y, mut f, m.max_steps)?
+        value += share * own.0
+        sanguine.kernel.add_scaled(mut slopes, share, own.1)
+    }
+    (value, slopes)
 }
 
 /// The kernels after fitting, one for each model of two classes.

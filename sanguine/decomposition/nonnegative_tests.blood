@@ -168,3 +168,43 @@ test "MiniBatchNMF matches scikit-learn" {
         assert m.inverse_transform(m.transform(y)?)?.cols == 6
     }
 }
+
+test "NMF begins with the parts of the caller" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, _) = mixtures()
+        let (a, b) = (sanguine.random.State.seeded(9), sanguine.random.State.seeded(8))
+        let w = sanguine.Matrix { rows: 30, cols: 3, data: a.units(90) }
+        let h = sanguine.Matrix { rows: 3, cols: 6, data: b.units(18) }
+        {
+            let m = NMF { max_rounds: 20, first_w: w.clone(), first_h: h.clone() }
+            let found = m.fit_transform(x)?
+            assert near(found.data[..6], [0.18525010548529378, 1.0324205613660455, 0.1038431578817967, 0.43391307762046394, 0.6973649181190065, 0.5272301849120101], 1e-8) && near(m.components.data, [1.376496710778759, 0.1596752350147113, 0.6069121985014994, 1.2931273923379898, 0.6125577687939279, 0.48746706338978085, 0.6163375419850526, 0.04618806951016065, 0.5133189760646973, 0.3688311992775564, 0.8376205505457054, 0.6943663686446748, 0.42715635393349893, 0.29714609534927, 0.7857029139908358, 1.1874669862716292, 0.6897767665095736, 0.7062069700124312], 1e-8) && near([m.error], [0.16185147287456508], 1e-8)
+        }
+        {
+            let m = NMF { count: .Some(3), max_rounds: 30, solver: .Multiplicative, beta: 1.0, first_w: w.clone(), first_h: h.clone() }
+            let found = m.fit_transform(x)?
+            assert near(found.data[..6], [0.020147297501460652, 0.7585644927218214, 0.4764491206280725, 0.549601386022081, 0.595328778367941, 0.7061150186138303], 1e-8) && near(m.components.data, [0.5784492490655649, 0.24466452446148138, 0.5177492285467014, 1.1927779886856116, 0.2882114133856488, 0.030817176416917332, 0.9282217522327637, 0.03315212741068179, 0.4915183889577828, 0.4558887004761633, 0.8550877235791122, 0.7250058987420971, 0.44084513390641433, 0.17342431707332354, 0.683450906165639, 0.7612342046827644, 0.7820371751130595, 0.8577745554419144], 1e-8) && near([m.error], [0.8056664836215366], 1e-8)
+        }
+        {
+            let m = MiniBatchNMF { count: .Some(3), batch: 10, max_rounds: 5, first_w: w.clone(), first_h: h.clone() }
+            let found = m.fit_transform(x)?
+            assert near(found.data[..6], [0.013269950018139262, 0.6434571470547806, 0.5532081764557868, 0.46748693847309514, 0.5545232996106582, 0.7380135022090046], 1e-8) && near(m.components.data, [0.8190626480387594, 0.22616331524451336, 0.7222880478123597, 0.8992646362704035, 0.4741383826217081, 0.018875882551577395, 0.5440237638583224, 0.08467024476997617, 0.48203793300443315, 0.7006076661760791, 0.9754833914236809, 0.6794455595259921, 0.7379666061573068, 0.14858071946545667, 0.5922909242039088, 0.739252311728332, 0.6758781005187384, 1.0018814891591923], 1e-8) && near([m.error], [1.4486256363205783], 1e-8)
+        }
+        let few = MiniBatchNMF { first_w: w.clone(), first_h: h.clone() }
+        few.partial_fit(x)?
+        assert near(few.components.data, [0.992463125549888, 0.6429746852838054, 0.8315990645645409, 0.650992252851537, 0.24375160013183736, 0.010839926262701633, 0.5415207532232372, 0.11322357314770808, 0.48486933363441664, 0.6459689572036664, 0.6344999819706455, 0.5127794312029678, 0.9379962566176745, 0.3002510074652968, 0.5787275755539353, 0.5408182149491411, 0.32491894182794406, 0.9268103958451116], 1e-8)
+        let f = non_negative_factorization(x, NMF { max_rounds: 5, first_w: w.clone(), first_h: h.clone() }, .None)?
+        assert near(f.h.data, [1.168996999323598, 0.29964445989941746, 0.676429506701361, 1.1580028727207725, 0.6429251581034494, 0.6924466550581359, 0.6015629846445153, 0.020944822387681347, 0.49913260185525105, 0.5056070588059078, 0.7734072087765228, 0.5835596271421238, 0.6171201003717388, 0.2514404854930098, 0.7537999951550916, 1.060738643188894, 0.7572681668004204, 0.7429081900147071], 1e-8)
+        // Both halves are needed, and they have to fit the table.
+        let bad = NMF { first_h: h.clone() }
+        assert try { bad.fit_transform(x)? } is .Err(.Shape { .. })
+        bad.first_w = w.clone()
+        bad.count = .Some(2)
+        assert try { bad.fit_transform(x)? } is .Err(.Shape { .. })
+        bad.count = .None
+        bad.first_w.data[4] = -0.1
+        assert try { bad.fit_transform(x)? } is .Err(.InvalidParameter { .. })
+        bad.first_w = sanguine.Matrix.zeros(30, 3)
+        assert try { bad.fit_transform(x)? } is .Err(.InvalidParameter { .. })
+    }
+}

@@ -49,3 +49,10 @@ def l1_min_c():
     r = np.random.RandomState(0); x = r.standard_normal((20000, 50)); e = r.standard_normal(20000)
     y = np.where(x[:, 0] + 0.5 * e > 0.7, 2.0, np.where(x[:, 3] > 0, 1.0, 0.0))
     return lambda: [svm.l1_min_c(x, y)]
+
+@case("4000 rows, 10 columns, three classes, a kernel of the caller", features=['svm.SVC'], tolerance=0.0)
+def own_SVC():
+    r = np.random.RandomState(0); x = r.standard_normal((4000, 10)); e = r.standard_normal(4000)
+    y = np.where(x[:, 0] * x[:, 1] + x[:, 2] + 0.5 * e > 0.7, 2.0, np.where(x[:, 3] + 0.5 * e > 0, 1.0, 0.0))
+    fading = lambda a, b: 1 / (1 + 0.1 * ((a * a).sum(1)[:, None] + (b * b).sum(1) - 2 * a @ b.T))
+    return lambda: svm.SVC(kernel=fading).fit(x, y).predict(x)
