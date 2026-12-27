@@ -535,3 +535,8 @@ fn sparse_LocalOutlierFactor(mut c: Case) needs { sanguine.linalg.Products, std.
  m.fit(x)?
  m.factors.clone() }?
 }
+
+fn sparse_kneighbors_graph(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin_real(6000, 2_000, 20, 5)
+    c.run() { sanguine.neighbors.kneighbors_graph(x, 10, .Euclidean, .Distances, false)?.values.clone() }?
+}

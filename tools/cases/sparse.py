@@ -489,3 +489,9 @@ def sparse_RadiusNeighborsRegressor():
 def sparse_LocalOutlierFactor():
     x, y = thin_real(6000, 2_000, 20, 5)
     return lambda: neighbors.LocalOutlierFactor().fit(x).negative_outlier_factor_
+
+
+@case("6000 rows, 2000 columns, 20 values a row", features=['neighbors.kneighbors_graph'], tolerance=1e-08)
+def sparse_kneighbors_graph():
+    x, y = thin_real(6000, 2_000, 20, 5)
+    return lambda: neighbors.kneighbors_graph(x, 10, mode='distance').data

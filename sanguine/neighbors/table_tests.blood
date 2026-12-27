@@ -133,3 +133,14 @@ test "LocalOutlierFactor learns the same from a sparse table" {
         }
     }
 }
+
+test "kneighbors_graph learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, other, y) = (scattered(60, 1), scattered(25, 2), [(i % 3).to_f64() for i in 0u64..60])
+        let (few, new) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(other))
+        for include_self in [true, false] {
+            let (a, b) = (kneighbors_graph(x, 4, .Euclidean, .Distances, include_self)?, kneighbors_graph(few, 4, .Euclidean, .Distances, include_self)?)
+            assert a.places == b.places && near_all(a.values, b.values)
+        }
+    }
+}

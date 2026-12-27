@@ -21,11 +21,11 @@ pub fn Neighbors.to_graph(n: Neighbors, cols: u64, links: Links) -> sanguine.Spa
 
 /// Links each row of `x` to its `k` closest rows, which include itself when `include_self`.
 /// sklearn: neighbors.kneighbors_graph
-pub fn kneighbors_graph(x: sanguine.Matrix, k: u64, metric: sanguine.distance.Metric, links: Links, include_self: bool) -> sanguine.Sparse needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+pub fn kneighbors_graph<X: sanguine.Table>(x: X, k: u64, metric: sanguine.distance.Metric, links: Links, include_self: bool) -> sanguine.Sparse needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let m = NearestNeighbors { metric }
     m.fit(x)?
     let found = if include_self { m.kneighbors(x, k)? } else { m.kneighbors_within(k)? }
-    found.to_graph(x.rows, links)
+    found.to_graph(x.height(), links)
 }
 
 /// Links each row of `x` to all rows at most `radius` away, which include itself when `include_self`.
