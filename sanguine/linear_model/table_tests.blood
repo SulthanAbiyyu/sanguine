@@ -408,3 +408,15 @@ test "enet_path learns the same from a sparse table" {
         for k in 0..full.len() { assert (full[k] - thin[k]).abs() <= 1e-6 }
     }
 }
+
+test "lasso_path learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let r = sanguine.random.State.seeded(3)
+        let x = sanguine.Matrix { rows: 60, cols: 6, data: [if v.abs() > 0.8 { v } else { 0.0 } for v in r.normals(360)] }
+        let few = sanguine.Sparse.from_dense(x)
+        let y = [2.0 * x.at(i, 0) - x.at(i, 4) + (i % 5).to_f64() for i in 0u64..60]
+        let (full, thin) = (lasso_path(x, y, PathOptions { tolerance: 1e-10, max_rounds: 10_000 })?.coefs.data.clone(), lasso_path(few, y, PathOptions { tolerance: 1e-10, max_rounds: 10_000 })?.coefs.data.clone())
+        assert full.len() == thin.len() && !full.is_empty()
+        for k in 0..full.len() { assert (full[k] - thin[k]).abs() <= 1e-6 }
+    }
+}

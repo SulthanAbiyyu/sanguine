@@ -1178,3 +1178,9 @@ def sparse_ridge_regression():
 def sparse_enet_path():
     x, y = thin_line(10_000, 300, 20)
     return lambda: linear_model.enet_path(x, y, tol=1e-8, max_iter=10_000)[1].T
+
+
+@case("10000 rows, 300 columns, 20 values a row, 100 penalties, tolerance 1e-8", features=['linear_model.lasso_path'], tolerance=0.0001)
+def sparse_lasso_path():
+    x, y = thin_line(10_000, 300, 20)
+    return lambda: linear_model.lasso_path(x, y, tol=1e-8, max_iter=10_000)[1].T
