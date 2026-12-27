@@ -833,3 +833,9 @@ def sparse_DecisionTreeClassifier():
 def sparse_ExtraTreeRegressor():
     x, y = thin(20_000, 2_000, 40, 5)
     return lambda: tree.ExtraTreeRegressor(max_depth=12, random_state=0).fit(x, y).predict(x)
+
+
+@case("20000 rows, 2000 columns, 40 values a row", features=['tree.ExtraTreeClassifier'], tolerance=1e-08)
+def sparse_ExtraTreeClassifier():
+    x, y = thin(20_000, 2_000, 40, 5)
+    return lambda: tree.ExtraTreeClassifier(max_depth=12, random_state=0).fit(x, y).predict_proba(x)

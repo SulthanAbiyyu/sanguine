@@ -191,19 +191,19 @@ pub struct ExtraTreeClassifier {
 }
 
 /// `weights` may be empty. NaN stands for a missing value.
-pub fn ExtraTreeClassifier.fit(mut m: ExtraTreeClassifier, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn ExtraTreeClassifier.fit<X: sanguine.Table>(mut m: ExtraTreeClassifier, x: X, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let (classes, nodes) = grow_classes(x, y, weights, m.class_weight, m.criterion, m.limits, m.splitter, m.seed)?
     m.classes = classes
     m.nodes = nodes
 }
 
 /// The share of each class among the training rows of the same leaf.
-pub fn ExtraTreeClassifier.predict_proba(m: ExtraTreeClassifier, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.nodes.predict(x)? }
+pub fn ExtraTreeClassifier.predict_proba<X: sanguine.Table>(m: ExtraTreeClassifier, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.nodes.predict(x)? }
 
-pub fn ExtraTreeClassifier.predict(m: ExtraTreeClassifier, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.scores.leaders(m.predict_proba(x)?, m.classes) }
+pub fn ExtraTreeClassifier.predict<X: sanguine.Table>(m: ExtraTreeClassifier, x: X) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.scores.leaders(m.predict_proba(x)?, m.classes) }
 
 /// The leaf that each row ends up in.
-pub fn ExtraTreeClassifier.apply(m: ExtraTreeClassifier, x: sanguine.Matrix) -> Vec<u32> needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn ExtraTreeClassifier.apply<X: sanguine.Table>(m: ExtraTreeClassifier, x: X) -> Vec<u32> needs { std.tasks.Tasks } fails { sanguine.Error } {
     check_like(x, m.nodes)?
     m.nodes.apply(x)
 }
@@ -212,4 +212,4 @@ pub fn ExtraTreeClassifier.apply(m: ExtraTreeClassifier, x: sanguine.Matrix) -> 
 pub fn ExtraTreeClassifier.importances(m: ExtraTreeClassifier) -> Vec<f64> { m.nodes.importances(true) }
 
 /// The share of rows whose class is right.
-pub fn ExtraTreeClassifier.score(m: ExtraTreeClassifier, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.accuracy_score(y, m.predict(x)?, [])? }
+pub fn ExtraTreeClassifier.score<X: sanguine.Table>(m: ExtraTreeClassifier, x: X, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.accuracy_score(y, m.predict(x)?, [])? }
