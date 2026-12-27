@@ -318,3 +318,9 @@ def sparse_MaxAbsScaler():
 def sparse_StandardScaler():
     x, _ = thin(50_000, 5_000, 50, 5)
     return lambda: preprocessing.StandardScaler(with_mean=False).fit(x).transform(x).data
+
+
+@case("50000 rows, 5000 columns, 50 values a row", features=['preprocessing.RobustScaler'], tolerance=1e-09)
+def sparse_RobustScaler():
+    x, _ = thin(50_000, 5_000, 50, 5)
+    return lambda: preprocessing.RobustScaler(with_centering=False, quantile_range=(2.0, 98.0)).fit(x).transform(x).data
