@@ -117,7 +117,7 @@ priv fn linked<M, E>(x: sanguine.Matrix, y: sanguine.Matrix, order: [u64], plan:
         let (table, target) = (first_columns(wide, x.cols + t), y.column(order[t]))
         out.push(fit(table, target)?)
         if t + 1 == order.len() { break }
-        let next = if plan is .Some(p) { sanguine.model_selection.cross_val_predict<M, E>(table, target, p, fit, pass)? } else { target }
+        let next = if plan is .Some(p) { sanguine.model_selection.cross_val_predict<sanguine.Matrix, M, E>(table, target, p, fit, pass)? } else { target }
         put(mut wide, x.cols + t, next)?
     }
     out

@@ -58,7 +58,7 @@ pub struct LearningCurveDisplay {
 
 /// Fits models on more and more rows, like `learning_curve`.
 pub fn LearningCurveDisplay.from_model<M, E>(x: sanguine.Matrix, y: [f64], plan: Plan, sizes: [u64], fit: (sanguine.Matrix, Vec<f64>) -> M fails E, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> LearningCurveDisplay fails { sanguine.Error, E } {
-    LearningCurveDisplay { sizes: sizes.to_vec(), curve: learning_curve<M, E>(x, y, plan, sizes, fit, score)? }
+    LearningCurveDisplay { sizes: sizes.to_vec(), curve: learning_curve<sanguine.Matrix, M, E>(x, y, plan, sizes, fit, score)? }
 }
 
 pub fn LearningCurveDisplay.chart(d: LearningCurveDisplay) -> sanguine.plot.Chart {
@@ -78,7 +78,7 @@ pub struct ValidationCurveDisplay {
 
 /// Fits models with every value, like `validation_curve`.
 pub fn ValidationCurveDisplay.from_model<M, E>(x: sanguine.Matrix, y: [f64], plan: Plan, name: str, values: [f64], fit: (f64, sanguine.Matrix, Vec<f64>) -> M fails E, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> ValidationCurveDisplay fails { sanguine.Error, E } {
-    ValidationCurveDisplay { name: name.clone(), values: values.to_vec(), curve: validation_curve<M, E>(x, y, plan, values, fit, score)? }
+    ValidationCurveDisplay { name: name.clone(), values: values.to_vec(), curve: validation_curve<sanguine.Matrix, M, E>(x, y, plan, values, fit, score)? }
 }
 
 pub fn ValidationCurveDisplay.chart(d: ValidationCurveDisplay) -> sanguine.plot.Chart {

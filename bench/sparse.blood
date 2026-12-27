@@ -809,6 +809,15 @@ fn sparse_LabelSpreading(mut c: Case) needs { sanguine.linalg.Products, std.task
  m.predict_proba(x)?.data.clone() }?
 }
 
+/// A `Ridge` that is as exact for sparse tables as for others.
+fn line_of<X: sanguine.Table>(alpha: f64, x: X, y: [f64]) -> sanguine.linear_model.Ridge needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let m = sanguine.linear_model.Ridge { alpha, tolerance: 1e-10 }
+    m.fit(x, y, [])?
+    m
+}
+
+fn worth<X: sanguine.Table>(m: sanguine.linear_model.Ridge, x: X, y: [f64]) -> f64 fails { sanguine.Error } { sanguine.metrics.r2_score(y, m.predict(x)?, [])? }
+
 fn bayes_thin<X: sanguine.Table>(x: X, y: [f64], w: [f64]) -> sanguine.naive_bayes.MultinomialNB fails { sanguine.Error } {
     let m = sanguine.naive_bayes.MultinomialNB {}
     m.fit(x, y, w)?
@@ -1015,4 +1024,10 @@ fn sparse_AdaBoostRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sangu
     c.run() { let m = sanguine.ensemble.AdaBoostRegressor { count: 20 }
  let got = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, y, [], { a, b, s => count_tree(a, b, [], .Some(3), s)? }, { m, a => m.predict(a)? })?
  got.median<sanguine.Sparse, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, .None, { m, a => m.predict(a)? })? }?
+}
+
+fn sparse_cross_val_score(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(10_000, 2_000, 40)
+    let plan = sanguine.model_selection.KFold {}.split(10_000)?
+    c.run() { sanguine.model_selection.cross_val_score<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => line_of(1.0, a, b)? }, { m, a, b => worth(m, a, b)? })? }?
 }

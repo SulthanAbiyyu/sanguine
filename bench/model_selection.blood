@@ -126,37 +126,37 @@ fn r2(model: sanguine.linear_model.Ridge, x: sanguine.Matrix, y: [f64]) -> f64 f
 fn cross_val_score(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let (x, y) = regression(20_000, 20)
     let plan = sanguine.model_selection.KFold {}.split(20_000)?
-    c.run() { sanguine.model_selection.cross_val_score<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })? }?
+    c.run() { sanguine.model_selection.cross_val_score<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })? }?
 }
 
 fn cross_validate(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let (x, y) = regression(20_000, 20)
     let plan = sanguine.model_selection.KFold {}.split(20_000)?
-    c.run() { { let got = sanguine.model_selection.cross_validate<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })?
+    c.run() { { let got = sanguine.model_selection.cross_validate<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })?
  got.train_scores.clone() } }?
 }
 
 fn cross_val_predict(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let (x, y) = regression(20_000, 20)
     let plan = sanguine.model_selection.KFold {}.split(20_000)?
-    c.run() { sanguine.model_selection.cross_val_predict<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => fitted(1.0, a, b)? }, { m, a => m.predict(a)? })? }?
+    c.run() { sanguine.model_selection.cross_val_predict<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => fitted(1.0, a, b)? }, { m, a => m.predict(a)? })? }?
 }
 
 fn learning_curve(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let (x, y) = regression(20_000, 20)
     let plan = sanguine.model_selection.KFold {}.split(20_000)?
-    c.run() { sanguine.model_selection.learning_curve<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, [1_600, 5_200, 8_800, 12_400, 16_000], { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })?.test_scores.data }?
+    c.run() { sanguine.model_selection.learning_curve<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, [1_600, 5_200, 8_800, 12_400, 16_000], { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })?.test_scores.data }?
 }
 
 fn validation_curve(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let (x, y) = regression(20_000, 20)
     let plan = sanguine.model_selection.KFold {}.split(20_000)?
-    c.run() { sanguine.model_selection.validation_curve<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, [0.1, 1.0, 10.0], { v, a, b => fitted(v, a, b)? }, { m, a, b => r2(m, a, b)? })?.test_scores.data }?
+    c.run() { sanguine.model_selection.validation_curve<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, [0.1, 1.0, 10.0], { v, a, b => fitted(v, a, b)? }, { m, a, b => r2(m, a, b)? })?.test_scores.data }?
 }
 
 fn permutation_test_score(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let (x, y) = regression(20_000, 20)
-    c.run() { { let got = sanguine.model_selection.permutation_test_score<sanguine.linear_model.Ridge, sanguine.Error>(x, y, 10, 0, { t => sanguine.model_selection.KFold {}.split(t.len())? }, { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })?
+    c.run() { { let got = sanguine.model_selection.permutation_test_score<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, 10, 0, { t => sanguine.model_selection.KFold {}.split(t.len())? }, { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })?
  got.mixed_scores.clone() } }?
 }
 

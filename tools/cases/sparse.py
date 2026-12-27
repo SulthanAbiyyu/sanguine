@@ -19,6 +19,7 @@ from sklearn import neural_network
 from sklearn import svm
 from sklearn import tree
 from sklearn import ensemble
+from sklearn import model_selection
 
 from cases import case
 
@@ -912,3 +913,9 @@ def sparse_AdaBoostClassifier():
 def sparse_AdaBoostRegressor():
     x, y = thin(5_000, 2_000, 40, 5)
     return lambda: ensemble.AdaBoostRegressor(n_estimators=20, random_state=0).fit(x, y).predict(x)
+
+
+@case("10000 rows, 2000 columns, 40 values a row, Ridge", features=['model_selection.cross_val_score'], tolerance=1e-05)
+def sparse_cross_val_score():
+    x, y = thin_line(10_000, 2_000, 40)
+    return lambda: model_selection.cross_val_score(linear_model.Ridge(tol=1e-10), x, y, cv=model_selection.KFold(5))

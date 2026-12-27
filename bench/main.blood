@@ -720,6 +720,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_BaggingRegressor" => sparse_BaggingRegressor(mut c)?
             "sparse_AdaBoostClassifier" => sparse_AdaBoostClassifier(mut c)?
             "sparse_AdaBoostRegressor" => sparse_AdaBoostRegressor(mut c)?
+            "sparse_cross_val_score" => sparse_cross_val_score(mut c)?
             "safe_mask" => safe_mask(mut c)
             "safe_indexing" => safe_indexing(mut c)
             "check_random_state" => check_random_state(mut c)

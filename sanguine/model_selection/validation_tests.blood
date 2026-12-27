@@ -30,7 +30,7 @@ test "cross_val_score matches scikit-learn" {
     provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
         let (x, y) = table()
         let plan = KFold { splits: 4 }.split(40)?
-        let scores = cross_val_score<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })?
+        let scores = cross_val_score<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })?
         assert close(scores, [0.8349728453420632, 0.9276139573159357, 0.8104103691552484, 0.8664593673872625])
     }
 }
@@ -39,7 +39,7 @@ test "cross_val_score passes on what the model fails with" {
     provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
         let (x, y) = table()
         let plan = KFold { splits: 4 }.split(40)?
-        assert try { cross_val_score<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => fitted(-1.0, a, b)? }, { m, a, b => r2(m, a, b)? })? } is .Err(.InvalidParameter { .. })
+        assert try { cross_val_score<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => fitted(-1.0, a, b)? }, { m, a, b => r2(m, a, b)? })? } is .Err(.InvalidParameter { .. })
     }
 }
 
@@ -47,7 +47,7 @@ test "cross_validate matches scikit-learn" {
     provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
         let (x, y) = table()
         let plan = KFold { splits: 4 }.split(40)?
-        let got = cross_validate<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })?
+        let got = cross_validate<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })?
         assert close(got.test_scores, [0.8349728453420632, 0.9276139573159357, 0.8104103691552484, 0.8664593673872625]) && close(got.train_scores, [0.876901358985103, 0.8719812416602065, 0.9098631680664374, 0.89290302736618])
         assert got.models.len() == 4
     }
@@ -57,10 +57,10 @@ test "cross_val_predict matches scikit-learn" {
     provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
         let (x, y) = table()
         let mixed_plan = KFold { splits: 4, shuffle: .Some(2) }.split(40)?
-        let got = cross_val_predict<sanguine.linear_model.Ridge, sanguine.Error>(x, y, mixed_plan, { a, b => fitted(1.0, a, b)? }, { m, a => m.predict(a)? })?
+        let got = cross_val_predict<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, mixed_plan, { a, b => fitted(1.0, a, b)? }, { m, a => m.predict(a)? })?
         assert close(got[..5], [3.1518132306918285, 2.5298864321858643, 2.07911203022463, 0.951014039082703, 1.6211883096176682])
         let partial = ShuffleSplit {}.split(40)?
-        assert try { cross_val_predict<sanguine.linear_model.Ridge, sanguine.Error>(x, y, partial, { a, b => fitted(1.0, a, b)? }, { m, a => m.predict(a)? })? } is .Err(.InvalidParameter { .. })
+        assert try { cross_val_predict<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, partial, { a, b => fitted(1.0, a, b)? }, { m, a => m.predict(a)? })? } is .Err(.InvalidParameter { .. })
     }
 }
 
@@ -70,10 +70,10 @@ test "learning_curve matches scikit-learn" {
         let plan = KFold { splits: 4 }.split(40)?
         let sizes = train_counts(plan, [0.5, 0.2, 1.0, 0.5])?
         assert sizes == [6u64, 15, 30]
-        let got = learning_curve<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, sizes, { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })?
+        let got = learning_curve<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, sizes, { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })?
         assert close(got.train_scores.data, [0.9813973490276101, 0.8106022074196741, 0.8106022074196741, 0.8106022074196741, 0.9254334360599727, 0.9099454194073124, 0.9419104396819415, 0.9419104396819415, 0.876901358985103, 0.8719812416602065, 0.9098631680664374, 0.89290302736618]) && close(got.test_scores.data, [0.6749669009740552, 0.7076652840573892, 0.6268433202885251, 0.6688000809046608, 0.8252624584683542, 0.9139221810592093, 0.8097764317003243, 0.8477137061623272, 0.8349728453420632, 0.9276139573159357, 0.8104103691552484, 0.8664593673872625])
         assert try { train_counts(plan, [1.5])? } is .Err(.InvalidParameter { .. })
-        assert try { learning_curve<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, [31], { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })? } is .Err(.InvalidParameter { .. })
+        assert try { learning_curve<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, [31], { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })? } is .Err(.InvalidParameter { .. })
     }
 }
 
@@ -81,7 +81,7 @@ test "validation_curve matches scikit-learn" {
     provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
         let (x, y) = table()
         let plan = KFold { splits: 4 }.split(40)?
-        let got = validation_curve<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, [0.1, 10.0], { v, a, b => fitted(v, a, b)? }, { m, a, b => r2(m, a, b)? })?
+        let got = validation_curve<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, [0.1, 10.0], { v, a, b => fitted(v, a, b)? }, { m, a, b => r2(m, a, b)? })?
         assert close(got.train_scores.data, [0.8778312623909664, 0.8727540369652868, 0.9105294741642708, 0.8937158396825489, 0.8240006288081617, 0.824947305080513, 0.8672844668370153, 0.8437836593661876]) && close(got.test_scores.data, [0.835765832835038, 0.9220416951120856, 0.8148628218206639, 0.8653215099083785, 0.7165768518425986, 0.8962801786378286, 0.7496217629401067, 0.8269510774046649])
     }
 }
@@ -89,7 +89,41 @@ test "validation_curve matches scikit-learn" {
 test "permutation_test_score matches scikit-learn" {
     provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
         let (x, y) = table()
-        let got = permutation_test_score<sanguine.linear_model.Ridge, sanguine.Error>(x, y, 5, 3, { t => KFold { splits: 4 }.split(t.len())? }, { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })?
+        let got = permutation_test_score<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, 5, 3, { t => KFold { splits: 4 }.split(t.len())? }, { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })?
         assert close([got.score, got.p_value], [0.8598641348001275, 0.16666666666666666]) && close(got.mixed_scores, [-0.7208773888726132, -0.28251715135254446, -0.2571065618555287, -0.13996412402035446, -0.06572651597481252])
+    }
+}
+
+/// A table with zeros in both forms, targets on a line, and three classes.
+fn thin_line() -> (sanguine.Matrix, sanguine.Sparse, Vec<f64>, Vec<f64>) {
+    let r = sanguine.random.State.seeded(3)
+    let x = sanguine.Matrix { rows: 60, cols: 6, data: [if v.abs() > 0.7 { v } else { 0.0 } for v in r.normals(360)] }
+    let noise = r.normals(60)
+    let y = [2.0 * x.at(i, 0) - x.at(i, 4) + 0.5 * noise[i] for i in 0u64..60]
+    (x, sanguine.Sparse.from_dense(x), y, [if v > 0.8 { 2.0 } else if v > -0.8 { 1.0 } else { 0.0 } for v in y])
+}
+
+/// A `Ridge` that is as exact for sparse tables as for others.
+fn line_of<X: sanguine.Table>(alpha: f64, x: X, y: [f64]) -> sanguine.linear_model.Ridge needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let m = sanguine.linear_model.Ridge { alpha, tolerance: 1e-12 }
+    m.fit(x, y, [])?
+    m
+}
+
+fn worth<X: sanguine.Table>(m: sanguine.linear_model.Ridge, x: X, y: [f64]) -> f64 fails { sanguine.Error } { sanguine.metrics.r2_score(y, m.predict(x)?, [])? }
+
+fn alike(a: [f64], b: [f64]) -> bool {
+    if a.len() != b.len() || a.is_empty() { return false }
+    for i in 0..a.len() { if !((a[i] - b[i]).abs() < 1e-7) { return false } }
+    true
+}
+
+test "cross_val_score learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, y, _) = thin_line()
+        let plan = KFold { splits: 4 }.split(60)?
+        let full = cross_val_score<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => line_of(1.0, a, b)? }, { m, a, b => worth(m, a, b)? })?
+        let thin = cross_val_score<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(few, y, plan, { a, b => line_of(1.0, a, b)? }, { m, a, b => worth(m, a, b)? })?
+        assert alike(full, thin)
     }
 }

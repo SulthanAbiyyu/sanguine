@@ -83,6 +83,6 @@ test "SequentialFeatureSelector matches scikit-learn" {
 }
 
 fn rated_by(x: sanguine.Matrix, y: [f64], plan: sanguine.model_selection.Plan) -> f64 needs { sanguine.linalg.Products } fails { sanguine.Error } {
-    let scores = sanguine.model_selection.cross_val_score<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => ridge(a, b)? }, { m, a, b => explained(m, a, b)? })?
+    let scores = sanguine.model_selection.cross_val_score<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => ridge(a, b)? }, { m, a, b => explained(m, a, b)? })?
     sanguine.kernel.sum(scores) / scores.len().to_f64()
 }
