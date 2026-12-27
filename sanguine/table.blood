@@ -33,6 +33,10 @@ pub trait Table {
     fn flipped(x: Self, scale: [f64]) -> Sparse;
     /// The given rows, in the given order.
     fn pick_rows(x: Self, rows: [u64]) -> Self;
+    /// These columns, in this order. None may come twice.
+    fn pick_columns(x: Self, columns: [u64]) -> Self;
+    /// Column `j` with its zeros.
+    fn column_at(x: Self, j: u64) -> Vec<f64>;
     /// 1 where a value is above the limit, and 0 elsewhere.
     fn above(x: Self, limit: f64) -> Self fails { Error };
 }
@@ -45,6 +49,15 @@ impl Table for Matrix {
     fn places_at(_x: Matrix, _i: u64) -> Option<[u64]> { .None }
     fn check(x: Matrix) fails { Error } { x.check_finite()? }
     fn add_row(x: Matrix, i: u64, scale: f64, mut out: [f64]) { kernel.add_scaled(mut out, scale, x.row(i)) }
+    fn pick_columns(x: Matrix, columns: [u64]) -> Matrix {
+        let data = Vec.with_capacity<f64>(x.rows * columns.len())
+        for i in 0..x.rows {
+            let row = x.row(i)
+            for j in columns { data.push(row[j]) }
+        }
+        Matrix { rows: x.rows, cols: columns.len(), data }
+    }
+    fn column_at(x: Matrix, j: u64) -> Vec<f64> { x.column(j) }
     fn thinned(_x: Matrix) -> Option<Sparse> { .None }
     fn full(_x: Matrix) -> bool { true }
     fn mix(x: Matrix, i: u64, by: [f64], many: u64, mut out: [f64]) {
@@ -89,6 +102,32 @@ impl Table for Sparse {
     }
     fn add_row(x: Sparse, i: u64, scale: f64, mut out: [f64]) {
         kernel.add_at(mut out, scale, x.row_values(i), x.row_places(i))
+    }
+    fn pick_columns(x: Sparse, columns: [u64]) -> Sparse {
+        // Where each column goes. Those that go nowhere are written too, but the next value takes their place.
+        let to: Vec<u64> = Vec.filled(x.cols, columns.len())
+        for t in 0..columns.len() { to[columns[t]] = t }
+        let (starts, count): (Vec<u64>, u64) = ([0], 0)
+        let (places, values): (Vec<u64>, Vec<f64>) = (Vec.filled(x.values.len() + 1, 0), Vec.filled(x.values.len() + 1, 0.0))
+        for i in 0..x.rows {
+            for k in x.starts[i]..x.starts[i + 1] {
+                let t = to[x.places[k]]
+                places[count] = t
+                values[count] = x.values[k]
+                count += if t < columns.len() { 1 } else { 0 }
+            }
+            starts.push(count)
+        }
+        places.truncate(count)
+        values.truncate(count)
+        Sparse { rows: x.rows, cols: columns.len(), starts, places, values }
+    }
+    fn column_at(x: Sparse, j: u64) -> Vec<f64> {
+        let out: Vec<f64> = Vec.filled(x.rows, 0.0)
+        for i in 0..x.rows {
+            for k in x.starts[i]..x.starts[i + 1] { if x.places[k] == j { out[i] += x.values[k] } }
+        }
+        out
     }
     fn thinned(x: Sparse) -> Option<Sparse> { .Some(x.clone()) }
     fn full(_x: Sparse) -> bool { false }

@@ -1,0 +1,20 @@
+namespace sanguine.feature_selection
+
+/// Counts, three of four of them zero, with a column that is always 2, and three classes.
+fn counts() -> (sanguine.Matrix, Vec<f64>, sanguine.Sparse) {
+    let r = sanguine.random.State.seeded(5)
+    let (chance, size) = (r.units(90 * 6), r.units(90 * 6))
+    let y = [(i % 3).to_f64() for i in 0u64..90]
+    let x = sanguine.Matrix { rows: 90, cols: 6, data: [if k % 6 == 5 { 2.0 } else if chance[k] < 0.25 { (size[k] * (2.0 + y[k / 6] * (k % 2).to_f64())).ceil() } else { 0.0 } for k in 0u64..90 * 6] }
+    (x, y, sanguine.Sparse.from_dense(x))
+}
+
+test "SelectorMixin learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y, few) = counts()
+        let m = SelectorMixin { kept: [true, false, true, true, false, true] }
+        let less = m.transform(few)?
+        less.check()?
+        assert less.to_dense().data == m.transform(x)?.data && less.cols == 4
+    }
+}

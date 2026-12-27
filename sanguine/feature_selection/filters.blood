@@ -9,16 +9,10 @@ pub struct SelectorMixin { pub kept: Vec<bool> = [] }
 pub fn SelectorMixin.places(m: SelectorMixin) -> Vec<u64> { [j for j in 0..m.kept.len() if m.kept[j]] }
 
 /// Only the kept columns.
-pub fn SelectorMixin.transform(m: SelectorMixin, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+pub fn SelectorMixin.transform<X: sanguine.Table>(m: SelectorMixin, x: X) -> X fails { sanguine.Error } {
     if m.kept.is_empty() { fail .NotFitted }
-    if x.cols != m.kept.len() { fail .Shape { expected: m.kept.len(), actual: x.cols } }
-    let from = m.places()
-    let out = sanguine.Matrix { rows: x.rows, cols: from.len(), data: Vec.with_capacity<f64>(x.rows * from.len()) }
-    for i in 0..x.rows {
-        let row = x.row(i)
-        for j in from { out.data.push(row[j]) }
-    }
-    out
+    if x.width() != m.kept.len() { fail .Shape { expected: m.kept.len(), actual: x.width() } }
+    x.pick_columns(m.places())
 }
 
 /// The kept columns back in their places, and zeros in the others.

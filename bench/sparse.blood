@@ -224,3 +224,9 @@ fn sparse_RANSACRegressor(mut c: Case) needs { sanguine.linalg.Products } fails 
  m.fit(x, y, [])?
  m.predict(x)? }?
 }
+
+fn sparse_SelectorMixin(mut c: Case) fails { sanguine.Error } {
+    let (x, y) = thin(50_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.feature_selection.SelectorMixin { kept: [j % 3 != 0 for j in 0..x.cols] }
+ m.transform(x)?.values.clone() }?
+}

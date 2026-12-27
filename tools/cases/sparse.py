@@ -2,6 +2,7 @@
 import numpy as np
 from scipy.sparse import csr_matrix
 from sklearn import linear_model, naive_bayes
+from sklearn import feature_selection
 
 from cases import case
 
@@ -194,3 +195,23 @@ def sparse_QuantileRegressor():
 def sparse_RANSACRegressor():
     x, y = thin_line(5_000, 200, 20)
     return lambda: linear_model.RANSACRegressor(linear_model.LinearRegression(tol=1e-6), min_samples=250, residual_threshold=20.0, max_trials=10, stop_probability=1.0, random_state=0).fit(x, y).predict(x)
+
+
+@case("50000 rows, 5000 columns, 50 values a row", features=['feature_selection.SelectorMixin'], tolerance=1e-06)
+def sparse_SelectorMixin():
+    x, y = thin(50_000, 5_000, 50, 5)
+
+    class Own(feature_selection.SelectorMixin):
+        n_features_in_ = 5_000
+
+        def _get_support_mask(self):
+            return np.arange(5_000) % 3 != 0
+
+        def __sklearn_is_fitted__(self):
+            return True
+
+        def __sklearn_tags__(self):
+            from sklearn.utils import InputTags, Tags, TargetTags
+            return Tags(estimator_type=None, target_tags=TargetTags(required=False), input_tags=InputTags(sparse=True))
+
+    return lambda: Own().transform(x).data
