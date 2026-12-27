@@ -276,3 +276,23 @@ test "StackingRegressor matches scikit-learn" {
         assert near(got.predict<sanguine.Matrix, Counter, sanguine.linear_model.Ridge, sanguine.Error>(t.q, { m, a => sanguine.Matrix { rows: a.rows, cols: 1, data: m.numbers(a)? } }, { m, a => m.predict(a)? })?, [-0.0748202517221539, 0.9918262027087156, 3.662550364004936, 1.389183747157729, 0.8901211282847681, -0.5062060873478611, 0.26958321220009973, 1.640267393866687, -2.526392697769577], 1e-10)
     }
 }
+
+test "bagging adds models to the ones it has" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let t = groups()
+        let m = BaggingClassifier { bags: Bags { count: 4, seed: 7 } }
+        let got = m.train<sanguine.Matrix, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(t.x, t.y, [], { b => sort_tree(b.x, b.y, b.weights, .None, b.seed)? }, { m, a => m.predict_proba(a)? })?
+        m.bags.count = 9
+        m.train_more<sanguine.Matrix, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(mut got, t.x, t.y, t.w, { b => sort_tree(b.x, b.y, b.weights, .None, b.seed)? }, { m, a => m.predict_proba(a)? })?
+        assert got.models.len() == 9 && got.columns.len() == 9 && got.known.len() == 9
+        assert near(got.mean<sanguine.Matrix, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(t.q, { m, a => m.predict_proba(a)? })?.data, [0.5555555555555556, 0.0, 0.4444444444444444, 0.5555555555555556, 0.4444444444444444, 0.0, 0.3333333333333333, 0.1111111111111111, 0.5555555555555556, 0.4444444444444444, 0.5555555555555556, 0.0, 0.3333333333333333, 0.5555555555555556, 0.1111111111111111, 0.0, 0.0, 1.0, 0.5555555555555556, 0.4444444444444444, 0.0, 0.2222222222222222, 0.4444444444444444, 0.3333333333333333, 0.0, 0.6666666666666666, 0.3333333333333333], 1e-12)
+        assert (try m.train_more<sanguine.Matrix, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(mut got, t.x, t.u, [], { b => sort_tree(b.x, b.y, b.weights, .None, b.seed)? }, { m, a => m.predict_proba(a)? })).is_err()
+        m.bags.count = 8
+        assert (try m.train_more<sanguine.Matrix, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(mut got, t.x, t.y, [], { b => sort_tree(b.x, b.y, b.weights, .None, b.seed)? }, { m, a => m.predict_proba(a)? })).is_err()
+        let n = BaggingRegressor { bags: Bags { count: 4, seed: 7 } }
+        let told = n.train<sanguine.Matrix, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(t.x, t.z, [], { b => count_tree(b.x, b.y, b.weights, .None, b.seed)? }, { m, a => sanguine.Matrix { rows: a.rows, cols: 1, data: m.predict(a)? } })?
+        n.bags.count = 9
+        n.train_more<sanguine.Matrix, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(mut told, t.x, t.z, t.w, { b => count_tree(b.x, b.y, b.weights, .None, b.seed)? }, { m, a => sanguine.Matrix { rows: a.rows, cols: 1, data: m.predict(a)? } })?
+        assert near(told.mean<sanguine.Matrix, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(t.q, { m, a => sanguine.Matrix { rows: a.rows, cols: 1, data: m.predict(a)? } })?.data, [0.11458333333333333, 1.3402777777777777, 5.223958333333333, 1.9565972222222223, 1.4184027777777777, -0.765625, 1.6319444444444444, 1.7569444444444444, -3.7881944444444446], 1e-12)
+    }
+}

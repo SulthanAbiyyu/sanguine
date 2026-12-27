@@ -836,6 +836,8 @@ pub struct BinBoost {
     pub held: Option<f64> = .Some(0.1)
     /// How much lower the loss has to get to count as progress.
     pub tolerance: f64 = 1e-7
+    /// Keeps the stages of the last fit and only grows the missing ones.
+    pub starts_warm: bool = false
     pub seed: u64 = 0
 }
 
@@ -855,6 +857,10 @@ pub struct BinStages {
     /// The known categories of each column that has them.
     pub categories: Vec<Vec<f64>> = []
     pub cols: u64 = 0
+    /// The seed for setting rows aside.
+    priv split_seed: u64 = 0
+    /// Where the random numbers for drawing columns go on.
+    priv draws: Option<sanguine.random.Pcg> = .None
 }
 
 priv fn BinBoost.check(b: BinBoost, cols: u64, outputs: u64) fails { sanguine.Error } {
@@ -1043,18 +1049,45 @@ priv fn mean_loss(s: Slope, y: [f64], raw: [f64], weights: [f64], step: u64, nex
     half * sum / all
 }
 
-/// Grows the stages. `y` holds class numbers when the loss is about classes.
-priv fn BinBoost.grow(b: BinBoost, x: sanguine.Matrix, y: [f64], weights: [f64], slope: Slope, outputs: u64) -> BinStages needs { std.tasks.Tasks } fails { sanguine.Error } {
+/// Rows to see progress on that are not learned from. Without rows there are none.
+priv struct Watched {
+    x: sanguine.Matrix = sanguine.Matrix {}
+    y: Vec<f64> = []
+    weights: Vec<f64> = []
+}
+
+/// Checks the rows to see progress on.
+priv fn BinBoost.watching(b: BinBoost, x: sanguine.Matrix, y: [f64], weights: [f64]) -> Watched fails { sanguine.Error } {
+    if b.stopping == .Never { fail .InvalidParameter { name: "stopping" } }
+    sanguine.check_paired(x.rows, y.len())?
+    if x.rows == 0 { fail .Empty }
+    if !sanguine.kernel.all_finite(y) { fail .NonFinite }
+    let plain = sanguine.tree.Limits {}
+    plain.check(x.rows, weights)?
+    Watched { x: x.clone(), y: y.to_vec(), weights: weights.to_vec() }
+}
+
+/// Grows the stages, after those of `before` if `starts_warm`. `y` holds class numbers when the loss is about classes.
+priv fn BinBoost.grow(b: BinBoost, x: sanguine.Matrix, y: [f64], weights: [f64], slope: Slope, outputs: u64, held: Watched, before: BinStages) -> BinStages needs { std.tasks.Tasks } fails { sanguine.Error } {
     sanguine.check_paired(x.rows, y.len())?
     if x.rows == 0 || x.cols == 0 { fail .Empty }
     if !sanguine.kernel.all_finite(y) { fail .NonFinite }
     let plain = sanguine.tree.Limits {}
     plain.check(x.rows, weights)?
     b.check(x.cols, outputs)?
+    if held.x.rows > 0 { sanguine.check_paired(x.cols, held.x.cols)? }
     let r = sanguine.random.State.seeded(b.seed)
     let split_seed = r.below(4294967295)
     let draws = sanguine.random.Pcg.seeded(r.below(4294967295))
-    let out = BinStages { outputs, cols: x.cols }
+    let goes_on = b.starts_warm && !before.trees.is_empty()
+    if goes_on {
+        sanguine.check_paired(before.cols, x.cols)?
+        sanguine.check_paired(before.outputs, outputs)?
+        if before.trees.len() / outputs > b.count { fail .InvalidParameter { name: "count" } }
+    }
+    let out = if goes_on { before.clone() } else { BinStages { outputs, cols: x.cols, split_seed } }
+    if goes_on { if before.draws is .Some(kept) { draws = kept.clone() } }
+    out.categories = []
     // Columns with categories come first, like in scikit-learn, which decides between equal splits.
     let columns = [j for j in 0..x.cols]
     let has_categories = false
@@ -1071,7 +1104,12 @@ priv fn BinBoost.grow(b: BinBoost, x: sanguine.Matrix, y: [f64], weights: [f64],
         columns = [j for j in 0..x.cols if b.is_category[j]]
         for j in 0..x.cols { if !b.is_category[j] { columns.push(j) } }
     }
-    if has_categories { b.climb(out.encoded(x), y, weights, slope, columns, split_seed, mut draws, mut out)? } else { b.climb(x, y, weights, slope, columns, split_seed, mut draws, mut out)? }
+    if goes_on && before.categories != out.categories { fail .InvalidParameter { name: "is_category" } }
+    if has_categories {
+        let watched = Watched { x: if held.x.rows > 0 { out.encoded(held.x) } else { sanguine.Matrix {} }, y: held.y.clone(), weights: held.weights.clone() }
+        b.climb(out.encoded(x), y, weights, slope, columns, watched, mut draws, mut out)?
+    } else { b.climb(x, y, weights, slope, columns, held, mut draws, mut out)? }
+    out.draws = .Some(draws)
     out
 }
 
@@ -1088,35 +1126,40 @@ priv fn BinBoost.parted(b: BinBoost, y: [f64], is_classes: bool, seed: u64) -> (
 }
 
 /// Grows the stages on a table whose categories are numbers already. `columns` is the order to look at them.
-priv fn BinBoost.climb(b: BinBoost, x: sanguine.Matrix, y: [f64], weights: [f64], slope: Slope, columns: [u64], seed: u64, mut draws: sanguine.random.Pcg, mut out: BinStages) needs { std.tasks.Tasks } fails { sanguine.Error } {
-    let outputs = out.outputs
+priv fn BinBoost.climb(b: BinBoost, x: sanguine.Matrix, y: [f64], weights: [f64], slope: Slope, columns: [u64], held: Watched, mut draws: sanguine.random.Pcg, mut out: BinStages) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (outputs, seed) = (out.outputs, out.split_seed)
+    let known = out.trees.len() / outputs
     let groups = b.mixing.groups(x.cols)?
     let rules = Rules {
         limits: BinLimits { max_leaves: b.limits.max_leaves, max_depth: b.limits.max_depth, min_leaf: b.limits.min_leaf, shrink: b.limits.shrink, share: b.limits.share }, is_flat: weights.is_empty() && (slope.shape == .Squared || slope.shape == .Absolute || slope.shape == .Quantile)
         trends: [if b.trends.is_empty() { 0i8 } else { b.trends[j] } for j in columns]
         groups: [[place_of(columns, j) for j in group] for group in groups]
     }
-    let watches = b.stopping == .Always || (b.stopping == .WhenLarge && x.rows > 10_000)
+    let has_held = held.x.rows > 0
+    let watches = has_held || b.stopping == .Always || (b.stopping == .WhenLarge && x.rows > 10_000)
     let is_classes = slope.shape == .Binomial || slope.shape == .Multinomial
-    let (learn, watch): (Vec<u64>, Vec<u64>) = if watches { b.parted(y, is_classes, seed)? } else { ([], []) }
+    let (learn, watch): (Vec<u64>, Vec<u64>) = if watches && !has_held { b.parted(y, is_classes, seed)? } else { ([], []) }
     let own_y = if learn.is_empty() { y.to_vec() } else { [y[i] for i in learn] }
     let own_w = picked(weights, if learn.is_empty() { [i for i in 0..x.rows] } else { learn })
-    let (y_watch, w_watch) = ([y[i] for i in watch], picked(weights, watch))
-    let x_watch = x.select_rows(watch)
+    let own_held = if has_held { held.clone() } else { Watched { x: x.select_rows(watch), y: [y[i] for i in watch], weights: picked(weights, watch) } }
+    let (x_watch, y_watch, w_watch) = (own_held.x, own_held.y.view_of(), own_held.weights.view_of())
     let marks: Vec<Option<u64>> = [if !b.is_category.is_empty() && b.is_category[j] { .Some(out.categories[j].len()) } else { .None } for j in columns]
     let bins = Bins.sorted(x, learn, columns, own_w, b.bins, marks, seed)
     let n = own_y.len()
     let is_ranked = slope.shape == .Absolute || slope.shape == .Quantile
-    out.start = if is_ranked && !own_w.is_empty() { [reaching(own_y, own_w, if slope.shape == .Quantile { slope.level } else { 0.5 })] } else { first_raw(slope, own_y, own_w, outputs)? }
-    let raw: Vec<f64> = [out.start[i / n] for i in 0..n * outputs]
-    let watched: Vec<f64> = [out.start[i % outputs] for i in 0..watch.len() * outputs]
+    if known == 0 { out.start = if is_ranked && !own_w.is_empty() { [reaching(own_y, own_w, if slope.shape == .Quantile { slope.level } else { 0.5 })] } else { first_raw(slope, own_y, own_w, outputs)? } }
+    let raw: Vec<f64> = if known == 0 { [out.start[i / n] for i in 0..n * outputs] } else {
+        let sums = if learn.is_empty() { out.total(x, .None) } else { out.total(x.select_rows(learn), .None) }
+        [sums.data[i % n * outputs + i / n] for i in 0..n * outputs]
+    }
+    let watched: Vec<f64> = if y_watch.is_empty() { [] } else { out.total(x_watch, .None).data.clone() }
     let slopes: Vec<f64> = Vec.filled(2 * n * outputs, 0.0)
     let sprouts: Vec<Sprout> = [Sprout.new(n) for _ in 0..outputs]
-    if watches {
+    if watches && known == 0 {
         out.losses.push(mean_loss(slope, own_y, raw, own_w, n, 1))
-        if !watch.is_empty() { out.held_losses.push(mean_loss(slope, y_watch, watched, w_watch, 1, outputs)) }
+        if !y_watch.is_empty() { out.held_losses.push(mean_loss(slope, y_watch, watched, w_watch, 1, outputs)) }
     }
-    for stage in 0..b.count {
+    for stage in known..b.count {
         lean(slope, own_y, raw, own_w, mut slopes)
         if outputs == 1 || rules.limits.share < 1.0 {
             for k in 0..outputs { sprouts[k].grow(bins, rules, slopes[2 * n * k..][..2 * n], mut draws) }
@@ -1133,11 +1176,11 @@ priv fn BinBoost.climb(b: BinBoost, x: sanguine.Matrix, y: [f64], weights: [f64]
         std.tasks.par_for_chunks_mut(mut raw, n) { k, mut part => sprouts[k].add_to(mut part) }
         if !watches { continue }
         out.losses.push(mean_loss(slope, own_y, raw, own_w, n, 1))
-        if !watch.is_empty() {
+        if !y_watch.is_empty() {
             std.tasks.par_for_chunks_mut(mut watched, 1024 * outputs) { index, mut part => for k in 0..outputs { out.trees[stage * outputs + k].add_to(x_watch.data[index * 1024 * x.cols..], x.cols, mut part, outputs, k) } }
             out.held_losses.push(mean_loss(slope, y_watch, watched, w_watch, 1, outputs))
         }
-        if stalls(if watch.is_empty() { out.losses } else { out.held_losses }, b.patience, b.tolerance) { break }
+        if stalls(if y_watch.is_empty() { out.losses } else { out.held_losses }, b.patience, b.tolerance) { break }
     }
 }
 
@@ -1202,7 +1245,13 @@ pub struct HistGradientBoostingRegressor {
 }
 
 /// `weights` may be empty.
-pub fn HistGradientBoostingRegressor.fit(mut m: HistGradientBoostingRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn HistGradientBoostingRegressor.fit(mut m: HistGradientBoostingRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } { m.learn(x, y, weights, Watched {})? }
+
+/// The same, but looks for the end of progress on rows of your own instead of setting some aside. `stopping` cannot
+/// be `.Never` for that.
+pub fn HistGradientBoostingRegressor.fit_watching(mut m: HistGradientBoostingRegressor, x: sanguine.Matrix, y: [f64], weights: [f64], x_held: sanguine.Matrix, y_held: [f64], weights_held: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } { m.learn(x, y, weights, m.boost.watching(x_held, y_held, weights_held)?)? }
+
+priv fn HistGradientBoostingRegressor.learn(mut m: HistGradientBoostingRegressor, x: sanguine.Matrix, y: [f64], weights: [f64], held: Watched) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let slope = match m.loss {
         .Squared => Slope { shape: .Squared }
         .Absolute => Slope { shape: .Absolute }
@@ -1219,7 +1268,8 @@ pub fn HistGradientBoostingRegressor.fit(mut m: HistGradientBoostingRegressor, x
         sum += v
     }
     if m.loss == .Poisson && !(sum > 0.0) { fail .InvalidTarget }
-    m.stages = m.boost.grow(x, y, weights, slope, 1)?
+    if m.loss == .Poisson || m.loss == .Gamma { for v in held.y { if v < 0.0 || (m.loss == .Gamma && v <= 0.0) { fail .InvalidTarget } } }
+    m.stages = m.boost.grow(x, y, weights, slope, 1, held, m.stages)?
 }
 
 /// The predictions after some stages, or after all.
@@ -1245,7 +1295,13 @@ pub struct HistGradientBoostingClassifier {
 }
 
 /// `weights` may be empty.
-pub fn HistGradientBoostingClassifier.fit(mut m: HistGradientBoostingClassifier, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn HistGradientBoostingClassifier.fit(mut m: HistGradientBoostingClassifier, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } { m.learn(x, y, weights, Watched {})? }
+
+/// The same, but looks for the end of progress on rows of your own instead of setting some aside. `stopping` cannot
+/// be `.Never` for that, and all classes have to be in `y` too.
+pub fn HistGradientBoostingClassifier.fit_watching(mut m: HistGradientBoostingClassifier, x: sanguine.Matrix, y: [f64], weights: [f64], x_held: sanguine.Matrix, y_held: [f64], weights_held: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } { m.learn(x, y, weights, m.boost.watching(x_held, y_held, weights_held)?)? }
+
+priv fn HistGradientBoostingClassifier.learn(mut m: HistGradientBoostingClassifier, x: sanguine.Matrix, y: [f64], weights: [f64], held: Watched) needs { std.tasks.Tasks } fails { sanguine.Error } {
     sanguine.check_paired(x.rows, y.len())?
     if !weights.is_empty() { sanguine.check_paired(x.rows, weights.len())? }
     let classes = sanguine.labels.distinct(y)?
@@ -1254,7 +1310,9 @@ pub fn HistGradientBoostingClassifier.fit(mut m: HistGradientBoostingClassifier,
     let own = weights_of_classes(m.class_weight, classes, codes, y, weights)?
     let count = classes.len()
     let slope = Slope { shape: if count == 2 { .Binomial } else { .Multinomial } }
-    m.stages = m.boost.grow(x, [c.to_f64() for c in codes], own, slope, if count == 2 { 1 } else { count })?
+    if m.boost.starts_warm && !m.stages.trees.is_empty() && classes != m.classes { fail .InvalidTarget }
+    let watched = [c.to_f64() for c in sanguine.labels.Encoder.new(classes.clone()).encode(held.y)?]
+    m.stages = m.boost.grow(x, [c.to_f64() for c in codes], own, slope, if count == 2 { 1 } else { count }, Watched { x: held.x.clone(), y: watched, weights: held.weights.clone() }, m.stages)?
     m.classes = classes
 }
 

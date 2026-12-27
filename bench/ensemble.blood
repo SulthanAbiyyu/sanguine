@@ -217,3 +217,93 @@ fn HistGradientBoostingClassifier(mut c: Case) needs { std.tasks.Tasks } fails {
  m.fit(x, y, [])?
  m.predict_proba(x)?.data.clone() }?
 }
+
+fn trends_RandomForestClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, raw) = hills(10_000, 20)
+    let y: Vec<f64> = [if v > 1.0 { 1.0 } else { 0.0 } for v in raw]
+    let trends: Vec<i8> = Vec.filled(20, 0)
+    trends[2] = 1
+    trends[3] = -1
+    c.run() { let m = sanguine.ensemble.RandomForestClassifier { limits: sanguine.tree.Limits { trends: trends.clone() } }
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}
+
+fn targets_RandomForestRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = ridges(10_000, 20)
+    c.run() { let m = sanguine.ensemble.RandomForestRegressor {}
+ m.fit_targets(x, y, [])?
+ m.predict_targets(x)?.data.clone() }?
+}
+
+fn targets_RandomForestClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = gorges(10_000, 20)
+    c.run() { let m = sanguine.ensemble.RandomForestClassifier {}
+ m.fit_targets(x, y, [])?
+ let out: Vec<f64> = []
+ for part in m.predict_proba_targets(x)? { for v in part.data { out.push(v) } }
+ out }?
+}
+
+fn targets_ExtraTreesRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = ridges(10_000, 20)
+    c.run() { let m = sanguine.ensemble.ExtraTreesRegressor {}
+ m.fit_targets(x, y, [])?
+ m.predict_targets(x)?.data.clone() }?
+}
+
+fn targets_ExtraTreesClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = gorges(10_000, 20)
+    c.run() { let m = sanguine.ensemble.ExtraTreesClassifier {}
+ m.fit_targets(x, y, [])?
+ let out: Vec<f64> = []
+ for part in m.predict_proba_targets(x)? { for v in part.data { out.push(v) } }
+ out }?
+}
+
+fn warm_RandomForestClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = valleys(10_000, 20)
+    c.run() { let m = sanguine.ensemble.RandomForestClassifier { count: 50, starts_warm: true }
+ m.fit(x, y, [])?
+ m.count = 100
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}
+
+fn warm_ExtraTreesRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = hills(10_000, 20)
+    c.run() { let m = sanguine.ensemble.ExtraTreesRegressor { count: 50, starts_warm: true }
+ m.fit(x, y, [])?
+ m.count = 100
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn warm_GradientBoostingRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, raw) = hills(20_000, 20)
+    let y = stepped(raw)
+    c.run() { let m = sanguine.ensemble.GradientBoostingRegressor { boost: sanguine.ensemble.Boost { count: 50, starts_warm: true } }
+ m.fit(x, y, [])?
+ m.boost.count = 100
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn warm_HistGradientBoostingRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, raw) = hills(100_000, 20)
+    let y = stepped(raw)
+    c.run() { let m = sanguine.ensemble.HistGradientBoostingRegressor { boost: sanguine.ensemble.BinBoost { count: 50, starts_warm: true } }
+ m.fit(x, y, [])?
+ m.boost.count = 100
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn watching_HistGradientBoostingRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, raw) = hills(100_000, 20)
+    let y = stepped(raw)
+    let (early, late) = (x.select_rows([i for i in 0u64..80_000]), x.select_rows([i for i in 80_000u64..100_000]))
+    c.run() { let m = sanguine.ensemble.HistGradientBoostingRegressor {}
+ m.fit_watching(early, y[..80_000], [], late, y[80_000..], [])?
+ m.predict(x)? }?
+}

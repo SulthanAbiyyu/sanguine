@@ -197,3 +197,75 @@ test "HistGradientBoostingClassifier matches scikit-learn" {
         assert (try m.fit(t.x, t.y, [])).is_err() && (try m.fit(t.x, [1.0 for _ in 0u64..400], [])).is_err()
     }
 }
+
+test "histogram boosting goes on from the stages it has" {
+    provide { std.tasks.PoolTasks } {
+        let t = hilly()
+        let limits = BinLimits { min_leaf: 5, share: 0.5 }
+        {
+            let o = holes(t)
+            let (m, whole) = (HistGradientBoostingClassifier { boost: BinBoost { count: 4, limits: limits.clone(), is_category: [false, false, false, true], stopping: .Always, starts_warm: true, seed: 7 } }, HistGradientBoostingClassifier { boost: BinBoost { count: 9, limits: limits.clone(), is_category: [false, false, false, true], stopping: .Always, seed: 7 } })
+            m.fit(o.x, t.y, [])?
+            m.boost.count = 9
+            m.fit(o.x, t.y, [])?
+            whole.fit(o.x, t.y, [])?
+            assert m.stages.trees.len() == 27 && m.decision_function(o.q)?.data == whole.decision_function(o.q)?.data
+            assert m.stages.losses == whole.stages.losses && m.stages.held_losses == whole.stages.held_losses
+            assert (try m.fit(o.x, t.b, [])).is_err() && (try m.fit(sanguine.Matrix.zeros(400, 3), t.y, [])).is_err()
+            // The categories have to stay the same.
+            assert (try m.fit(sanguine.Matrix.zeros(400, 4), t.y, [])).is_err()
+            m.boost.count = 8
+            assert (try m.fit(o.x, t.y, [])).is_err() && m.stages.trees.len() == 27
+            m.boost.starts_warm = false
+            m.fit(o.x, t.b, [])?
+            assert m.stages.trees.len() == 8
+        }
+        // The later stages can learn in another way.
+        let m = HistGradientBoostingRegressor { boost: BinBoost { count: 4, limits: limits.clone(), stopping: .Always, starts_warm: true, seed: 7 } }
+        m.fit(t.x, t.z, [])?
+        m.boost.count = 9
+        m.boost.learning_rate = 0.3
+        m.fit(t.x, t.z, [])?
+        assert near(m.predict(t.q)?, [-1.2160326676622293, 3.4109306562773667, 0.4952329957120637, -1.4695998259372252, 5.005338882485505, 2.4006876627627567, -1.983454539043206, 2.7298763086898563, 0.2889387840849757], 1e-9)
+        assert near(m.stages.losses, [4.977004114786784, 4.16648597516266, 3.5232608658414115, 3.0151340989082542, 2.568683428524511, 1.5655159359662358, 1.0425330920706968, 0.7316131945866402, 0.515528961057492, 0.39708468791475093], 1e-9)
+        assert near(m.stages.held_losses, [5.415558242797852, 4.454127022224026, 3.761472091610679, 3.3105979441392277, 2.8466200698963626, 1.810130631710822, 1.3435050093064091, 1.1511620644586102, 1.1072953086921156, 1.0731579054450617], 1e-9)
+        let c = HistGradientBoostingClassifier { boost: BinBoost { count: 4, limits: BinLimits { min_leaf: 5 }, starts_warm: true, seed: 7 } }
+        c.fit(t.x, t.y, [])?
+        c.boost.count = 9
+        c.boost.limits.shrink = 2.0
+        // Weights move the borders of the bins. These are scikit-learn's numbers when its old trees keep their own
+        // borders; as it is, it looks them up in the new bins.
+        c.fit(t.x, t.y, t.w)?
+        assert near(c.decision_function(t.q)?.data, [0.5486745800949847, -0.30891696858305634, -0.1433313936810739, -0.9603940846983017, -0.6704582877298193, 1.435069588668957, -0.9603940846983017, -0.7526871178269834, 1.0201801568729978, 1.2805590135298262, -0.946323396769619, -0.7819382259163539, -0.9604281897975395, 1.4459476369235227, -1.0686948121013335, -1.007031524865371, -0.9750617958783281, 1.1633105658759473, 1.2805590135298262, -0.946323396769619, -0.5223199480122431, -0.42317896784284725, 0.9558274831328697, -1.0686948121013335, -0.626770446131512, -1.043837232550214, 1.2011356976232104], 1e-9)
+    }
+}
+
+test "histogram boosting watches rows of the caller" {
+    provide { std.tasks.PoolTasks } {
+        let t = hilly()
+        let o = holes(t)
+        let (early, late) = ([i for i in 0u64..300], [i for i in 300u64..400])
+        let (x, held) = (o.x.select_rows(early), o.x.select_rows(late))
+        // A category that the trees do not know.
+        held.set(0, 3, 9.0)
+        let boost = BinBoost { count: 200, learning_rate: 0.3, patience: 3, is_category: [false, false, false, true], limits: BinLimits { min_leaf: 5 }, seed: 7 }
+        let m = HistGradientBoostingRegressor { boost: boost.clone() }
+        m.fit_watching(x, o.z[..300], t.w[..300], held, o.z[300..], t.w[300..])?
+        assert m.stages.trees.len() == 18
+        assert near(m.predict(o.q)?, [-0.5812973959399135, 7.099158939993423, -0.20101233398055257, -1.4660393690784135, 4.623527675088022, 1.623578156058009, -0.4733148479540298, 3.6470792088509265, -0.8148957838479227], 1e-9)
+        assert near(m.stages.losses, [6.223667648654513, 3.503504592310225, 2.0933773787101395, 1.2051083636861812, 0.772199312320382, 0.5050885546451288, 0.36231069085314016, 0.27629573364993837, 0.21213086737046924, 0.16725918056401218, 0.14288193206038824, 0.12099716244122631, 0.10514762368211777, 0.09201595732749929, 0.08046659821345208, 0.07310844585328577, 0.06563771503502372, 0.05922473183241171, 0.053353631580347255], 1e-9)
+        assert near(m.stages.held_losses, [6.850883141698419, 4.514130479039411, 3.2978484771621703, 2.52445314909406, 2.160309810091958, 1.9744996398378047, 1.861392716388418, 1.8045312315083943, 1.7506878946732478, 1.7333718989071418, 1.7393927690920796, 1.6984027915578597, 1.7008331406401986, 1.697809614853797, 1.7085003709977642, 1.695324232583643, 1.7304931481713983, 1.7323456736304634, 1.7185970088919305], 1e-9)
+        let c = HistGradientBoostingClassifier { boost: boost.clone(), class_weight: .Balanced }
+        c.fit_watching(x, t.y[..300], [], held, t.y[300..], [])?
+        assert c.stages.trees.len() == 18
+        assert near(c.decision_function(o.q)?.data, [2.2194651322170675, -2.1652021974551894, -1.2257855566974354, -1.655169356076072, 1.1510274545113939, -0.01094423961765062, -2.1190343448000992, -2.1272467179702295, 2.722693618366723, 2.717662338432566, -2.1238537488988776, -2.101580932497603, -2.1240902514309203, 1.8207593375082034, -2.11121434165563, -0.9340331621325837, -1.5791274630904732, 0.3997781947423277, 1.9390919328002945, -2.1238537488988776, -2.101580932497603, -1.1091127452725977, 1.577487363560181, -1.727599038161785, -0.7538424672075761, -2.1218341846628794, 1.9810612083231507], 1e-9)
+        assert near(c.stages.held_losses, [1.0986122886681096, 0.8069672848972144, 0.7450138041193703, 0.7344067817195523, 0.7650586169490675, 0.8149069456712749, 0.8434501843773989], 1e-9)
+        // Classes nobody knows, tables that do not fit, no rows, and nothing to watch for.
+        assert (try c.fit_watching(x, t.b[..300], [], held, t.y[300..], [])).is_err()
+        assert (try c.fit_watching(x, t.y[..300], [], sanguine.Matrix.zeros(100, 3), t.y[300..], [])).is_err()
+        assert (try c.fit_watching(x, t.y[..300], [], held, t.y[299..], [])).is_err()
+        assert (try c.fit_watching(x, t.y[..300], [], sanguine.Matrix {}, [], [])).is_err()
+        c.boost.stopping = .Never
+        assert (try c.fit_watching(x, t.y[..300], [], held, t.y[300..], [])).is_err()
+    }
+}

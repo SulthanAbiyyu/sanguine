@@ -42,6 +42,9 @@ priv struct Split {
     improvement: f64
     left_impurity: f64
     right_impurity: f64
+    /// Which way the column pushes the prediction, and what lies between both sides.
+    trend: i8 = 0
+    middle: f64 = 0.0
 }
 
 /// Adds a leaf below `parent` and gives its place.

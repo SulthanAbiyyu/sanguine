@@ -51,7 +51,9 @@ def benchmarked():
         for line in path.read_text().splitlines():
             if line.startswith("features: "):
                 for name in line.removeprefix("features: ").split(", "):
-                    reports[name] = path.relative_to(ROOT / "docs")
+                    # The report with the name of the feature is the main one. Others are about its options.
+                    if name not in reports or path.stem == name.split(".")[-1]:
+                        reports[name] = path.relative_to(ROOT / "docs")
                 break
     return reports
 

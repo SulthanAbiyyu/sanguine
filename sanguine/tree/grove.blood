@@ -11,6 +11,8 @@ pub struct Grove {
     pub draw: Option<u64> = .None
     /// Whether rare classes count more among the rows that a tree got.
     pub is_balanced: bool = false
+    /// How many of the trees exist already. Only the others are grown, with the seeds they would have had anyway.
+    pub known: u64 = 0
 }
 
 /// The rows that the tree with this seed learns from. Rows with more weight come more often.
@@ -23,16 +25,17 @@ pub fn drawn_rows(seed: u64, rows: u64, count: u64, weights: [f64]) -> Vec<u64> 
 
 /// Grows the trees, and gives them with their seeds. For a goal with numbers, `codes` is empty.
 pub fn Grove.grow<X: sanguine.Table>(f: Grove, x: X, goal: Goal, weights: [f64]) -> (Vec<Nodes>, Vec<u64>) needs { std.tasks.Tasks } fails { sanguine.Error } {
-    sanguine.check_paired(x.height(), std.num.max(goal.y.len(), goal.codes.len()))?
+    sanguine.check_paired(x.height(), std.num.max(goal.y.len(), goal.codes.len()) / std.num.max(goal.outputs, 1))?
     check_weights(x.height(), weights)?
     check_limits(f.limits)?
+    check_trends(f.limits, x.width(), goal.classes, goal.outputs)?
     check_goal(goal)?
-    if f.trees == 0 { fail .InvalidParameter { name: "trees" } }
+    if f.trees == 0 || f.trees < f.known { fail .InvalidParameter { name: "trees" } }
     if f.draw is .Some(count) { if count == 0 { fail .InvalidParameter { name: "draw" } } }
     let columns = Columns.new(x)?
     if f.splitter == .Best { columns.sort() }
     let r = sanguine.random.State.seeded(f.seed)
-    let seeds = r.integers(2147483647, f.trees)
+    let seeds = r.integers(2147483647, f.trees)[f.known..].to_vec()
     let trees = std.tasks.par_map(seeds) { seed =>
         let own = weights.to_vec()
         if f.draw is .Some(count) {
@@ -45,16 +48,21 @@ pub fn Grove.grow<X: sanguine.Table>(f: Grove, x: X, goal: Goal, weights: [f64])
     (trees, seeds)
 }
 
-/// Gives all classes that occur the same total.
+/// Gives all classes that occur in a target the same total.
 priv fn balance(goal: Goal, mut weights: [f64]) {
-    let (sums, all, present): (Vec<f64>, f64, f64) = (Vec.filled(goal.classes, 0.0), 0.0, 0.0)
-    for i in 0..weights.len() { sums[goal.codes[i].to_u64()] += weights[i] }
-    for v in sums {
-        all += v
-        if v > 0.0 { present += 1.0 }
+    let many = goal.outputs
+    let (sums, factors): (Vec<f64>, Vec<f64>) = (Vec.filled(goal.classes, 0.0), Vec.filled(goal.classes, 0.0))
+    for i in 0..weights.len() { for c in goal.codes[i * many..][..many] { sums[c.to_u64()] += weights[i] } }
+    for t in 0..many {
+        let (from, to) = span_of(goal, t)
+        let (all, present) = (0.0f64, 0.0f64)
+        for v in sums[from..to] {
+            all += v
+            if v > 0.0 { present += 1.0 }
+        }
+        for c in from..to { if sums[c] > 0.0 { factors[c] = all / (present * sums[c]) } }
     }
-    let factors = [if v > 0.0 { all / (present * v) } else { 0.0 } for v in sums]
-    for i in 0..weights.len() { weights[i] *= factors[goal.codes[i].to_u64()] }
+    for i in 0..weights.len() { for c in goal.codes[i * many..][..many] { weights[i] *= factors[c.to_u64()] } }
 }
 
 /// Adds up what the leaves of all trees hold, for each row, and divides by the number of trees.
@@ -137,13 +145,15 @@ pub struct Isolation {
     pub cols: u64
     pub depth: u64
     pub seed: u64
+    /// How many of the trees exist already. Only the others are grown.
+    pub known: u64 = 0
 }
 
 /// Grows the trees. The value of a leaf is how many questions it takes to get a row there, and to tell it
 /// from the others in the leaf.
 pub fn Isolation.grow<X: sanguine.Table>(how: Isolation, x: X, weights: [f64]) -> Vec<Nodes> needs { std.tasks.Tasks } fails { sanguine.Error } {
     check_weights(x.height(), weights)?
-    if how.trees == 0 { fail .InvalidParameter { name: "trees" } }
+    if how.trees == 0 || how.trees < how.known { fail .InvalidParameter { name: "trees" } }
     if how.rows == 0 || (!how.repeats && how.rows > x.height()) { fail .InvalidParameter { name: "rows" } }
     if how.cols == 0 || how.cols > x.width() { fail .InvalidParameter { name: "cols" } }
     let columns = Columns.new(x)?
@@ -152,7 +162,7 @@ pub fn Isolation.grow<X: sanguine.Table>(how: Isolation, x: X, weights: [f64]) -
     let y = source.units(x.height())
     let r = sanguine.random.State.seeded(how.seed)
     let picks: Vec<(u64, Vec<u64>, Vec<u64>)> = []
-    for seed in r.integers(2147483647, how.trees) {
+    for seed in r.integers(2147483647, how.trees)[how.known..] {
         let own = sanguine.random.State.seeded(seed)
         let chosen = sanguine.utils.draw(mut own, x.width(), how.cols)?
         let drawn = if weights.is_empty() {
@@ -201,8 +211,9 @@ pub fn usual_depth(n: f64) -> f64 {
 /// columns sorts them only once.
 pub fn Columns.tree(c: Columns, goal: Goal, weights: [f64], limits: Limits, seed: u32) -> Nodes needs { std.tasks.Tasks } { grow(c, goal, weights, limits, .Best, seed) }
 
-/// Fails when no tree can grow from these weights and limits.
+/// Fails when boosting cannot grow trees from these weights and limits. It adds trees up, so they take no trends.
 pub fn Limits.check(l: Limits, rows: u64, weights: [f64]) fails { sanguine.Error } {
     check_weights(rows, weights)?
     check_limits(l)?
+    if !l.trends.is_empty() { fail .InvalidParameter { name: "trends" } }
 }

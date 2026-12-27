@@ -152,3 +152,85 @@ test "a column and its mirror image tie like in scikit-learn" {
         }
     }
 }
+
+/// The number of nodes, the sum of what `describe` gives, and one where every place counts differently.
+fn digest(t: Nodes) -> Vec<f64> {
+    let (sum, mixed) = (0.0f64, 0.0f64)
+    let all = describe(t)
+    for i in 0..all.len() {
+        sum += all[i]
+        mixed += (i % 17 + 1).to_f64() * all[i]
+    }
+    [t.len().to_f64(), sum, mixed]
+}
+
+test "trends hold the predictions like in scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y, _, weights) = sample()
+        let classes: Vec<f64> = [if v >= 5.0 { 1.0 } else { 0.0 } for v in y]
+        let trends: Vec<i8> = [1, 0, -1, 1]
+        let numbers: Vec<(Criterion, Splitter, Vec<f64>, Vec<f64>)> = [
+            (Criterion.SquaredError, Splitter.Best, [17.0, 2100.183172940333, 19050.13583993398], [15.0, 1498.0505955841352, 13924.808911613922]),
+            (Criterion.SquaredError, Splitter.Random, [15.0, 1993.0688136352385, 16698.324670024023], [17.0, 1388.2037706970386, 12161.496247764899]),
+            (Criterion.AbsoluteError, Splitter.Best, [35.0, 2132.882537545989, 19911.5665127622], [41.0, 1567.7779925457703, 13681.74640450792]),
+            (Criterion.AbsoluteError, Splitter.Random, [11.0, 1099.3811277885225, 9906.383100134653], [15.0, 1341.9947226735019, 11388.24102878078]),
+            (Criterion.Poisson, Splitter.Best, [17.0, 2058.838268700652, 18578.464495450342], [15.0, 1477.8911276162582, 14620.433634628182]),
+            (Criterion.Poisson, Splitter.Random, [15.0, 1959.5445549923388, 16404.694093975555], [17.0, 1349.7382959120096, 11815.161355233284]),
+        ]
+        for (criterion, splitter, plain, weighted) in numbers {
+            let m = DecisionTreeRegressor { criterion, splitter, limits: Limits { max_depth: .Some(6), min_leaf: 3, trends: trends.clone() } }
+            m.fit(x, y, [])?
+            assert near(digest(m.nodes), plain, 1e-9)
+            m.fit(x, y, weights)?
+            assert near(digest(m.nodes), weighted, 1e-9)
+        }
+        let sorts: Vec<(Criterion, Splitter, Vec<f64>, Vec<f64>)> = [
+            (Criterion.Gini, Splitter.Best, [37.0, 1850.9282937419946, 14727.429202689964], [29.0, 1303.1827400917364, 10149.955580299591]),
+            (Criterion.Gini, Splitter.Random, [11.0, 1045.1820290481194, 6154.498453556296], [23.0, 1305.959461880446, 9390.908709100033]),
+            (Criterion.Entropy, Splitter.Best, [37.0, 1865.773867405452, 14512.067203648183], [29.0, 1313.3261331740937, 10243.63076782009]),
+            (Criterion.Entropy, Splitter.Random, [11.0, 1049.5493263542173, 6194.150553166124], [23.0, 1316.2245425042743, 9479.435262026405]),
+        ]
+        for (criterion, splitter, plain, weighted) in sorts {
+            let m = DecisionTreeClassifier { criterion, splitter, limits: Limits { max_depth: .Some(6), min_leaf: 3, trends: trends.clone() } }
+            m.fit(x, classes, [])?
+            assert near(digest(m.nodes), plain, 1e-9)
+            m.fit(x, classes, weights)?
+            assert near(digest(m.nodes), weighted, 1e-9)
+        }
+    }
+}
+
+test "trends hold with few leaves, missing values and sparse tables" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y, _, _) = sample()
+        let trends: Vec<i8> = [1, 0, -1, 1]
+        let few = DecisionTreeRegressor { limits: Limits { max_leaves: .Some(9), trends: trends.clone() } }
+        few.fit(x, y, [])?
+        assert near(digest(few.nodes), [17.0, 1863.5361859902446, 17259.96739570461], 1e-9)
+        let gaps = x.clone()
+        for i in 0u64..150 { if i % 7 == 0 { gaps.data[i * 4 + 2] = std.f64.NAN } }
+        let torn = DecisionTreeRegressor { limits: Limits { max_depth: .Some(5), min_leaf: 3, trends: trends.clone() } }
+        torn.fit(gaps, y, [])?
+        assert near(digest(torn.nodes), [13.0, 1814.8311158294118, 13415.783119347609], 1e-9)
+        let thin = sanguine.Sparse.from_dense(sanguine.Matrix { rows: 150, cols: 4, data: [if v.abs() < 0.8 { 0.0 } else { v } for v in x.data] })
+        let cases: Vec<(Splitter, Vec<f64>)> = [(Splitter.Best, [11.0, 1734.7180118643378, 14550.154823741212]), (Splitter.Random, [7.0, 979.7458847857589, 8869.934918267507])]
+        for (splitter, wanted) in cases {
+            let m = DecisionTreeRegressor { splitter, limits: Limits { max_depth: .Some(5), min_leaf: 5, trends: trends.clone() } }
+            m.fit(thin, y, [])?
+            assert near(digest(m.nodes), wanted, 1e-9)
+        }
+    }
+}
+
+test "trends that make no sense are refused" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y, classes, _) = sample()
+        let wrong: Vec<Vec<i8>> = [[1, 0, 0], [2, 0, 0, 0]]
+        for trends in wrong {
+            let m = DecisionTreeRegressor { limits: Limits { trends: trends.clone() } }
+            assert (try m.fit(x, y, [])) is .Err(_)
+        }
+        let m = DecisionTreeClassifier { limits: Limits { trends: [1, 0, 0, 0] } }
+        assert (try m.fit(x, classes, [])) is .Err(_)
+    }
+}

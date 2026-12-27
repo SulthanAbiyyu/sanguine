@@ -2,7 +2,7 @@ import numpy as np
 from sklearn import ensemble
 
 from cases import case
-from cases.tree import hills, valleys
+from cases.tree import gorges, hills, ridges, valleys
 
 
 def stepped(y):
@@ -122,3 +122,84 @@ def HistGradientBoostingRegressor():
 def HistGradientBoostingClassifier():
     x, y = valleys(100_000, 20)
     return lambda: ensemble.HistGradientBoostingClassifier(random_state=0).fit(x, y).predict_proba(x)
+
+
+@case("10000 rows, 20 columns, one pushing up and one down, 2 classes, 100 trees, fit and predict", features=['ensemble.RandomForestClassifier'], tolerance=1e-9)
+def trends_RandomForestClassifier():
+    x, y = hills(10_000, 20)
+    trends = [0, 0, 1, -1] + 16 * [0]
+    return lambda: ensemble.RandomForestClassifier(monotonic_cst=trends, random_state=0).fit(x, y > 1.0).predict_proba(x)
+
+
+@case("10000 rows, 20 columns, 3 targets, 100 trees, fit and predict", features=['ensemble.RandomForestRegressor'], tolerance=1e-9)
+def targets_RandomForestRegressor():
+    x, y = ridges(10_000, 20)
+    return lambda: ensemble.RandomForestRegressor(random_state=0).fit(x, y).predict(x)
+
+
+@case("10000 rows, 20 columns, 3 targets with 3, 2 and 2 classes, 100 trees, fit and predict", features=['ensemble.RandomForestClassifier'], tolerance=1e-9)
+def targets_RandomForestClassifier():
+    x, y = gorges(10_000, 20)
+    return lambda: np.concatenate([p.ravel() for p in ensemble.RandomForestClassifier(random_state=0).fit(x, y).predict_proba(x)])
+
+
+@case("10000 rows, 20 columns, 3 targets, 100 trees, fit and predict", features=['ensemble.ExtraTreesRegressor'], tolerance=1e-9)
+def targets_ExtraTreesRegressor():
+    x, y = ridges(10_000, 20)
+    return lambda: ensemble.ExtraTreesRegressor(random_state=0).fit(x, y).predict(x)
+
+
+@case("10000 rows, 20 columns, 3 targets with 3, 2 and 2 classes, 100 trees, fit and predict", features=['ensemble.ExtraTreesClassifier'], tolerance=1e-9)
+def targets_ExtraTreesClassifier():
+    x, y = gorges(10_000, 20)
+    return lambda: np.concatenate([p.ravel() for p in ensemble.ExtraTreesClassifier(random_state=0).fit(x, y).predict_proba(x)])
+
+
+@case("10000 rows, 20 columns, 50 trees and then 50 more, fit twice and predict", features=['ensemble.RandomForestClassifier'], tolerance=1e-9)
+def warm_RandomForestClassifier():
+    x, y = valleys(10_000, 20)
+
+    def run():
+        m = ensemble.RandomForestClassifier(50, warm_start=True, random_state=0).fit(x, y)
+        return m.set_params(n_estimators=100).fit(x, y).predict_proba(x)
+    return run
+
+
+@case("10000 rows, 20 columns, 50 trees and then 50 more, fit twice and predict", features=['ensemble.ExtraTreesRegressor'], tolerance=1e-9)
+def warm_ExtraTreesRegressor():
+    x, y = hills(10_000, 20)
+
+    def run():
+        m = ensemble.ExtraTreesRegressor(50, warm_start=True, random_state=0).fit(x, y)
+        return m.set_params(n_estimators=100).fit(x, y).predict(x)
+    return run
+
+
+@case("20000 rows, 20 columns, 50 trees and then 50 more, fit twice and predict", features=['ensemble.GradientBoostingRegressor'], tolerance=1e-6)
+def warm_GradientBoostingRegressor():
+    x, y = hills(20_000, 20)
+    y = stepped(y)
+
+    def run():
+        m = ensemble.GradientBoostingRegressor(n_estimators=50, warm_start=True, random_state=0).fit(x, y)
+        return m.set_params(n_estimators=100).fit(x, y).predict(x)
+    return run
+
+
+@case("100000 rows, 20 columns, 50 trees and then 50 more, fit twice and predict", features=['ensemble.HistGradientBoostingRegressor'], tolerance=1e-6)
+def warm_HistGradientBoostingRegressor():
+    x, y = hills(100_000, 20)
+    y = stepped(y)
+
+    def run():
+        m = ensemble.HistGradientBoostingRegressor(max_iter=50, warm_start=True, random_state=0).fit(x, y)
+        return m.set_params(max_iter=100).fit(x, y).predict(x)
+    return run
+
+
+@case("80000 rows to learn from and 20000 to watch, 20 columns, up to 100 trees, fit and predict", features=['ensemble.HistGradientBoostingRegressor'], tolerance=1e-6)
+def watching_HistGradientBoostingRegressor():
+    x, y = hills(100_000, 20)
+    y = stepped(y)
+    n = 80_000
+    return lambda: ensemble.HistGradientBoostingRegressor(random_state=0).fit(x[:n], y[:n], X_val=x[n:], y_val=y[n:]).predict(x)
