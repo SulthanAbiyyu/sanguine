@@ -23,6 +23,7 @@ from sklearn import model_selection
 from sklearn.experimental import enable_halving_search_cv  # noqa: F401
 from sklearn import multiclass
 from sklearn import multioutput
+from sklearn import compose
 
 from cases import case
 
@@ -1052,3 +1053,9 @@ def sparse_ClassifierChain():
     x, _ = thin(5_000, 1_000, 30, 5)
     y = four_targets(x, True)
     return lambda: multioutput.ClassifierChain(linear_model.LogisticRegression(tol=1e-8, max_iter=1000)).fit(x, y).predict(x)
+
+
+@case("10000 rows, 2000 columns, 40 values a row, Ridge", features=['compose.TransformedTargetRegressor'], tolerance=1e-05)
+def sparse_TransformedTargetRegressor():
+    x, y = thin_line(10_000, 2_000, 40)
+    return lambda: compose.TransformedTargetRegressor(linear_model.Ridge(tol=1e-10), func=np.cbrt, inverse_func=lambda v: v**3).fit(x, y).predict(x)

@@ -63,11 +63,11 @@ pub struct TransformedTargetRegressor<M> {
 }
 
 /// Fits a model to `forward` of every target. `inverse` must undo `forward`.
-pub fn TransformedTargetRegressor.fit<M, E>(forward: fn(f64) -> f64, inverse: fn(f64) -> f64, x: sanguine.Matrix, y: [f64], fit: (sanguine.Matrix, Vec<f64>) -> M fails E) -> TransformedTargetRegressor<M> fails E {
+pub fn TransformedTargetRegressor.fit<X: sanguine.Table, M, E>(forward: fn(f64) -> f64, inverse: fn(f64) -> f64, x: X, y: [f64], fit: (X, Vec<f64>) -> M fails E) -> TransformedTargetRegressor<M> fails E {
     TransformedTargetRegressor { model: fit(x, [forward(v) for v in y])?, inverse }
 }
 
-pub fn TransformedTargetRegressor.predict<M, E>(m: TransformedTargetRegressor<M>, x: sanguine.Matrix, predict: (M, sanguine.Matrix) -> Vec<f64> fails E) -> Vec<f64> fails E {
+pub fn TransformedTargetRegressor.predict<X: sanguine.Table, M, E>(m: TransformedTargetRegressor<M>, x: X, predict: (M, X) -> Vec<f64> fails E) -> Vec<f64> fails E {
     let inverse = m.inverse
     [inverse(v) for v in predict(m.model, x)?]
 }

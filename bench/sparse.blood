@@ -1170,3 +1170,9 @@ fn sparse_ClassifierChain(mut c: Case) needs { sanguine.linalg.Products } fails 
     c.run() { { let m = sanguine.multioutput.ClassifierChain.fit<sanguine.Sparse, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, many, .AsGiven, .None, { a, b => sides_of(a, b)? }, { m, a => m.predict(a)? })?
  m.predict<sanguine.Sparse, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, { m, a => m.predict(a)? }, { m, a => m.predict(a)? })?.data } }?
 }
+
+fn sparse_TransformedTargetRegressor(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(10_000, 2_000, 40)
+    c.run() { { let m = sanguine.compose.TransformedTargetRegressor.fit<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>({ v => v.cbrt() }, { v => v * v * v }, x, y, { a, b => line_of(1.0, a, b)? })?
+ m.predict<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, { m, a => m.predict(a)? })? } }?
+}

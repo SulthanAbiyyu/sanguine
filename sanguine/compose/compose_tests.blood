@@ -38,7 +38,40 @@ fn fitted(x: sanguine.Matrix, y: [f64]) -> sanguine.linear_model.Ridge needs { s
 
 test "TransformedTargetRegressor matches scikit-learn" {
     provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
-        let model = TransformedTargetRegressor.fit<sanguine.linear_model.Ridge, sanguine.Error>(root, square, table(), [1.0, 4.0, 25.0], { a, b => fitted(a, b)? })?
-        assert close(model.predict<sanguine.linear_model.Ridge, sanguine.Error>(table(), { m, a => m.predict(a)? })?, [1.061524334251607, 4.048631772268136, 24.577557392102843])
+        let model = TransformedTargetRegressor.fit<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(root, square, table(), [1.0, 4.0, 25.0], { a, b => fitted(a, b)? })?
+        assert close(model.predict<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(table(), { m, a => m.predict(a)? })?, [1.061524334251607, 4.048631772268136, 24.577557392102843])
+    }
+}
+
+/// A table with zeros in both forms, targets on a line, and three classes.
+fn thin_line() -> (sanguine.Matrix, sanguine.Sparse, Vec<f64>, Vec<f64>) {
+    let r = sanguine.random.State.seeded(3)
+    let x = sanguine.Matrix { rows: 60, cols: 6, data: [if v.abs() > 0.7 { v } else { 0.0 } for v in r.normals(360)] }
+    let noise = r.normals(60)
+    let y = [2.0 * x.at(i, 0) - x.at(i, 4) + 0.5 * noise[i] for i in 0u64..60]
+    (x, sanguine.Sparse.from_dense(x), y, [if v > 0.8 { 2.0 } else if v > -0.8 { 1.0 } else { 0.0 } for v in y])
+}
+
+/// A `Ridge` that is as exact for sparse tables as for others.
+fn line_of<X: sanguine.Table>(alpha: f64, x: X, y: [f64]) -> sanguine.linear_model.Ridge needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let m = sanguine.linear_model.Ridge { alpha, tolerance: 1e-12 }
+    m.fit(x, y, [])?
+    m
+}
+
+fn alike(a: [f64], b: [f64]) -> bool {
+    if a.len() != b.len() || a.is_empty() { return false }
+    for i in 0..a.len() { if !((a[i] - b[i]).abs() < 1e-7) { return false } }
+    true
+}
+
+test "TransformedTargetRegressor learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, y, _) = thin_line()
+        let full = { let m = TransformedTargetRegressor.fit<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>({ v => v.cbrt() }, { v => v * v * v }, x, y, { a, b => line_of(1.0, a, b)? })?
+ m.predict<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, { m, a => m.predict(a)? })? }
+        let thin = { let m = TransformedTargetRegressor.fit<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>({ v => v.cbrt() }, { v => v * v * v }, few, y, { a, b => line_of(1.0, a, b)? })?
+ m.predict<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(few, { m, a => m.predict(a)? })? }
+        assert alike(full, thin)
     }
 }
