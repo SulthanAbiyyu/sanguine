@@ -304,14 +304,15 @@ pub fn dot_at(values: [f64], places: [u64], x: [f64]) -> f64 requires places.len
     let full = values.len() & ~3
     let k: u64 = 0
     while k < full {
-        a += values[k] * x[places[k]]
-        b += values[k + 1] * x[places[k + 1]]
-        c += values[k + 2] * x[places[k + 2]]
-        d += values[k + 3] * x[places[k + 3]]
+        let (v, at) = (values[k..][..4], places[k..][..4])
+        a = v[0].fma(x[at[0]], a)
+        b = v[1].fma(x[at[1]], b)
+        c = v[2].fma(x[at[2]], c)
+        d = v[3].fma(x[at[3]], d)
         k += 4
     }
     while k < values.len() {
-        a += values[k] * x[places[k]]
+        a = values[k].fma(x[places[k]], a)
         k += 1
     }
     (a + b) + (c + d)
@@ -320,7 +321,20 @@ pub fn dot_at(values: [f64], places: [u64], x: [f64]) -> f64 requires places.len
 /// Adds `scale * values[k]` to `out[places[k]]`.
 @inline
 pub fn add_at(mut out: [f64], scale: f64, values: [f64], places: [u64]) requires places.len() == values.len() {
-    for k in 0..values.len() { out[places[k]] += scale * values[k] }
+    let full = values.len() & ~3
+    let k: u64 = 0
+    while k < full {
+        let (v, at) = (values[k..][..4], places[k..][..4])
+        out[at[0]] = scale.fma(v[0], out[at[0]])
+        out[at[1]] = scale.fma(v[1], out[at[1]])
+        out[at[2]] = scale.fma(v[2], out[at[2]])
+        out[at[3]] = scale.fma(v[3], out[at[3]])
+        k += 4
+    }
+    while k < values.len() {
+        out[places[k]] = scale.fma(values[k], out[places[k]])
+        k += 1
+    }
 }
 
 /// Adds `values[k]` times row `places[k]` of `table` to `out`, for every `k`. Rows are as long as `out`.
