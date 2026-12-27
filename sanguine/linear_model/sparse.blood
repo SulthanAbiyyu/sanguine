@@ -348,7 +348,7 @@ pub struct PathOptions {
 
 /// Elastic net coefficients for many penalties, without an intercept.
 /// sklearn: linear_model.enet_path
-pub fn enet_path(x: sanguine.Matrix, y: [f64], l1_ratio: f64, options: PathOptions) -> Path needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn enet_path<X: sanguine.Table>(x: X, y: [f64], l1_ratio: f64, options: PathOptions) -> Path needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let q = describe(x, [y.to_vec()], [], false)?
     let alphas = options.alphas.clone()
     if alphas.is_empty() {
@@ -363,7 +363,7 @@ pub fn enet_path(x: sanguine.Matrix, y: [f64], l1_ratio: f64, options: PathOptio
 
 /// `enet_path` with an `l1_ratio` of 1.
 /// sklearn: linear_model.lasso_path
-pub fn lasso_path(x: sanguine.Matrix, y: [f64], options: PathOptions) -> Path needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn lasso_path<X: sanguine.Table>(x: X, y: [f64], options: PathOptions) -> Path needs { sanguine.linalg.Products } fails { sanguine.Error } {
     enet_path(x, y, 1.0, options)?
 }
 

@@ -1263,3 +1263,9 @@ fn sparse_DummyRegressor(mut c: Case) fails { sanguine.Error } {
  m.fit(x, y, [])?
  m.predict(x)? }?
 }
+
+fn sparse_train_test_split(mut c: Case) fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 5_000, 50, 5)
+    c.run() { let parts = sanguine.model_selection.train_test_split(x, y, .Rest, .Rest, .Shuffled(0))?
+ parts.x_test.values.clone() }?
+}

@@ -333,7 +333,7 @@ priv fn bend_along(x: sanguine.Sparse, share: [f64], x_mean: [f64], way: [f64], 
 
 /// Coefficients that keep both the squared errors and `alpha |coef|^2` small, without an intercept.
 /// sklearn: linear_model.ridge_regression
-pub fn ridge_regression(x: sanguine.Matrix, y: [f64], alpha: f64, weights: [f64]) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn ridge_regression<X: sanguine.Table>(x: X, y: [f64], alpha: f64, weights: [f64]) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let (coefs, _) = shrink(x, [y.to_vec()], weights, alpha, false, 1e-4)?
     coefs[0].clone()
 }

@@ -1135,3 +1135,9 @@ def sparse_DummyClassifier():
 def sparse_DummyRegressor():
     x, y = thin(20_000, 5_000, 50, 5)
     return lambda: dummy.DummyRegressor(strategy='median').fit(x, y).predict(x)
+
+
+@case("20000 rows, 5000 columns, 50 values a row", features=['model_selection.train_test_split'], tolerance=0)
+def sparse_train_test_split():
+    x, y = thin(20_000, 5_000, 50, 5)
+    return lambda: model_selection.train_test_split(x, y, random_state=0)[1].data

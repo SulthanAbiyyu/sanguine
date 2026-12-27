@@ -35,7 +35,10 @@ pub fn Rows.at(m: Rows, index: u64) -> u64 {
     }
 }
 
-pub fn Rows.list(m: Rows) -> Vec<u64> { [m.at(i) for i in 0..m.len()] }
+pub fn Rows.list(m: Rows) -> Vec<u64> {
+    if m is .Listed(list) { return list.clone() }
+    [m.at(i) for i in 0..m.len()]
+}
 
 /// The values at these rows.
 pub fn Rows.pick(m: Rows, values: [f64]) -> Vec<f64> { m.gather(values, 1) }
@@ -659,26 +662,26 @@ pub enum Mix {
     Stratified(u64)
 }
 
-pub struct Parts {
-    pub x_train: sanguine.Matrix
-    pub x_test: sanguine.Matrix
+pub struct Parts<X> {
+    pub x_train: X
+    pub x_test: X
     pub y_train: Vec<f64>
     pub y_test: Vec<f64>
 }
 
 /// One division of a table and its targets. A quarter is for testing when both sizes are `.Rest`.
 /// sklearn: model_selection.train_test_split
-pub fn train_test_split(x: sanguine.Matrix, y: [f64], train: Size, held: Size, mix: Mix) -> Parts fails { sanguine.Error } {
-    sanguine.check_paired(x.rows, y.len())?
-    let (learned, tested) = sizes(x.rows, train, held, 0.25)?
+pub fn train_test_split<X: sanguine.Table>(x: X, y: [f64], train: Size, held: Size, mix: Mix) -> Parts<X> fails { sanguine.Error } {
+    sanguine.check_paired(x.height(), y.len())?
+    let (learned, tested) = sizes(x.height(), train, held, 0.25)?
     let rows = match mix {
         .InOrder => Split { train: .Runs([(0, learned)]), held: .Runs([(learned, learned + tested)]) }
         .Shuffled(seed) => {
             let r = sanguine.random.State.seeded(seed)
-            let draw = mixed(mut r, x.rows, learned, tested)
+            let draw = mixed(mut r, x.height(), learned, tested)
             Split { train: .Listed(draw.train), held: .Listed(draw.held) }
         }
         .Stratified(seed) => StratifiedShuffleSplit { splits: 1, held: .Count(tested), train: .Count(learned), seed }.split(y)?.at(0)
     }
-    Parts { x_train: rows.train.take(x), x_test: rows.held.take(x), y_train: rows.train.pick(y), y_test: rows.held.pick(y) }
+    Parts<X> { x_train: rows.train.take(x), x_test: rows.held.take(x), y_train: rows.train.pick(y), y_test: rows.held.pick(y) }
 }

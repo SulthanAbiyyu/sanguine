@@ -226,10 +226,9 @@ impl Table for Sparse {
             starts.push(count)
         }
         let (places, values): (Vec<u64>, Vec<f64>) = (Vec.filled(count, 0), Vec.filled(count, 0.0))
-        for r in 0..rows.len() {
-            std.slice.copy_from(mut places[starts[r]..starts[r + 1]], x.row_places(rows[r]))
-            std.slice.copy_from(mut values[starts[r]..starts[r + 1]], x.row_values(rows[r]))
-        }
+        // One list after the other, which memory delivers faster.
+        for r in 0..rows.len() { std.slice.copy_from(mut places[starts[r]..starts[r + 1]], x.row_places(rows[r])) }
+        for r in 0..rows.len() { kernel.place(mut values[starts[r]..starts[r + 1]], x.row_values(rows[r])) }
         Sparse { rows: rows.len(), cols: x.cols, starts, places, values }
     }
     /// Fails below zero, where the values that are not stored would count as well.

@@ -15,13 +15,13 @@ pub fn resample_indices(rows: u64, count: u64, replace: bool, seed: u64) -> Vec<
 /// `count` random rows of `x`, the same ones as in scikit-learn. Use `resample_indices` to pick the
 /// matching targets.
 /// sklearn: utils.resample
-pub fn resample(x: sanguine.Matrix, count: u64, replace: bool, seed: u64) -> sanguine.Matrix fails { sanguine.Error } {
-    x.select_rows(resample_indices(x.rows, count, replace, seed)?)
+pub fn resample<X: sanguine.Table>(x: X, count: u64, replace: bool, seed: u64) -> X fails { sanguine.Error } {
+    x.pick_rows(resample_indices(x.height(), count, replace, seed)?)
 }
 
 /// The rows of `x` in random order.
 /// sklearn: utils.shuffle
-pub fn shuffle(x: sanguine.Matrix, seed: u64) -> sanguine.Matrix fails { sanguine.Error } { resample(x, x.rows, false, seed)? }
+pub fn shuffle<X: sanguine.Table>(x: X, seed: u64) -> X fails { sanguine.Error } { resample(x, x.height(), false, seed)? }
 
 /// `count` different numbers below `population`.
 /// sklearn: utils.random.sample_without_replacement
