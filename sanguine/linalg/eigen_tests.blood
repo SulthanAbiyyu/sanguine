@@ -106,3 +106,15 @@ test "largest_eigen finds shared eigenvalues" {
         }
     }
 }
+
+test "largest_eigen keeps to eigenvalues that exist in a long search" {
+    provide { std.tasks.PoolTasks, Pure } {
+        // Two values far above many that lie close together, which take many steps to tell apart.
+        let n: u64 = 600
+        let a: Vec<f64> = Vec.filled(n * n, 0.0)
+        for i in 0..n { a[i * n + i] = if i < 2 { 40.0 - i.to_f64() } else { 8.0 - i.to_f64() * 0.01 } }
+        let top = largest_eigen(a, n, 6, 1e-14)?
+        let want: [f64] = [40.0, 39.0, 7.98, 7.97, 7.96, 7.95]
+        for t in 0..6 { assert (top.values[t] - want[t]).abs() < 1e-9 }
+    }
+}
