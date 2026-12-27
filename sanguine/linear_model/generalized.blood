@@ -377,7 +377,7 @@ pub struct TweedieRegressor {
 
 priv fn TweedieRegressor.logs(m: TweedieRegressor) -> bool { m.link == .Log || (m.link == .Auto && m.power > 0.0) }
 
-pub fn TweedieRegressor.fit(mut m: TweedieRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn TweedieRegressor.fit<X: sanguine.Table>(mut m: TweedieRegressor, x: X, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     check_spread(y, m.power)?
     let found = fit_curve(x, y, weights, if m.logs() { .Log(m.power) } else { .Direct(m.power) }, m.alpha, 0.0, m.fit_intercept, [], sanguine.optimize.Goal { tolerance: m.tolerance, max_rounds: m.max_rounds }, { _, _ => false })?
     m.coef = found.coef.clone()
@@ -385,6 +385,6 @@ pub fn TweedieRegressor.fit(mut m: TweedieRegressor, x: sanguine.Matrix, y: [f64
     m.rounds = found.rounds
 }
 
-pub fn TweedieRegressor.predict(m: TweedieRegressor, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } {
+pub fn TweedieRegressor.predict<X: sanguine.Table>(m: TweedieRegressor, x: X) -> Vec<f64> fails { sanguine.Error } {
     if m.logs() { grow(x, m.coef, m.intercept)? } else { line(x, m.coef, m.intercept)? }
 }
