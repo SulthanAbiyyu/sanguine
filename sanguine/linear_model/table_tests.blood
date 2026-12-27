@@ -181,3 +181,18 @@ test "TweedieRegressor learns the same from a sparse table" {
         }
     }
 }
+
+test "LogisticRegression learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let y: Vec<f64> = [if v > 1.0 { 2.0 } else if v > 0.4 { 1.0 } else { 0.0 } for v in y]
+            let m = LogisticRegression { alpha: 0.5, tolerance: 1e-11, max_rounds: 1000 }
+            let other = m.clone()
+            m.fit(x, y, w)?
+            other.fit(few, y, w)?
+            assert alike(m.predict(x)?, other.predict(few)?, 0.0) && alike(m.predict_proba(x)?.data, other.predict_proba(few)?.data, 1e-8)
+        }
+    }
+}
