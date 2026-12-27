@@ -98,3 +98,16 @@ test "NuSVR learns the same from a sparse table" {
         }
     }
 }
+
+test "OneClassSVM learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, _, _) = sparse_groups()
+        let weights = [0.5 + (i % 4).to_f64() for i in 0u64..120]
+        for m in [OneClassSVM {  }, OneClassSVM { kernel: .Linear, nu: 0.2 }] {
+            let (full, thin) = (m.clone(), m.clone())
+            full.fit(x, weights)?
+            thin.fit(few, weights)?
+            assert same_to(full.decision_function(x)?, thin.decision_function(few)?, 1e-6)
+        }
+    }
+}

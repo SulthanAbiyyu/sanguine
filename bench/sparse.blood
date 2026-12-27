@@ -897,3 +897,10 @@ fn sparse_NuSVR(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } 
  m.fit(x, y, [])?
  m.predict(x)? }?
 }
+
+fn sparse_OneClassSVM(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(1_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.svm.OneClassSVM { nu: 0.2 }
+ m.fit(x, [])?
+ m.decision_function(x)? }?
+}
