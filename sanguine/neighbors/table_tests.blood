@@ -183,3 +183,31 @@ test "RadiusNeighborsTransformer learns the same from a sparse table" {
         }
     }
 }
+
+test "NearestCentroid learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, other, y) = (scattered(60, 1), scattered(25, 2), [(i % 3).to_f64() for i in 0u64..60])
+        let (few, new) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(other))
+        {
+            let (m, thin) = (NearestCentroid {  }, NearestCentroid {  })
+            m.fit(x, y)?
+            thin.fit(few, y)?
+            assert near_all(m.centers.data, thin.centers.data) && near_all(m.spread, thin.spread)
+            assert near_all(m.predict_proba(other)?.data, thin.predict_proba(new)?.data) && m.predict(other)? == thin.predict(new)?
+        }
+        {
+            let (m, thin) = (NearestCentroid { manhattan: true }, NearestCentroid { manhattan: true })
+            m.fit(x, y)?
+            thin.fit(few, y)?
+            assert near_all(m.centers.data, thin.centers.data) && near_all(m.spread, thin.spread)
+            assert near_all(m.predict_proba(other)?.data, thin.predict_proba(new)?.data) && m.predict(other)? == thin.predict(new)?
+        }
+        {
+            let (m, thin) = (NearestCentroid { shrinkage: 0.5, priors: [0.2, 0.3, 0.5] }, NearestCentroid { shrinkage: 0.5, priors: [0.2, 0.3, 0.5] })
+            m.fit(x, y)?
+            thin.fit(few, y)?
+            assert near_all(m.centers.data, thin.centers.data) && near_all(m.spread, thin.spread)
+            assert near_all(m.predict_proba(other)?.data, thin.predict_proba(new)?.data) && m.predict(other)? == thin.predict(new)?
+        }
+    }
+}

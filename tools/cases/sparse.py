@@ -513,3 +513,9 @@ def sparse_KNeighborsTransformer():
 def sparse_RadiusNeighborsTransformer():
     x, y = thin_real(6000, 2_000, 20, 5)
     return lambda: (lambda g: [g.nnz, g.sum()])(neighbors.RadiusNeighborsTransformer(radius=21.8).fit_transform(x))
+
+
+@case("50000 rows, 2000 columns, 20 values a row", features=['neighbors.NearestCentroid'], tolerance=1e-08)
+def sparse_NearestCentroid():
+    x, y = thin_real(50000, 2_000, 20, 5)
+    return lambda: neighbors.NearestCentroid().fit(x, y).predict_proba(x)

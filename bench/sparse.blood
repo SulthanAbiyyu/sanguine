@@ -561,3 +561,10 @@ fn sparse_RadiusNeighborsTransformer(mut c: Case) needs { std.tasks.Tasks } fail
  let g = m.transform(x)?
  [g.values.len().to_f64(), sanguine.kernel.sum(g.values)] }?
 }
+
+fn sparse_NearestCentroid(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin_real(50000, 2_000, 20, 5)
+    c.run() { let m = sanguine.neighbors.NearestCentroid {}
+ m.fit(x, y)?
+ m.predict_proba(x)?.data.clone() }?
+}
