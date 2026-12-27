@@ -759,6 +759,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_shuffle" => sparse_shuffle(mut c)?
             "sparse_silhouette_samples" => sparse_silhouette_samples(mut c)?
             "sparse_silhouette_score" => sparse_silhouette_score(mut c)?
+            "sparse_ridge_regression" => sparse_ridge_regression(mut c)?
             "safe_mask" => safe_mask(mut c)
             "safe_indexing" => safe_indexing(mut c)
             "check_random_state" => check_random_state(mut c)

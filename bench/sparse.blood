@@ -1289,3 +1289,8 @@ fn sparse_silhouette_score(mut c: Case) needs { std.tasks.Tasks } fails { sangui
     let (x, y) = thin(5_000, 2_000, 40, 5)
     c.run() { [sanguine.metrics.silhouette_score(x, y, .Euclidean)?] }?
 }
+
+fn sparse_ridge_regression(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(20_000, 300, 20)
+    c.run() { sanguine.linear_model.ridge_regression(x, y, 1.0, [])? }?
+}

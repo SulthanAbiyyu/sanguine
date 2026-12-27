@@ -1166,3 +1166,9 @@ def sparse_silhouette_samples():
 def sparse_silhouette_score():
     x, y = thin(5_000, 2_000, 40, 5)
     return lambda: [metrics.silhouette_score(x, y)]
+
+
+@case("20000 rows, 300 columns, 20 values a row", features=['linear_model.ridge_regression'], tolerance=1e-06)
+def sparse_ridge_regression():
+    x, y = thin_line(20_000, 300, 20)
+    return lambda: linear_model.ridge_regression(x, y, 1.0, tol=1e-10)
