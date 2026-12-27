@@ -265,18 +265,18 @@ pub struct SelfTrained<M> {
 }
 
 /// `fit` trains a model, and `chances` gives a column for every class in order.
-pub fn SelfTrainingClassifier.search<M, E>(m: SelfTrainingClassifier, x: sanguine.Matrix, y: [f64], fit: (sanguine.Matrix, Vec<f64>) -> M fails E, chances: (M, sanguine.Matrix) -> sanguine.Matrix fails E) -> SelfTrained<M> fails { sanguine.Error, E } {
+pub fn SelfTrainingClassifier.search<X: sanguine.Table, M, E>(m: SelfTrainingClassifier, x: X, y: [f64], fit: (X, Vec<f64>) -> M fails E, chances: (M, X) -> sanguine.Matrix fails E) -> SelfTrained<M> fails { sanguine.Error, E } {
     let (classes, _) = known(x, y)?
     let (labels, rounds): (Vec<f64>, u64) = (y.to_vec(), 0)
     let labeled_in: Vec<Option<u64>> = [if v == -1.0 { .None } else { .Some(0) } for v in y]
     while true {
         let (seen, open) = ([i for i in 0..labels.len() if labels[i] != -1.0], [i for i in 0..labels.len() if labels[i] == -1.0])
-        let model = fit(x.select_rows(seen), [labels[i] for i in seen])?
+        let model = fit(x.pick_rows(seen), [labels[i] for i in seen])?
         let is_last = if m.max_rounds is .Some(most) { rounds >= most } else { false }
         if open.is_empty() { return SelfTrained<M> { model, labels, labeled_in, rounds, ending: .AllLabeled } }
         if is_last { return SelfTrained<M> { model, labels, labeled_in, rounds, ending: .MaxRounds } }
         rounds += 1
-        let told = chances(model, x.select_rows(open))?
+        let told = chances(model, x.pick_rows(open))?
         if told.cols != classes.len() { fail sanguine.Error.Shape { expected: classes.len(), actual: told.cols } }
         sanguine.check_paired(open.len(), told.rows)?
         let guesses = sanguine.scores.leaders(told, classes)

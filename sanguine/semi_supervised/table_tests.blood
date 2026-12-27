@@ -45,3 +45,14 @@ test "LabelSpreading learns the same from a sparse table" {
         }
     }
 }
+
+test "SelfTrainingClassifier learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, y) = thin_groups()
+        let some = [if i % 6 < 3 { y[i] } else { -1.0 } for i in 0..y.len()]
+        let m = SelfTrainingClassifier {}
+        let full = m.search<sanguine.Matrix, sanguine.naive_bayes.MultinomialNB, sanguine.Error>(x, some, { a, b => bayes_thin(a, b, [])? }, { n, a => n.predict_proba(a)? })?
+        let thin = m.search<sanguine.Sparse, sanguine.naive_bayes.MultinomialNB, sanguine.Error>(few, some, { a, b => bayes_thin(a, b, [])? }, { n, a => n.predict_proba(a)? })?
+        assert full.labels == thin.labels && full.rounds == thin.rounds
+    }
+}

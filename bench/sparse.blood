@@ -808,3 +808,16 @@ fn sparse_LabelSpreading(mut c: Case) needs { sanguine.linalg.Products, std.task
  m.fit(x, some)?
  m.predict_proba(x)?.data.clone() }?
 }
+
+fn bayes_thin<X: sanguine.Table>(x: X, y: [f64], w: [f64]) -> sanguine.naive_bayes.MultinomialNB fails { sanguine.Error } {
+    let m = sanguine.naive_bayes.MultinomialNB {}
+    m.fit(x, y, w)?
+    m
+}
+
+fn sparse_SelfTrainingClassifier(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 5_000, 50, 5)
+    let some = [if i % 7 == 0 { y[i] } else { -1.0 } for i in 0..y.len()]
+    c.run() { let m = sanguine.semi_supervised.SelfTrainingClassifier {}
+ m.search<sanguine.Sparse, sanguine.naive_bayes.MultinomialNB, sanguine.Error>(x, some, { a, b => bayes_thin(a, b, [])? }, { n, a => n.predict_proba(a)? })?.labels.clone() }?
+}
