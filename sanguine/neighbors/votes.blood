@@ -68,16 +68,16 @@ pub struct KNeighborsRegressor {
     pub targets: Vec<f64> = []
 }
 
-pub fn KNeighborsRegressor.fit(mut m: KNeighborsRegressor, x: sanguine.Matrix, y: [f64]) fails { sanguine.Error } {
-    sanguine.check_paired(x.rows, y.len())?
+pub fn KNeighborsRegressor.fit<X: sanguine.Table>(mut m: KNeighborsRegressor, x: X, y: [f64]) fails { sanguine.Error } {
+    sanguine.check_paired(x.height(), y.len())?
     if !sanguine.kernel.all_finite(y) { fail .NonFinite }
     m.finder.fit(x)?
     m.targets = y.to_vec()
 }
 
-pub fn KNeighborsRegressor.predict(m: KNeighborsRegressor, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+pub fn KNeighborsRegressor.predict<X: sanguine.Table>(m: KNeighborsRegressor, x: X) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let near = m.finder.kneighbors(x, m.count)?
-    [average(m.targets, near.of(i), m.voting.weights(near.distances.row(i))) for i in 0..x.rows]
+    [average(m.targets, near.of(i), m.voting.weights(near.distances.row(i))) for i in 0..x.height()]
 }
 
 priv fn average(targets: [f64], places: [u64], weights: [f64]) -> f64 {

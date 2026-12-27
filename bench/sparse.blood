@@ -507,3 +507,10 @@ fn sparse_KNeighborsClassifier(mut c: Case) needs { sanguine.linalg.Products, st
  m.fit(x, y)?
  m.predict_proba(x)?.data.clone() }?
 }
+
+fn sparse_KNeighborsRegressor(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin_real(6000, 2_000, 20, 5)
+    c.run() { let m = sanguine.neighbors.KNeighborsRegressor {}
+ m.fit(x, y)?
+ m.predict(x)? }?
+}
