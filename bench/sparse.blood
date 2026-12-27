@@ -247,3 +247,11 @@ fn sparse_chi2(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
  out.append_copy(r.chances)
  out }?
 }
+
+fn sparse_f_classif(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(50_000, 5_000, 50, 5)
+    c.run() { let r = sanguine.feature_selection.f_classif(x, y)?
+ let out = r.scores.clone()
+ out.append_copy(r.chances)
+ out }?
+}

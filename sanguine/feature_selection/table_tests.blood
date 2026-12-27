@@ -41,3 +41,11 @@ test "chi2 learns the same from a sparse table" {
         assert near(a.scores, b.scores, 1e-9) && near(a.chances, b.chances, 1e-9)
     }
 }
+
+test "f_classif learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y, few) = counts()
+        let (a, b) = (f_classif(x, y)?, f_classif(few, y)?)
+        assert a.scores[5].is_nan() && b.scores[5].is_nan() && near(a.scores[..5], b.scores[..5], 1e-9) && near(a.chances[..5], b.chances[..5], 1e-9)
+    }
+}

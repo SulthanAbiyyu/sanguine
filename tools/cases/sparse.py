@@ -227,3 +227,9 @@ def sparse_VarianceThreshold():
 def sparse_chi2():
     x, y = thin(50_000, 5_000, 50, 5)
     return lambda: np.concatenate(feature_selection.chi2(x, y))
+
+
+@case("50000 rows, 5000 columns, 50 values a row", features=['feature_selection.f_classif'], tolerance=1e-08)
+def sparse_f_classif():
+    x, y = thin(50_000, 5_000, 50, 5)
+    return lambda: np.concatenate(feature_selection.f_classif(x, y))
