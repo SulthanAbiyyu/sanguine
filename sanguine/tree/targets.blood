@@ -24,16 +24,21 @@ pub fn classes_goal(criterion: Criterion, y: sanguine.Matrix) -> (Vec<Vec<f64>>,
     (classes, Goal { criterion, classes: all, codes, y: [], outputs: y.cols, spans })
 }
 
-/// The weights of the rows times those of their classes in every column of `y`.
-pub fn weights_of_targets(balance: sanguine.utils.ClassWeight, y: sanguine.Matrix, weights: [f64]) -> Vec<f64> fails { sanguine.Error } {
+/// The weights of the rows times those of their classes in every column of `y`. How rare a class is depends on
+/// the weights if `is_weighed`, and else only on the number of rows.
+pub fn weights_of_targets(balance: sanguine.utils.ClassWeight, y: sanguine.Matrix, weights: [f64], is_weighed: bool) -> Vec<f64> fails { sanguine.Error } {
     if balance is .Equal { return weights.to_vec() }
     // Each target has classes of its own, so one list of weights cannot stand for all.
     if balance is .Given(_) { if y.cols > 1 { fail .InvalidParameter { name: "class_weight" } } }
     if !weights.is_empty() { sanguine.check_paired(y.rows, weights.len())? }
     let out: Vec<f64> = if weights.is_empty() { Vec.filled(y.rows, 1.0) } else { weights.to_vec() }
+    let counted: [f64] = if is_weighed { weights } else { [] }
     for t in 0..y.cols {
-        let own = sanguine.utils.compute_sample_weight(balance, y.column(t))?
-        for i in 0..y.rows { out[i] *= own[i] }
+        let own = y.column(t)
+        let known = sanguine.labels.distinct(own)?
+        let each = sanguine.utils.compute_class_weight(balance, known, own, counted)?
+        let codes = sanguine.labels.Encoder.new(known).encode(own)?
+        for i in 0..y.rows { out[i] *= each[codes[i].to_u64()] }
     }
     out
 }

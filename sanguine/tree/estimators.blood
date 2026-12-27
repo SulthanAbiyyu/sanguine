@@ -73,7 +73,7 @@ priv fn grow_classes<X: sanguine.Table>(x: X, y: sanguine.Matrix, weights: [f64]
     sanguine.check_paired(x.height(), y.rows)?
     check_weights(x.height(), weights)?
     let (classes, goal) = classes_goal(criterion, y)?
-    let nodes = grow_towards(x, goal, weights_of_targets(balance, y, weights)?, limits, splitter, seed)?
+    let nodes = grow_towards(x, goal, weights_of_targets(balance, y, weights, false)?, limits, splitter, seed)?
     (classes, nodes)
 }
 

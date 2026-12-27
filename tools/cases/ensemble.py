@@ -2,7 +2,7 @@ import numpy as np
 from sklearn import ensemble
 
 from cases import case
-from cases.tree import hills, valleys
+from cases.tree import gorges, hills, ridges, valleys
 
 
 def stepped(y):
@@ -129,3 +129,27 @@ def trends_RandomForestClassifier():
     x, y = hills(10_000, 20)
     trends = [0, 0, 1, -1] + 16 * [0]
     return lambda: ensemble.RandomForestClassifier(monotonic_cst=trends, random_state=0).fit(x, y > 1.0).predict_proba(x)
+
+
+@case("10000 rows, 20 columns, 3 targets, 100 trees, fit and predict", features=['ensemble.RandomForestRegressor'], tolerance=1e-9)
+def targets_RandomForestRegressor():
+    x, y = ridges(10_000, 20)
+    return lambda: ensemble.RandomForestRegressor(random_state=0).fit(x, y).predict(x)
+
+
+@case("10000 rows, 20 columns, 3 targets with 3, 2 and 2 classes, 100 trees, fit and predict", features=['ensemble.RandomForestClassifier'], tolerance=1e-9)
+def targets_RandomForestClassifier():
+    x, y = gorges(10_000, 20)
+    return lambda: np.concatenate([p.ravel() for p in ensemble.RandomForestClassifier(random_state=0).fit(x, y).predict_proba(x)])
+
+
+@case("10000 rows, 20 columns, 3 targets, 100 trees, fit and predict", features=['ensemble.ExtraTreesRegressor'], tolerance=1e-9)
+def targets_ExtraTreesRegressor():
+    x, y = ridges(10_000, 20)
+    return lambda: ensemble.ExtraTreesRegressor(random_state=0).fit(x, y).predict(x)
+
+
+@case("10000 rows, 20 columns, 3 targets with 3, 2 and 2 classes, 100 trees, fit and predict", features=['ensemble.ExtraTreesClassifier'], tolerance=1e-9)
+def targets_ExtraTreesClassifier():
+    x, y = gorges(10_000, 20)
+    return lambda: np.concatenate([p.ravel() for p in ensemble.ExtraTreesClassifier(random_state=0).fit(x, y).predict_proba(x)])

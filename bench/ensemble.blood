@@ -228,3 +228,35 @@ fn trends_RandomForestClassifier(mut c: Case) needs { std.tasks.Tasks } fails { 
  m.fit(x, y, [])?
  m.predict_proba(x)?.data.clone() }?
 }
+
+fn targets_RandomForestRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = ridges(10_000, 20)
+    c.run() { let m = sanguine.ensemble.RandomForestRegressor {}
+ m.fit_targets(x, y, [])?
+ m.predict_targets(x)?.data.clone() }?
+}
+
+fn targets_RandomForestClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = gorges(10_000, 20)
+    c.run() { let m = sanguine.ensemble.RandomForestClassifier {}
+ m.fit_targets(x, y, [])?
+ let out: Vec<f64> = []
+ for part in m.predict_proba_targets(x)? { for v in part.data { out.push(v) } }
+ out }?
+}
+
+fn targets_ExtraTreesRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = ridges(10_000, 20)
+    c.run() { let m = sanguine.ensemble.ExtraTreesRegressor {}
+ m.fit_targets(x, y, [])?
+ m.predict_targets(x)?.data.clone() }?
+}
+
+fn targets_ExtraTreesClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = gorges(10_000, 20)
+    c.run() { let m = sanguine.ensemble.ExtraTreesClassifier {}
+ m.fit_targets(x, y, [])?
+ let out: Vec<f64> = []
+ for part in m.predict_proba_targets(x)? { for v in part.data { out.push(v) } }
+ out }?
+}
