@@ -15,6 +15,8 @@ pub trait Table {
     fn check(x: Self) fails { Error };
     /// Adds `scale` times row `i` to `out`.
     fn add_row(x: Self, i: u64, scale: f64, mut out: [f64]);
+    /// Every row divided by its number.
+    fn divided_rows(x: Self, by: [f64]) -> Self;
     /// The table without its zeros, unless it is stored in full.
     fn thinned(x: Self) -> Option<Sparse>;
     /// Whether every value is stored, zeros too.
@@ -58,6 +60,11 @@ impl Table for Matrix {
         Matrix { rows: x.rows, cols: columns.len(), data }
     }
     fn column_at(x: Matrix, j: u64) -> Vec<f64> { x.column(j) }
+    fn divided_rows(x: Matrix, by: [f64]) -> Matrix {
+        let data = x.data.clone()
+        for i in 0..x.rows { kernel.divide(mut data[i * x.cols..][..x.cols], by[i]) }
+        Matrix { rows: x.rows, cols: x.cols, data }
+    }
     fn thinned(_x: Matrix) -> Option<Sparse> { .None }
     fn full(_x: Matrix) -> bool { true }
     fn mix(x: Matrix, i: u64, by: [f64], many: u64, mut out: [f64]) {
@@ -128,6 +135,11 @@ impl Table for Sparse {
             for k in x.starts[i]..x.starts[i + 1] { if x.places[k] == j { out[i] += x.values[k] } }
         }
         out
+    }
+    fn divided_rows(x: Sparse, by: [f64]) -> Sparse {
+        let values = x.values.clone()
+        for i in 0..x.rows { kernel.divide(mut values[x.starts[i]..x.starts[i + 1]], by[i]) }
+        Sparse { rows: x.rows, cols: x.cols, starts: x.starts.clone(), places: x.places.clone(), values }
     }
     fn thinned(x: Sparse) -> Option<Sparse> { .Some(x.clone()) }
     fn full(_x: Sparse) -> bool { false }

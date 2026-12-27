@@ -387,20 +387,17 @@ pub fn robust_scale(x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Erro
 
 /// Divides each row by its length under `norm`. Zero rows stay as they are.
 /// sklearn: preprocessing.normalize
-pub fn normalize(x: sanguine.Matrix, norm: Norm) -> sanguine.Matrix fails { sanguine.Error } {
-    x.check_finite()?
-    let out = Vec.with_capacity<f64>(x.data.len())
-    for i in 0..x.rows {
-        let row = x.row(i)
-        let size: f64 = match norm {
+pub fn normalize<X: sanguine.Table>(x: X, norm: Norm) -> X fails { sanguine.Error } {
+    x.check()?
+    let sizes = [{
+        let row = x.values_at(i)
+        usable(match norm {
             .L1 => sanguine.kernel.sum_pairs(row, row, []) { v, _ => sanguine.kernel.magnitude(v) }
             .L2 => sanguine.kernel.dot(row, row).sqrt()
             .Max => sanguine.kernel.max_pairs(row, row) { v, _ => sanguine.kernel.magnitude(v) }
-        }
-        let divisor = usable(size)
-        for v in row { out.push(v / divisor) }
-    }
-    sanguine.Matrix { rows: x.rows, cols: x.cols, data: out }
+        })
+    } for i in 0..x.height()]
+    x.divided_rows(sizes)
 }
 
 /// How `normalize` measures a row.
@@ -426,6 +423,16 @@ impl sanguine.Transformer for Normalizer {
     }
 
     fn transform(m: Self, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+        normalize(x, m.norm)?
+    }
+}
+
+impl sanguine.SparseTransformer for Normalizer {
+    fn fit_sparse(mut m: Self, x: sanguine.Sparse) fails { sanguine.Error } {
+        x.check()?
+    }
+
+    fn transform_sparse(m: Self, x: sanguine.Sparse) -> sanguine.Sparse fails { sanguine.Error } {
         normalize(x, m.norm)?
     }
 }

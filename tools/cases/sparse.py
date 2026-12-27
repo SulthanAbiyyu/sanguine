@@ -300,3 +300,9 @@ def sparse_SelectFwe():
 def sparse_Binarizer():
     x, _ = thin(50_000, 5_000, 50, 5)
     return lambda: preprocessing.Binarizer(threshold=1.5).fit(x).transform(x).data
+
+
+@case("50000 rows, 5000 columns, 50 values a row", features=['preprocessing.Normalizer'], tolerance=1e-12)
+def sparse_Normalizer():
+    x, _ = thin(50_000, 5_000, 50, 5)
+    return lambda: preprocessing.Normalizer().fit(x).transform(x).data
