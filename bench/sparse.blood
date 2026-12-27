@@ -1072,3 +1072,10 @@ fn sparse_RandomizedSearchCV(mut c: Case) needs { sanguine.linalg.Products } fai
     let plan = sanguine.model_selection.KFold {}.split(5_000)?
     c.run() { sanguine.model_selection.RandomizedSearchCV { sampler: sanguine.model_selection.ParameterSampler { grid: sanguine.model_selection.ParameterGrid { axes: [("alpha", [0.1, 1.0, 10.0])] }, count: 2 } }.search<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { s, a, b => line_of(s.get("alpha")?, a, b)? }, { m, a, b => worth(m, a, b)? })?.mean_scores }?
 }
+
+fn sparse_HalvingGridSearchCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(5_000, 500, 20)
+    let plan = sanguine.model_selection.KFold {}.split(5_000)?
+    c.run() { { let all = sanguine.model_selection.HalvingGridSearchCV { grid: sanguine.model_selection.ParameterGrid { axes: [("alpha", [0.1, 1.0, 10.0])] }, halving: sanguine.model_selection.Halving { first_rows: .Some(500) } }.search<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { s, a, b => line_of(s.get("alpha")?, a, b)? }, { m, a, b => worth(m, a, b)? })?.mean_scores
+ all[all.len() - 1..].to_vec() } }?
+}

@@ -20,6 +20,7 @@ from sklearn import svm
 from sklearn import tree
 from sklearn import ensemble
 from sklearn import model_selection
+from sklearn.experimental import enable_halving_search_cv  # noqa: F401
 
 from cases import case
 
@@ -961,3 +962,9 @@ def sparse_GridSearchCV():
 def sparse_RandomizedSearchCV():
     x, y = thin_line(5_000, 500, 20)
     return lambda: model_selection.RandomizedSearchCV(linear_model.Ridge(tol=1e-10), {"alpha": [0.1, 1.0, 10.0]}, n_iter=2, random_state=0, cv=model_selection.KFold(5)).fit(x, y).cv_results_['mean_test_score']
+
+
+@case("5000 rows, 500 columns, 20 values a row, Ridge, 3 penalties", features=['model_selection.HalvingGridSearchCV'], tolerance=1e-05)
+def sparse_HalvingGridSearchCV():
+    x, y = thin_line(5_000, 500, 20)
+    return lambda: model_selection.HalvingGridSearchCV(linear_model.Ridge(tol=1e-10), {"alpha": [0.1, 1.0, 10.0]}, min_resources=500, random_state=0, cv=model_selection.KFold(5)).fit(x, y).cv_results_['mean_test_score'][-1:]
