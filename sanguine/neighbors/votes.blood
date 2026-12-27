@@ -166,14 +166,14 @@ pub struct RadiusNeighborsRegressor {
     pub targets: Vec<f64> = []
 }
 
-pub fn RadiusNeighborsRegressor.fit(mut m: RadiusNeighborsRegressor, x: sanguine.Matrix, y: [f64]) fails { sanguine.Error } {
-    sanguine.check_paired(x.rows, y.len())?
+pub fn RadiusNeighborsRegressor.fit<X: sanguine.Table>(mut m: RadiusNeighborsRegressor, x: X, y: [f64]) fails { sanguine.Error } {
+    sanguine.check_paired(x.height(), y.len())?
     if !sanguine.kernel.all_finite(y) { fail .NonFinite }
     m.finder.fit(x)?
     m.targets = y.to_vec()
 }
 
-pub fn RadiusNeighborsRegressor.predict(m: RadiusNeighborsRegressor, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn RadiusNeighborsRegressor.predict<X: sanguine.Table>(m: RadiusNeighborsRegressor, x: X) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
     let near = m.finder.radius_neighbors(x, m.radius)?
-    [average(m.targets, near.row_places(i), m.voting.weights(near.row_values(i))) for i in 0..x.rows]
+    [average(m.targets, near.row_places(i), m.voting.weights(near.row_values(i))) for i in 0..x.height()]
 }

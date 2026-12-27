@@ -99,3 +99,24 @@ test "RadiusNeighborsClassifier learns the same from a sparse table" {
         }
     }
 }
+
+test "RadiusNeighborsRegressor learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, other, y) = (scattered(60, 1), scattered(25, 2), [(i % 3).to_f64() for i in 0u64..60])
+        let (few, new) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(other))
+        {
+            let (m, thin) = (RadiusNeighborsRegressor { radius: 2.5 }, RadiusNeighborsRegressor { radius: 2.5 })
+            m.fit(x, y)?
+            thin.fit(few, y)?
+            let (a, b) = (m.predict(other)?, thin.predict(new)?)
+            for i in 0..a.len() { assert a[i] == b[i] || (a[i] - b[i]).abs() < 1e-9 || (a[i].is_nan() && b[i].is_nan()) }
+        }
+        {
+            let (m, thin) = (RadiusNeighborsRegressor { radius: 0.5, voting: .ByDistance }, RadiusNeighborsRegressor { radius: 0.5, voting: .ByDistance })
+            m.fit(x, y)?
+            thin.fit(few, y)?
+            let (a, b) = (m.predict(other)?, thin.predict(new)?)
+            for i in 0..a.len() { assert a[i] == b[i] || (a[i] - b[i]).abs() < 1e-9 || (a[i].is_nan() && b[i].is_nan()) }
+        }
+    }
+}

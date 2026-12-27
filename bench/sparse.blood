@@ -521,3 +521,10 @@ fn sparse_RadiusNeighborsClassifier(mut c: Case) needs { std.tasks.Tasks } fails
  m.fit(x, y)?
  m.predict_proba(x)?.data.clone() }?
 }
+
+fn sparse_RadiusNeighborsRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin_real(6000, 2_000, 20, 5)
+    c.run() { let m = sanguine.neighbors.RadiusNeighborsRegressor { radius: 21.8 }
+ m.fit(x, y)?
+ m.predict(x)? }?
+}

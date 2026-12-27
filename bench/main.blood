@@ -652,6 +652,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_KNeighborsClassifier" => sparse_KNeighborsClassifier(mut c)?
             "sparse_KNeighborsRegressor" => sparse_KNeighborsRegressor(mut c)?
             "sparse_RadiusNeighborsClassifier" => sparse_RadiusNeighborsClassifier(mut c)?
+            "sparse_RadiusNeighborsRegressor" => sparse_RadiusNeighborsRegressor(mut c)?
             "safe_mask" => safe_mask(mut c)
             "safe_indexing" => safe_indexing(mut c)
             "check_random_state" => check_random_state(mut c)
