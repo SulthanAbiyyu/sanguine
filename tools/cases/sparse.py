@@ -919,3 +919,9 @@ def sparse_AdaBoostRegressor():
 def sparse_cross_val_score():
     x, y = thin_line(10_000, 2_000, 40)
     return lambda: model_selection.cross_val_score(linear_model.Ridge(tol=1e-10), x, y, cv=model_selection.KFold(5))
+
+
+@case("10000 rows, 2000 columns, 40 values a row, Ridge", features=['model_selection.cross_validate'], tolerance=1e-05)
+def sparse_cross_validate():
+    x, y = thin_line(10_000, 2_000, 40)
+    return lambda: model_selection.cross_validate(linear_model.Ridge(tol=1e-10), x, y, cv=model_selection.KFold(5), return_train_score=True)['train_score']
