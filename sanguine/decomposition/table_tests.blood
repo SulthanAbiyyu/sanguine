@@ -52,3 +52,17 @@ test "MiniBatchNMF learns the same from a sparse table" {
         }
     }
 }
+
+test "PCA learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few) = holes()
+        for m in [PCA { keep: .Count(3) }, PCA { keep: .Count(2), whiten: true }, PCA { keep: .Count(30), solver: .Covariance }, PCA {}, PCA { keep: .Share(0.6) }] {
+            let (full, thin) = (PCA { keep: m.keep, solver: .Full, whiten: m.whiten }, PCA { keep: m.keep, solver: m.solver, whiten: m.whiten })
+            full.fit(x)?
+            thin.fit(few)?
+            assert alike(full.axes.mean, thin.axes.mean) && alike(full.axes.components.data, thin.axes.components.data) && alike(full.axes.variance, thin.axes.variance)
+            assert alike(full.axes.shares, thin.axes.shares) && alike([full.axes.noise], [thin.axes.noise])
+            assert alike(full.axes.transform(x)?.data, thin.axes.transform(few)?.data) && alike(full.axes.score_samples(x)?, thin.axes.score_samples(few)?)
+        }
+    }
+}

@@ -623,3 +623,12 @@ fn sparse_MiniBatchNMF(mut c: Case) needs { sanguine.linalg.Products, std.tasks.
  let _ = m.fit_transform(x)?
  m.components.data.clone() }?
 }
+
+fn sparse_PCA(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.decomposition.PCA { keep: .Count(10) }
+ m.fit(x)?
+ let out = m.axes.variance.clone()
+ out.append_copy(m.axes.shares)
+ out }?
+}

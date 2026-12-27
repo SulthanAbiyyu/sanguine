@@ -21,9 +21,9 @@ pub struct PCA {
     pub axes: Axes = Axes {}
 }
 
-pub fn PCA.fit(mut m: PCA, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
-    if x.rows < 2 || x.cols == 0 { fail .Empty }
-    let (n, p) = (x.rows, x.cols)
+pub fn PCA.fit<X: sanguine.Table>(mut m: PCA, x: X) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.height() < 2 || x.width() == 0 { fail .Empty }
+    let (n, p) = (x.height(), x.width())
     let short = std.num.min(n, p)
     let wanted = match m.keep {
         .Count(k) => k
@@ -35,6 +35,9 @@ pub fn PCA.fit(mut m: PCA, x: sanguine.Matrix) needs { sanguine.linalg.Products,
         .Likely => if n < p { fail .InvalidParameter { name: "keep" } }
         _ => {}
     }
+    // Moving the columns would fill a table without its zeros, so it goes another way.
+    let is_thin = !x.full()
+    let is_few = m.keep is .Count(_) && wanted > 0
     let solver = m.solver
     if solver == .Auto {
         solver = if p <= 1000 && n >= 10 * p { .Covariance }
@@ -44,19 +47,26 @@ pub fn PCA.fit(mut m: PCA, x: sanguine.Matrix) needs { sanguine.linalg.Products,
     let freedom = (n - 1).to_f64()
     let total: f64 = 0.0
     let (mean, singular, components): (Vec<f64>, Vec<f64>, sanguine.Matrix) = ([], [], sanguine.Matrix.zeros(0, p))
-    if solver == .Covariance {
-        let t = sanguine.moments.measure(x, true)?
+    if is_thin && is_few && 4 * wanted <= short && short >= 64 {
+        x.check()?
+        let (middle, spread) = sanguine.column_moments(x)
+        total = sanguine.kernel.sum(spread) * n.to_f64()
+        let parts = moved_parts(x, middle, wanted)?
+        mean = middle.clone()
+        singular = [std.f64.max(v, 0.0).sqrt() for v in parts.values]
+        components = parts.vectors.clone()
+    } else if solver == .Covariance || (is_thin && p <= n) {
+        let t = if is_thin { thin_table(x)? } else { sanguine.moments.measure(x, true)? }
         for j in 0..p { total += t.products.at(j, j) }
-        let is_few = m.keep is .Count(_) && wanted > 0
         let parts = if is_few { sanguine.linalg.largest_eigen(t.products.data, p, wanted, 1e-14)? } else { sanguine.linalg.symmetric(t.products.data, p)? }
         let order = if is_few { [i for i in 0..wanted] } else { [p - 1 - i for i in 0..p] }
         mean = t.mean.clone()
         singular = [std.f64.max(parts.values[i], 0.0).sqrt() for i in order]
         components = parts.vectors.select_rows(order)
     } else {
-        x.check_finite()?
+        x.check()?
         mean = sanguine.moments.means(x)
-        let moved = sanguine.moments.shifted(x, mean)
+        let moved = if is_thin { sanguine.moments.shifted(sanguine.with_zeros(x), mean) } else { sanguine.moments.shifted(x, mean) }
         total = sanguine.kernel.dot(moved.data, moved.data)
         let parts = match solver {
             .Randomized { seed } => sanguine.utils.randomized_svd(moved, wanted, seed)?
@@ -84,6 +94,29 @@ pub fn PCA.fit(mut m: PCA, x: sanguine.Matrix) needs { sanguine.linalg.Products,
         noise: if count < short { std.f64.max(total / freedom - used, 0.0) / (short - count).to_f64() } else { 0.0 }
         whiten: m.whiten
     }
+}
+
+/// The largest values and vectors of `x^T x` with `mean` taken from every row of `x`.
+priv fn moved_parts<X: sanguine.Table>(x: X, mean: [f64], count: u64) -> sanguine.linalg.Symmetric needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (n, p) = (x.height(), x.width())
+    let back = x.flipped(Vec.filled<f64>(n, 1.0))
+    sanguine.linalg.largest_by(p, count, 1e-12) { v =>
+        let (ahead, out): (Vec<f64>, Vec<f64>) = (Vec.filled(n, 0.0), Vec.filled(p, 0.0))
+        sanguine.thin_product(x, v, 1, mut ahead)
+        sanguine.thin_product(back, ahead, 1, mut out)
+        sanguine.kernel.add_scaled(mut out, -n.to_f64() * sanguine.kernel.dot(mean, v), mean)
+        out
+    }?
+}
+
+/// `moments.measure` around the means for a table without its zeros.
+priv fn thin_table<X: sanguine.Table>(x: X) -> sanguine.moments.Table fails { sanguine.Error } {
+    x.check()?
+    let p = x.width()
+    let out = sanguine.moments.Table { mean: sanguine.column_moments(x).0.clone(), products: sanguine.Matrix.zeros(p, p) }
+    for i in 0..x.height() { x.add_square(i, 1.0, mut out.products.data) }
+    for j in 0..p { sanguine.kernel.add_scaled(mut out.products.data[j * p..][..p], -out.mean[j] * x.height().to_f64(), out.mean) }
+    out
 }
 
 /// How many values it takes to get above `least` in total.

@@ -569,3 +569,9 @@ def sparse_NMF():
 def sparse_MiniBatchNMF():
     x, _ = thin(20_000, 5_000, 50, 5)
     return lambda: decomposition.MiniBatchNMF(10, max_iter=5, random_state=0).fit(x).components_
+
+
+@case("20000 rows, 5000 columns, 50 values a row", features=['decomposition.PCA'], tolerance=1e-08)
+def sparse_PCA():
+    x, _ = thin(20_000, 5_000, 50, 5)
+    return lambda: (lambda m: [*m.explained_variance_, *m.explained_variance_ratio_])(decomposition.PCA(10, svd_solver='arpack', random_state=0).fit(x))

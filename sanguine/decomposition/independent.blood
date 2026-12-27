@@ -202,7 +202,7 @@ priv fn stretch(mut line: sanguine.Matrix) {
 }
 
 /// The signals behind rows of mixed ones.
-pub fn FastICA.transform(m: FastICA, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn FastICA.transform(m: FastICA, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     if m.mean.is_empty() { fail .NotFitted }
     if x.cols != m.mean.len() { fail .Shape { expected: m.mean.len(), actual: x.cols } }
     x.check_finite()?

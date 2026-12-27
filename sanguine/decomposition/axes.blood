@@ -27,30 +27,32 @@ pub struct Axes {
     pub whiten: bool = false
 }
 
-priv fn Axes.check(m: Axes, x: sanguine.Matrix, cols: u64) fails { sanguine.Error } {
+priv fn Axes.check<X: sanguine.Table>(m: Axes, x: X, cols: u64) fails { sanguine.Error } {
     if m.mean.is_empty() { fail .NotFitted }
-    if x.cols != cols { fail .Shape { expected: cols, actual: x.cols } }
-    x.check_finite()?
+    if x.width() != cols { fail .Shape { expected: cols, actual: x.width() } }
+    x.check()?
 }
 
 /// `x` times the turned `directions`, less the same for `mean`.
-priv fn along(x: sanguine.Matrix, mean: [f64], directions: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } {
-    let out = sanguine.Matrix.zeros(x.rows, directions.rows)
+priv fn along<X: sanguine.Table>(x: X, mean: [f64], directions: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } {
+    let out = sanguine.Matrix.zeros(x.height(), directions.rows)
     if directions.rows == 0 { return out }
-    sanguine.linalg.Products.multiply(x.rows, x.cols, directions.rows, x.data, .AsStored, directions.data, .Flipped, mut out.data)
+    if x.full() { sanguine.linalg.Products.multiply(x.height(), x.width(), directions.rows, x.stored(), .AsStored, directions.data, .Flipped, mut out.data) }
+    else { sanguine.product(x, .None, false, directions.transpose().data, directions.rows, mut out.data) }
     let shift: Vec<f64> = Vec.filled(directions.rows, 0.0)
     sanguine.kernel.dot_rows(mut shift, directions.data, directions.cols, mean)
-    for i in 0..x.rows { sanguine.kernel.add_scaled(mut out.data[i * directions.rows..][..directions.rows], -1.0, shift) }
+    for i in 0..out.rows { sanguine.kernel.add_scaled(mut out.data[i * directions.rows..][..directions.rows], -1.0, shift) }
     out
 }
 
 /// How far each row lies along each direction.
-pub fn Axes.transform(m: Axes, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn Axes.transform<X: sanguine.Table>(m: Axes, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     if m.mean.is_empty() { fail .NotFitted }
-    if x.cols != m.mean.len() { fail .Shape { expected: m.mean.len(), actual: x.cols } }
+    if x.width() != m.mean.len() { fail .Shape { expected: m.mean.len(), actual: x.width() } }
+    if !x.full() { x.check()? }
     let out = along(x, m.mean, m.components)
     // A NaN or an infinity in a row is still one in its products.
-    if m.components.rows == 0 || !sanguine.kernel.all_finite(out.data) { x.check_finite()? }
+    if m.components.rows == 0 || !sanguine.kernel.all_finite(out.data) { x.check()? }
     if m.whiten {
         let scale = [1.0 / std.f64.max(v.sqrt(), std.f64.EPSILON) for v in m.variance]
         for i in 0..out.rows { for k in 0..out.cols { out.data[i * out.cols + k] *= scale[k] } }
@@ -104,7 +106,7 @@ pub fn Axes.precision(m: Axes) -> sanguine.Matrix needs { sanguine.linalg.Produc
 }
 
 /// The log likelihood of each row.
-pub fn Axes.score_samples(m: Axes, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+pub fn Axes.score_samples<X: sanguine.Table>(m: Axes, x: X) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     m.check(x, m.mean.len())?
     let (base, extra) = m.tightness()?
     let p = m.mean.len()
@@ -112,11 +114,16 @@ pub fn Axes.score_samples(m: Axes, x: sanguine.Matrix) -> Vec<f64> needs { sangu
     let log_det = (p - z.cols).to_f64() * (if base > 0.0 { m.noise.ln() } else { 0.0 })
     for v in m.variance { log_det += std.f64.max(v, m.noise).ln() }
     let flat = -0.5 * (p.to_f64() * (2.0 * std.f64.PI).ln() + log_det)
-    let out: Vec<f64> = Vec.filled(x.rows, flat)
+    let out: Vec<f64> = Vec.filled(x.height(), flat)
+    let far_mean = sanguine.kernel.dot(m.mean, m.mean)
     std.tasks.par_for_chunks_mut(mut out, sanguine.parallel.block_rows(p)) { index, mut block =>
         for t in 0..block.len() {
             let i = index * sanguine.parallel.block_rows(p) + t
-            let far = if base > 0.0 { base * sanguine.kernel.sum_pairs(x.row(i), m.mean, []) { a, b => (a - b) * (a - b) } } else { 0.0 }
+            let far = 0.0f64
+            if base > 0.0 {
+                let own = x.values_at(i)
+                far = base * (if x.places_at(i) is .Some(at) { far_mean + sanguine.kernel.dot(own, own) - 2.0 * sanguine.kernel.dot_at(own, at, m.mean) } else { sanguine.kernel.sum_pairs(own, m.mean, []) { a, b => (a - b) * (a - b) } })
+            }
             for k in 0..z.cols { far += extra[k] * z.at(i, k) * z.at(i, k) }
             block[t] -= 0.5 * far
         }
@@ -125,7 +132,7 @@ pub fn Axes.score_samples(m: Axes, x: sanguine.Matrix) -> Vec<f64> needs { sangu
 }
 
 /// The mean log likelihood.
-pub fn Axes.score(m: Axes, x: sanguine.Matrix) -> f64 needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { sanguine.kernel.mean(m.score_samples(x)?, []) }
+pub fn Axes.score<X: sanguine.Table>(m: Axes, x: X) -> f64 needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { sanguine.kernel.mean(m.score_samples(x)?, []) }
 
 /// Turns directions around so that the largest entry of each is positive.
 priv fn point(mut directions: sanguine.Matrix) {
