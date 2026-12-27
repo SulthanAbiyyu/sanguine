@@ -870,3 +870,9 @@ def sparse_ExtraTreesRegressor():
 def sparse_RandomTreesEmbedding():
     x, y = thin(20_000, 2_000, 40, 5)
     return lambda: ensemble.RandomTreesEmbedding(random_state=0).fit(x).transform(x).tocsr().sorted_indices().indices
+
+
+@case("20000 rows, 2000 columns, 40 values a row", features=['ensemble.IsolationForest'], tolerance=1e-08)
+def sparse_IsolationForest():
+    x, y = thin(20_000, 2_000, 40, 5)
+    return lambda: ensemble.IsolationForest(random_state=0).fit(x).score_samples(x)

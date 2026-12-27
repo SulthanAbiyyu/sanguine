@@ -94,3 +94,20 @@ test "RandomTreesEmbedding learns the same from a sparse table" {
         }
     }
 }
+
+test "IsolationForest learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks } {
+        let (x, few, _) = sparse_grove()
+        let all: Vec<Vec<f64>> = [[], [(i % 4).to_f64() for i in 0u64..160]]
+        for m in [IsolationForest { count: 9, rows: .Some(90) }, IsolationForest { count: 5, rows: .Some(40), repeats: true, breadth: .Share(0.5), contamination: .Some(0.1) }] {
+            for w in all {
+                let (full, thin) = (m.clone(), m.clone())
+                full.fit(x, w)?
+                thin.fit(few, w)?
+                let (a, b) = (full.score_samples(x)?.clone(), thin.score_samples(few)?.clone())
+                assert a.len() == b.len() && !a.is_empty()
+                for k in 0..a.len() { assert (a[k] - b[k]).abs() < 1e-9 }
+            }
+        }
+    }
+}
