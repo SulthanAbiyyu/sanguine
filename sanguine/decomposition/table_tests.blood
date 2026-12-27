@@ -66,3 +66,16 @@ test "PCA learns the same from a sparse table" {
         }
     }
 }
+
+test "IncrementalPCA learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few) = holes()
+        for batch in [Option<u64>.None, .Some(75)] {
+            let (full, thin) = (IncrementalPCA { count: .Some(3), batch }, IncrementalPCA { count: .Some(3), batch })
+            full.fit(x)?
+            thin.fit(few)?
+            assert full.axes.components.data == thin.axes.components.data && full.axes.variance == thin.axes.variance && full.seen == thin.seen
+            assert alike(full.axes.transform(x)?.data, thin.axes.transform(few)?.data)
+        }
+    }
+}

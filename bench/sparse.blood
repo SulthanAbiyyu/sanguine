@@ -632,3 +632,12 @@ fn sparse_PCA(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } f
  out.append_copy(m.axes.shares)
  out }?
 }
+
+fn sparse_IncrementalPCA(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(5_000, 500, 25, 5)
+    c.run() { let m = sanguine.decomposition.IncrementalPCA { count: .Some(10), batch: .Some(1_000) }
+ m.fit(x)?
+ let out = m.axes.variance.clone()
+ out.append_copy(m.axes.shares)
+ out }?
+}
