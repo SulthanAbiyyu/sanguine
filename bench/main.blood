@@ -706,6 +706,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_OneClassSVM" => sparse_OneClassSVM(mut c)?
             "sparse_DecisionTreeRegressor" => sparse_DecisionTreeRegressor(mut c)?
             "sparse_DecisionTreeClassifier" => sparse_DecisionTreeClassifier(mut c)?
+            "sparse_ExtraTreeRegressor" => sparse_ExtraTreeRegressor(mut c)?
             "safe_mask" => safe_mask(mut c)
             "safe_indexing" => safe_indexing(mut c)
             "check_random_state" => check_random_state(mut c)

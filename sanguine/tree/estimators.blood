@@ -158,14 +158,14 @@ pub struct ExtraTreeRegressor {
 }
 
 /// `weights` may be empty. NaN stands for a missing value.
-pub fn ExtraTreeRegressor.fit(mut m: ExtraTreeRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn ExtraTreeRegressor.fit<X: sanguine.Table>(mut m: ExtraTreeRegressor, x: X, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
     m.nodes = grow_numbers(x, y, weights, m.criterion, m.limits, m.splitter, m.seed)?
 }
 
-pub fn ExtraTreeRegressor.predict(m: ExtraTreeRegressor, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { m.nodes.predict(x)?.data.clone() }
+pub fn ExtraTreeRegressor.predict<X: sanguine.Table>(m: ExtraTreeRegressor, x: X) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { m.nodes.predict(x)?.data.clone() }
 
 /// The leaf that each row ends up in.
-pub fn ExtraTreeRegressor.apply(m: ExtraTreeRegressor, x: sanguine.Matrix) -> Vec<u32> needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn ExtraTreeRegressor.apply<X: sanguine.Table>(m: ExtraTreeRegressor, x: X) -> Vec<u32> needs { std.tasks.Tasks } fails { sanguine.Error } {
     check_like(x, m.nodes)?
     m.nodes.apply(x)
 }
@@ -174,7 +174,7 @@ pub fn ExtraTreeRegressor.apply(m: ExtraTreeRegressor, x: sanguine.Matrix) -> Ve
 pub fn ExtraTreeRegressor.importances(m: ExtraTreeRegressor) -> Vec<f64> { m.nodes.importances(true) }
 
 /// The coefficient of determination.
-pub fn ExtraTreeRegressor.score(m: ExtraTreeRegressor, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.r2_score(y, m.predict(x)?, [])? }
+pub fn ExtraTreeRegressor.score<X: sanguine.Table>(m: ExtraTreeRegressor, x: X, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.r2_score(y, m.predict(x)?, [])? }
 
 /// `DecisionTreeClassifier` with random thresholds, of which the best column wins. Mostly for use in many.
 /// scikit-learn looks at the square root of the number of columns by default, which is `limits.max_features`.

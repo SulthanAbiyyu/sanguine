@@ -41,3 +41,19 @@ test "DecisionTreeClassifier learns the same from a sparse table" {
         }
     }
 }
+
+test "ExtraTreeRegressor learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks } {
+        let (x, few, z) = sparse_grove()
+        let all: Vec<Vec<f64>> = [[], [(i % 4).to_f64() for i in 0u64..160]]
+        for m in [ExtraTreeRegressor {  }, ExtraTreeRegressor { limits: Limits { max_features: .Some(4), min_leaf: 3 } }, ExtraTreeRegressor { limits: Limits { max_leaves: .Some(9) } }, ExtraTreeRegressor { limits: Limits { min_leaf_share: 0.05, max_depth: .Some(4) } }, ExtraTreeRegressor { criterion: .AbsoluteError }, ExtraTreeRegressor { criterion: .Poisson, limits: Limits { max_depth: .Some(4) } }] {
+            let y = [if m.criterion == .Poisson { v.abs() } else { v } for v in z]
+            for w in all {
+                let (full, thin) = (m.clone(), m.clone())
+                full.fit(x, y, w)?
+                thin.fit(few, y, w)?
+                assert same_tree(full.nodes, thin.nodes) && full.predict(x)? == thin.predict(few)? && full.apply(x)? == thin.apply(few)?
+            }
+        }
+    }
+}
