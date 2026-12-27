@@ -22,9 +22,9 @@ pub fn drawn_rows(seed: u64, rows: u64, count: u64, weights: [f64]) -> Vec<u64> 
 }
 
 /// Grows the trees, and gives them with their seeds. For a goal with numbers, `codes` is empty.
-pub fn Grove.grow(f: Grove, x: sanguine.Matrix, goal: Goal, weights: [f64]) -> (Vec<Nodes>, Vec<u64>) needs { std.tasks.Tasks } fails { sanguine.Error } {
-    sanguine.check_paired(x.rows, std.num.max(goal.y.len(), goal.codes.len()))?
-    check_weights(x.rows, weights)?
+pub fn Grove.grow<X: sanguine.Table>(f: Grove, x: X, goal: Goal, weights: [f64]) -> (Vec<Nodes>, Vec<u64>) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    sanguine.check_paired(x.height(), std.num.max(goal.y.len(), goal.codes.len()))?
+    check_weights(x.height(), weights)?
     check_limits(f.limits)?
     check_goal(goal)?
     if f.trees == 0 { fail .InvalidParameter { name: "trees" } }
@@ -58,18 +58,18 @@ priv fn balance(goal: Goal, mut weights: [f64]) {
 }
 
 /// Adds up what the leaves of all trees hold, for each row, and divides by the number of trees.
-pub fn mean_leaves(trees: [Nodes], x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn mean_leaves<X: sanguine.Table>(trees: [Nodes], x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     if trees.is_empty() { fail .NotFitted }
     check_like(x, trees[0])?
     let wide = trees[0].values.cols
-    let out = sanguine.Matrix.zeros(x.rows, wide)
-    let walkers = std.tasks.par_map(trees) { t => t.walker() }
-    let block = std.num.max(sanguine.parallel.block_rows(4 * trees.len() * (trees[0].depth + 1)), 64)
+    let out = sanguine.Matrix.zeros(x.height(), wide)
+    let party = Party.of(std.tasks.par_map(trees) { t => t.walker() }, x)
+    let block = party.rows(std.num.max(sanguine.parallel.block_rows(4 * trees.len() * (trees[0].depth + 1)), 64))
     std.tasks.par_for_chunks_mut(mut out.data, block * wide) { index, mut part =>
         let rows = part.len() / wide
-        let leaves: Vec<u32> = Vec.filled(rows, 0)
+        let every = party.walk(x, index * block, rows)
         for t in 0..trees.len() {
-            walkers[t].walk(x.data[index * block * x.cols..], mut leaves)
+            let leaves = every[t * rows..][..rows]
             let values = trees[t].values.data.view_of()
             for i in 0..rows { for c in 0..wide { part[i * wide + c] += values[leaves[i].to_u64() * wide + c] } }
         }
@@ -80,24 +80,24 @@ pub fn mean_leaves(trees: [Nodes], x: sanguine.Matrix) -> sanguine.Matrix needs 
 
 /// The same, but asks for each row only the trees that did not learn from it. `drawn` holds the rows of each
 /// tree. Rows that all trees know get zeros.
-pub fn mean_unseen(trees: [Nodes], x: sanguine.Matrix, drawn: [Vec<u64>]) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn mean_unseen<X: sanguine.Table>(trees: [Nodes], x: X, drawn: [Vec<u64>]) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     if trees.is_empty() || trees.len() != drawn.len() { fail .NotFitted }
     check_like(x, trees[0])?
     let wide = trees[0].values.cols
-    let out = sanguine.Matrix.zeros(x.rows, wide)
-    let walkers = std.tasks.par_map(trees) { t => t.walker() }
+    let out = sanguine.Matrix.zeros(x.height(), wide)
+    let party = Party.of(std.tasks.par_map(trees) { t => t.walker() }, x)
     let known = std.tasks.par_map(drawn) { rows =>
-        let marks: Vec<bool> = Vec.filled(x.rows, false)
+        let marks: Vec<bool> = Vec.filled(x.height(), false)
         for i in rows { marks[i] = true }
         marks
     }
-    let block = std.num.max(sanguine.parallel.block_rows(4 * trees.len() * (trees[0].depth + 1)), 64)
+    let block = party.rows(std.num.max(sanguine.parallel.block_rows(4 * trees.len() * (trees[0].depth + 1)), 64))
     std.tasks.par_for_chunks_mut(mut out.data, block * wide) { index, mut part =>
         let rows = part.len() / wide
-        let leaves: Vec<u32> = Vec.filled(rows, 0)
+        let every = party.walk(x, index * block, rows)
         let asked: Vec<f64> = Vec.filled(rows, 0.0)
         for t in 0..trees.len() {
-            walkers[t].walk(x.data[index * block * x.cols..], mut leaves)
+            let leaves = every[t * rows..][..rows]
             for i in 0..rows {
                 if known[t][index * block + i] { continue }
                 asked[i] += 1.0
@@ -110,7 +110,7 @@ pub fn mean_unseen(trees: [Nodes], x: sanguine.Matrix, drawn: [Vec<u64>]) -> san
 }
 
 /// Fails when a table does not fit the tree.
-pub fn Nodes.check(t: Nodes, x: sanguine.Matrix) fails { sanguine.Error } { check_like(x, t)? }
+pub fn Nodes.check<X: sanguine.Table>(t: Nodes, x: X) fails { sanguine.Error } { check_like(x, t)? }
 
 /// Whether the targets suit the criterion.
 priv fn check_goal(g: Goal) fails { sanguine.Error } {
@@ -141,22 +141,22 @@ pub struct Isolation {
 
 /// Grows the trees. The value of a leaf is how many questions it takes to get a row there, and to tell it
 /// from the others in the leaf.
-pub fn Isolation.grow(how: Isolation, x: sanguine.Matrix, weights: [f64]) -> Vec<Nodes> needs { std.tasks.Tasks } fails { sanguine.Error } {
-    check_weights(x.rows, weights)?
+pub fn Isolation.grow<X: sanguine.Table>(how: Isolation, x: X, weights: [f64]) -> Vec<Nodes> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    check_weights(x.height(), weights)?
     if how.trees == 0 { fail .InvalidParameter { name: "trees" } }
-    if how.rows == 0 || (!how.repeats && how.rows > x.rows) { fail .InvalidParameter { name: "rows" } }
-    if how.cols == 0 || how.cols > x.cols { fail .InvalidParameter { name: "cols" } }
+    if how.rows == 0 || (!how.repeats && how.rows > x.height()) { fail .InvalidParameter { name: "rows" } }
+    if how.cols == 0 || how.cols > x.width() { fail .InvalidParameter { name: "cols" } }
     let columns = Columns.new(x)?
     // What the trees learn are random numbers.
     let source = sanguine.random.State.seeded(how.seed)
-    let y = source.units(x.rows)
+    let y = source.units(x.height())
     let r = sanguine.random.State.seeded(how.seed)
     let picks: Vec<(u64, Vec<u64>, Vec<u64>)> = []
     for seed in r.integers(2147483647, how.trees) {
         let own = sanguine.random.State.seeded(seed)
-        let chosen = sanguine.utils.draw(mut own, x.cols, how.cols)?
+        let chosen = sanguine.utils.draw(mut own, x.width(), how.cols)?
         let drawn = if weights.is_empty() {
-            if how.repeats { own.integers(x.rows, how.rows) } else { sanguine.utils.draw(mut own, x.rows, how.rows)? }
+            if how.repeats { own.integers(x.height(), how.rows) } else { sanguine.utils.draw(mut own, x.height(), how.rows)? }
         } else if how.repeats {
             let steps = sanguine.random.ladder(weights)
             [sanguine.random.place_on(steps, u) for u in own.units(how.rows)]
@@ -177,10 +177,7 @@ pub fn Isolation.grow(how: Isolation, x: sanguine.Matrix, weights: [f64]) -> Vec
             }
         }
         if !how.repeats { counts = [] }
-        let n = rows.len()
-        let values = Vec.with_capacity<f32>(n * pick.1.len())
-        for j in pick.1 { for i in rows { values.push(columns.values[j * columns.rows + i]) } }
-        let few = Columns { rows: n, cols: pick.1.len(), values, has_missing: [columns.has_missing[j] for j in pick.1], sorted: [] }
+        let few = columns.cut(rows, pick.1)
         let tree = grow(few, Goal { criterion: .SquaredError, classes: 0, codes: [], y: [y[i] for i in rows] }, counts, limits, .Random, inner_seed(pick.0))
         tree.cols = columns.cols
         let depth: Vec<f64> = Vec.filled(tree.len(), 0.0)

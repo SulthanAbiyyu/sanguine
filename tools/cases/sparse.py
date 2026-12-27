@@ -17,6 +17,7 @@ from sklearn import semi_supervised
 from sklearn import calibration
 from sklearn import neural_network
 from sklearn import svm
+from sklearn import tree
 
 from cases import case
 
@@ -814,3 +815,9 @@ def sparse_NuSVR():
 def sparse_OneClassSVM():
     x, y = thin(1_000, 5_000, 50, 5)
     return lambda: svm.OneClassSVM(nu=0.2).fit(x).decision_function(x)
+
+
+@case("20000 rows, 2000 columns, 40 values a row", features=['tree.DecisionTreeRegressor'], tolerance=1e-08)
+def sparse_DecisionTreeRegressor():
+    x, y = thin(20_000, 2_000, 40, 5)
+    return lambda: tree.DecisionTreeRegressor(max_depth=12, random_state=0).fit(x, y).predict(x)

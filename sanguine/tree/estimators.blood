@@ -1,25 +1,25 @@
 namespace sanguine.tree
 
 /// Infinite values cannot be compared to the middle of two others. Missing ones can go left or right.
-priv fn check_like(x: sanguine.Matrix, nodes: Nodes) fails { sanguine.Error } {
+priv fn check_like<X: sanguine.Table>(x: X, nodes: Nodes) fails { sanguine.Error } {
     if nodes.left.is_empty() { fail .NotFitted }
-    if x.cols != nodes.cols { fail .Shape { expected: nodes.cols, actual: x.cols } }
+    if x.width() != nodes.cols { fail .Shape { expected: nodes.cols, actual: x.width() } }
+    if !x.full() { return x.check()? }
     // Missing values are fine, so what is not finite gets a closer look.
-    if !sanguine.kernel.all_finite(x.data) { for v in x.data { if v.abs() == std.f64.INFINITY { fail .NonFinite } } }
+    if !sanguine.kernel.all_finite(x.stored()) { for v in x.stored() { if v.abs() == std.f64.INFINITY { fail .NonFinite } } }
 }
 
 /// What the leaf of each row predicts.
-priv fn Nodes.predict(t: Nodes, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+priv fn Nodes.predict<X: sanguine.Table>(t: Nodes, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     check_like(x, t)?
     let wide = t.values.cols
-    let w = t.walker()
-    let out: Vec<f64> = Vec.filled(x.rows * wide, 0.0)
-    if wide == 0 { return sanguine.Matrix { rows: x.rows, cols: 0, data: out } }
-    let block = sanguine.parallel.block_rows(4 * (t.depth + 1))
+    let party = Party.of([t.walker()], x)
+    let out: Vec<f64> = Vec.filled(x.height() * wide, 0.0)
+    if wide == 0 { return sanguine.Matrix { rows: x.height(), cols: 0, data: out } }
+    let block = party.rows(sanguine.parallel.block_rows(4 * (t.depth + 1)))
     std.tasks.par_for_chunks_mut(mut out, block * wide) { index, mut part =>
         let rows = part.len() / wide
-        let leaves: Vec<u32> = Vec.filled(rows, 0)
-        w.walk(x.data[index * block * x.cols..], mut leaves)
+        let leaves = party.walk(x, index * block, rows)
         if wide == 1 {
             for i in 0..rows { part[i] = t.values.data[leaves[i].to_u64()] }
         } else {
@@ -29,7 +29,7 @@ priv fn Nodes.predict(t: Nodes, x: sanguine.Matrix) -> sanguine.Matrix needs { s
             }
         }
     }
-    sanguine.Matrix { rows: x.rows, cols: wide, data: out }
+    sanguine.Matrix { rows: x.height(), cols: wide, data: out }
 }
 
 priv fn check_weights(rows: u64, weights: [f64]) fails { sanguine.Error } {
@@ -50,9 +50,9 @@ priv fn inner_seed(seed: u64) -> u32 {
     r.below(2147483647).to_u32()
 }
 
-priv fn grow_numbers(x: sanguine.Matrix, y: [f64], weights: [f64], criterion: Criterion, limits: Limits, splitter: Splitter, seed: u64) -> Nodes needs { std.tasks.Tasks } fails { sanguine.Error } {
-    sanguine.check_paired(x.rows, y.len())?
-    check_weights(x.rows, weights)?
+priv fn grow_numbers<X: sanguine.Table>(x: X, y: [f64], weights: [f64], criterion: Criterion, limits: Limits, splitter: Splitter, seed: u64) -> Nodes needs { std.tasks.Tasks } fails { sanguine.Error } {
+    sanguine.check_paired(x.height(), y.len())?
+    check_weights(x.height(), weights)?
     check_limits(limits)?
     let goal = Goal { criterion, classes: 0, codes: [], y: y.to_vec() }
     check_goal(goal)?
@@ -61,9 +61,9 @@ priv fn grow_numbers(x: sanguine.Matrix, y: [f64], weights: [f64], criterion: Cr
     grow(columns, goal, weights, limits, splitter, inner_seed(seed))
 }
 
-priv fn grow_classes(x: sanguine.Matrix, y: [f64], weights: [f64], balance: sanguine.utils.ClassWeight, criterion: Criterion, limits: Limits, splitter: Splitter, seed: u64) -> (Vec<f64>, Nodes) needs { std.tasks.Tasks } fails { sanguine.Error } {
-    sanguine.check_paired(x.rows, y.len())?
-    check_weights(x.rows, weights)?
+priv fn grow_classes<X: sanguine.Table>(x: X, y: [f64], weights: [f64], balance: sanguine.utils.ClassWeight, criterion: Criterion, limits: Limits, splitter: Splitter, seed: u64) -> (Vec<f64>, Nodes) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    sanguine.check_paired(x.height(), y.len())?
+    check_weights(x.height(), weights)?
     check_limits(limits)?
     if criterion != .Gini && criterion != .Entropy { fail .InvalidParameter { name: "criterion" } }
     let classes = sanguine.labels.distinct(y)?
@@ -91,14 +91,14 @@ pub struct DecisionTreeRegressor {
 }
 
 /// `weights` may be empty. NaN stands for a missing value.
-pub fn DecisionTreeRegressor.fit(mut m: DecisionTreeRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn DecisionTreeRegressor.fit<X: sanguine.Table>(mut m: DecisionTreeRegressor, x: X, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
     m.nodes = grow_numbers(x, y, weights, m.criterion, m.limits, m.splitter, m.seed)?
 }
 
-pub fn DecisionTreeRegressor.predict(m: DecisionTreeRegressor, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { m.nodes.predict(x)?.data.clone() }
+pub fn DecisionTreeRegressor.predict<X: sanguine.Table>(m: DecisionTreeRegressor, x: X) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { m.nodes.predict(x)?.data.clone() }
 
 /// The leaf that each row ends up in.
-pub fn DecisionTreeRegressor.apply(m: DecisionTreeRegressor, x: sanguine.Matrix) -> Vec<u32> needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn DecisionTreeRegressor.apply<X: sanguine.Table>(m: DecisionTreeRegressor, x: X) -> Vec<u32> needs { std.tasks.Tasks } fails { sanguine.Error } {
     check_like(x, m.nodes)?
     m.nodes.apply(x)
 }
@@ -107,7 +107,7 @@ pub fn DecisionTreeRegressor.apply(m: DecisionTreeRegressor, x: sanguine.Matrix)
 pub fn DecisionTreeRegressor.importances(m: DecisionTreeRegressor) -> Vec<f64> { m.nodes.importances(true) }
 
 /// The coefficient of determination.
-pub fn DecisionTreeRegressor.score(m: DecisionTreeRegressor, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.r2_score(y, m.predict(x)?, [])? }
+pub fn DecisionTreeRegressor.score<X: sanguine.Table>(m: DecisionTreeRegressor, x: X, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.r2_score(y, m.predict(x)?, [])? }
 
 /// Predicts classes by asking one question about one column at a time.
 /// sklearn: tree.DecisionTreeClassifier

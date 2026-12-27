@@ -904,3 +904,10 @@ fn sparse_OneClassSVM(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Er
  m.fit(x, [])?
  m.decision_function(x)? }?
 }
+
+fn sparse_DecisionTreeRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.tree.DecisionTreeRegressor { limits: sanguine.tree.Limits { max_depth: .Some(12) } }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}

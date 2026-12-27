@@ -93,6 +93,22 @@ pub fn Nodes.walker(t: Nodes) -> Walker {
     Walker { steps, depth: t.depth, cols: t.cols }
 }
 
+/// Gives every column that the tree asks about a place in `to`, of which `count` are taken. Gives the new count.
+fn Walker.narrow(mut w: Walker, mut to: [u32], count: u32) -> u32 {
+    let taken = count
+    for i in 0..w.steps.len() {
+        // A leaf looks at the first column, whatever it is.
+        if w.steps[i].left == i.to_u32() { continue }
+        let j = w.steps[i].feature.to_u64()
+        if to[j] == NONE {
+            to[j] = taken
+            taken += 1
+        }
+        w.steps[i].feature = to[j]
+    }
+    taken
+}
+
 @inline(always)
 priv fn Walker.next(w: Walker, at: u32, row: [f64]) -> u32 {
     let step = w.steps[at.to_u64()]
@@ -133,31 +149,35 @@ pub fn Walker.walk(w: Walker, data: [f64], mut out: [u32]) requires data.len() >
 }
 
 /// The leaf that every row ends up in.
-pub fn Nodes.apply(t: Nodes, x: sanguine.Matrix) -> Vec<u32> needs { std.tasks.Tasks } {
-    let w = t.walker()
-    let out: Vec<u32> = Vec.filled(x.rows, 0)
-    let block = sanguine.parallel.block_rows(4 * (t.depth + 1))
-    std.tasks.par_for_chunks_mut(mut out, block) { index, mut leaves => w.walk(x.data[index * block * x.cols..], mut leaves) }
+pub fn Nodes.apply<X: sanguine.Table>(t: Nodes, x: X) -> Vec<u32> needs { std.tasks.Tasks } {
+    let party = Party.of([t.walker()], x)
+    let out: Vec<u32> = Vec.filled(x.height(), 0)
+    let block = party.rows(sanguine.parallel.block_rows(4 * (t.depth + 1)))
+    std.tasks.par_for_chunks_mut(mut out, block) { index, mut leaves => 
+        let found = party.walk(x, index * block, leaves.len())
+        for i in 0..found.len() { leaves[i] = found[i] }
+    }
     out
 }
 
 /// The nodes each row passes, from the root to its leaf, as a table with a one for each.
-pub fn Nodes.decision_path(t: Nodes, x: sanguine.Matrix) -> sanguine.Sparse {
+pub fn Nodes.decision_path<X: sanguine.Table>(t: Nodes, x: X) -> sanguine.Sparse {
     let w = t.walker()
     let starts: Vec<u64> = [0]
     let places: Vec<u64> = []
-    for i in 0..x.rows {
+    for i in 0..x.height() {
         let at: u32 = 0
+        let row = sanguine.whole_row(x, i)
         loop {
             places.push(at.to_u64())
-            let next = w.next(at, x.row(i))
+            let next = w.next(at, row)
             if next == at { break }
             at = next
         }
         starts.push(places.len())
     }
     let values: Vec<f64> = Vec.filled(places.len(), 1.0)
-    sanguine.Sparse { rows: x.rows, cols: t.len(), starts, places, values }
+    sanguine.Sparse { rows: x.height(), cols: t.len(), starts, places, values }
 }
 
 /// How much each column lowered the impurity over the whole tree. Sums up to 1 unless the tree is a single leaf.

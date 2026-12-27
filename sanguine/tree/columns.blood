@@ -27,17 +27,24 @@ pub struct Columns {
     pub has_missing: Vec<bool>
     /// Every column from its lowest to its highest value, missing ones last. May be empty.
     priv sorted: Vec<u64>
+    /// For a sparse table, where `values` is empty and `sorted` leaves out the zeros.
+    priv thin: Option<Thin>
 }
 
 /// Fails when a value is infinite, or too large for an `f32`.
-pub fn Columns.new(x: sanguine.Matrix) -> Columns needs { std.tasks.Tasks } fails { sanguine.Error } {
-    if x.rows == 0 || x.cols == 0 { fail .Empty }
-    if x.rows >= 0xffff_ffff { fail .InvalidParameter { name: "rows" } }
-    let (rows, cols) = (x.rows, x.cols)
+pub fn Columns.new<X: sanguine.Table>(x: X) -> Columns needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (rows, cols) = (x.height(), x.width())
+    if rows == 0 || cols == 0 { fail .Empty }
+    if rows >= 0xffff_ffff { fail .InvalidParameter { name: "rows" } }
+    if x.thinned() is .Some(few) {
+        x.check()?
+        return thin_columns(few)?
+    }
+    let data = x.stored()
     let values: Vec<f32> = Vec.filled(rows * cols, 0.0)
     std.tasks.par_for_chunks_mut(mut values, rows) { j, mut column =>
         // Adding zero turns -0.0 into 0.0, so that the two have the same bits.
-        for i in 0..column.len() { column[i] = x.data[i * cols + j].to_f32() + 0.0 }
+        for i in 0..column.len() { column[i] = data[i * cols + j].to_f32() + 0.0 }
     }
     let kinds = std.tasks.par_map([j for j in 0..cols]) { j => survey(values[j * rows..][..rows]) }
     let has_missing = Vec.with_capacity<bool>(cols)
@@ -45,7 +52,7 @@ pub fn Columns.new(x: sanguine.Matrix) -> Columns needs { std.tasks.Tasks } fail
         if infinite { fail .NonFinite }
         has_missing.push(missing)
     }
-    Columns { rows, cols, values, has_missing, sorted: [] }
+    Columns { rows, cols, values, has_missing, sorted: [], thin: .None }
 }
 
 /// Whether NaN and whether infinity occurs.
@@ -64,6 +71,19 @@ priv fn survey(column: [f32]) -> (bool, bool) {
 
 /// Sorts every column, so that growing trees from it need not sort anything.
 pub fn Columns.sort(mut c: Columns) needs { std.tasks.Tasks } {
+    if c.thin is .Some(t) {
+        let (starts, entries) = (t.starts.view_of(), c.sorted.view_of())
+        let blocks = std.tasks.par_map([k for k in 0..(c.cols + 63) / 64]) { k =>
+            let (first, last) = (k * 64, std.num.min(k * 64 + 64, starts.len() - 1))
+            let own = entries[starts[first]..starts[last]].to_vec()
+            for j in first..last { sort_entries(mut own[starts[j] - starts[first]..starts[j + 1] - starts[first]]) }
+            own
+        }
+        let all = Vec.with_capacity<u64>(entries.len())
+        for b in blocks { all.append_copy(b) }
+        c.sorted = all
+        return
+    }
     if !c.sorted.is_empty() { return }
     let rows = c.rows
     let sorted: Vec<u64> = Vec.filled(rows * c.cols, 0)

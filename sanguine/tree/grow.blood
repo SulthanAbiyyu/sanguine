@@ -44,7 +44,7 @@ const MANY: u64 = 60_000
 
 /// The best split of one column.
 @derive(Copy)
-priv struct Found {
+struct Found {
     score: f64
     /// How many rows go left.
     count: u64
@@ -62,7 +62,7 @@ priv struct Room {
 }
 
 /// Everything about a tree while it grows.
-priv struct Grower {
+struct Grower {
     way: Way
     room: Room
     visits: u64
@@ -87,6 +87,10 @@ priv struct Grower {
     total: Sums
     left: Sums
     right: Sums
+    /// For sparse tables: where each row is in `order`, the entries of the node, and those of one column.
+    place: Vec<u32>
+    basket: Basket
+    list: Vec<u64>
 }
 
 /// A node whose children are not there yet.
@@ -176,7 +180,7 @@ priv fn Grower.new(c: Columns, g: Goal, weights: [f64], limits: Limits, splitter
     for w in weights { whole = whole && w.fract() == 0.0 }
     let weight = if weights.is_empty() { n.to_f64() } else { sanguine.kernel.sum(weights) }
     let lists: Vec<u64> = []
-    if splitter == .Best {
+    if splitter == .Best && c.thin is .None {
         lists = c.sorted.clone()
         if used.len() < n {
             for j in 0..p {
@@ -195,7 +199,15 @@ priv fn Grower.new(c: Columns, g: Goal, weights: [f64], limits: Limits, splitter
     if g.criterion == .AbsoluteError {
         for i in sanguine.stats.argsort(g.y) { if weights.is_empty() || weights[i] != 0.0 { ranking.push(i) } }
     }
+    let (place, wide, longest): (Vec<u32>, u64, u64) = ([], 0, 0)
+    if c.thin is .Some(t) {
+        wide = p
+        place = Vec.filled(n, NONE)
+        for k in 0..used.len() { place[used[k].to_u64()] = k.to_u32() }
+        for j in 0..p { longest = std.num.max(longest, t.starts[j + 1] - t.starts[j]) }
+    }
     Grower {
+        place, list: Vec.filled(longest + 1, 0), basket: Basket { from: Vec.filled(wide, 0), size: Vec.filled(wide, 0), touched: [], held: [], is_filled: false }
         way: way_of(g, whole), room: Room { rows: limits.min_leaf, weight: limits.min_leaf_share * weight }, visits: limits.max_features ?? p, whole_weight: weight
         order: used, lists, ranking, rank: Vec.filled(n, 0), goes: Vec.filled(n, 0), spare: Vec.filled(n, 0), values: if splitter == .Random { Vec.filled(n, 0.0) } else { [] }
         features: [j for j in 0..p], constant: Vec.filled(p, 0), r: sanguine.random.XorShift.seeded(seed)
@@ -221,7 +233,7 @@ priv struct Lottery {
     end: u64
 }
 
-priv fn Grower.draw(mut w: Grower, mut l: Lottery) -> Draw {
+fn Grower.draw(mut w: Grower, mut l: Lottery) -> Draw {
     if l.end <= l.known + l.found || (l.visited >= w.visits && l.visited > l.found + l.drawn) { return .Done }
     l.visited += 1
     let at = l.drawn + w.r.below((l.end - l.found - l.drawn).to_u32()).to_u64()
@@ -236,7 +248,7 @@ priv fn Grower.draw(mut w: Grower, mut l: Lottery) -> Draw {
 }
 
 /// Puts the column at place `at` to those that are constant, or to those that were looked at.
-priv fn Grower.file(mut w: Grower, mut l: Lottery, at: u64, is_constant: bool) {
+fn Grower.file(mut w: Grower, mut l: Lottery, at: u64, is_constant: bool) {
     let to = if is_constant { l.known + l.found } else { l.end - 1 }
     let held = w.features[to]
     w.features[to] = w.features[at]
@@ -245,7 +257,7 @@ priv fn Grower.file(mut w: Grower, mut l: Lottery, at: u64, is_constant: bool) {
 }
 
 /// Keeps what was learned about constant columns for the nodes below.
-priv fn Grower.close(mut w: Grower, l: Lottery) -> u64 {
+fn Grower.close(mut w: Grower, l: Lottery) -> u64 {
     for j in 0..l.known { w.features[j] = w.constant[j] }
     for j in l.known..l.known + l.found { w.constant[j] = w.features[j] }
     l.known + l.found
@@ -361,7 +373,7 @@ priv fn round_down(x: f64) -> f32 {
 }
 
 /// The targets of a node, in the order of its rows.
-priv struct Near {
+struct Near {
     /// The weights, or nothing when every row counts the same.
     weights: Vec<f64>
     /// The targets times their weights.
@@ -372,7 +384,7 @@ priv struct Near {
     tags: Vec<f64>
 }
 
-priv fn Near.fill(mut near: Near, g: Goal, weights: [f64], rows: [u32]) {
+fn Near.fill(mut near: Near, g: Goal, weights: [f64], rows: [u32]) {
     near.weights.clear()
     near.y.clear()
     near.codes.clear()
@@ -561,7 +573,7 @@ priv fn judge(g: Goal, near: Near, values: [f32], one: Trial, total: Sums, room:
 }
 
 /// `judge` for the values at hand.
-priv fn Grower.attempt(mut w: Grower, g: Goal, weights: [f64], one: Trial, start: u64, end: u64) -> Found {
+fn Grower.attempt(mut w: Grower, g: Goal, weights: [f64], one: Trial, start: u64, end: u64) -> Found {
     let n = end - start
     let out = judge(g, w.near, w.values[..n], one, w.total, w.room, mut w.left, mut w.right)
     if w.way != .Median || out.count == 0 || out.count >= n { return out }
@@ -587,7 +599,7 @@ priv fn Grower.open(mut w: Grower, c: Columns, g: Goal, weights: [f64], limits: 
     tree.depth = std.num.max(tree.depth, bud.depth)
     push_value(g, w.total, mut tree.values.data)
     if is_leaf { return (node, .None) }
-    let (found, known) = if splitter == .Best { w.search(c, g, weights, start, end, bud.known) } else { w.guess(c, g, weights, start, end, bud.known) }
+    let (found, known) = if c.thin is .Some(t) { w.search_thin(c, t, g, weights, splitter, start, end, bud.known) } else if splitter == .Best { w.search(c, g, weights, start, end, bud.known) } else { w.guess(c, g, weights, start, end, bud.known) }
     bud.known = known
     if found is .Some((feature, best)) {
         let rows = w.order[start..end]
