@@ -273,3 +273,8 @@ fn sparse_mutual_info_classif(mut c: Case) needs { std.tasks.Tasks } fails { san
     let (x, y) = thin(10_000, 500, 20, 5)
     c.run() { sanguine.feature_selection.mutual_info_classif(x, y, Vec.filled(x.cols, true), 3, 0)? }?
 }
+
+fn sparse_mutual_info_regression(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin_line(2_000, 100, 10)
+    c.run() { sanguine.feature_selection.mutual_info_regression(x, [y[i] + (i * 389 % 2000).to_f64() / 2000.0 for i in 0..x.rows], Vec.filled(x.cols, true), 3, 0)? }?
+}

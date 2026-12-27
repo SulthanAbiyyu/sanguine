@@ -251,3 +251,9 @@ def sparse_f_regression():
 def sparse_mutual_info_classif():
     x, y = thin(10_000, 500, 20, 5)
     return lambda: feature_selection.mutual_info_classif(x, y, random_state=0)
+
+
+@case("2000 rows, 100 columns, 10 values a row", features=['feature_selection.mutual_info_regression'], tolerance=5e-05)
+def sparse_mutual_info_regression():
+    x, y = thin_line(2_000, 100, 10)
+    return lambda: feature_selection.mutual_info_regression(x, y + np.arange(2000) * 389 % 2000 / 2000, random_state=0)

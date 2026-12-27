@@ -194,4 +194,4 @@ pub fn mutual_info_classif<X: sanguine.Table>(x: X, y: [f64], discrete: [bool], 
 
 /// How much each column tells about a number, in nats. Takes the same as `mutual_info_classif`.
 /// sklearn: feature_selection.mutual_info_regression
-pub fn mutual_info_regression(x: sanguine.Matrix, y: [f64], discrete: [bool], neighbors: u64, seed: u64) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { shared_all(x, y, discrete, neighbors, seed, false)? }
+pub fn mutual_info_regression<X: sanguine.Table>(x: X, y: [f64], discrete: [bool], neighbors: u64, seed: u64) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { shared_all(x, y, discrete, neighbors, seed, false)? }

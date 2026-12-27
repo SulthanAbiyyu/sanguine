@@ -73,3 +73,11 @@ test "mutual_info_classif learns the same from a sparse table" {
         assert (try mutual_info_classif(few, y, [], 3, 0)).is_err()
     }
 }
+
+test "mutual_info_regression learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y, few) = counts()
+        let (kinds, aims) = (Vec.filled(x.cols, true), [(i * 7 % 31).to_f64() + 0.1 * y[i] for i in 0..x.rows])
+        assert near(mutual_info_regression(x, aims, kinds, 3, 0)?, mutual_info_regression(few, aims, kinds, 3, 0)?, 1e-12)
+    }
+}
