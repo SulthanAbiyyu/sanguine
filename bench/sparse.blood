@@ -67,3 +67,11 @@ fn sparse_MultiTaskLasso(mut c: Case) needs { sanguine.linalg.Products } fails {
  m.fit(x, both)?
  m.predict(x)?.data.clone() }?
 }
+
+fn sparse_ElasticNetCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(3_000, 1_000, 30)
+    let plan = sanguine.model_selection.KFold { splits: 5 }.split(x.rows)?
+    c.run() { let m = sanguine.linear_model.ElasticNetCV { path: sanguine.linear_model.PathOptions { count: 20, least: 0.01, tolerance: 1e-7 } }
+ m.fit(x, y, plan)?
+ m.predict(x)? }?
+}

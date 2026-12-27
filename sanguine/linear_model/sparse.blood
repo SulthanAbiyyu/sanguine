@@ -482,7 +482,7 @@ pub struct ElasticNetCV {
     pub errors: Vec<sanguine.Matrix> = []
 }
 
-pub fn ElasticNetCV.fit(mut m: ElasticNetCV, x: sanguine.Matrix, y: [f64], plan: sanguine.model_selection.Plan) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn ElasticNetCV.fit<X: sanguine.Table>(mut m: ElasticNetCV, x: X, y: [f64], plan: sanguine.model_selection.Plan) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let best = choose(x, [y.to_vec()], plan, m.l1_ratios, m.path, m.fit_intercept)?
     let limits = Limits { tolerance: m.path.tolerance, rounds: m.path.max_rounds, positive: m.path.positive }
     let found = fit_sparse(x, [y.to_vec()], [], best.alpha, best.ratio, m.fit_intercept, limits)?
@@ -494,7 +494,7 @@ pub fn ElasticNetCV.fit(mut m: ElasticNetCV, x: sanguine.Matrix, y: [f64], plan:
     m.intercept = found.intercept[0]
 }
 
-pub fn ElasticNetCV.predict(m: ElasticNetCV, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
+pub fn ElasticNetCV.predict<X: sanguine.Table>(m: ElasticNetCV, x: X) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
 
 /// `Lasso` that picks its own penalty, by the squared error on rows not seen.
 /// sklearn: linear_model.LassoCV
