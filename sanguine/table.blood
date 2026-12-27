@@ -41,6 +41,8 @@ pub trait Table {
     fn column_at(x: Self, j: u64) -> Vec<f64>;
     /// 1 where a value is above the limit, and 0 elsewhere.
     fn above(x: Self, limit: f64) -> Self fails { Error };
+    /// The same table with one more column, which has `value` everywhere.
+    fn with_last(x: Self, value: f64) -> Self;
 }
 
 impl Table for Matrix {
@@ -87,6 +89,14 @@ impl Table for Matrix {
     }
     fn flipped(x: Matrix, scale: [f64]) -> Sparse { Sparse.from_dense(x).flipped(scale) }
     fn pick_rows(x: Matrix, rows: [u64]) -> Matrix { x.select_rows(rows) }
+    fn with_last(x: Matrix, value: f64) -> Matrix {
+        let data = Vec.with_capacity<f64>(x.rows * (x.cols + 1))
+        for i in 0..x.rows {
+            data.append_copy(x.row(i).to_vec())
+            data.push(value)
+        }
+        Matrix { rows: x.rows, cols: x.cols + 1, data }
+    }
     fn above(x: Matrix, limit: f64) -> Matrix fails { Error } { Matrix { rows: x.rows, cols: x.cols, data: [if v > limit { 1.0 } else { 0.0 } for v in x.data] } }
 }
 
@@ -190,6 +200,17 @@ impl Table for Sparse {
         Sparse { rows: rows.len(), cols: x.cols, starts, places, values }
     }
     /// Fails below zero, where the values that are not stored would count as well.
+    fn with_last(x: Sparse, value: f64) -> Sparse {
+        let size = x.values.len() + x.rows
+        let (places, values) = (Vec.with_capacity<u64>(size), Vec.with_capacity<f64>(size))
+        for i in 0..x.rows {
+            places.append_copy(x.row_places(i).to_vec())
+            values.append_copy(x.row_values(i).to_vec())
+            places.push(x.cols)
+            values.push(value)
+        }
+        Sparse { rows: x.rows, cols: x.cols + 1, starts: [x.starts[i] + i for i in 0..x.rows + 1], places, values }
+    }
     fn above(x: Sparse, limit: f64) -> Sparse fails { Error } {
         if !(limit >= 0.0) { fail .InvalidParameter { name: "threshold" } }
         let (starts, places): (Vec<u64>, Vec<u64>) = (Vec.filled(x.rows + 1, 0), Vec.filled(x.places.len() + 1, 0))

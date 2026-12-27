@@ -522,12 +522,13 @@ priv fn check_effort(tolerance: f64) fails { sanguine.Error } {
 }
 
 /// Fails unless `weights` can go with the rows, and gives the rows that count.
-priv fn counted(x: sanguine.Matrix, weights: [f64], kernel: Kernel) -> Vec<u64> fails { sanguine.Error } {
-    if x.rows == 0 || x.cols == 0 { fail .Empty }
-    x.check_finite()?
-    if kernel == .Precomputed && x.rows != x.cols { fail .Shape { expected: x.rows, actual: x.cols } }
-    sanguine.linear_model.check_weights(x.rows, weights)?
-    [i for i in 0..x.rows if weights.is_empty() || weights[i] > 0.0]
+priv fn counted<X: sanguine.Table>(x: X, weights: [f64], kernel: Kernel) -> Vec<u64> fails { sanguine.Error } {
+    if x.height() == 0 || x.width() == 0 { fail .Empty }
+    x.check()?
+    if kernel == .Precomputed && x.height() != x.width() { fail .Shape { expected: x.height(), actual: x.width() } }
+    if kernel == .Precomputed && !x.full() { fail .InvalidParameter { name: "kernel" } }
+    sanguine.linear_model.check_weights(x.height(), weights)?
+    [i for i in 0..x.height() if weights.is_empty() || weights[i] > 0.0]
 }
 
 /// Training rows that matter, ready to be compared with others.

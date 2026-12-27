@@ -16,6 +16,7 @@ from sklearn import impute
 from sklearn import semi_supervised
 from sklearn import calibration
 from sklearn import neural_network
+from sklearn import svm
 
 from cases import case
 
@@ -765,3 +766,9 @@ def sparse_BernoulliRBM():
     x, y = thin(2_000, 2_000, 50, 5)
     x.data /= 6.0
     return lambda: neural_network.BernoulliRBM(50, n_iter=2, random_state=0).fit_transform(x)
+
+
+@case("20000 rows, 5000 columns, 50 values a row", features=['svm.LinearSVC'], tolerance=1e-06)
+def sparse_LinearSVC():
+    x, y = thin(20_000, 5_000, 50, 5)
+    return lambda: svm.LinearSVC(random_state=0).fit(x, y).coef_

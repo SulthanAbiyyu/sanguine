@@ -850,3 +850,10 @@ fn sparse_BernoulliRBM(mut c: Case) needs { sanguine.linalg.Products } fails { s
  m.fit(x)?
  m.transform(x)?.data.clone() }?
 }
+
+fn sparse_LinearSVC(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.svm.LinearSVC {}
+ m.fit(x, y, [])?
+ m.coef.data.clone() }?
+}
