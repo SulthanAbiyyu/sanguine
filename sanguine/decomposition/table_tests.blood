@@ -37,3 +37,18 @@ test "NMF learns the same from a sparse table" {
         }
     }
 }
+
+test "MiniBatchNMF learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few) = holes()
+        for m in [MiniBatchNMF { count: .Some(4), batch: 40, max_rounds: 5 }, MiniBatchNMF { count: .Some(3), batch: 50, beta: 1.0, start: .Random, max_rounds: 4 }, MiniBatchNMF { count: .Some(3), batch: 60, beta: 1.5, fresh: true, alpha_w: 0.001, max_rounds: 3 }] {
+            let (full, thin) = (m.clone(), m.clone())
+            assert alike(full.fit_transform(x)?.data, thin.fit_transform(few)?.data)
+            assert alike(full.components.data, thin.components.data) && alike([full.error], [thin.error]) && full.steps == thin.steps
+            assert alike(full.transform(x)?.data, thin.transform(few)?.data)
+            full.partial_fit(x)?
+            thin.partial_fit(few)?
+            assert alike(full.components.data, thin.components.data)
+        }
+    }
+}

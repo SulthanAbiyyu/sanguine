@@ -563,3 +563,9 @@ def sparse_TruncatedSVD():
 def sparse_NMF():
     x, _ = thin(20_000, 5_000, 50, 5)
     return lambda: decomposition.NMF(10, max_iter=50, random_state=0).fit(x).components_
+
+
+@case("20000 rows, 5000 columns, 50 values a row", features=['decomposition.MiniBatchNMF'], tolerance=1e-06)
+def sparse_MiniBatchNMF():
+    x, _ = thin(20_000, 5_000, 50, 5)
+    return lambda: decomposition.MiniBatchNMF(10, max_iter=5, random_state=0).fit(x).components_

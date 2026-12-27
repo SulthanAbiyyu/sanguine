@@ -616,3 +616,10 @@ fn sparse_NMF(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } f
  let _ = m.fit_transform(x)?
  m.components.data.clone() }?
 }
+
+fn sparse_MiniBatchNMF(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.decomposition.MiniBatchNMF { count: .Some(10), max_rounds: 5 }
+ let _ = m.fit_transform(x)?
+ m.components.data.clone() }?
+}
