@@ -113,3 +113,10 @@ fn EllipticEnvelope(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tas
  m.fit(x)?
  m.decision_function(x)? }?
 }
+
+fn angles_GraphicalLasso(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let x = chained(1000, 100)
+    c.run() { let m = sanguine.covariance.GraphicalLasso { alpha: 0.2, options: sanguine.covariance.GraphOptions { by: .Angles, tolerance: 1e-8 } }
+ m.fit(x)?
+ m.precision.data.clone() }?
+}

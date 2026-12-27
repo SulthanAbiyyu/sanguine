@@ -1,10 +1,21 @@
 namespace sanguine.covariance
 
-/// When to stop `GraphicalLasso`.
+/// How `GraphicalLasso` explains one column by the others.
+@derive(Copy, Eq)
+pub enum GraphSteps {
+    /// One coefficient at a time.
+    Descent
+    /// Least angle regression, for few links between many columns. Coefficients that pass 0 stay in, so the
+    /// result can be a little off the best one.
+    Angles
+}
+
+/// How `GraphicalLasso` works, and when it stops.
 pub struct GraphOptions {
+    pub by: GraphSteps = .Descent
     /// On the duality gap.
     pub tolerance: f64 = 1e-4
-    /// On the gap for a single column.
+    /// On the gap for a single column. Only for `Descent`.
     pub inner_tolerance: f64 = 1e-4
     pub max_rounds: u64 = 100
 }
@@ -99,6 +110,42 @@ priv fn Links.descend(mut l: Links, covariance: [f64], goal: [f64], own: u64, al
     max_rounds
 }
 
+/// `descend` by least angle regression, from scratch.
+priv fn Links.turn(mut l: Links, covariance: [f64], goal: [f64], own: u64, alpha: f64) fails { sanguine.Error } {
+    let p = goal.len()
+    let others = [j for j in 0..p if j != own]
+    let gram = sanguine.Matrix { rows: p - 1, cols: p - 1, data: Vec.with_capacity<f64>((p - 1) * (p - 1)) }
+    for i in others {
+        let row = covariance[i * p..][..p]
+        for v in row[..own] { gram.data.push(v) }
+        for v in row[own + 1..] { gram.data.push(v) }
+    }
+    let path = sanguine.linear_model.lars_path_gram(gram, [goal[j] for j in others], p - 1, sanguine.linear_model.AngleOptions { least: alpha / (p - 1).to_f64() })?
+    let found = path.coefs.row(path.coefs.rows - 1)
+    l.coef[own] = 0.0
+    for k in 0..p - 1 {
+        l.coef[others[k]] = found[k]
+        if found[k] != 0.0 { sanguine.kernel.add_scaled(mut l.fitted, found[k], covariance[others[k] * p..][..p]) }
+    }
+}
+
+/// Puts the links of column `own` into the graph. Gives false when the numbers break down.
+priv fn Graph.tie(mut g: Graph, l: Links, own: u64) -> bool {
+    let p = l.coef.len()
+    let tight = 1.0 / (g.covariance[own * p + own] - l.fitted[own])
+    if !(tight.abs() < std.f64.INFINITY) { return false }
+    for j in 0..p {
+        if j == own { continue }
+        let link = if l.coef[j] == 0.0 { 0.0 } else { -tight * l.coef[j] }
+        g.precision[own * p + j] = link
+        g.precision[j * p + own] = link
+        g.covariance[own * p + j] = l.fitted[j]
+        g.covariance[j * p + own] = l.fitted[j]
+    }
+    g.precision[own * p + own] = tight
+    true
+}
+
 priv fn Graph.copied(g: Graph) -> Graph { Graph { covariance: g.covariance.clone(), precision: g.precision.clone(), gap: g.gap, rounds: g.rounds } }
 
 /// Fits one column after the other until the gap is small. Gives nothing when the numbers break down.
@@ -112,6 +159,11 @@ priv fn untangle(seen: sanguine.Matrix, move start: Graph, alpha: f64, options: 
             goal[own] = 0.0
             let tight = g.precision[own * p + own]
             for v in mut l.fitted { v = 0.0 }
+            if options.by == .Angles {
+                if (try l.turn(g.covariance, goal, own, alpha)).is_err() { return .None }
+                if !g.tie(l, own) { return .None }
+                continue
+            }
             for j in 0..p {
                 let w = if j == own { 0.0 } else { -g.precision[own * p + j] / (tight + 1000.0 * std.f64.EPSILON) }
                 l.coef[j] = w
@@ -128,17 +180,7 @@ priv fn untangle(seen: sanguine.Matrix, move start: Graph, alpha: f64, options: 
             if square > 0.0 { limit = std.f64.min(limit, options.tolerance / (2.0 * p.to_f64() * tight) / square) }
             else { square = sanguine.kernel.dot(goal, goal) }
             steps += l.descend(g.covariance, goal, own, alpha, square, limit * strict, std.num.max(20, options.max_rounds))
-            tight = 1.0 / (g.covariance[own * p + own] - l.fitted[own])
-            if !(tight.abs() < std.f64.INFINITY) { return .None }
-            for j in 0..p {
-                if j == own { continue }
-                let link = if l.coef[j] == 0.0 { 0.0 } else { -tight * l.coef[j] }
-                g.precision[own * p + j] = link
-                g.precision[j * p + own] = link
-                g.covariance[own * p + j] = l.fitted[j]
-                g.covariance[j * p + own] = l.fitted[j]
-            }
-            g.precision[own * p + own] = tight
+            if !g.tie(l, own) { return .None }
         }
         g.gap = sanguine.kernel.dot(seen.data, g.precision) - p.to_f64()
         for i in 0..p {
@@ -147,7 +189,7 @@ priv fn untangle(seen: sanguine.Matrix, move start: Graph, alpha: f64, options: 
         g.rounds = round + 1
         if !(g.gap.abs() < std.f64.INFINITY) { return .None }
         if g.gap.abs() < options.tolerance { break }
-        if steps == 0 { strict *= 0.1 }
+        if options.by == .Descent && steps == 0 { strict *= 0.1 }
     }
     .Some(g)
 }
@@ -262,7 +304,7 @@ pub fn GraphicalLassoCV.fit(mut m: GraphicalLassoCV, x: sanguine.Matrix, plan: s
         alphas = ladder(0.01 * most, most, m.count)
         alphas.reverse()
     }
-    let short = GraphOptions { tolerance: m.options.tolerance, inner_tolerance: m.options.inner_tolerance, max_rounds: std.num.max(m.options.max_rounds / 10, 1) }
+    let short = GraphOptions { by: m.options.by, tolerance: m.options.tolerance, inner_tolerance: m.options.inner_tolerance, max_rounds: std.num.max(m.options.max_rounds / 10, 1) }
     let tries: Vec<(f64, Vec<f64>)> = []
     let best: u64 = 0
     for _ in 0..(if m.alphas.is_empty() { m.refinements } else { 1 }) {

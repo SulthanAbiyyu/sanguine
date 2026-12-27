@@ -89,3 +89,8 @@ def MinCovDet():
 def EllipticEnvelope():
     x = spoiled(400, 10)
     return lambda: covariance.EllipticEnvelope(random_state=0).fit(x).decision_function(x)
+
+@case("1000 rows, 100 columns in a chain, alpha 0.2, by least angles, gap below 1e-8", features=['covariance.GraphicalLasso'], tolerance=1e-5)
+def angles_GraphicalLasso():
+    x = chained(1000, 100)
+    return lambda: covariance.GraphicalLasso(0.2, mode="lars", tol=1e-8).fit(x).precision_
