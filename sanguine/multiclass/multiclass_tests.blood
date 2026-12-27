@@ -126,3 +126,14 @@ test "OneVsRestClassifier learns the same from a sparse table" {
         assert alike(full, thin)
     }
 }
+
+test "OneVsOneClassifier learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, _, y) = thin_line()
+        let full = { let m = OneVsOneClassifier.fit<sanguine.Matrix, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, y, { a, b => sides_of(a, b)? })?
+ m.predict<sanguine.Matrix, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, .Decisions, { m, a => m.decision_function(a)?.data.clone() })? }
+        let thin = { let m = OneVsOneClassifier.fit<sanguine.Sparse, sanguine.linear_model.LogisticRegression, sanguine.Error>(few, y, { a, b => sides_of(a, b)? })?
+ m.predict<sanguine.Sparse, sanguine.linear_model.LogisticRegression, sanguine.Error>(few, .Decisions, { m, a => m.decision_function(a)?.data.clone() })? }
+        assert alike(full, thin)
+    }
+}

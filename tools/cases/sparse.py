@@ -1005,3 +1005,9 @@ def sparse_SequentialFeatureSelector():
 def sparse_OneVsRestClassifier():
     x, y = thin(5_000, 1_000, 30, 4)
     return lambda: multiclass.OneVsRestClassifier(linear_model.LogisticRegression(tol=1e-8, max_iter=1000)).fit(x, y).predict(x)
+
+
+@case("5000 rows, 1000 columns, 30 values a row, 4 classes, LogisticRegression", features=['multiclass.OneVsOneClassifier'], tolerance=0)
+def sparse_OneVsOneClassifier():
+    x, y = thin(5_000, 1_000, 30, 4)
+    return lambda: multiclass.OneVsOneClassifier(linear_model.LogisticRegression(tol=1e-8, max_iter=1000)).fit(x, y).predict(x)

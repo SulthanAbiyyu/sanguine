@@ -1120,3 +1120,9 @@ fn sparse_OneVsRestClassifier(mut c: Case) needs { sanguine.linalg.Products } fa
     c.run() { { let m = sanguine.multiclass.OneVsRestClassifier.fit<sanguine.Sparse, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, y, { a, b => sides_of(a, b)? })?
  m.predict<sanguine.Sparse, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, .Decisions, { m, a => m.decision_function(a)?.data.clone() })? } }?
 }
+
+fn sparse_OneVsOneClassifier(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 1_000, 30, 4)
+    c.run() { { let m = sanguine.multiclass.OneVsOneClassifier.fit<sanguine.Sparse, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, y, { a, b => sides_of(a, b)? })?
+ m.predict<sanguine.Sparse, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, .Decisions, { m, a => m.decision_function(a)?.data.clone() })? } }?
+}
