@@ -36,19 +36,19 @@ pub struct VarianceThreshold {
     pub selection: SelectorMixin = SelectorMixin {}
 }
 
-pub fn VarianceThreshold.fit(mut m: VarianceThreshold, x: sanguine.Matrix) needs { std.tasks.Tasks } fails { sanguine.Error } {
-    if !(m.threshold >= 0.0) { fail .InvalidParameter { name: "threshold" } }
-    if x.rows == 0 || x.cols == 0 { fail .Empty }
-    let p = x.cols
+/// For every column, after taking a value of it from all: the sum, the sum of the squares, and how many values
+/// there are.
+priv fn spreads<X: sanguine.Table>(x: X) -> (Vec<f64>, Vec<f64>, Vec<f64>) needs { std.tasks.Tasks } {
+    let (n, p) = (x.height(), x.width())
     // The first value there is, so that a column of equal values has a variance of exactly 0.
-    let shift = x.row(0).to_vec()
-    for j in 0..p { for i in 1..x.rows {
+    let shift = x.values_at(0).to_vec()
+    for j in 0..p { for i in 1..n {
         if !shift[j].is_nan() { break }
-        shift[j] = x.at(i, j)
+        shift[j] = x.values_at(i)[j]
     } }
-    let whole = sanguine.kernel.all_finite(x.data)
-    let parts = std.tasks.par_map(stretches(x.rows)) { start =>
-        let block = x.data[start * p..std.num.min(start + STRETCH, x.rows) * p]
+    let whole = sanguine.kernel.all_finite(x.stored())
+    let parts = std.tasks.par_map(stretches(n)) { start =>
+        let block = x.stored()[start * p..std.num.min(start + STRETCH, n) * p]
         let (sums, squares, counts): (Vec<f64>, Vec<f64>, Vec<f64>) = (Vec.filled(p, 0.0), Vec.filled(p, 0.0), Vec.filled(p, 0.0))
         if whole { sanguine.kernel.add_moments(mut sums, mut squares, block, shift) } else {
             for t in 0..block.len() {
@@ -61,11 +61,47 @@ pub fn VarianceThreshold.fit(mut m: VarianceThreshold, x: sanguine.Matrix) needs
         }
         (sums, squares, counts)
     }
-    let (sums, squares, counts): (Vec<f64>, Vec<f64>, Vec<f64>) = (Vec.filled(p, 0.0), Vec.filled(p, 0.0), Vec.filled(p, if whole { x.rows.to_f64() } else { 0.0 }))
+    let (sums, squares, counts): (Vec<f64>, Vec<f64>, Vec<f64>) = (Vec.filled(p, 0.0), Vec.filled(p, 0.0), Vec.filled(p, if whole { n.to_f64() } else { 0.0 }))
     for part in parts {
         sanguine.kernel.add_scaled(mut sums, 1.0, part.0)
         sanguine.kernel.add_scaled(mut squares, 1.0, part.1)
         sanguine.kernel.add_scaled(mut counts, 1.0, part.2)
+    }
+    (sums, squares, counts)
+}
+
+/// `spreads` for a table without its zeros, which are values as well.
+priv fn spreads_thin(x: sanguine.Sparse) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let (sums, squares): (Vec<f64>, Vec<f64>) = (Vec.filled(x.cols, 0.0), Vec.filled(x.cols, 0.0))
+    let (stored, missing): (Vec<f64>, Vec<f64>) = (Vec.filled(x.cols, 0.0), Vec.filled(x.cols, 0.0))
+    let shift: Vec<f64> = Vec.filled(x.cols, 0.0)
+    for k in 0..x.row_values(0).len() { if !x.row_values(0)[k].is_nan() { shift[x.row_places(0)[k]] = x.row_values(0)[k] } }
+    for k in 0..x.values.len() {
+        let (j, v) = (x.places[k], x.values[k])
+        stored[j] += 1.0
+        if v.is_nan() {
+            missing[j] += 1.0
+            continue
+        }
+        let gap = v - shift[j]
+        sums[j] += gap
+        squares[j] += gap * gap
+    }
+    for j in 0..x.cols {
+        let zeros = x.rows.to_f64() - stored[j]
+        sums[j] -= zeros * shift[j]
+        squares[j] += zeros * shift[j] * shift[j]
+    }
+    (sums, squares, [x.rows.to_f64() - v for v in missing])
+}
+
+pub fn VarianceThreshold.fit<X: sanguine.Table>(mut m: VarianceThreshold, x: X) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if !(m.threshold >= 0.0) { fail .InvalidParameter { name: "threshold" } }
+    if x.height() == 0 || x.width() == 0 { fail .Empty }
+    let p = x.width()
+    let (sums, squares, counts) = match x.thinned() {
+        .Some(few) => spreads_thin(few)
+        .None => spreads(x)
     }
     m.variances = [(squares[j] - sums[j] * sums[j] / counts[j]).max(0.0) / counts[j] for j in 0..p]
     for j in 0..p { if counts[j] == 0.0 { m.variances[j] = std.f64.NAN } }
@@ -73,7 +109,7 @@ pub fn VarianceThreshold.fit(mut m: VarianceThreshold, x: sanguine.Matrix) needs
     if m.selection.places().is_empty() { fail .InvalidParameter { name: "threshold" } }
 }
 
-pub fn VarianceThreshold.transform(m: VarianceThreshold, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } { m.selection.transform(x)? }
+pub fn VarianceThreshold.transform<X: sanguine.Table>(m: VarianceThreshold, x: X) -> X fails { sanguine.Error } { m.selection.transform(x)? }
 
 /// How to rate columns against the target.
 @derive(Copy, Eq)

@@ -18,3 +18,18 @@ test "SelectorMixin learns the same from a sparse table" {
         assert less.to_dense().data == m.transform(x)?.data && less.cols == 4
     }
 }
+
+test "VarianceThreshold learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y, few) = counts()
+        let odd = few.clone()
+        odd.values[3] = std.f64.NAN
+        for (a, b) in [(x, few), (odd.to_dense(), odd)] {
+            let m = VarianceThreshold { threshold: 0.1 }
+            let other = VarianceThreshold { threshold: 0.1 }
+            m.fit(a)?
+            other.fit(b)?
+            assert near(m.variances, other.variances, 1e-12) && m.selection.kept == other.selection.kept && m.variances[5] == 0.0 && other.variances[5] == 0.0
+        }
+    }
+}

@@ -215,3 +215,9 @@ def sparse_SelectorMixin():
             return Tags(estimator_type=None, target_tags=TargetTags(required=False), input_tags=InputTags(sparse=True))
 
     return lambda: Own().transform(x).data
+
+
+@case("50000 rows, 5000 columns, 50 values a row", features=['feature_selection.VarianceThreshold'], tolerance=1e-09)
+def sparse_VarianceThreshold():
+    x, y = thin(50_000, 5_000, 50, 5)
+    return lambda: (lambda m: np.concatenate([m.variances_, m.transform(x).data]))(feature_selection.VarianceThreshold(0.02).fit(x))

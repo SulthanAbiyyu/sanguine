@@ -230,3 +230,12 @@ fn sparse_SelectorMixin(mut c: Case) fails { sanguine.Error } {
     c.run() { let m = sanguine.feature_selection.SelectorMixin { kept: [j % 3 != 0 for j in 0..x.cols] }
  m.transform(x)?.values.clone() }?
 }
+
+fn sparse_VarianceThreshold(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(50_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.feature_selection.VarianceThreshold { threshold: 0.02 }
+ m.fit(x)?
+ let out = m.variances.clone()
+ out.append_copy(m.transform(x)?.values)
+ out }?
+}
