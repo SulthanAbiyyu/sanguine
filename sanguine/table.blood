@@ -1,0 +1,78 @@
+namespace sanguine
+
+/// Rows of numbers, stored in full (`Matrix`) or without the zeros (`Sparse`). Models that take a `Table`
+/// give the same answer for both, and do work only for the values that are stored.
+pub trait Table {
+    fn height(x: Self) -> u64;
+    fn width(x: Self) -> u64;
+    /// The values that are stored, row by row.
+    fn stored(x: Self) -> [f64] from { x };
+    /// Fails when the table is empty, does not hold together, or has a NaN or an infinity.
+    fn check(x: Self) fails { Error };
+    /// Adds `scale` times row `i` to `out`.
+    fn add_row(x: Self, i: u64, scale: f64, mut out: [f64]);
+    /// Whether every value is stored, zeros too.
+    fn full(x: Self) -> bool;
+    /// Adds the product of row `i` with a table to `out`, for `many` columns of that table.
+    fn mix(x: Self, i: u64, by: [f64], many: u64, mut out: [f64]);
+    /// 1 where a value is above the limit, and 0 elsewhere.
+    fn above(x: Self, limit: f64) -> Self fails { Error };
+}
+
+impl Table for Matrix {
+    fn height(x: Matrix) -> u64 { x.rows }
+    fn width(x: Matrix) -> u64 { x.cols }
+    fn stored(x: Matrix) -> [f64] { x.data[..] }
+    fn check(x: Matrix) fails { Error } { x.check_finite()? }
+    fn add_row(x: Matrix, i: u64, scale: f64, mut out: [f64]) { kernel.add_scaled(mut out, scale, x.row(i)) }
+    fn full(_x: Matrix) -> bool { true }
+    fn mix(x: Matrix, i: u64, by: [f64], many: u64, mut out: [f64]) {
+        let row = x.row(i)
+        for j in 0..x.cols { kernel.add_scaled(mut out, row[j], by[j * many..][..many]) }
+    }
+    fn above(x: Matrix, limit: f64) -> Matrix fails { Error } { Matrix { rows: x.rows, cols: x.cols, data: [if v > limit { 1.0 } else { 0.0 } for v in x.data] } }
+}
+
+impl Table for Sparse {
+    fn height(x: Sparse) -> u64 { x.rows }
+    fn width(x: Sparse) -> u64 { x.cols }
+    fn stored(x: Sparse) -> [f64] { x.values[..] }
+    fn check(x: Sparse) fails { Error } {
+        if x.rows == 0 || x.cols == 0 { fail .Empty }
+        if x.starts.len() != x.rows + 1 { fail .Shape { expected: x.rows + 1, actual: x.starts.len() } }
+        if x.places.len() != x.values.len() { fail .Shape { expected: x.values.len(), actual: x.places.len() } }
+        if x.starts[x.rows] != x.values.len() { fail .Shape { expected: x.values.len(), actual: x.starts[x.rows] } }
+        for i in 0..x.rows { if x.starts[i] > x.starts[i + 1] { fail .Shape { expected: x.starts[i + 1], actual: x.starts[i] } } }
+        let most: u64 = 0
+        for j in x.places { most = std.num.max(most, j) }
+        if most >= x.cols { fail .Shape { expected: x.cols, actual: most + 1 } }
+        if !kernel.all_finite(x.values) { fail .NonFinite }
+    }
+    fn add_row(x: Sparse, i: u64, scale: f64, mut out: [f64]) {
+        for k in x.starts[i]..x.starts[i + 1] { out[x.places[k]] += scale * x.values[k] }
+    }
+    fn full(_x: Sparse) -> bool { false }
+    fn mix(x: Sparse, i: u64, by: [f64], many: u64, mut out: [f64]) {
+        for k in x.starts[i]..x.starts[i + 1] { kernel.add_scaled(mut out, x.values[k], by[x.places[k] * many..][..many]) }
+    }
+    /// Fails below zero, where the values that are not stored would count as well.
+    fn above(x: Sparse, limit: f64) -> Sparse fails { Error } {
+        if !(limit >= 0.0) { fail .InvalidParameter { name: "threshold" } }
+        Sparse { values: [if v > limit { 1.0 } else { 0.0 } for v in x.values], ..x.clone() }
+    }
+}
+
+/// The product with the flipped `weights`: a row per row of the table, and a column per row of `weights`.
+pub fn against<X: Table>(x: X, weights: Matrix) -> Matrix needs { linalg.Products } fails { Error } {
+    let (rows, cols, many) = (x.height(), x.width(), weights.rows)
+    if weights.cols != cols { fail .Shape { expected: weights.cols, actual: cols } }
+    let out = Matrix.zeros(rows, many)
+    if out.data.is_empty() { return out }
+    if x.full() {
+        linalg.Products.multiply(rows, cols, many, x.stored(), .AsStored, weights.data, .Flipped, mut out.data)
+        return out
+    }
+    let by = weights.transpose()
+    for i in 0..rows { x.mix(i, by.data, many, mut out.data[i * many..][..many]) }
+    out
+}
