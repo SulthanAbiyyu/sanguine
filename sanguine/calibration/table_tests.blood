@@ -1,0 +1,21 @@
+namespace sanguine.calibration
+
+/// Rows of three groups with and without their zeros, and the group of each.
+fn thin_groups() -> (sanguine.Matrix, sanguine.Sparse, Vec<f64>) {
+    let r = sanguine.random.State.seeded(3)
+    let (chance, size) = (r.units(90 * 9), r.units(90 * 9))
+    let x = sanguine.Matrix { rows: 90, cols: 9, data: [if k % 3 == k / 9 % 3 { 0.6 + 0.4 * size[k] } else if chance[k] < 0.25 { 0.5 * size[k] } else { 0.0 } for k in 0u64..90 * 9] }
+    (x, sanguine.Sparse.from_dense(x), [(i % 3).to_f64() for i in 0u64..90])
+}
+
+fn alike(a: [f64], b: [f64]) -> bool {
+    if a.len() != b.len() { return false }
+    for k in 0..a.len() { if !((a[k] - b[k]).abs() <= 1e-7) { return false } }
+    true
+}
+
+fn bayes_thin<X: sanguine.Table>(x: X, y: [f64], w: [f64]) -> sanguine.naive_bayes.MultinomialNB fails { sanguine.Error } {
+    let m = sanguine.naive_bayes.MultinomialNB {}
+    m.fit(x, y, w)?
+    m
+}

@@ -697,3 +697,9 @@ def sparse_SimpleImputer():
     x, y = thin(20_000, 5_000, 50, 5)
     x.data[3::10] = np.nan
     return lambda: impute.SimpleImputer(strategy='median').fit_transform(x).tocsr().sorted_indices().data
+
+
+@case("1000 rows, 5000 columns, 50 values a row", features=['manifold.Isomap'], tolerance=1e-06)
+def sparse_Isomap():
+    x, y = thin_real(1_000, 5_000, 50, 5)
+    return lambda: manifold.Isomap().fit(x).embedding_

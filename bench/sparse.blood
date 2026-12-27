@@ -771,3 +771,10 @@ fn sparse_SimpleImputer(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.
  m.fit_sparse(x)?
  m.transform_sparse(x)?.values.clone() }?
 }
+
+fn sparse_Isomap(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin_real(1_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.manifold.Isomap {}
+ m.fit(x)?
+ m.embedding.data.clone() }?
+}

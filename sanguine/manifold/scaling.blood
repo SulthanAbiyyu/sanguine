@@ -10,13 +10,15 @@ pub enum Apart {
 }
 
 /// The distances between all rows.
-priv fn gaps(a: Apart, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
-    if x.rows == 0 || x.cols == 0 { fail .Empty }
+priv fn gaps<X: sanguine.Table>(a: Apart, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if x.height() == 0 || x.width() == 0 { fail .Empty }
     if a is .By(metric) { return sanguine.metrics.pairwise_distances(x, x, metric)? }
-    if x.rows != x.cols { fail .Shape { expected: x.rows, actual: x.cols } }
-    x.check_finite()?
-    for v in x.data { if v < 0.0 { fail .InvalidParameter { name: "x" } } }
-    sanguine.utils.check_symmetric(x, 1e-10)?
+    // A distance that is not stored could mean 0 as well as unknown.
+    if !x.full() { fail .InvalidParameter { name: "apart" } }
+    if x.height() != x.width() { fail .Shape { expected: x.height(), actual: x.width() } }
+    x.check()?
+    for v in x.stored() { if v < 0.0 { fail .InvalidParameter { name: "x" } } }
+    sanguine.utils.check_symmetric(sanguine.with_zeros(x), 1e-10)?
 }
 
 /// Inner products that belong to distances, seen from the middle of all rows.
