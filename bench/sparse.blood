@@ -546,3 +546,10 @@ fn sparse_radius_neighbors_graph(mut c: Case) needs { std.tasks.Tasks } fails { 
     c.run() { let g = sanguine.neighbors.radius_neighbors_graph(x, 21.8, .Euclidean, .Distances, false)?
  [g.values.len().to_f64(), sanguine.kernel.sum(g.values)] }?
 }
+
+fn sparse_KNeighborsTransformer(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin_real(6000, 2_000, 20, 5)
+    c.run() { let m = sanguine.neighbors.KNeighborsTransformer {}
+ m.fit(x)?
+ m.transform(x)?.values.clone() }?
+}

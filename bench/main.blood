@@ -656,6 +656,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_LocalOutlierFactor" => sparse_LocalOutlierFactor(mut c)?
             "sparse_kneighbors_graph" => sparse_kneighbors_graph(mut c)?
             "sparse_radius_neighbors_graph" => sparse_radius_neighbors_graph(mut c)?
+            "sparse_KNeighborsTransformer" => sparse_KNeighborsTransformer(mut c)?
             "safe_mask" => safe_mask(mut c)
             "safe_indexing" => safe_indexing(mut c)
             "check_random_state" => check_random_state(mut c)

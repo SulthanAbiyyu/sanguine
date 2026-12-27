@@ -76,9 +76,9 @@ pub struct KNeighborsTransformer {
     pub finder: NearestNeighbors = NearestNeighbors {}
 }
 
-pub fn KNeighborsTransformer.fit(mut m: KNeighborsTransformer, x: sanguine.Matrix) fails { sanguine.Error } { m.finder.fit(x)? }
+pub fn KNeighborsTransformer.fit<X: sanguine.Table>(mut m: KNeighborsTransformer, x: X) fails { sanguine.Error } { m.finder.fit(x)? }
 
-pub fn KNeighborsTransformer.transform(m: KNeighborsTransformer, x: sanguine.Matrix) -> sanguine.Sparse needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+pub fn KNeighborsTransformer.transform<X: sanguine.Table>(m: KNeighborsTransformer, x: X) -> sanguine.Sparse needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     m.finder.kneighbors(x, m.count + (if m.links is .Distances { 1 } else { 0 }))?.to_graph(m.finder.data.rows, m.links)
 }
 
