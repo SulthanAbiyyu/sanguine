@@ -124,7 +124,7 @@ pub struct ComplementNB {
 }
 
 /// Learns from more rows. The first call needs all `classes` that will ever come.
-pub fn ComplementNB.partial_fit(mut m: ComplementNB, x: sanguine.Matrix, y: [f64], weights: [f64], classes: [f64]) fails { sanguine.Error } {
+pub fn ComplementNB.partial_fit<X: sanguine.Table>(mut m: ComplementNB, x: X, y: [f64], weights: [f64], classes: [f64]) fails { sanguine.Error } {
     check_alpha(m.alpha)?
     check_counts(x)?
     let places = m.tally.open(x.height(), x.width(), y, weights, classes)?
@@ -148,30 +148,30 @@ pub fn ComplementNB.feature_weights(m: ComplementNB) -> sanguine.Matrix {
 }
 
 /// Scores of each row for each class. These are no real chances, as the shares of the classes play no role.
-pub fn ComplementNB.predict_joint_log_proba(m: ComplementNB, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn ComplementNB.predict_joint_log_proba<X: sanguine.Table>(m: ComplementNB, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     if m.tally.classes.is_empty() { fail .NotFitted }
     x.check()?
     weigh(x, m.feature_weights(), Vec.filled<f64>(m.tally.classes.len(), 0.0))?
 }
 
 /// `weights` may be empty, for equal ones.
-pub fn ComplementNB.fit(mut m: ComplementNB, x: sanguine.Matrix, y: [f64], weights: [f64]) fails { sanguine.Error } {
+pub fn ComplementNB.fit<X: sanguine.Table>(mut m: ComplementNB, x: X, y: [f64], weights: [f64]) fails { sanguine.Error } {
     m.tally = Tally {}
     m.partial_fit(x, y, weights, y)?
 }
 
-pub fn ComplementNB.predict(m: ComplementNB, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn ComplementNB.predict<X: sanguine.Table>(m: ComplementNB, x: X) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
     sanguine.scores.leaders(m.predict_joint_log_proba(x)?, m.tally.classes)
 }
 
 /// The chance of each class, with a row per sample.
-pub fn ComplementNB.predict_proba(m: ComplementNB, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn ComplementNB.predict_proba<X: sanguine.Table>(m: ComplementNB, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let out = m.predict_joint_log_proba(x)?
     sanguine.scores.to_shares(mut out)
     out
 }
 
-pub fn ComplementNB.predict_log_proba(m: ComplementNB, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn ComplementNB.predict_log_proba<X: sanguine.Table>(m: ComplementNB, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let out = m.predict_joint_log_proba(x)?
     sanguine.scores.to_log_shares(mut out)
     out
