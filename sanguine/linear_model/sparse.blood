@@ -409,7 +409,7 @@ pub struct MultiTaskLasso {
 }
 
 /// Each column of `y` is a target.
-pub fn MultiTaskLasso.fit(mut m: MultiTaskLasso, x: sanguine.Matrix, y: sanguine.Matrix) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn MultiTaskLasso.fit<X: sanguine.Table>(mut m: MultiTaskLasso, x: X, y: sanguine.Matrix) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let net = MultiTaskElasticNet { alpha: m.alpha, l1_ratio: 1.0, fit_intercept: m.fit_intercept, tolerance: m.tolerance, max_rounds: m.max_rounds }
     net.fit(x, y)?
     m.coef = net.coef.clone()
@@ -417,7 +417,7 @@ pub fn MultiTaskLasso.fit(mut m: MultiTaskLasso, x: sanguine.Matrix, y: sanguine
     m.rounds = net.rounds
 }
 
-pub fn MultiTaskLasso.predict(m: MultiTaskLasso, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn MultiTaskLasso.predict<X: sanguine.Table>(m: MultiTaskLasso, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     scores(x, m.coef, m.intercept)?
 }
 

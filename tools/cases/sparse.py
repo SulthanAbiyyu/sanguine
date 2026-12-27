@@ -56,3 +56,10 @@ def sparse_MultiTaskElasticNet():
     x, y = thin_line(3_000, 1_000, 30)
     both = np.column_stack([y, np.arange(len(y)) % 5 - y])
     return lambda: linear_model.MultiTaskElasticNet(alpha=0.05, tol=1e-8).fit(x, both).predict(x)
+
+
+@case("3000 rows, 1000 columns, 30 values a row", features=['linear_model.MultiTaskLasso'], tolerance=1e-05)
+def sparse_MultiTaskLasso():
+    x, y = thin_line(3_000, 1_000, 30)
+    both = np.column_stack([y, np.arange(len(y)) % 5 - y])
+    return lambda: linear_model.MultiTaskLasso(alpha=0.05, tol=1e-8).fit(x, both).predict(x)
