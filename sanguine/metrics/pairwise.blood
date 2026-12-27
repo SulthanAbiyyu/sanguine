@@ -109,7 +109,7 @@ pub fn pairwise_distances_argmin_min<X: sanguine.Table, Y: sanguine.Table>(x: X,
 
 /// Index of the closest row of `y` to each row of `x`. Ties go to the lower index.
 /// sklearn: metrics.pairwise_distances_argmin
-pub fn pairwise_distances_argmin(x: sanguine.Matrix, y: sanguine.Matrix, metric: sanguine.distance.Metric) -> Vec<u64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn pairwise_distances_argmin<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y, metric: sanguine.distance.Metric) -> Vec<u64> needs { std.tasks.Tasks } fails { sanguine.Error } {
     pairwise_distances_argmin_min(x, y, metric)?.indices.clone()
 }
 

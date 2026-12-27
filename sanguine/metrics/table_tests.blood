@@ -86,3 +86,11 @@ test "pairwise_distances_argmin_min learns the same from a sparse table" {
         }
     }
 }
+
+test "pairwise_distances_argmin learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        assert pairwise_distances_argmin(x, y, .Euclidean)? == pairwise_distances_argmin(a, b, .Euclidean)?
+    }
+}

@@ -414,3 +414,9 @@ fn sparse_pairwise_distances_argmin_min(mut c: Case) needs { std.tasks.Tasks } f
     let (x, y) = (all.pick_rows([i for i in 0u64..2000]), all.pick_rows([i for i in 2000u64..4000]))
     c.run() { sanguine.metrics.pairwise_distances_argmin_min(x, y, .Euclidean)?.distances.clone() }?
 }
+
+fn sparse_pairwise_distances_argmin(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (all, _) = thin(4000, 5_000, 50, 5)
+    let (x, y) = (all.pick_rows([i for i in 0u64..2000]), all.pick_rows([i for i in 2000u64..4000]))
+    c.run() { [v.to_f64() for v in sanguine.metrics.pairwise_distances_argmin(x, y, .Euclidean)?] }?
+}
