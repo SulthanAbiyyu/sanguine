@@ -864,3 +864,9 @@ def sparse_ExtraTreesClassifier():
 def sparse_ExtraTreesRegressor():
     x, y = thin(5_000, 2_000, 40, 5)
     return lambda: ensemble.ExtraTreesRegressor(10, random_state=0).fit(x, y).predict(x)
+
+
+@case("20000 rows, 2000 columns, 40 values a row", features=['ensemble.RandomTreesEmbedding'], tolerance=1e-08)
+def sparse_RandomTreesEmbedding():
+    x, y = thin(20_000, 2_000, 40, 5)
+    return lambda: ensemble.RandomTreesEmbedding(random_state=0).fit(x).transform(x).tocsr().sorted_indices().indices

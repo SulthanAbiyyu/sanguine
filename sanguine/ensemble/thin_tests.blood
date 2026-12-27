@@ -77,3 +77,20 @@ test "ExtraTreesRegressor learns the same from a sparse table" {
         }
     }
 }
+
+test "RandomTreesEmbedding learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks } {
+        let (x, few, _) = sparse_grove()
+        let all: Vec<Vec<f64>> = [[], [(i % 4).to_f64() for i in 0u64..160]]
+        for m in [RandomTreesEmbedding { count: 6 }, RandomTreesEmbedding { count: 4, limits: sanguine.tree.Limits { max_leaves: .Some(5) } }] {
+            for w in all {
+                let (full, thin) = (m.clone(), m.clone())
+                full.fit(x, w)?
+                thin.fit(few, w)?
+                let (a, b) = (full.transform(x)?.places.clone(), thin.transform(few)?.places.clone())
+                assert a.len() == b.len() && !a.is_empty()
+                for k in 0..a.len() { assert a[k] == b[k] }
+            }
+        }
+    }
+}

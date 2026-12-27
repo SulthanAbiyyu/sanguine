@@ -960,3 +960,10 @@ fn sparse_ExtraTreesRegressor(mut c: Case) needs { std.tasks.Tasks } fails { san
  m.fit(x, y, [])?
  m.predict(x)? }?
 }
+
+fn sparse_RandomTreesEmbedding(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.ensemble.RandomTreesEmbedding {  }
+ m.fit(x, [])?
+ [v.to_f64() for v in m.transform(x)?.places] }?
+}
