@@ -690,3 +690,10 @@ def sparse_MissingIndicator():
     x, y = thin(20_000, 5_000, 50, 5)
     x.data[3::10] = np.nan
     return lambda: impute.MissingIndicator().fit_transform(x).tocsr().sorted_indices().indices
+
+
+@case("20000 rows, 5000 columns, 50 values a row", features=['impute.SimpleImputer'], tolerance=1e-10)
+def sparse_SimpleImputer():
+    x, y = thin(20_000, 5_000, 50, 5)
+    x.data[3::10] = np.nan
+    return lambda: impute.SimpleImputer(strategy='median').fit_transform(x).tocsr().sorted_indices().data

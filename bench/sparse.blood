@@ -763,3 +763,11 @@ fn sparse_MissingIndicator(mut c: Case) needs { std.tasks.Tasks } fails { sangui
  m.fit_sparse(x)?
  [v.to_f64() for v in m.transform_sparse(x)?.places] }?
 }
+
+fn sparse_SimpleImputer(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 5_000, 50, 5)
+    for k in 0..x.values.len() { if k % 10 == 3 { x.values[k] = std.f64.NAN } }
+    c.run() { let m = sanguine.impute.SimpleImputer { filling: .Median }
+ m.fit_sparse(x)?
+ m.transform_sparse(x)?.values.clone() }?
+}

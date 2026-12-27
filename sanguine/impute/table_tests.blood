@@ -29,3 +29,22 @@ test "MissingIndicator learns the same from a sparse table" {
         assert (try zero.fit_sparse(few)) is .Err(_)
     }
 }
+
+test "SimpleImputer learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few) = both_tables()
+        for k in 0..few.values.len() { if k % 4 == 1 { few.values[k] = std.f64.NAN } }
+        for i in 0..70 { for t in few.starts[i]..few.starts[i + 1] { x.set(i, few.places[t], few.values[t]) } }
+        for t in 0..few.places.len() { if few.places[t] == 5 { few.values[t] = std.f64.NAN } }
+        for i in 0..70 { x.set(i, 5, few.to_dense().at(i, 5)) }
+        for filling in [Filling.Mean, .Median, .MostFrequent, .Constant(2.5)] {
+            for marks in [Marks.Leave, .Append] {
+                let (full, thin) = (SimpleImputer { filling, marks }, SimpleImputer { filling, marks })
+                full.fit(x)?
+                thin.fit_sparse(few)?
+                assert all_near(full.values, thin.values) && all_near(full.transform(x)?.data, thin.transform_sparse(few)?.to_dense().data)
+            }
+        }
+        assert middle_with([-3.0, 2.0, 5.0], 1) == 1.0 && middle_with([-3.0, -2.0, 5.0], 2) == 0.0 && commonest_with([-1.0, -1.0], 2) == -1.0 && commonest_with([1.0, 1.0], 2) == 0.0
+    }
+}

@@ -44,6 +44,19 @@ priv fn gone(v: f64, missing: f64) -> bool { v == missing || v != v }
 /// Counts and sums of the values that are there, by column.
 priv struct Present { counts: Vec<f64>, sums: Vec<f64> }
 
+/// `present` for any table.
+priv fn present_in<X: sanguine.Table>(x: X, missing: f64) -> Present {
+    let out = Present { counts: Vec.filled(x.width(), x.height().to_f64()), sums: Vec.filled(x.width(), 0.0) }
+    for i in 0..x.height() {
+        let (row, places) = (x.values_at(i), x.places_at(i))
+        for t in 0..row.len() {
+            let j = if places is .Some(few) { few[t] } else { t }
+            if gone(row[t], missing) { out.counts[j] -= 1.0 } else { out.sums[j] += row[t] }
+        }
+    }
+    out
+}
+
 priv fn present(x: sanguine.Matrix, missing: f64) -> Present needs { std.tasks.Tasks } {
     let p = x.cols
     let (mark, zero, one) = (std.simd.f64x4.splat(missing), std.simd.f64x4.splat(0.0), std.simd.f64x4.splat(1.0))
@@ -208,6 +221,66 @@ pub fn SimpleImputer.fit(mut m: SimpleImputer, x: sanguine.Matrix) needs { std.t
             }
         }
     }
+}
+
+/// `fit` for a sparse table, whose zeros are there.
+pub fn SimpleImputer.fit_sparse(mut m: SimpleImputer, x: sanguine.Sparse) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    check_values(x, m.missing)?
+    let seen = present_in(x, m.missing)
+    m.note_marks(seen, x.rows)
+    let empty = if m.hollow == .Keep { 0.0 } else { std.f64.NAN }
+    m.values = match m.filling {
+        .Mean => [if seen.counts[j] == 0.0 { empty } else { seen.sums[j] / seen.counts[j] } for j in 0..x.cols]
+        .Constant(v) => [if seen.counts[j] == 0.0 && m.hollow == .Drop { empty } else { v } for j in 0..x.cols]
+        .Median | .MostFrequent => {
+            let (is_median, missing, columns) = (m.filling == .Median, m.missing, x.transpose())
+            std.tasks.par_map([j for j in 0..x.cols]) { j =>
+                let own = [v for v in columns.row_values(j) if !gone(v, missing) && v != 0.0]
+                let zeros = seen.counts[j].to_u64() - own.len()
+                if own.len() + zeros == 0 { empty } else if is_median { middle_with(own, zeros) } else { commonest_with(own, zeros) }
+            }
+        }
+    }
+}
+
+/// `middle` of `xs` and that many zeros.
+priv fn middle_with(xs: Vec<f64>, zeros: u64) -> f64 {
+    let sorted = xs.clone()
+    sorted.sort_by { a, b => std.Ord.cmp(a, b) }
+    let (below, all) = ([v for v in sorted if v < 0.0].len(), sorted.len() + zeros)
+    let two = [all.saturating_sub(1) / 2, all / 2]
+    let sum: f64 = 0.0
+    for k in two { sum += if k < below { sorted[k] } else if k < below + zeros { 0.0 } else { sorted[k - zeros] } }
+    sum / 2.0
+}
+
+/// `commonest` of `xs`, which are not zero, and that many zeros.
+priv fn commonest_with(xs: Vec<f64>, zeros: u64) -> f64 {
+    if xs.is_empty() { return 0.0 }
+    let best = commonest(xs)
+    let most = [v for v in xs if v == best].len()
+    if zeros > most || (zeros == most && best > 0.0) { 0.0 } else { best }
+}
+
+/// `transform` that keeps the table sparse.
+pub fn SimpleImputer.transform_sparse(m: SimpleImputer, x: sanguine.Sparse) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if m.values.is_empty() { fail .NotFitted }
+    if x.cols != m.values.len() { fail .Shape { expected: m.values.len(), actual: x.cols } }
+    check_values(x, m.missing)?
+    let kept = [j for j in 0..x.cols if !m.values[j].is_nan()]
+    let out = if kept.len() == x.cols { x.clone() } else { x.pick_columns(kept) }
+    for k in 0..out.values.len() { if gone(out.values[k], m.missing) { out.values[k] = m.values[kept[out.places[k]]] } }
+    if m.marks == .Leave { return out }
+    let marks = m.indicator.transform_sparse(x)?
+    let both = sanguine.Sparse { rows: x.rows, cols: out.cols + marks.cols, starts: [0], places: [], values: [] }
+    for i in 0..x.rows {
+        both.places.append_copy(out.row_places(i).to_vec())
+        both.values.append_copy(out.row_values(i).to_vec())
+        for j in marks.row_places(i) { both.places.push(out.cols + j) }
+        both.values.append_copy(marks.row_values(i).to_vec())
+        both.starts.push(both.places.len())
+    }
+    both
 }
 
 /// Lets `rule` find the value of each column from those that are there.
