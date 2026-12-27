@@ -114,3 +114,13 @@ test "dbscan learns the same from a sparse table" {
         assert full.labels == thin.labels && full.cores == thin.cores
     }
 }
+
+test "AffinityPropagation learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, weights) = sparse_lumps()
+        let (full, thin) = (AffinityPropagation { damping: 0.7 }, AffinityPropagation { damping: 0.7 })
+        full.fit(x)?
+        thin.fit(few)?
+        assert full.labels == thin.labels && full.chosen == thin.chosen && near_all(full.centers.data, thin.centers.data) && full.predict(x)? == thin.predict(few)?
+    }
+}

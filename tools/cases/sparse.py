@@ -606,3 +606,9 @@ def sparse_DBSCAN():
 def sparse_dbscan():
     x, _ = thin_lumps(10_000, 1_000, 50, 5)
     return lambda: cluster.dbscan(x, eps=31.25)[1]
+
+
+@case("1000 rows, 5000 columns, 50 values a row", features=['cluster.AffinityPropagation'], tolerance=0)
+def sparse_AffinityPropagation():
+    x, _ = thin_real(1_000, 5_000, 50, 5)
+    return lambda: cluster.AffinityPropagation(max_iter=30, random_state=0).fit(x).labels_
