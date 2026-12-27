@@ -19,3 +19,16 @@ fn bayes_thin<X: sanguine.Table>(x: X, y: [f64], w: [f64]) -> sanguine.naive_bay
     m.fit(x, y, w)?
     m
 }
+
+test "CalibratedClassifierCV learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, y) = thin_groups()
+        let plan = sanguine.model_selection.StratifiedKFold { splits: 3 }.split(y)?
+        for keep in [Keep.Each, .One] {
+            let setup = Setup { told: .Chances, keep }
+            let full = CalibratedClassifierCV.fit<sanguine.Matrix, sanguine.naive_bayes.MultinomialNB, sanguine.Error>(x, y, [], plan, setup, { a, b, w => bayes_thin(a, b, w)? }, { m, a => m.predict_proba(a)? })?
+            let thin = CalibratedClassifierCV.fit<sanguine.Sparse, sanguine.naive_bayes.MultinomialNB, sanguine.Error>(few, y, [], plan, setup, { a, b, w => bayes_thin(a, b, w)? }, { m, a => m.predict_proba(a)? })?
+            assert alike(full.predict_proba<sanguine.Matrix, sanguine.naive_bayes.MultinomialNB, sanguine.Error>(x, { m, a => m.predict_proba(a)? })?.data, thin.predict_proba<sanguine.Sparse, sanguine.naive_bayes.MultinomialNB, sanguine.Error>(few, { m, a => m.predict_proba(a)? })?.data)
+        }
+    }
+}

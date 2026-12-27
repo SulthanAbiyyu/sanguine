@@ -128,9 +128,9 @@ pub struct Setup {
 /// `fit` gets rows, targets and weights, which are empty if `weights` is. `tell` gives a column of scores per
 /// class. For two classes, `Decisions` have a single one. Every split of `plan` must have all classes on
 /// both sides, as with `StratifiedKFold`.
-pub fn CalibratedClassifierCV.fit<M, E>(x: sanguine.Matrix, y: [f64], weights: [f64], plan: sanguine.model_selection.Plan, setup: Setup, fit: (sanguine.Matrix, Vec<f64>, Vec<f64>) -> M fails E, tell: (M, sanguine.Matrix) -> sanguine.Matrix fails E) -> CalibratedClassifierCV<M> fails { sanguine.Error, E } {
-    sanguine.check_paired(x.rows, y.len())?
-    sanguine.linear_model.check_weights(x.rows, weights)?
+pub fn CalibratedClassifierCV.fit<X: sanguine.Table, M, E>(x: X, y: [f64], weights: [f64], plan: sanguine.model_selection.Plan, setup: Setup, fit: (X, Vec<f64>, Vec<f64>) -> M fails E, tell: (M, X) -> sanguine.Matrix fails E) -> CalibratedClassifierCV<M> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.height(), y.len())?
+    sanguine.linear_model.check_weights(x.height(), weights)?
     let classes = sanguine.labels.distinct(y)?
     let k = classes.len()
     if k < 2 { fail sanguine.Error.InvalidTarget }
@@ -157,10 +157,10 @@ pub fn CalibratedClassifierCV.fit<M, E>(x: sanguine.Matrix, y: [f64], weights: [
     }
     if setup.keep == .One {
         // In the order of the table, so that sums come out the same.
-        if order.len() != x.rows { fail sanguine.Error.InvalidParameter { name: "plan" } }
-        let back: Vec<u64> = Vec.filled(x.rows, x.rows)
+        if order.len() != x.height() { fail sanguine.Error.InvalidParameter { name: "plan" } }
+        let back: Vec<u64> = Vec.filled(x.height(), x.height())
         for i in 0..order.len() { back[order[i]] = i }
-        for i in back { if i == x.rows { fail sanguine.Error.InvalidParameter { name: "plan" } } }
+        for i in back { if i == x.height() { fail sanguine.Error.InvalidParameter { name: "plan" } } }
         parts.push(Calibrated<M> { model: fit(x, y.to_vec(), weights.to_vec())?, curves: curves_for(all.select_rows(back), codes, weights, k, setup.method)? })
     }
     CalibratedClassifierCV<M> { classes, method: setup.method, told: setup.told, parts }
@@ -308,12 +308,12 @@ priv fn best_scale(scores: sanguine.Matrix, codes: [u64], weights: [f64]) -> f64
 }
 
 /// A column per class.
-pub fn CalibratedClassifierCV.predict_proba<M, E>(m: CalibratedClassifierCV<M>, x: sanguine.Matrix, tell: (M, sanguine.Matrix) -> sanguine.Matrix fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
+pub fn CalibratedClassifierCV.predict_proba<X: sanguine.Table, M, E>(m: CalibratedClassifierCV<M>, x: X, tell: (M, X) -> sanguine.Matrix fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
     let k = m.classes.len()
-    let out = sanguine.Matrix.zeros(x.rows, k)
+    let out = sanguine.Matrix.zeros(x.height(), k)
     for part in m.parts {
         let scores = ready(tell(part.model, x)?, k, Setup { method: m.method, told: m.told })?
-        sanguine.check_paired(x.rows, scores.rows)?
+        sanguine.check_paired(x.height(), scores.rows)?
         sanguine.kernel.add_scaled(mut out.data, 1.0 / m.parts.len().to_f64(), chances_of(part.curves, scores, k)?.data)
     }
     out
@@ -349,8 +349,8 @@ priv fn chances_of(curves: [Curved], scores: sanguine.Matrix, k: u64) -> sanguin
     out
 }
 
-pub fn CalibratedClassifierCV.predict<M, E>(m: CalibratedClassifierCV<M>, x: sanguine.Matrix, tell: (M, sanguine.Matrix) -> sanguine.Matrix fails E) -> Vec<f64> fails { sanguine.Error, E } {
-    let chances = m.predict_proba<M, E>(x, tell)?
+pub fn CalibratedClassifierCV.predict<X: sanguine.Table, M, E>(m: CalibratedClassifierCV<M>, x: X, tell: (M, X) -> sanguine.Matrix fails E) -> Vec<f64> fails { sanguine.Error, E } {
+    let chances = m.predict_proba<X, M, E>(x, tell)?
     sanguine.scores.leaders(chances, m.classes)
 }
 

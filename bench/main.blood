@@ -692,6 +692,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_LabelPropagation" => sparse_LabelPropagation(mut c)?
             "sparse_LabelSpreading" => sparse_LabelSpreading(mut c)?
             "sparse_SelfTrainingClassifier" => sparse_SelfTrainingClassifier(mut c)?
+            "sparse_CalibratedClassifierCV" => sparse_CalibratedClassifierCV(mut c)?
             "safe_mask" => safe_mask(mut c)
             "safe_indexing" => safe_indexing(mut c)
             "check_random_state" => check_random_state(mut c)

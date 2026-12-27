@@ -14,8 +14,8 @@ fn calibration_curve(mut c: Case) fails { sanguine.Error } {
 fn CalibratedClassifierCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let (x, y) = camps(20_000, 20, 2)
     let plan = sanguine.model_selection.StratifiedKFold {}.split(y)?
-    c.run() { let m = sanguine.calibration.CalibratedClassifierCV.fit<sanguine.linear_model.LogisticRegression, sanguine.Error>(x, y, [], plan, sanguine.calibration.Setup { told: .Chances }, { a, b, _ => logit(a, b)? }, { m, a => m.predict_proba(a)? })?
- m.predict_proba<sanguine.linear_model.LogisticRegression, sanguine.Error>(x, { m, a => m.predict_proba(a)? })?.data }?
+    c.run() { let m = sanguine.calibration.CalibratedClassifierCV.fit<sanguine.Matrix, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, y, [], plan, sanguine.calibration.Setup { told: .Chances }, { a, b, _ => logit(a, b)? }, { m, a => m.predict_proba(a)? })?
+ m.predict_proba<sanguine.Matrix, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, { m, a => m.predict_proba(a)? })?.data }?
 }
 
 fn CalibrationDisplay(mut c: Case) fails { sanguine.Error } {

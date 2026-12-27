@@ -821,3 +821,10 @@ fn sparse_SelfTrainingClassifier(mut c: Case) needs { sanguine.linalg.Products }
     c.run() { let m = sanguine.semi_supervised.SelfTrainingClassifier {}
  m.search<sanguine.Sparse, sanguine.naive_bayes.MultinomialNB, sanguine.Error>(x, some, { a, b => bayes_thin(a, b, [])? }, { n, a => n.predict_proba(a)? })?.labels.clone() }?
 }
+
+fn sparse_CalibratedClassifierCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 5_000, 50, 5)
+    c.run() { let plan = sanguine.model_selection.StratifiedKFold {}.split(y)?
+ let m = sanguine.calibration.CalibratedClassifierCV.fit<sanguine.Sparse, sanguine.naive_bayes.MultinomialNB, sanguine.Error>(x, y, [], plan, sanguine.calibration.Setup { told: .Chances }, { a, b, w => bayes_thin(a, b, w)? }, { m, a => m.predict_proba(a)? })?
+ m.predict_proba<sanguine.Sparse, sanguine.naive_bayes.MultinomialNB, sanguine.Error>(x, { m, a => m.predict_proba(a)? })?.data }?
+}

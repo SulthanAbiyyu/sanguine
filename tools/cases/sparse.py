@@ -14,6 +14,7 @@ from sklearn import random_projection
 from sklearn import kernel_ridge
 from sklearn import impute
 from sklearn import semi_supervised
+from sklearn import calibration
 
 from cases import case
 
@@ -738,3 +739,9 @@ def sparse_SelfTrainingClassifier():
     x, y = thin(20_000, 5_000, 50, 5)
     y = np.where(np.arange(len(y)) % 7 == 0, y, -1)
     return lambda: semi_supervised.SelfTrainingClassifier(naive_bayes.MultinomialNB()).fit(x, y).transduction_
+
+
+@case("20000 rows, 5000 columns, 50 values a row", features=['calibration.CalibratedClassifierCV'], tolerance=1e-05)
+def sparse_CalibratedClassifierCV():
+    x, y = thin(20_000, 5_000, 50, 5)
+    return lambda: calibration.CalibratedClassifierCV(naive_bayes.MultinomialNB()).fit(x, y).predict_proba(x)
