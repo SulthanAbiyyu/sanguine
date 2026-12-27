@@ -876,3 +876,9 @@ def sparse_RandomTreesEmbedding():
 def sparse_IsolationForest():
     x, y = thin(20_000, 2_000, 40, 5)
     return lambda: ensemble.IsolationForest(random_state=0).fit(x).score_samples(x)
+
+
+@case("5000 rows, 2000 columns, 40 values a row", features=['ensemble.GradientBoostingRegressor'], tolerance=1e-08)
+def sparse_GradientBoostingRegressor():
+    x, y = thin(5_000, 2_000, 40, 5)
+    return lambda: ensemble.GradientBoostingRegressor(n_estimators=20, random_state=0).fit(x, y).predict(x)

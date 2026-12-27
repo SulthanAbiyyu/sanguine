@@ -714,6 +714,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_ExtraTreesRegressor" => sparse_ExtraTreesRegressor(mut c)?
             "sparse_RandomTreesEmbedding" => sparse_RandomTreesEmbedding(mut c)?
             "sparse_IsolationForest" => sparse_IsolationForest(mut c)?
+            "sparse_GradientBoostingRegressor" => sparse_GradientBoostingRegressor(mut c)?
             "safe_mask" => safe_mask(mut c)
             "safe_indexing" => safe_indexing(mut c)
             "check_random_state" => check_random_state(mut c)

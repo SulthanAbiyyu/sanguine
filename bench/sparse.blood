@@ -974,3 +974,10 @@ fn sparse_IsolationForest(mut c: Case) needs { std.tasks.Tasks } fails { sanguin
  m.fit(x, [])?
  m.score_samples(x)? }?
 }
+
+fn sparse_GradientBoostingRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.ensemble.GradientBoostingRegressor { boost: sanguine.ensemble.Boost { count: 20 } }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
