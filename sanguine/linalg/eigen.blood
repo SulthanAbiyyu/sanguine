@@ -519,10 +519,10 @@ pub fn largest_by(n: u64, count: u64, tolerance: f64, times: [f64] -> Vec<f64>) 
     while found.values.len() < n {
         let missing = count.saturating_sub(found.values.len())
         if missing == 0 {
-            let next = climb(n, 1, 1e-4, seed, found.vectors, times)?
-            if next.values[0] <= found.values[count - 1] + tolerance * found.values[0].abs() { break }
+            let limit = found.values[count - 1] + tolerance * found.values[0].abs()
+            if climb(n, 1, 1e-4, limit, seed, found.vectors, times)?.values[0] <= limit { break }
         }
-        let more = climb(n, std.num.max(missing, 1), tolerance, seed, found.vectors, times)?
+        let more = climb(n, std.num.max(missing, 1), tolerance, -std.f64.INFINITY, seed, found.vectors, times)?
         found = merged(found, more)
         seed += 1
     }
@@ -541,8 +541,9 @@ priv fn merged(a: Symmetric, b: Symmetric) -> Symmetric {
     Symmetric { values: [values[t] for t in order], vectors: all.select_rows(order) }
 }
 
-/// Follows the products from a random start, at right angles to `known`, which has a vector per row.
-priv fn climb(n: u64, count: u64, tolerance: f64, seed: u64, known: sanguine.Matrix, times: [f64] -> Vec<f64>) -> Symmetric needs { Products, std.tasks.Tasks } fails { sanguine.Error } {
+/// Follows the products from a random start, at right angles to `known`, which has a vector per row. Also
+/// stops once the largest value clearly stays below `limit`.
+priv fn climb(n: u64, count: u64, tolerance: f64, limit: f64, seed: u64, known: sanguine.Matrix, times: [f64] -> Vec<f64>) -> Symmetric needs { Products, std.tasks.Tasks } fails { sanguine.Error } {
     let r = sanguine.random.State.seeded(seed)
     let (basis, diagonal, beside): (Vec<f64>, Vec<f64>, Vec<f64>) = ([], [], [0.0])
     let v = r.normals(n)
@@ -577,7 +578,7 @@ priv fn climb(n: u64, count: u64, tolerance: f64, seed: u64, known: sanguine.Mat
                 let top = parts.values[steps - 1].abs()
                 for t in 0..got { settled = settled && left * parts.vectors.at(steps - 1 - t, steps - 1).abs() <= tolerance * std.f64.max(top, 1e-300) }
             }
-            if settled {
+            if settled || parts.values[steps - 1] + left * parts.vectors.at(steps - 1, steps - 1).abs() < limit {
                 let wanted = parts.vectors.select_rows([steps - 1 - t for t in 0..got])
                 let out = sanguine.Matrix.zeros(got, n)
                 Products.multiply(got, steps, n, wanted.data, .AsStored, basis, .AsStored, mut out.data)
