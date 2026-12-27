@@ -22,6 +22,7 @@ from sklearn import ensemble
 from sklearn import model_selection
 from sklearn.experimental import enable_halving_search_cv  # noqa: F401
 from sklearn import multiclass
+from sklearn import multioutput
 
 from cases import case
 
@@ -39,6 +40,12 @@ def thin(rows, cols, few, classes):
 def thin_line(rows, cols, few):
     x, _ = thin(rows, cols, few, 5)
     return x, x @ (np.arange(cols) % 7 - 3.0) + np.arange(rows) % 11
+
+
+def four_targets(x, marks):
+    rows = x.shape[0]
+    v = x.data.reshape(rows, -1)[:, :4] + np.arange(rows)[:, None] * (np.arange(4) + 3) % 7
+    return (v > 5).astype(float) if marks else v
 
 
 def thin_real(rows, cols, few, classes):
@@ -1017,3 +1024,10 @@ def sparse_OneVsOneClassifier():
 def sparse_OutputCodeClassifier():
     x, y = thin(5_000, 1_000, 30, 4)
     return lambda: multiclass.OutputCodeClassifier(linear_model.LogisticRegression(tol=1e-8, max_iter=1000), random_state=0).fit(x, y).predict(x)
+
+
+@case("5000 rows, 1000 columns, 30 values a row, 4 targets, Ridge", features=['multioutput.MultiOutputRegressor'], tolerance=1e-05)
+def sparse_MultiOutputRegressor():
+    x, _ = thin(5_000, 1_000, 30, 5)
+    y = four_targets(x, False)
+    return lambda: multioutput.MultiOutputRegressor(linear_model.Ridge(tol=1e-10)).fit(x, y).predict(x)
