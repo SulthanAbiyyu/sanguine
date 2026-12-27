@@ -21,7 +21,7 @@ A machine learning library for [Blood](https://github.com/anomalyco/blood), base
 
 sanguine is a native rewrite of scikit-learn. It has the same models, parameters and defaults, and its results are checked against scikit-learn's.
 
-- **4.4× faster** at the median, across 731 benchmarks against scikit-learn 1.10
+- **4.4× faster** at the median, across 738 benchmarks against scikit-learn 1.10
 - **8.1× less memory** at the median, for the whole process
 - **Matching results**, checked against scikit-learn in every benchmark
 - **Compiles to a native program** that does not need Python
@@ -83,7 +83,7 @@ Parameters are fields with scikit-learn's defaults, and `fit` fills in what the 
 
 ## Benchmarks
 
-Every feature has a benchmark against scikit-learn 1.10. So do most models on sparse tables. sanguine is faster in 728 of the 731. Some examples:
+Every feature has a benchmark against scikit-learn 1.10. So do most models on sparse tables. sanguine is faster in 735 of the 738. Some examples:
 
 | Model | scikit-learn | sanguine | Speedup |
 |---|--:|--:|--:|
@@ -99,7 +99,7 @@ Every feature has a benchmark against scikit-learn 1.10. So do most models on sp
 | K-means | 15.9 ms | 8.0 ms | **2.0×** |
 | Ridge regression | 1.6 ms | 0.9 ms | **1.7×** |
 
-[See all 731 reports](docs/benchmarks/README.md), with time, CPU, memory and the largest difference in the results.
+[See all 738 reports](docs/benchmarks/README.md), with time, CPU, memory and the largest difference in the results.
 
 Measured on an Apple M4 with 10 cores. sanguine uses all cores where that helps, while scikit-learn runs with its defaults, which for some models means one core. Counted in total CPU time, sanguine uses 2.3× less at the median, and more in about one of five cases. Memory is for the whole process, so scikit-learn's side includes Python and NumPy. A few things come out close to even, and [the plan lists them](docs/PLAN.md#still-slower-than-scikit-learn).
 
