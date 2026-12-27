@@ -101,10 +101,10 @@ priv fn Loose.pack(mut l: Loose) {
 
 /// The shortest links that connect all rows, when a link is at least as long as the core distance of both
 /// ends. Without a metric, `x` holds the distances.
-priv fn link_dense(x: sanguine.Matrix, metric: Option<sanguine.distance.Metric>, core: [f64], shrink: f64) -> Merges fails { sanguine.Error }
-    requires core.len() == x.rows
+priv fn link_dense<X: sanguine.Table>(x: X, metric: Option<sanguine.distance.Metric>, core: [f64], shrink: f64) -> Merges fails { sanguine.Error }
+    requires core.len() == x.height()
 {
-    let rows = x.rows
+    let rows = x.height()
     let l = Loose { who: [i for i in 0..rows], held: core.to_vec(), near: Vec.filled(rows, std.f64.INFINITY), from: Vec.filled(rows, 0.0) }
     let reference = if metric is .Some(m) { sanguine.distance.Reference.new(x, m)? } else { sanguine.distance.Reference.new(sanguine.Matrix.zeros(1, 1), .Euclidean)? }
     if metric.is_some() { reference.check(x)? }
@@ -120,10 +120,10 @@ priv fn link_dense(x: sanguine.Matrix, metric: Option<sanguine.distance.Metric>,
             l.pack()
             gone = 0
             far.truncate(l.who.len())
-            if metric is .Some(m) { reference = sanguine.distance.Reference.new(x.select_rows(l.who), m)? }
+            if metric is .Some(m) { reference = sanguine.distance.Reference.new(x.pick_rows(l.who), m)? }
         }
         if metric.is_some() { reference.measure(x, at, 1, mut far) } else {
-            let row = x.row(at)
+            let row = x.values_at(at)
             for j in 0..far.len() { if l.who[j] < rows { far[j] = row[l.who[j]] } }
         }
         spot = l.shorten(far, at.to_f64(), core[at], 1.0 / shrink)
@@ -304,21 +304,20 @@ priv fn HDBSCAN.check(m: HDBSCAN, rows: u64) -> u64 fails { sanguine.Error } {
     least
 }
 
-pub fn HDBSCAN.fit(mut m: HDBSCAN, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+pub fn HDBSCAN.fit<X: sanguine.Table>(mut m: HDBSCAN, x: X) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let missing: Vec<f64> = [{
-        let total = sanguine.kernel.sum(x.row(i))
+        let total = sanguine.kernel.sum(x.values_at(i))
         if total.is_nan() { -3.0 } else if total.is_infinite() { -2.0 } else { -1.0 }
-    } for i in 0..x.rows]
-    let finite = [i for i in 0..x.rows if missing[i] == -1.0]
+    } for i in 0..x.height()]
+    let finite = [i for i in 0..x.height() if missing[i] == -1.0]
     let least = m.check(finite.len())?
-    let is_whole = finite.len() == x.rows
-    let rest = if is_whole { sanguine.Matrix.zeros(0, 0) } else { x.select_rows(finite) }
-    m.link(if is_whole { x } else { rest }, least)?
+    let is_whole = finite.len() == x.height()
+    if is_whole { m.link(x, least)? } else { m.link(x.pick_rows(finite), least)? }
     m.finite = finite
-    m.read(x.rows, missing)
+    m.read(x.height(), missing)
 }
 
-priv fn HDBSCAN.link(mut m: HDBSCAN, x: sanguine.Matrix, least: u64) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+priv fn HDBSCAN.link<X: sanguine.Table>(mut m: HDBSCAN, x: X, least: u64) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let finder = sanguine.neighbors.NearestNeighbors { metric: m.metric }
     finder.fit(x)?
     let core = finder.kneighbors(x, least)?.distances.column(least - 1)
@@ -393,11 +392,11 @@ priv fn top_of(mut above: [u64], i: u64) -> u64 {
     top
 }
 
-priv fn HDBSCAN.members(m: HDBSCAN, x: sanguine.Matrix) -> Vec<Vec<u64>> fails { sanguine.Error } {
+priv fn HDBSCAN.members<X: sanguine.Table>(m: HDBSCAN, x: X) -> Vec<Vec<u64>> fails { sanguine.Error } {
     if m.labels.is_empty() { fail .NotFitted }
-    if x.rows != m.labels.len() { fail .Shape { expected: m.labels.len(), actual: x.rows } }
+    if x.height() != m.labels.len() { fail .Shape { expected: m.labels.len(), actual: x.height() } }
     let out: Vec<Vec<u64>> = []
-    for i in 0..x.rows {
+    for i in 0..x.height() {
         if m.labels[i] < 0.0 { continue }
         while out.len() <= m.labels[i].to_u64() { out.push([]) }
         out[m.labels[i].to_u64()].push(i)
@@ -406,32 +405,32 @@ priv fn HDBSCAN.members(m: HDBSCAN, x: sanguine.Matrix) -> Vec<Vec<u64>> fails {
 }
 
 /// The mean of every cluster in the training rows, where rows count by their strength.
-pub fn HDBSCAN.centroids(m: HDBSCAN, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+pub fn HDBSCAN.centroids<X: sanguine.Table>(m: HDBSCAN, x: X) -> sanguine.Matrix fails { sanguine.Error } {
     let groups = m.members(x)?
-    let out = sanguine.Matrix.zeros(groups.len(), x.cols)
+    let out = sanguine.Matrix.zeros(groups.len(), x.width())
     for c in 0..groups.len() {
         let mass: f64 = 0.0
         for i in groups[c] { mass += m.strengths[i] }
-        for i in groups[c] { sanguine.kernel.add_scaled(mut out.data[c * x.cols..][..x.cols], m.strengths[i] / mass, x.row(i)) }
+        for i in groups[c] { x.add_row(i, m.strengths[i] / mass, mut out.data[c * x.width()..][..x.width()]) }
     }
     out
 }
 
 /// The training row in the middle of every cluster: the closest to all others, which count by their strength.
-pub fn HDBSCAN.medoids(m: HDBSCAN, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+pub fn HDBSCAN.medoids<X: sanguine.Table>(m: HDBSCAN, x: X) -> X fails { sanguine.Error } {
     let middle: Vec<u64> = []
     for group in m.members(x)? {
-        let own = x.select_rows(group)
+        let own = x.pick_rows(group)
         let reference = sanguine.distance.Reference.new(own, m.metric)?
         reference.check(own)?
         let weights = [m.strengths[i] for i in group]
-        let far: Vec<f64> = Vec.filled(own.rows, 0.0)
+        let far: Vec<f64> = Vec.filled(group.len(), 0.0)
         let totals: Vec<f64> = []
-        for i in 0..own.rows {
+        for i in 0..group.len() {
             reference.measure(own, i, 1, mut far)
             totals.push(sanguine.kernel.dot(far, weights))
         }
         middle.push(group[sanguine.kernel.min_index(totals)])
     }
-    x.select_rows(middle)
+    x.pick_rows(middle)
 }

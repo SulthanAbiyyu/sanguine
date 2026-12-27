@@ -136,3 +136,16 @@ test "SpectralClustering learns the same from a sparse table" {
         }
     }
 }
+
+test "HDBSCAN learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, weights) = sparse_lumps()
+        for m in [HDBSCAN { smallest: 8 }, HDBSCAN { smallest: 5, metric: .Cosine }] {
+            let (full, thin) = (HDBSCAN { smallest: m.smallest, metric: m.metric }, HDBSCAN { smallest: m.smallest, metric: m.metric })
+            full.fit(x)?
+            thin.fit(few)?
+            assert full.labels == thin.labels && near_all(full.strengths, thin.strengths)
+            assert near_all(full.centroids(x)?.data, thin.centroids(few)?.data) && near_all(full.medoids(x)?.data, sanguine.with_zeros(thin.medoids(few)?).data)
+        }
+    }
+}

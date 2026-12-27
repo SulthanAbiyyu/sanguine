@@ -625,3 +625,9 @@ def sparse_SpectralEmbedding():
 def sparse_SpectralClustering():
     x, _ = thin_real(2_000, 5_000, 50, 5)
     return lambda: cluster.SpectralClustering(5, gamma=0.001, random_state=0).fit(x).labels_
+
+
+@case("4000 rows in 5 groups, 1000 columns, 50 values a row", features=['cluster.HDBSCAN'], tolerance=1e-08)
+def sparse_HDBSCAN():
+    x, _ = thin_lumps(4_000, 1_000, 50, 5)
+    return lambda: (lambda m: [*m.labels_, *m.probabilities_])(cluster.HDBSCAN(copy=True, min_cluster_size=5).fit(x))
