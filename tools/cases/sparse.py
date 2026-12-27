@@ -1085,3 +1085,9 @@ def sparse_VotingClassifier():
 def sparse_VotingRegressor():
     x, y = thin(5_000, 2_000, 40, 5)
     return lambda: ensemble.VotingRegressor([('a', tree.DecisionTreeRegressor(max_depth=3, random_state=0)), ('b', tree.DecisionTreeRegressor(max_depth=6, random_state=0))]).fit(x, y).predict(x)
+
+
+@case("5000 rows, 2000 columns, 40 values a row, trees of depth 3 and 6, 5 splits", features=['ensemble.StackingClassifier'], tolerance=1e-08)
+def sparse_StackingClassifier():
+    x, y = thin(5_000, 2_000, 40, 5)
+    return lambda: ensemble.StackingClassifier([('a', tree.DecisionTreeClassifier(max_depth=3, random_state=0)), ('b', tree.DecisionTreeClassifier(max_depth=6, random_state=0))], tree.DecisionTreeClassifier(max_depth=3, random_state=0)).fit(x, y).predict(x)

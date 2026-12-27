@@ -245,3 +245,20 @@ test "VotingRegressor learns the same from a sparse table" {
         }
     }
 }
+
+test "StackingClassifier learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks } {
+        let (x, few, z) = sparse_grove()
+        let y = [(v.abs() % 3.0) for v in z]
+        let weights = [(i % 4 + 1).to_f64() for i in 0u64..160]
+        let plan = sanguine.model_selection.StratifiedKFold { splits: 4 }.split(y)?
+        for m in [StackingClassifier {  }, StackingClassifier { passthrough: true }] {
+            let full = { let got = m.train<sanguine.Matrix, sanguine.tree.DecisionTreeClassifier, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, y, weights, 2, plan, { k, a, b, w => sort_tree(a, b, w, .Some(3 * k + 3), 0)? }, { m, a => m.predict_proba(a)? }, { a, b, w => sort_tree(a, b, w, .Some(3), 0)? })?
+ got.predict<sanguine.Matrix, sanguine.tree.DecisionTreeClassifier, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, { m, a => m.predict_proba(a)? }, { m, a => m.predict(a)? })? }
+            let thin = { let got = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(few, y, weights, 2, plan, { k, a, b, w => sort_tree(a, b, w, .Some(3 * k + 3), 0)? }, { m, a => m.predict_proba(a)? }, { a, b, w => sort_tree(a, b, w, .Some(3), 0)? })?
+ got.predict<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(few, { m, a => m.predict_proba(a)? }, { m, a => m.predict(a)? })? }
+            assert full.len() == thin.len() && !full.is_empty()
+            for k in 0..full.len() { assert (full[k] - thin[k]).abs() < 1e-9 }
+        }
+    }
+}

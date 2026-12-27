@@ -1205,3 +1205,11 @@ fn sparse_VotingRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguin
  { let got = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, y, [], 2, { k, a, b, w => count_tree(a, b, w, .Some(3 * k + 3), 0)? })?
  got.mean<sanguine.Sparse, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, { m, a => m.predict(a)? })? } }?
 }
+
+fn sparse_StackingClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 2_000, 40, 5)
+    let plan = sanguine.model_selection.StratifiedKFold {}.split(y)?
+    c.run() { let m = sanguine.ensemble.StackingClassifier {  }
+ { let got = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, y, [], 2, plan, { k, a, b, w => sort_tree(a, b, w, .Some(3 * k + 3), 0)? }, { m, a => m.predict_proba(a)? }, { a, b, w => sort_tree(a, b, w, .Some(3), 0)? })?
+ got.predict<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, { m, a => m.predict_proba(a)? }, { m, a => m.predict(a)? })? } }?
+}
