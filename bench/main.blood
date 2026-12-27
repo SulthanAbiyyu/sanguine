@@ -727,6 +727,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_validation_curve" => sparse_validation_curve(mut c)?
             "sparse_permutation_test_score" => sparse_permutation_test_score(mut c)?
             "sparse_GridSearchCV" => sparse_GridSearchCV(mut c)?
+            "sparse_RandomizedSearchCV" => sparse_RandomizedSearchCV(mut c)?
             "safe_mask" => safe_mask(mut c)
             "safe_indexing" => safe_indexing(mut c)
             "check_random_state" => check_random_state(mut c)
