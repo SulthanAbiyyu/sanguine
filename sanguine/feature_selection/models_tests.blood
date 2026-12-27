@@ -119,3 +119,12 @@ test "SelectFromModel learns the same from a sparse table" {
         assert alike(full, thin)
     }
 }
+
+test "RFE learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, y, _) = thin_line()
+        let full = RFE { keep: .Count(2) }.search<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, { a, b => line_of(1.0, a, b)? }, { m => weights_of(m) })?.ranking
+        let thin = RFE { keep: .Count(2) }.search<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(few, y, { a, b => line_of(1.0, a, b)? }, { m => weights_of(m) })?.ranking
+        assert full == thin && !full.is_empty()
+    }
+}

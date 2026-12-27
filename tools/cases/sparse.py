@@ -980,3 +980,9 @@ def sparse_HalvingRandomSearchCV():
 def sparse_SelectFromModel():
     x, y = thin_line(10_000, 2_000, 40)
     return lambda: feature_selection.SelectFromModel(linear_model.Ridge(tol=1e-10)).fit(x, y).estimator_.coef_
+
+
+@case("2000 rows, 60 columns, 6 values a row, Ridge", features=['feature_selection.RFE'], tolerance=0)
+def sparse_RFE():
+    x, y = thin_line(2_000, 60, 6)
+    return lambda: feature_selection.RFE(linear_model.Ridge(tol=1e-10), n_features_to_select=20, step=5).fit(x, y).ranking_

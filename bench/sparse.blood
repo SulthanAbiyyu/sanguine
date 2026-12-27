@@ -1091,3 +1091,8 @@ fn sparse_SelectFromModel(mut c: Case) needs { sanguine.linalg.Products } fails 
     let (x, y) = thin_line(10_000, 2_000, 40)
     c.run() { sanguine.feature_selection.SelectFromModel {}.search<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, { a, b => line_of(1.0, a, b)? }, { m => weights_of(m) })?.model.coef }?
 }
+
+fn sparse_RFE(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(2_000, 60, 6)
+    c.run() { [v.to_f64() for v in sanguine.feature_selection.RFE { keep: .Count(20), step: .Count(5) }.search<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, { a, b => line_of(1.0, a, b)? }, { m => weights_of(m) })?.ranking] }?
+}
