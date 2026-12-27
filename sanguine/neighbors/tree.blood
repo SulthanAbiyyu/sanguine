@@ -378,21 +378,21 @@ pub fn Tree.query(t: Tree, x: sanguine.Matrix, k: u64) -> Neighbors needs { std.
     t.closest(x, k, false)?
 }
 
-priv fn Tree.check(t: Tree, x: sanguine.Matrix) fails { sanguine.Error } {
-    if x.cols != t.cols { fail .Shape { expected: t.cols, actual: x.cols } }
-    x.check_finite()?
+priv fn Tree.check<X: sanguine.Table>(t: Tree, x: X) fails { sanguine.Error } {
+    if x.width() != t.cols { fail .Shape { expected: t.cols, actual: x.width() } }
+    x.check()?
 }
 
 /// With `skip_own`, row `i` of `x` is row `i` of the tree and does not count as its own neighbour.
-pub fn Tree.closest(t: Tree, x: sanguine.Matrix, k: u64, skip_own: bool) -> Neighbors needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn Tree.closest<X: sanguine.Table>(t: Tree, x: X, k: u64, skip_own: bool) -> Neighbors needs { std.tasks.Tasks } fails { sanguine.Error } {
     if k == 0 || k + (if skip_own { 1 } else { 0 }) > t.rows { fail .InvalidParameter { name: "k" } }
-    let found: Vec<f64> = Vec.filled(2 * k * x.rows, 0.0)
+    let found: Vec<f64> = Vec.filled(2 * k * x.height(), 0.0)
     let rows = sanguine.parallel.block_rows(200 * (t.cols + k))
     std.tasks.par_for_chunks_mut(mut found, rows * 2 * k) { index, mut block =>
-        let best = Best.new(k)
+        let (best, room): (Best, Vec<f64>) = (Best.new(k), [])
         for i in 0..block.len() / (2 * k) {
             let at = index * rows + i
-            let q = x.row(at)
+            let q = sanguine.pairs.full_row(x, at, mut room)
             best.clear()
             t.descend(q, 1, 0, t.least(1, q), if skip_own { at } else { t.rows }, mut best)
             let sorted = best.sorted()
@@ -403,22 +403,22 @@ pub fn Tree.closest(t: Tree, x: sanguine.Matrix, k: u64, skip_own: bool) -> Neig
             }
         }
     }
-    unpack(found, x.rows, k)
+    unpack(found, x.height(), k)
 }
 
 /// All rows at most `radius` away from each row of `x`, with their distances.
-pub fn Tree.query_radius(t: Tree, x: sanguine.Matrix, radius: f64) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn Tree.query_radius<X: sanguine.Table>(t: Tree, x: X, radius: f64) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
     t.check(x)?
     let size = sanguine.parallel.block_rows(50 * t.cols + 200)
-    let parts = std.tasks.par_map(blocks(x.rows, size)) { b =>
-        let part = Part {}
-        for i in b * size..std.num.min((b + 1) * size, x.rows) {
-            t.gather(x.row(i), radius, mut part.places, mut part.values)
+    let parts = std.tasks.par_map(blocks(x.height(), size)) { b =>
+        let (part, room): (Part, Vec<f64>) = (Part {}, [])
+        for i in b * size..std.num.min((b + 1) * size, x.height()) {
+            t.gather(sanguine.pairs.full_row(x, i, mut room), radius, mut part.places, mut part.values)
             end_row(mut part)
         }
         part
     }
-    join(parts, x.rows, t.rows)
+    join(parts, x.height(), t.rows)
 }
 
 /// Some rows of a sparse matrix, which one thread collects.

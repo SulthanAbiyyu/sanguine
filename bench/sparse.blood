@@ -17,6 +17,13 @@ fn thin(rows: u64, cols: u64, few: u64, classes: u64) -> (sanguine.Sparse, Vec<f
     (sanguine.Sparse { rows, cols, starts: [i * few for i in 0..rows + 1], places, values }, [(i % classes).to_f64() for i in 0..rows])
 }
 
+/// `thin` with values that hardly ever repeat, for distances without ties.
+fn thin_real(rows: u64, cols: u64, few: u64, classes: u64) -> (sanguine.Sparse, Vec<f64>) {
+    let (x, y) = thin(rows, cols, few, classes)
+    for k in 0..x.values.len() { x.values[k] = x.values[k] * (1.0 + (k.to_f64() * 0.6180339887498949).fract()) }
+    (x, y)
+}
+
 fn sparse_MultinomialNB(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let (x, y) = thin(20_000, 5_000, 50, 5)
     c.run() { let m = sanguine.naive_bayes.MultinomialNB {}
@@ -485,4 +492,11 @@ fn sparse_cosine_similarity(mut c: Case) needs { sanguine.linalg.Products, std.t
     let (all, _) = thin(4000, 5_000, 50, 5)
     let (x, y) = (all.pick_rows([i for i in 0u64..2000]), all.pick_rows([i for i in 2000u64..4000]))
     c.run() { sanguine.metrics.cosine_similarity(x, y)?.data }?
+}
+
+fn sparse_NearestNeighbors(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin_real(6000, 2_000, 20, 5)
+    c.run() { let m = sanguine.neighbors.NearestNeighbors {}
+ m.fit(x)?
+ m.kneighbors(x, 10)?.distances.data.clone() }?
 }

@@ -1,0 +1,44 @@
+namespace sanguine.neighbors
+
+/// Two of three values are zero, but no row is without values.
+fn scattered(rows: u64, seed: u64) -> sanguine.Matrix {
+    let r = sanguine.random.State.seeded(seed)
+    let (chance, size) = (r.units(rows * 7), r.units(rows * 7))
+    sanguine.Matrix { rows, cols: 7, data: [if chance[k] < 0.35 || k % 7 == k / 7 % 7 { 3.0 * size[k] - 1.0 } else { 0.0 } for k in 0..rows * 7] }
+}
+
+fn near_all(a: [f64], b: [f64]) -> bool {
+    if a.len() != b.len() { return false }
+    for k in 0..a.len() { if !((a[k] - b[k]).abs() <= 1e-9) { return false } }
+    true
+}
+
+/// The sum of each row. The order within rows depends on how the neighbours were found.
+fn sums(x: sanguine.Sparse) -> Vec<f64> { [sanguine.kernel.sum(x.row_values(i)) for i in 0..x.rows] }
+
+test "NearestNeighbors learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, other, y) = (scattered(60, 1), scattered(25, 2), [(i % 3).to_f64() for i in 0u64..60])
+        let (few, new) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(other))
+        for metric in [sanguine.distance.Metric.Euclidean, .Manhattan, .Cosine, .Chebyshev] {
+            let (m, thin) = (NearestNeighbors { metric }, NearestNeighbors { metric, search: .Boxes })
+            m.fit(x)?
+            thin.fit(few)?
+            // Rows with one value are often equally far by the other two, and then any of them will do.
+            let unique = metric is .Euclidean | .Manhattan
+            let near = m.kneighbors(other, 4)?
+            // Either side may be sparse.
+            for own in [thin.kneighbors(new, 4)?, thin.kneighbors(other, 4)?, m.kneighbors(new, 4)?] {
+                assert (own.places == near.places || !unique) && near_all(own.distances.data, near.distances.data)
+            }
+            let (all, own) = (m.kneighbors_within(5)?, thin.kneighbors_within(5)?)
+            assert (own.places == all.places || !unique) && near_all(own.distances.data, all.distances.data)
+            let reach = near.distances.at(0, 3) + 1e-9
+            let within = m.radius_neighbors(other, reach)?
+            for found in [thin.radius_neighbors(new, reach)?, m.radius_neighbors(new, reach)?] {
+                assert found.starts == within.starts && near_all(sums(found), sums(within))
+            }
+        }
+        assert (try NearestNeighbors {}.kneighbors(new, 3)).is_err()
+    }
+}

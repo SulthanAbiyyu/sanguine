@@ -5,6 +5,7 @@ from sklearn import linear_model, naive_bayes
 from sklearn import feature_selection
 from sklearn import preprocessing
 from sklearn import metrics
+from sklearn import neighbors
 
 from cases import case
 
@@ -22,6 +23,12 @@ def thin(rows, cols, few, classes):
 def thin_line(rows, cols, few):
     x, _ = thin(rows, cols, few, 5)
     return x, x @ (np.arange(cols) % 7 - 3.0) + np.arange(rows) % 11
+
+
+def thin_real(rows, cols, few, classes):
+    x, y = thin(rows, cols, few, classes)
+    x.data = x.data * (1 + np.arange(x.nnz) * 0.6180339887498949 % 1.0)
+    return x, y
 
 
 @case("20000 rows, 5000 columns, 50 values a row, 5 classes", features=['naive_bayes.MultinomialNB'], tolerance=1e-10)
@@ -446,3 +453,9 @@ def sparse_sigmoid_kernel():
 def sparse_cosine_similarity():
     x, y = thin(4000, 5_000, 50, 5)[0][:2000], thin(4000, 5_000, 50, 5)[0][2000:]
     return lambda: metrics.pairwise.cosine_similarity(x, y)
+
+
+@case("6000 rows, 2000 columns, 20 values a row", features=['neighbors.NearestNeighbors'], tolerance=1e-08)
+def sparse_NearestNeighbors():
+    x, y = thin_real(6000, 2_000, 20, 5)
+    return lambda: neighbors.NearestNeighbors(n_neighbors=10).fit(x).kneighbors(x)[0]

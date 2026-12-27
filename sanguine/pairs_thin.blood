@@ -84,6 +84,15 @@ pub fn Thin.steps<X: sanguine.Table>(t: Thin, x: X, i: u64, mut out: [f64]) requ
     for v in mut out { v = std.f64.max(v, 0.0) }
 }
 
+/// Row `i` with its zeros, which may be written to `room`.
+pub fn full_row<X: sanguine.Table>(x: X, i: u64, mut room: Vec<f64>) -> [f64] from { x, room } {
+    if x.full() { return x.values_at(i) }
+    room.clear()
+    for _ in 0..x.width() { room.push(0.0) }
+    x.add_row(i, 1.0, mut room)
+    room[..]
+}
+
 /// Rows `start..start + count` with their zeros.
 pub fn whole_rows<X: sanguine.Table>(x: X, start: u64, count: u64) -> Vec<f64> {
     let cols = x.width()
