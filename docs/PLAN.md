@@ -39,7 +39,7 @@ git commit                                                        # the hook run
 | Loops over pairs of rows say `needs { std.tasks.Tasks }` | They run on all cores, and the program decides how many by choosing the task layer in `main`. This replaces `n_jobs` |
 | Models are plain structs, and model selection takes closures | Blood traits cannot use threads or BLAS, but a closure can use the services of its caller. Only `Transformer` and `FitCallback` are traits |
 | Matrix products say `needs { sanguine.linalg.Products }` | `main` picks `sanguine.linalg.Pure`, which is Blood, or `native.Blas`, which calls Accelerate or OpenBLAS. `native.Blas` also hands LU factors to LAPACK: on Apple chips only Accelerate reaches the matrix coprocessor, and `fast_logdet` is about twice as slow without it |
-| `caps: [.Env, .Fs]` | Only the readers and writers in `datasets` use files, and they say so with `needs { std.sys.Fs }`. The library cannot touch the network or the clock |
+| `caps: [.Env, .Fs, .Scheduler]` | `.Scheduler` lets models use the threads that `main` provides. Only the readers and writers in `datasets` use files, and they say so with `needs { std.sys.Fs }`. The library cannot touch the network or the clock |
 | The `fetch_*` functions and the two sample pictures are in the package `data` | Only programs that download need the network, `tar`, `zip` and `image`. `main` brings the network with `http.Client.Host` |
 
 ## Downloaded datasets

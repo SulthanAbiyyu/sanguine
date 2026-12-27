@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 354" role="img" aria-label="Gradient boosting: sanguine 290 ms, scikit-learn 11.6 s; Random forest: sanguine 349 ms, scikit-learn 9.2 s; Mean shift: sanguine 9 ms, scikit-learn 2.4 s; t-SNE: sanguine 338 ms, scikit-learn 2.2 s">
+<style>text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif;fill:#f0f6fc}.name{font-size:17px;font-weight:600}.gain{font-size:17px;font-weight:700;fill:#ff5a52}.time{font-size:14px;font-variant-numeric:tabular-nums}.theirs{fill:#9198a1}.key{font-size:13px;fill:#9198a1}@keyframes grow{from{width:0}}.b0ours{animation:grow 0.290s linear both}.b0theirs{animation:grow 11.607s linear both}.b1ours{animation:grow 0.349s linear both}.b1theirs{animation:grow 9.237s linear both}.b2ours{animation:grow 0.009s linear both}.b2theirs{animation:grow 2.370s linear both}.b3ours{animation:grow 0.338s linear both}.b3theirs{animation:grow 2.215s linear both}@media(prefers-reduced-motion:reduce){rect{animation:none!important}}</style>
+<text x="0" y="24" class="name">Gradient boosting</text>
+<text x="400" y="24" class="gain" text-anchor="end">40× faster</text>
+<rect x="0" y="36" width="310" height="16" rx="3" fill="#151b23"/>
+<rect x="0" y="36" width="7.7" height="16" rx="3" fill="#ff5a52" class="b0ours"/>
+<text x="400" y="49" class="time ours" text-anchor="end">290 ms</text>
+<rect x="0" y="58" width="310" height="16" rx="3" fill="#151b23"/>
+<rect x="0" y="58" width="310.0" height="16" rx="3" fill="#59636e" class="b0theirs"/>
+<text x="400" y="71" class="time theirs" text-anchor="end">11.6 s</text>
+<text x="0" y="106" class="name">Random forest</text>
+<text x="400" y="106" class="gain" text-anchor="end">26× faster</text>
+<rect x="0" y="118" width="310" height="16" rx="3" fill="#151b23"/>
+<rect x="0" y="118" width="9.3" height="16" rx="3" fill="#ff5a52" class="b1ours"/>
+<text x="400" y="131" class="time ours" text-anchor="end">349 ms</text>
+<rect x="0" y="140" width="310" height="16" rx="3" fill="#151b23"/>
+<rect x="0" y="140" width="246.7" height="16" rx="3" fill="#59636e" class="b1theirs"/>
+<text x="400" y="153" class="time theirs" text-anchor="end">9.2 s</text>
+<text x="0" y="188" class="name">Mean shift</text>
+<text x="400" y="188" class="gain" text-anchor="end">255× faster</text>
+<rect x="0" y="200" width="310" height="16" rx="3" fill="#151b23"/>
+<rect x="0" y="200" width="3.0" height="16" rx="3" fill="#ff5a52" class="b2ours"/>
+<text x="400" y="213" class="time ours" text-anchor="end">9 ms</text>
+<rect x="0" y="222" width="310" height="16" rx="3" fill="#151b23"/>
+<rect x="0" y="222" width="63.3" height="16" rx="3" fill="#59636e" class="b2theirs"/>
+<text x="400" y="235" class="time theirs" text-anchor="end">2.4 s</text>
+<text x="0" y="270" class="name">t-SNE</text>
+<text x="400" y="270" class="gain" text-anchor="end">6.5× faster</text>
+<rect x="0" y="282" width="310" height="16" rx="3" fill="#151b23"/>
+<rect x="0" y="282" width="9.0" height="16" rx="3" fill="#ff5a52" class="b3ours"/>
+<text x="400" y="295" class="time ours" text-anchor="end">338 ms</text>
+<rect x="0" y="304" width="310" height="16" rx="3" fill="#151b23"/>
+<rect x="0" y="304" width="59.2" height="16" rx="3" fill="#59636e" class="b3theirs"/>
+<text x="400" y="317" class="time theirs" text-anchor="end">2.2 s</text>
+<rect x="0" y="333" width="12" height="12" rx="3" fill="#ff5a52"/><text x="18" y="344" class="key">sanguine</text>
+<rect x="96" y="333" width="12" height="12" rx="3" fill="#59636e"/><text x="114" y="344" class="key">scikit-learn 1.10</text>
+</svg>
