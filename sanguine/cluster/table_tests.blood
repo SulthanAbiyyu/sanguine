@@ -94,3 +94,15 @@ test "BisectingKMeans learns the same from a sparse table" {
         }
     }
 }
+
+test "DBSCAN learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, weights) = sparse_lumps()
+        for m in [DBSCAN { radius: 3.0, least: 4.0 }, DBSCAN { radius: 0.05, least: 5.0, finder: sanguine.neighbors.NearestNeighbors { metric: .Cosine } }] {
+            let (full, thin) = (DBSCAN { radius: m.radius, least: m.least, finder: m.finder.clone() }, DBSCAN { radius: m.radius, least: m.least, finder: m.finder.clone() })
+            full.fit(x, weights)?
+            thin.fit(few, weights)?
+            assert full.labels == thin.labels && full.cores == thin.cores && !full.cores.is_empty()
+        }
+    }
+}

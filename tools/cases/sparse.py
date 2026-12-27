@@ -33,6 +33,13 @@ def thin_real(rows, cols, few, classes):
     return x, y
 
 
+def thin_lumps(rows, cols, few, classes):
+    x, y = thin_real(rows, cols // classes, few, classes)
+    row = np.arange(x.nnz) // few
+    data = np.where(row % 10 == 9, 3.0, 1.0) * x.data
+    return csr_matrix((data, x.indices + row % classes * (cols // classes), x.indptr), shape=(rows, cols)), y
+
+
 @case("20000 rows, 5000 columns, 50 values a row, 5 classes", features=['naive_bayes.MultinomialNB'], tolerance=1e-10)
 def sparse_MultinomialNB():
     x, y = thin(20_000, 5_000, 50, 5)
@@ -587,3 +594,9 @@ def sparse_IncrementalPCA():
 def sparse_KernelPCA():
     x, _ = thin(2_000, 5_000, 50, 5)
     return lambda: decomposition.KernelPCA(5, kernel='rbf', gamma=0.001, random_state=0).fit(x).eigenvalues_
+
+
+@case("10000 rows in 5 groups, 1000 columns, 50 values a row", features=['cluster.DBSCAN'], tolerance=0)
+def sparse_DBSCAN():
+    x, _ = thin_lumps(10_000, 1_000, 50, 5)
+    return lambda: cluster.DBSCAN(eps=31.25).fit(x).labels_

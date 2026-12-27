@@ -24,6 +24,17 @@ fn thin_real(rows: u64, cols: u64, few: u64, classes: u64) -> (sanguine.Sparse, 
     (x, y)
 }
 
+/// `thin_real` where every class has its own columns. Every tenth row has far larger values and fits nowhere.
+fn thin_lumps(rows: u64, cols: u64, few: u64, classes: u64) -> (sanguine.Sparse, Vec<f64>) {
+    let (x, y) = thin_real(rows, cols / classes, few, classes)
+    for k in 0..x.places.len() {
+        x.places[k] += k / few % classes * (cols / classes)
+        if k / few % 10 == 9 { x.values[k] = 3.0 * x.values[k] }
+    }
+    x.cols = cols
+    (x, y)
+}
+
 fn sparse_MultinomialNB(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let (x, y) = thin(20_000, 5_000, 50, 5)
     c.run() { let m = sanguine.naive_bayes.MultinomialNB {}
@@ -647,4 +658,11 @@ fn sparse_KernelPCA(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tas
     c.run() { let m = sanguine.decomposition.KernelPCA { count: .Some(5), kernel: .Rbf(.Some(0.001)) }
  let _ = m.fit_transform(x)?
  m.values.clone() }?
+}
+
+fn sparse_DBSCAN(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin_lumps(10_000, 1_000, 50, 5)
+    c.run() { let m = sanguine.cluster.DBSCAN { radius: 31.25 }
+ m.fit(x, [])?
+ m.labels.clone() }?
 }

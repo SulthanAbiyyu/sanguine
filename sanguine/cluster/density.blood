@@ -16,7 +16,7 @@ pub struct DBSCAN {
 }
 
 /// `weights` may be empty, for a weight of 1 each. A row with a negative weight keeps others from growing.
-pub fn DBSCAN.fit(mut m: DBSCAN, x: sanguine.Matrix, weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn DBSCAN.fit<X: sanguine.Table>(mut m: DBSCAN, x: X, weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
     if !(m.radius > 0.0) { fail .InvalidParameter { name: "radius" } }
     m.finder.fit(x)?
     m.fit_graph(m.finder.radius_neighbors(x, m.radius)?, weights)?
