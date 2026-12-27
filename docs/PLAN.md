@@ -92,7 +92,6 @@ A tick means that the feature works and matches scikit-learn on what it covers. 
 | Where | Missing |
 |---|---|
 | `FunctionTransformer` | Sparse input. Your function can take a `Sparse` itself |
-| `scale`, `maxabs_scale`, `robust_scale`, `add_dummy_feature`, `safe_sqr`, and `partial_fit` and `inverse_transform` of the scalers | Sparse input. The scalers themselves take it in `fit_sparse` and `transform_sparse` |
 | Sparse input | `f32` values and 32-bit column numbers |
 | Trees, forests, boosting | Only histogram boosting takes columns with categories |
 | Cluster | `algorithm="elkan"` in `KMeans`, sparse distances in `HDBSCAN` |

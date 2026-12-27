@@ -1304,3 +1304,31 @@ fn sparse_lasso_path(mut c: Case) needs { sanguine.linalg.Products } fails { san
     let (x, y) = thin_line(10_000, 300, 20)
     c.run() { sanguine.linear_model.lasso_path(x, y, sanguine.linear_model.PathOptions { tolerance: 1e-8, max_rounds: 10_000 })?.coefs.data }?
 }
+
+fn sparse_scale(mut c: Case) fails { sanguine.Error } {
+    let (x, _) = thin(50_000, 5_000, 50, 5)
+    c.run() { let out = sanguine.preprocessing.scale_sparse(x)?
+ let sums: Vec<f64> = Vec.filled(out.cols, 0.0)
+ for k in 0..out.values.len() { sums[out.places[k]] += out.values[k] }
+ sums }?
+}
+
+fn sparse_maxabs_scale(mut c: Case) fails { sanguine.Error } {
+    let (x, _) = thin(50_000, 5_000, 50, 5)
+    c.run() { sanguine.preprocessing.maxabs_scale_sparse(x)?.values }?
+}
+
+fn sparse_robust_scale(mut c: Case) fails { sanguine.Error } {
+    let (x, _) = thin(50_000, 5_000, 50, 5)
+    c.run() { sanguine.preprocessing.robust_scale_sparse(x)?.values }?
+}
+
+fn sparse_add_dummy_feature(mut c: Case) fails { sanguine.Error } {
+    let (x, _) = thin(50_000, 5_000, 50, 5)
+    c.run() { sanguine.preprocessing.add_dummy_feature_sparse(x, 1.0)?.values }?
+}
+
+fn sparse_safe_sqr(mut c: Case) fails { sanguine.Error } {
+    let (x, _) = thin(50_000, 5_000, 50, 5)
+    c.run() { sanguine.utils.safe_sqr_sparse(x)?.values }?
+}

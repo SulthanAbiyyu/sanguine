@@ -647,6 +647,11 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_SelectFwe" => sparse_SelectFwe(mut c)?
             "sparse_Binarizer" => sparse_Binarizer(mut c)?
             "sparse_Normalizer" => sparse_Normalizer(mut c)?
+            "sparse_scale" => sparse_scale(mut c)?
+            "sparse_maxabs_scale" => sparse_maxabs_scale(mut c)?
+            "sparse_robust_scale" => sparse_robust_scale(mut c)?
+            "sparse_add_dummy_feature" => sparse_add_dummy_feature(mut c)?
+            "sparse_safe_sqr" => sparse_safe_sqr(mut c)?
             "sparse_MaxAbsScaler" => sparse_MaxAbsScaler(mut c)?
             "sparse_StandardScaler" => sparse_StandardScaler(mut c)?
             "sparse_RobustScaler" => sparse_RobustScaler(mut c)?
