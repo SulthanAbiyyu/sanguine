@@ -1,0 +1,17 @@
+namespace bench
+
+/// A table with `few` values per row, spread over all columns, and a class for every row.
+fn thin(rows: u64, cols: u64, few: u64, classes: u64) -> (sanguine.Sparse, Vec<f64>) {
+    let r = sanguine.random.State.seeded(0)
+    let (where, size, step) = (r.units(rows * few), r.units(rows * few), cols / few)
+    let places = [k % few * step + (where[k] * step.to_f64()).to_u64() for k in 0..rows * few]
+    let values = [(size[k] * (2 + (k / few % classes + places[k]) % 5).to_f64()).ceil() for k in 0..rows * few]
+    (sanguine.Sparse { rows, cols, starts: [i * few for i in 0..rows + 1], places, values }, [(i % classes).to_f64() for i in 0..rows])
+}
+
+fn sparse_MultinomialNB(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.naive_bayes.MultinomialNB {}
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}

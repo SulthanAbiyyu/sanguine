@@ -55,3 +55,13 @@ test "BernoulliNB matches scikit-learn" {
         assert try { BernoulliNB {}.predict(x)? } is .Err(.NotFitted)
     }
 }
+
+test "MultinomialNB learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y, w) = counted(30, 4, 3)
+        let (few, m, other) = (sanguine.Sparse.from_dense(x), MultinomialNB {}, MultinomialNB {})
+        m.fit(x, y, w)?
+        other.fit(few, y, w)?
+        assert near(other.predict_proba(few)?.data, m.predict_proba(x)?.data, 1e-12) && other.predict(few)? == m.predict(x)?
+    }
+}
