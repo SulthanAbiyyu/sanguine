@@ -462,3 +462,9 @@ fn sparse_polynomial_kernel(mut c: Case) needs { std.tasks.Tasks } fails { sangu
     let (x, y) = (all.pick_rows([i for i in 0u64..2000]), all.pick_rows([i for i in 2000u64..4000]))
     c.run() { sanguine.metrics.polynomial_kernel(x, y, 3, .None, 1.0)?.data }?
 }
+
+fn sparse_rbf_kernel(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (all, _) = thin(4000, 5_000, 50, 5)
+    let (x, y) = (all.pick_rows([i for i in 0u64..2000]), all.pick_rows([i for i in 2000u64..4000]))
+    c.run() { sanguine.metrics.rbf_kernel(x, y, .None)?.data }?
+}
