@@ -398,3 +398,9 @@ def sparse_paired_euclidean_distances():
 def sparse_paired_manhattan_distances():
     x, y = thin(200000, 5_000, 50, 5)[0][:100000], thin(200000, 5_000, 50, 5)[0][100000:]
     return lambda: metrics.pairwise.paired_manhattan_distances(x, y)
+
+
+@case("100000 by 100000 rows, 5000 columns, 50 values a row", features=['metrics.pairwise.paired_cosine_distances'], tolerance=1e-09)
+def sparse_paired_cosine_distances():
+    x, y = thin(200000, 5_000, 50, 5)[0][:100000], thin(200000, 5_000, 50, 5)[0][100000:]
+    return lambda: metrics.pairwise.paired_cosine_distances(x, y)

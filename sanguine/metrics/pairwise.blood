@@ -178,7 +178,7 @@ pub fn paired_manhattan_distances<X: sanguine.Table, Y: sanguine.Table>(x: X, y:
 
 /// Cosine distance from each row of `x` to the same row of `y`.
 /// sklearn: metrics.pairwise.paired_cosine_distances
-pub fn paired_cosine_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn paired_cosine_distances<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
     paired_distances(x, y, .Cosine)?
 }
 
