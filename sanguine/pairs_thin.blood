@@ -1,0 +1,94 @@
+/// Products and distances between rows that are mostly zeros.
+namespace sanguine.pairs
+
+/// Rows that can be found by column. A row is only compared with those that share a column with it, so
+/// zeros cost nothing.
+pub struct Thin {
+    pub rows: sanguine.Sparse
+    /// Row j holds the values of column j.
+    priv columns: sanguine.Sparse
+    /// Squared length of every row.
+    pub squares: Vec<f64>
+    /// Sum of the absolute values of every row.
+    priv sizes: Vec<f64>
+}
+
+pub fn Thin.new(rows: sanguine.Sparse) -> Thin {
+    Thin { rows: rows.clone(), columns: rows.transpose(), squares: [sanguine.kernel.dot(rows.row_values(i), rows.row_values(i)) for i in 0..rows.rows], sizes: [total(rows.row_values(i)) for i in 0..rows.rows] }
+}
+
+priv fn total(xs: [f64]) -> f64 { sanguine.kernel.sum_pairs(xs, xs, []) { v, _ => sanguine.kernel.magnitude(v) } }
+
+/// Adds `term(a, b)` for every column that both row `i` of `x` and row `k` have a value in to `out[k]`.
+@inline(always)
+priv fn Thin.meet<X: sanguine.Table>(t: Thin, x: X, i: u64, mut out: [f64], term: (f64, f64) -> f64) {
+    let (values, places) = (x.values_at(i), x.places_at(i))
+    for k in 0..values.len() {
+        let a = values[k]
+        if a == 0.0 { continue }
+        let j = if places is .Some(at) { at[k] } else { k }
+        for at in t.columns.starts[j]..t.columns.starts[j + 1] { out[t.columns.places[at]] += term(a, t.columns.values[at]) }
+    }
+}
+
+/// Writes the product of row `i` of `x` with every row to `out`.
+pub fn Thin.products<X: sanguine.Table>(t: Thin, x: X, i: u64, mut out: [f64]) requires out.len() == t.rows.rows {
+    for v in mut out { v = 0.0 }
+    t.meet(x, i, mut out) { a, b => a * b }
+}
+
+/// Writes the squared distance of row `i` of `x` to every row to `out`.
+pub fn Thin.gaps<X: sanguine.Table>(t: Thin, x: X, i: u64, mut out: [f64]) requires out.len() == t.rows.rows {
+    t.products(x, i, mut out)
+    let own = sanguine.kernel.dot(x.values_at(i), x.values_at(i))
+    let room: Vec<f64> = []
+    for k in 0..out.len() {
+        let size = own + t.squares[k]
+        let square = size - 2.0 * out[k]
+        // So close that the products lost their digits.
+        if square < 1e-6 * size {
+            if room.is_empty() { room = Vec.filled(x.width(), 0.0) }
+            square = t.exact(x, i, k, mut room)
+        }
+        out[k] = square
+    }
+}
+
+/// The squared distance between row `i` of `x` and row `k`. `room` holds zeros before and after.
+priv fn Thin.exact<X: sanguine.Table>(t: Thin, x: X, i: u64, k: u64, mut room: [f64]) -> f64 {
+    x.add_row(i, 1.0, mut room)
+    t.rows.add_row(k, -1.0, mut room)
+    let sum: f64 = 0.0
+    if x.places_at(i) is .Some(places) {
+        // A column that both rows have is zero by the time it comes up again.
+        for j in places {
+            sum += room[j] * room[j]
+            room[j] = 0.0
+        }
+        for j in t.rows.row_places(k) {
+            sum += room[j] * room[j]
+            room[j] = 0.0
+        }
+    } else {
+        sum = sanguine.kernel.dot(room, room)
+        for v in mut room { v = 0.0 }
+    }
+    sum
+}
+
+/// Writes the sum of the absolute differences between row `i` of `x` and every row to `out`.
+pub fn Thin.steps<X: sanguine.Table>(t: Thin, x: X, i: u64, mut out: [f64]) requires out.len() == t.rows.rows {
+    let own = total(x.values_at(i))
+    for k in 0..out.len() { out[k] = own + t.sizes[k] }
+    t.meet(x, i, mut out) { a, b => (a - b).abs() - a.abs() - b.abs() }
+    for v in mut out { v = std.f64.max(v, 0.0) }
+}
+
+/// Rows `start..start + count` with their zeros.
+pub fn whole_rows<X: sanguine.Table>(x: X, start: u64, count: u64) -> Vec<f64> {
+    let cols = x.width()
+    if x.full() { return x.stored()[start * cols..][..count * cols].to_vec() }
+    let out: Vec<f64> = Vec.filled(count * cols, 0.0)
+    for i in 0..count { x.add_row(start + i, 1.0, mut out[i * cols..][..cols]) }
+    out
+}

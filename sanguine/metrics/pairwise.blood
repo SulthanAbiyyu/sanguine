@@ -3,8 +3,8 @@
 namespace sanguine.metrics
 
 /// Fills `out` with the distances from the rows of `x`, starting at row `start`.
-priv fn measure_rows(reference: sanguine.distance.Reference, x: sanguine.Matrix, start: u64, mut out: [f64]) needs { std.tasks.Tasks } {
-    let rows = sanguine.parallel.block_rows(x.cols * reference.rows)
+priv fn measure_rows<X: sanguine.Table>(reference: sanguine.distance.Reference, x: X, start: u64, mut out: [f64]) needs { std.tasks.Tasks } {
+    let rows = sanguine.parallel.block_rows(reference.row_work())
     std.tasks.par_for_chunks_mut(mut out, rows * reference.rows) { index, mut block =>
         let first = index * rows
         reference.measure(x, start + first, block.len() / reference.rows, mut block)
@@ -13,10 +13,10 @@ priv fn measure_rows(reference: sanguine.distance.Reference, x: sanguine.Matrix,
 
 /// Row `i`, column `j` holds the distance from row `i` of `x` to row `j` of `y`.
 /// sklearn: metrics.pairwise_distances
-pub fn pairwise_distances(x: sanguine.Matrix, y: sanguine.Matrix, metric: sanguine.distance.Metric) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn pairwise_distances<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y, metric: sanguine.distance.Metric) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     let reference = sanguine.distance.Reference.new(y, metric)?
     reference.check(x)?
-    let out = sanguine.Matrix.zeros(x.rows, y.rows)
+    let out = sanguine.Matrix.zeros(x.height(), y.height())
     measure_rows(reference, x, 0, mut out.data)
     out
 }

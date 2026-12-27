@@ -1,0 +1,37 @@
+namespace sanguine.metrics
+
+/// Two of three values are zero. Row 3 has no other values, and row 5 is the same in every table.
+fn gappy(rows: u64, seed: u64) -> sanguine.Matrix {
+    let r = sanguine.random.State.seeded(seed)
+    let (chance, size) = (r.units(rows * 7), r.units(rows * 7))
+    sanguine.Matrix { rows, cols: 7, data: [if k / 7 == 3 { 0.0 } else if k / 7 == 5 { (k % 3).to_f64() } else if chance[k] < 0.35 { 2.0 * size[k] - 0.7 } else { 0.0 } for k in 0..rows * 7] }
+}
+
+fn sanguine.Matrix.columns_only(x: sanguine.Matrix, count: u64) -> sanguine.Matrix { x.pick_columns([j for j in 0..count]) }
+
+fn same(whole: [f64], others: Vec<Vec<f64>>) -> bool {
+    for own in others {
+        if own.len() != whole.len() { return false }
+        for k in 0..own.len() { if !((own[k] - whole[k]).abs() <= 1e-12) { return false } }
+    }
+    true
+}
+
+test "pairwise_distances learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        assert same(pairwise_distances(x, y, .Euclidean)?.data, [pairwise_distances(a, b, .Euclidean)?.data, pairwise_distances(a, y, .Euclidean)?.data, pairwise_distances(x, b, .Euclidean)?.data])
+        assert (try pairwise_distances(a, gappy(4, 1).columns_only(3), .Euclidean)).is_err()
+        assert same(pairwise_distances(x, y, .SquaredEuclidean)?.data, [pairwise_distances(a, b, .SquaredEuclidean)?.data, pairwise_distances(a, y, .SquaredEuclidean)?.data, pairwise_distances(x, b, .SquaredEuclidean)?.data])
+        assert (try pairwise_distances(a, gappy(4, 1).columns_only(3), .SquaredEuclidean)).is_err()
+        assert same(pairwise_distances(x, y, .Manhattan)?.data, [pairwise_distances(a, b, .Manhattan)?.data, pairwise_distances(a, y, .Manhattan)?.data, pairwise_distances(x, b, .Manhattan)?.data])
+        assert (try pairwise_distances(a, gappy(4, 1).columns_only(3), .Manhattan)).is_err()
+        assert same(pairwise_distances(x, y, .Cosine)?.data, [pairwise_distances(a, b, .Cosine)?.data, pairwise_distances(a, y, .Cosine)?.data, pairwise_distances(x, b, .Cosine)?.data])
+        assert (try pairwise_distances(a, gappy(4, 1).columns_only(3), .Cosine)).is_err()
+        assert same(pairwise_distances(x, y, .Chebyshev)?.data, [pairwise_distances(a, b, .Chebyshev)?.data, pairwise_distances(a, y, .Chebyshev)?.data, pairwise_distances(x, b, .Chebyshev)?.data])
+        assert (try pairwise_distances(a, gappy(4, 1).columns_only(3), .Chebyshev)).is_err()
+        assert same(pairwise_distances(x, y, .Minkowski(3.0))?.data, [pairwise_distances(a, b, .Minkowski(3.0))?.data, pairwise_distances(a, y, .Minkowski(3.0))?.data, pairwise_distances(x, b, .Minkowski(3.0))?.data])
+        assert (try pairwise_distances(a, gappy(4, 1).columns_only(3), .Minkowski(3.0))).is_err()
+    }
+}

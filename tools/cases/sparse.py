@@ -4,6 +4,7 @@ from scipy.sparse import csr_matrix
 from sklearn import linear_model, naive_bayes
 from sklearn import feature_selection
 from sklearn import preprocessing
+from sklearn import metrics
 
 from cases import case
 
@@ -336,3 +337,9 @@ def sparse_QuantileTransformer():
 def sparse_PolynomialFeatures():
     x, _ = thin(20_000, 1_000, 20, 5)
     return lambda: preprocessing.PolynomialFeatures().fit(x).transform(x).data
+
+
+@case("1000 by 1000 rows, 5000 columns, 50 values a row", features=['metrics.pairwise_distances'], tolerance=1e-09)
+def sparse_pairwise_distances():
+    x, y = thin(2000, 5_000, 50, 5)[0][:1000], thin(2000, 5_000, 50, 5)[0][1000:]
+    return lambda: metrics.pairwise_distances(x, y, metric="manhattan")
