@@ -281,3 +281,9 @@ def sparse_SelectKBest():
 def sparse_SelectFpr():
     x, y = thin(50_000, 5_000, 50, 5)
     return lambda: feature_selection.SelectFpr(feature_selection.f_classif, alpha=0.3).fit(x, y).transform(x).data
+
+
+@case("50000 rows, 5000 columns, 50 values a row", features=['feature_selection.SelectFdr'], tolerance=1e-09)
+def sparse_SelectFdr():
+    x, y = thin(50_000, 5_000, 50, 5)
+    return lambda: feature_selection.SelectFdr(feature_selection.f_classif, alpha=0.9).fit(x, y).transform(x).data
