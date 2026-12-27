@@ -176,3 +176,9 @@ def sparse_Perceptron():
 def sparse_SGDOneClassSVM():
     x, y = thin(20_000, 5_000, 50, 5)
     return lambda: linear_model.SGDOneClassSVM(max_iter=20, tol=None, random_state=0).fit(x).decision_function(x)
+
+
+@case("5000 rows, 200 columns, 20 values a row", features=['linear_model.HuberRegressor'], tolerance=0.001)
+def sparse_HuberRegressor():
+    x, y = thin_line(5_000, 200, 20)
+    return lambda: linear_model.HuberRegressor(tol=1e-7, max_iter=10000).fit(x, y).predict(x)

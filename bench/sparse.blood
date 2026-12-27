@@ -203,3 +203,10 @@ fn sparse_SGDOneClassSVM(mut c: Case) fails { sanguine.Error } {
  m.fit(x, [])?
  m.decision_function(x)? }?
 }
+
+fn sparse_HuberRegressor(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(5_000, 200, 20)
+    c.run() { let m = sanguine.linear_model.HuberRegressor { tolerance: 1e-7 }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}

@@ -17,16 +17,16 @@ priv struct Band {
 }
 
 /// Sorts the rows again, for a line that misses each target by `rest` and a band this wide.
-priv fn Band.update(mut b: Band, x: sanguine.Matrix, y: [f64], weights: [f64], rest: [f64], width: f64) needs { sanguine.linalg.Products } {
-    let wide = x.cols + 2
+priv fn Band.update<X: sanguine.Table>(mut b: Band, x: X, y: [f64], weights: [f64], rest: [f64], width: f64) needs { sanguine.linalg.Products } {
+    let wide = x.width() + 2
     let (gone, back): (Vec<f64>, Vec<f64>) = ([], [])
     let z: Vec<f64> = Vec.filled(wide, 1.0)
-    for i in 0..x.rows {
+    for i in 0..x.height() {
         let side = if rest[i] > width { 1.0 } else if rest[i] < -width { -1.0 } else { 0.0 }
         let old = b.sides[i]
         if side == old { continue }
-        let row = x.row(i)
-        for j in 0..x.cols { z[j] = row[j] - b.center[j] }
+        let row = sanguine.whole_row(x, i)
+        for j in 0..row.len() { z[j] = row[j] - b.center[j] }
         z[wide - 1] = y[i] - b.level
         let weight = if weights.is_empty() { 1.0 } else { weights[i] }
         sanguine.kernel.add_scaled(mut b.pull, weight * (side - old), z)
@@ -73,16 +73,16 @@ pub struct HuberRegressor {
 
 /// Newton's method on the line and the scale together. A round costs little, because only the rows that
 /// change sides are summed again.
-pub fn HuberRegressor.fit(mut m: HuberRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn HuberRegressor.fit<X: sanguine.Table>(mut m: HuberRegressor, x: X, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     if !(m.epsilon >= 1.0) { fail .InvalidParameter { name: "epsilon" } }
     if !(m.alpha >= 0.0) { fail .InvalidParameter { name: "alpha" } }
-    if x.cols == 0 { fail .Empty }
+    if x.width() == 0 { fail .Empty }
     let moments = measure(x, [y.to_vec()], weights, m.fit_intercept)?
-    let p = x.cols
+    let p = x.width()
     let wide = p + 2
-    let total = sanguine.kernel.total_weight(x.rows, weights)
+    let total = sanguine.kernel.total_weight(x.height(), weights)
     let level = moments.y_mean[0]
-    let band = Band { table: Vec.filled(wide * wide, 0.0), sides: Vec.filled(x.rows, 0.0), pull: Vec.filled(wide, 0.0), outside: 0.0, center: moments.x_mean.clone(), level }
+    let band = Band { table: Vec.filled(wide * wide, 0.0), sides: Vec.filled(x.height(), 0.0), pull: Vec.filled(wide, 0.0), outside: 0.0, center: moments.x_mean.clone(), level }
     for a in 0..p {
         for b in 0..p { band.table[a * wide + b] = moments.gram[a * p + b] }
         band.table[a * wide + p + 1] = moments.products[0][a]
@@ -90,14 +90,14 @@ pub fn HuberRegressor.fit(mut m: HuberRegressor, x: sanguine.Matrix, y: [f64], w
     }
     let (ones, ups, squares) = (0.0f64, 0.0f64, 0.0f64)
     let sums: Vec<f64> = Vec.filled(p, 0.0)
-    for i in 0..x.rows {
+    for i in 0..x.height() {
         let weight = if weights.is_empty() { 1.0 } else { weights[i] }
         ones += weight
         ups += weight * (y[i] - level)
         squares += weight * (y[i] - level) * (y[i] - level)
     }
     if !m.fit_intercept {
-        for i in 0..x.rows { sanguine.kernel.add_scaled(mut sums, if weights.is_empty() { 1.0 } else { weights[i] }, x.row(i)) }
+        for i in 0..x.height() { x.add_row(i, if weights.is_empty() { 1.0 } else { weights[i] }, mut sums) }
     }
     for a in 0..p {
         band.table[a * wide + p] = sums[a]
@@ -121,7 +121,7 @@ pub fn HuberRegressor.fit(mut m: HuberRegressor, x: sanguine.Matrix, y: [f64], w
     let least = 1e-14 * std.f64.max((squares / total).sqrt(), 1e-300)
     at[p + 1] = 1.0
     at[p + 1] = std.f64.max((band.spread(at) / total).sqrt(), least)
-    let rest: Vec<f64> = Vec.filled(x.rows, 0.0)
+    let rest: Vec<f64> = Vec.filled(x.height(), 0.0)
     miss(x, y, band, at, mut rest)
     band.update(x, y, weights, rest, m.epsilon * at[p + 1])
     let slope = band.slope(at, total, m.epsilon, m.alpha, m.fit_intercept)
@@ -157,11 +157,11 @@ pub fn HuberRegressor.fit(mut m: HuberRegressor, x: sanguine.Matrix, y: [f64], w
 }
 
 /// How much the line `at` misses each target by.
-priv fn miss(x: sanguine.Matrix, y: [f64], band: Band, at: [f64], mut rest: [f64]) {
-    let p = x.cols
+priv fn miss<X: sanguine.Table>(x: X, y: [f64], band: Band, at: [f64], mut rest: [f64]) {
+    let p = x.width()
     let base = band.level + at[p] - sanguine.kernel.dot(band.center, at[..p])
-    for i in 0..x.rows { rest[i] = y[i] - base }
-    sanguine.kernel.add_lines(mut rest, x.data, [-v for v in at[..p]])
+    for i in 0..x.height() { rest[i] = y[i] - base }
+    x.add_lines(0, [-v for v in at[..p]], mut rest)
 }
 
 /// `table . q`, where `z . q` is what the line misses the target of `z` by.
@@ -214,7 +214,7 @@ priv fn Band.curvature(b: Band, at: [f64], alpha: f64, intercept: bool) -> Vec<f
     out
 }
 
-pub fn HuberRegressor.predict(m: HuberRegressor, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
+pub fn HuberRegressor.predict<X: sanguine.Table>(m: HuberRegressor, x: X) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
 
 /// A linear model of the value that a share `quantile` of the targets stays below, with small coefficients
 /// or none. Where several lines are equally good, it may pick another one than scikit-learn.
@@ -234,27 +234,56 @@ pub struct QuantileRegressor {
 pub fn QuantileRegressor.fit(mut m: QuantileRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     if !(m.quantile > 0.0 && m.quantile < 1.0) { fail .InvalidParameter { name: "quantile" } }
     if !(m.alpha >= 0.0) { fail .InvalidParameter { name: "alpha" } }
-    if x.cols == 0 { fail .Empty }
-    sanguine.check_paired(x.rows, y.len())?
-    x.check_finite()?
+    if x.width() == 0 { fail .Empty }
+    sanguine.check_paired(x.height(), y.len())?
+    x.check()?
     if !sanguine.kernel.all_finite(y) { fail .NonFinite }
-    check_weights(x.rows, weights)?
-    let p = x.cols
+    check_weights(x.height(), weights)?
+    let (n, p) = (x.height(), x.width())
     let wide = if m.fit_intercept { p + 1 } else { p }
-    let rows = Vec.with_capacity<f64>((x.rows + 2 * p) * wide)
-    let heights = Vec.with_capacity<f64>(x.rows + 2 * p)
-    for i in 0..x.rows {
+    let penalty = m.alpha * sanguine.kernel.total_weight(n, weights)
+    let heights = Vec.with_capacity<f64>(n + 2 * p)
+    for i in 0..n {
+        let weight = if weights.is_empty() { 1.0 } else { weights[i] }
+        if weight > 0.0 { heights.push(y[i] * weight) }
+    }
+    if penalty > 0.0 { for _ in 0..2 * p { heights.push(0.0) } }
+    if !x.full() {
+        let all = sanguine.Sparse { rows: heights.len(), cols: wide, starts: [0], places: [], values: [] }
+        for i in 0..n {
+            let weight = if weights.is_empty() { 1.0 } else { weights[i] }
+            if weight == 0.0 { continue }
+            if x.places_at(i) is .Some(places) { for j in places { all.places.push(j) } }
+            for v in x.values_at(i) { all.values.push(v * weight) }
+            if m.fit_intercept {
+                all.places.push(p)
+                all.values.push(weight)
+            }
+            all.starts.push(all.places.len())
+        }
+        if penalty > 0.0 {
+            for j in 0..2 * p {
+                all.places.push(j / 2)
+                all.values.push(if j % 2 == 0 { penalty } else { -penalty })
+                all.starts.push(all.places.len())
+            }
+        }
+        let (found, rounds) = split(all, heights, m.quantile)?
+        m.coef = found[..p].to_vec()
+        m.intercept = if m.fit_intercept { found[p] } else { 0.0 }
+        m.rounds = rounds
+        return
+    }
+    let rows = Vec.with_capacity<f64>(heights.len() * wide)
+    for i in 0..n {
         let weight = if weights.is_empty() { 1.0 } else { weights[i] }
         if weight == 0.0 { continue }
-        for v in x.row(i) { rows.push(v * weight) }
+        for v in x.values_at(i) { rows.push(v * weight) }
         if m.fit_intercept { rows.push(weight) }
-        heights.push(y[i] * weight)
     }
-    let penalty = m.alpha * sanguine.kernel.total_weight(x.rows, weights)
     if penalty > 0.0 {
         for j in 0..2 * p {
             for k in 0..wide { rows.push(if k != j / 2 { 0.0 } else if j % 2 == 0 { penalty } else { -penalty }) }
-            heights.push(0.0)
         }
     }
     let (found, rounds) = split(sanguine.Matrix { rows: heights.len(), cols: wide, data: rows }, heights, m.quantile)?
@@ -266,12 +295,12 @@ pub fn QuantileRegressor.fit(mut m: QuantileRegressor, x: sanguine.Matrix, y: [f
 /// `coef` with the least total loss, where the loss of a row is `share` times what it is above the line, or
 /// `1 - share` times what it is below. An interior point method: every row has a place between 0, below the
 /// line, and 1, above it, that a pair of slacks pushes to one of the ends.
-priv fn split(x: sanguine.Matrix, y: [f64], share: f64) -> (Vec<f64>, u64) needs { sanguine.linalg.Products } fails { sanguine.Error } {
-    let (n, p) = (x.rows, x.cols)
+priv fn split<X: sanguine.Table>(x: X, y: [f64], share: f64) -> (Vec<f64>, u64) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (n, p) = (x.height(), x.width())
     let ones: Vec<f64> = Vec.filled(n, 1.0)
     let coef = weigh(x, ones)?.along(x, y)
     let rest = y.to_vec()
-    sanguine.kernel.add_lines(mut rest, x.data, [-v for v in coef])
+    x.add_lines(0, [-v for v in coef], mut rest)
     let size: f64 = 0.0
     for r in rest { size += r.abs() / n.to_f64() }
     if size == 0.0 { return (coef, 0) }
@@ -352,15 +381,15 @@ priv fn split(x: sanguine.Matrix, y: [f64], share: f64) -> (Vec<f64>, u64) needs
 priv fn reach(at: f64, step: f64, room: f64) -> f64 { if step < 0.0 { -at / step } else if step > 0.0 { room / step } else { std.f64.INFINITY } }
 
 /// `step = sizes (pull - x . way)`
-priv fn advance(x: sanguine.Matrix, way: [f64], sizes: [f64], pull: [f64], mut step: [f64]) {
+priv fn advance<X: sanguine.Table>(x: X, way: [f64], sizes: [f64], pull: [f64], mut step: [f64]) {
     std.slice.copy_from(mut step, pull)
-    sanguine.kernel.add_lines(mut step, x.data, [-v for v in way])
-    for i in 0..x.rows { step[i] = step[i] * sizes[i] }
+    x.add_lines(0, [-v for v in way], mut step)
+    for i in 0..x.height() { step[i] = step[i] * sizes[i] }
 }
 
-priv fn loss(x: sanguine.Matrix, y: [f64], coef: [f64], share: f64) -> f64 {
+priv fn loss<X: sanguine.Table>(x: X, y: [f64], coef: [f64], share: f64) -> f64 {
     let rest = y.to_vec()
-    sanguine.kernel.add_lines(mut rest, x.data, [-v for v in coef])
+    x.add_lines(0, [-v for v in coef], mut rest)
     let out: f64 = 0.0
     for r in rest { out += if r > 0.0 { share * r } else { (share - 1.0) * r } }
     out
@@ -369,29 +398,30 @@ priv fn loss(x: sanguine.Matrix, y: [f64], coef: [f64], share: f64) -> f64 {
 /// Factors `x^T diag(sizes) x`.
 priv struct Weighed { factor: sanguine.linalg.Cholesky }
 
-priv fn weigh(x: sanguine.Matrix, sizes: [f64]) -> Weighed needs { sanguine.linalg.Products } fails { sanguine.Error } {
+priv fn weigh<X: sanguine.Table>(x: X, sizes: [f64]) -> Weighed needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let gram = measure(x, [], sizes, false)?.gram
     let trace: f64 = 0.0
-    for j in 0..x.cols { trace += gram[j * x.cols + j] }
-    for j in 0..x.cols { gram[j * x.cols + j] += 1e-15 * trace + std.f64.MIN_POSITIVE }
-    Weighed { factor: sanguine.linalg.Cholesky.new(gram, x.cols)? }
+    for j in 0..x.width() { trace += gram[j * x.width() + j] }
+    for j in 0..x.width() { gram[j * x.width() + j] += 1e-15 * trace + std.f64.MIN_POSITIVE }
+    Weighed { factor: sanguine.linalg.Cholesky.new(gram, x.width())? }
 }
 
-priv fn Weighed.along(m: Weighed, x: sanguine.Matrix, right: [f64]) -> Vec<f64> {
-    let out = sanguine.linalg.times_flipped(x, right)
+priv fn Weighed.along<X: sanguine.Table>(m: Weighed, x: X, right: [f64]) -> Vec<f64> {
+    let out: Vec<f64> = Vec.filled(x.width(), 0.0)
+    x.gather(0, right, mut out)
     m.factor.solve(mut out)
     out
 }
 
 /// The line through the rows furthest from both ends that do not depend on each other.
-priv fn corner(x: sanguine.Matrix, y: [f64], place: [f64]) -> Option<Vec<f64>> needs { sanguine.linalg.Products } {
-    let p = x.cols
+priv fn corner<X: sanguine.Table>(x: X, y: [f64], place: [f64]) -> Option<Vec<f64>> needs { sanguine.linalg.Products } {
+    let p = x.width()
     let order = sanguine.stats.argsort([-std.f64.min(v, 1.0 - v) for v in place])
     let basis: Vec<Vec<f64>> = []
     let (rows, heights): (Vec<f64>, Vec<f64>) = ([], [])
     for i in order {
         if basis.len() == p { break }
-        let left = x.row(i).to_vec()
+        let left = sanguine.whole_row(x, i)
         let size = sanguine.kernel.dot(left, left)
         // Twice, because the first pass leaves rounding errors.
         for _ in 0u64..2 {
@@ -403,7 +433,7 @@ priv fn corner(x: sanguine.Matrix, y: [f64], place: [f64]) -> Option<Vec<f64>> n
         let now = sanguine.kernel.dot(left, left)
         if !(now > 1e-16 * size) { continue }
         basis.push([v / now.sqrt() for v in left])
-        for v in x.row(i) { rows.push(v) }
+        for v in sanguine.whole_row(x, i) { rows.push(v) }
         heights.push(y[i])
     }
     if basis.len() < p { return .None }
@@ -446,13 +476,13 @@ pub struct RANSACRegressor {
 }
 
 pub fn RANSACRegressor.fit(mut m: RANSACRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
-    sanguine.check_paired(x.rows, y.len())?
-    if x.rows == 0 || x.cols == 0 { fail .Empty }
-    x.check_finite()?
+    sanguine.check_paired(x.height(), y.len())?
+    if x.height() == 0 || x.width() == 0 { fail .Empty }
+    x.check()?
     if !sanguine.kernel.all_finite(y) { fail .NonFinite }
-    check_weights(x.rows, weights)?
-    let size = if m.sample == 0 { x.cols + 1 } else { m.sample }
-    if size > x.rows { fail .InvalidParameter { name: "sample" } }
+    check_weights(x.height(), weights)?
+    let size = if m.sample == 0 { x.width() + 1 } else { m.sample }
+    if size > x.height() { fail .InvalidParameter { name: "sample" } }
     if !(m.stop_probability >= 0.0 && m.stop_probability <= 1.0) { fail .InvalidParameter { name: "stop_probability" } }
     let limit = m.threshold
     if limit.is_nan() {
@@ -468,13 +498,13 @@ pub fn RANSACRegressor.fit(mut m: RANSACRegressor, x: sanguine.Matrix, y: [f64],
     while m.trials.to_f64() < trials {
         m.trials += 1
         if m.skipped > m.max_skips { break }
-        let rows = sanguine.utils.draw(mut r, x.rows, size)?
+        let rows = sanguine.utils.draw(mut r, x.height(), size)?
         let (part, part_y, part_weights) = pick_rows(x, y, weights, rows)
         let model = LinearRegression {}
         model.fit(part, part_y, part_weights)?
         let rest = y.to_vec()
         for v in mut rest { v = v - model.intercept }
-        sanguine.kernel.add_lines(mut rest, x.data, [-v for v in model.coef])
+        x.add_lines(0, [-v for v in model.coef], mut rest)
         let agree: u64 = 0
         for v in rest {
             let loss = if m.loss == .Absolute { v.abs() } else { v * v }
@@ -484,14 +514,14 @@ pub fn RANSACRegressor.fit(mut m: RANSACRegressor, x: sanguine.Matrix, y: [f64],
             m.skipped += 1
             continue
         }
-        let near = [i for i in 0..x.rows if (if m.loss == .Absolute { rest[i].abs() } else { rest[i] * rest[i] }) <= limit]
-        let (_, near_y, near_weights) = pick_rows(sanguine.Matrix.zeros(x.rows, 0), y, weights, near)
+        let near = [i for i in 0..x.height() if (if m.loss == .Absolute { rest[i].abs() } else { rest[i] * rest[i] }) <= limit]
+        let (_, near_y, near_weights) = pick_rows(sanguine.Matrix.zeros(x.height(), 0), y, weights, near)
         let score = sanguine.metrics.r2_score(near_y, [y[i] - rest[i] for i in near], near_weights)?
         if agree == most && score < best_score { continue }
         most = agree
         best_score = score
         best_rows = near
-        trials = std.f64.min(trials, enough(most.to_f64() / x.rows.to_f64(), size, m.stop_probability))
+        trials = std.f64.min(trials, enough(most.to_f64() / x.height().to_f64(), size, m.stop_probability))
         if most >= m.stop_count || score >= m.stop_score { break }
     }
     // No line had two rows that agree with it.
@@ -499,7 +529,7 @@ pub fn RANSACRegressor.fit(mut m: RANSACRegressor, x: sanguine.Matrix, y: [f64],
     let (part, part_y, part_weights) = pick_rows(x, y, weights, best_rows)
     m.best = LinearRegression {}
     m.best.fit(part, part_y, part_weights)?
-    m.inliers = Vec.filled(x.rows, false)
+    m.inliers = Vec.filled(x.height(), false)
     for i in best_rows { m.inliers[i] = true }
 }
 

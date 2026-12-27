@@ -167,3 +167,11 @@ pub fn row_dot<X: Table>(x: X, i: u64, w: [f64]) -> f64 {
         .None => kernel.dot(x.values_at(i), w)
     }
 }
+
+/// Row `i` with its zeros.
+pub fn whole_row<X: Table>(x: X, i: u64) -> Vec<f64> {
+    if x.full() { return x.values_at(i).to_vec() }
+    let out: Vec<f64> = Vec.filled(x.width(), 0.0)
+    x.add_row(i, 1.0, mut out)
+    out
+}
