@@ -189,3 +189,10 @@ fn sparse_SGDClassifier(mut c: Case) needs { std.tasks.Tasks, sanguine.linalg.Pr
  m.fit(x, y, [])?
  m.decision_function(x)?.data.clone() }?
 }
+
+fn sparse_Perceptron(mut c: Case) needs { std.tasks.Tasks, sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.linear_model.Perceptron { steps: sanguine.linear_model.Steps { pace: .Constant, start: 1.0, max_rounds: 20, tolerance: -std.f64.INFINITY } }
+ m.fit(x, y, [])?
+ m.model.decision_function(x)?.data.clone() }?
+}

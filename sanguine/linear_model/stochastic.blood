@@ -622,19 +622,19 @@ priv fn Perceptron.blank(m: Perceptron) -> SGDClassifier {
     SGDClassifier { loss: .Hinge(0.0), penalty: m.penalty, alpha: m.alpha, fit_intercept: m.fit_intercept, class_weight: m.class_weight.clone(), steps: m.steps.copied(), seed: m.seed }
 }
 
-pub fn Perceptron.fit(mut m: Perceptron, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn Perceptron.fit<X: sanguine.Table>(mut m: Perceptron, x: X, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
     m.model = m.blank()
     m.model.fit(x, y, weights)?
 }
 
 /// Learns from more rows, once each. `classes` holds all classes there will ever be, and counts only the
 /// first time.
-pub fn Perceptron.partial_fit(mut m: Perceptron, x: sanguine.Matrix, y: [f64], weights: [f64], classes: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn Perceptron.partial_fit<X: sanguine.Table>(mut m: Perceptron, x: X, y: [f64], weights: [f64], classes: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
     if m.model.walks.is_empty() { m.model = m.blank() }
     m.model.partial_fit(x, y, weights, classes)?
 }
 
-pub fn Perceptron.predict(m: Perceptron, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } { m.model.predict(x)? }
+pub fn Perceptron.predict<X: sanguine.Table>(m: Perceptron, x: X) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } { m.model.predict(x)? }
 
 /// Finds rows unlike the rest: a plane that keeps most rows on one side, as far from zero as it can.
 /// sklearn: linear_model.SGDOneClassSVM

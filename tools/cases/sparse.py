@@ -164,3 +164,9 @@ def sparse_SGDRegressor():
 def sparse_SGDClassifier():
     x, y = thin(20_000, 5_000, 50, 5)
     return lambda: linear_model.SGDClassifier(max_iter=20, tol=None, random_state=0).fit(x, y).decision_function(x)
+
+
+@case("20000 rows, 5000 columns, 50 values a row, 5 classes, 20 rounds", features=['linear_model.Perceptron'], tolerance=1e-06)
+def sparse_Perceptron():
+    x, y = thin(20_000, 5_000, 50, 5)
+    return lambda: linear_model.Perceptron(max_iter=20, tol=None, random_state=0).fit(x, y).decision_function(x)
