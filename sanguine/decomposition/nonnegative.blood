@@ -51,6 +51,7 @@ priv struct Halves {
 }
 
 priv fn starting_parts<X: sanguine.Table>(x: X, count: u64, start: NmfStart, seed: u64) -> Halves needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if count == 0 { fail .InvalidParameter { name: "count" } }
     let fits = count <= std.num.min(x.height(), x.width())
     if start == .Random || (start == .Auto && !fits) {
         let size = (level_of(x) / count.to_f64()).sqrt()
@@ -82,6 +83,30 @@ priv fn starting_parts<X: sanguine.Table>(x: X, count: u64, start: NmfStart, see
     fill_gaps(mut out.h.data, start, mean, mut r)
     out.h = out.h.transpose()
     out
+}
+
+/// The parts that the caller gave, or `None` without any.
+priv fn given_parts<X: sanguine.Table>(x: X, count: Option<u64>, w: sanguine.Matrix, h: sanguine.Matrix) -> Option<Halves> fails { sanguine.Error } {
+    if w.rows == 0 && h.rows == 0 { return .None }
+    let k = count.unwrap_or(h.rows)
+    sanguine.check_paired(k, h.rows)?
+    sanguine.check_paired(x.width(), h.cols)?
+    sanguine.check_paired(x.height(), w.rows)?
+    sanguine.check_paired(k, w.cols)?
+    if !can_start(w)? { fail .InvalidParameter { name: "first_w" } }
+    if !can_start(h)? { fail .InvalidParameter { name: "first_h" } }
+    .Some(Halves { w: w.clone(), h: h.transpose() })
+}
+
+/// Whether nothing is below zero and something is above.
+priv fn can_start(part: sanguine.Matrix) -> bool fails { sanguine.Error } {
+    part.check_finite()?
+    let most: f64 = 0.0
+    for v in part.data {
+        if v < 0.0 { return false }
+        most = most.max(v)
+    }
+    most > 0.0
 }
 
 priv fn half_length(xs: [f64], sign: f64) -> f64 {
@@ -405,6 +430,10 @@ pub struct NMF {
     /// How many parts, or `None` for as many as there are columns.
     pub count: Option<u64> = .None
     pub start: NmfStart = .Auto
+    /// Parts to begin with instead of `start`, one per row. Needs `first_w` too.
+    pub first_h: sanguine.Matrix = sanguine.Matrix {}
+    /// How much of each part is in every row to begin with.
+    pub first_w: sanguine.Matrix = sanguine.Matrix {}
     pub solver: NmfSolver = .Descent
     /// What the parts minimize: 2 for squared differences, 1 for Kullback-Leibler, 0 for Itakura-Saito, or
     /// any number between and beyond.
@@ -446,11 +475,12 @@ priv fn factorize<X: sanguine.Table>(m: NMF, x: X, known: Option<sanguine.Matrix
     let descends = m.solver is .Descent
     if descends && m.beta != 2.0 { fail .InvalidParameter { name: "beta" } }
     check_parts(x, m.beta, m.l1_ratio)?
-    let count = m.count.unwrap_or(x.width())
-    if count == 0 { fail .InvalidParameter { name: "count" } }
     let learns = known.is_none()
     let halves = match known {
-        .None => starting_parts(x, count, m.start, m.seed)?
+        .None => match given_parts(x, m.count, m.first_w, m.first_h)? {
+            .Some(given) => given
+            .None => starting_parts(x, m.count.unwrap_or(x.width()), m.start, m.seed)?
+        }
         .Some(h) => {
             if h.cols != x.width() { fail .Shape { expected: h.cols, actual: x.width() } }
             let level = if descends { 0.0 } else { (level_of(x) / h.rows.to_f64()).sqrt() }
@@ -555,6 +585,10 @@ pub fn non_negative_factorization<X: sanguine.Table>(x: X, settings: NMF, known:
 pub struct MiniBatchNMF {
     pub count: Option<u64> = .None
     pub start: NmfStart = .Auto
+    /// Parts to begin with instead of `start`, one per row. Needs `first_w` too.
+    pub first_h: sanguine.Matrix = sanguine.Matrix {}
+    /// How much of each part is in every row to begin with.
+    pub first_w: sanguine.Matrix = sanguine.Matrix {}
     pub batch: u64 = 1024
     pub beta: f64 = 2.0
     /// Stops when the parts change less than this.
@@ -586,10 +620,11 @@ pub struct MiniBatchNMF {
 }
 
 priv fn MiniBatchNMF.begin<X: sanguine.Table>(mut m: MiniBatchNMF, x: X) -> Halves needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
-    let count = m.count.unwrap_or(x.width())
-    if count == 0 { fail .InvalidParameter { name: "count" } }
     if m.batch == 0 { fail .InvalidParameter { name: "batch" } }
-    let halves = starting_parts(x, count, m.start, m.seed)?
+    let halves = match given_parts(x, m.count, m.first_w, m.first_h)? {
+        .Some(given) => given
+        .None => starting_parts(x, m.count.unwrap_or(x.width()), m.start, m.seed)?
+    }
     m.over = halves.h.data.clone()
     m.under = Vec.filled(halves.h.data.len(), 1.0)
     m.kept = std.f64.pow(m.forget, std.num.min(m.batch, x.height()).to_f64() / x.height().to_f64())
