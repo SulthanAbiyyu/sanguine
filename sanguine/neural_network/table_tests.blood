@@ -37,3 +37,14 @@ test "MLPRegressor learns the same from a sparse table" {
         }
     }
 }
+
+test "BernoulliRBM learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, y) = thin_groups()
+        let (full, thin) = (BernoulliRBM { count: 6, rounds: 3 }, BernoulliRBM { count: 6, rounds: 3 })
+        full.fit(x)?
+        thin.fit(few)?
+        assert alike(full.components.data, thin.components.data) && alike(full.transform(x)?.data, thin.transform(few)?.data) && alike(full.score_samples(x)?, thin.score_samples(few)?)
+        assert full.gibbs(x)? == thin.gibbs(few)?
+    }
+}

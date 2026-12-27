@@ -758,3 +758,10 @@ def sparse_MLPClassifier():
 def sparse_MLPRegressor():
     x, y = thin(5_000, 2_000, 50, 5)
     return lambda: neural_network.MLPRegressor(hidden_layer_sizes=[50], max_iter=3, random_state=0).fit(x, y).predict(x)
+
+
+@case("2000 rows, 2000 columns, 50 values a row, between 0 and 1", features=['neural_network.BernoulliRBM'], tolerance=1e-06)
+def sparse_BernoulliRBM():
+    x, y = thin(2_000, 2_000, 50, 5)
+    x.data /= 6.0
+    return lambda: neural_network.BernoulliRBM(50, n_iter=2, random_state=0).fit_transform(x)

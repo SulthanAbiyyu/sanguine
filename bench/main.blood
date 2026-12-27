@@ -695,6 +695,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_CalibratedClassifierCV" => sparse_CalibratedClassifierCV(mut c)?
             "sparse_MLPClassifier" => sparse_MLPClassifier(mut c)?
             "sparse_MLPRegressor" => sparse_MLPRegressor(mut c)?
+            "sparse_BernoulliRBM" => sparse_BernoulliRBM(mut c)?
             "safe_mask" => safe_mask(mut c)
             "safe_indexing" => safe_indexing(mut c)
             "check_random_state" => check_random_state(mut c)

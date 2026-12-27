@@ -842,3 +842,11 @@ fn sparse_MLPRegressor(mut c: Case) needs { sanguine.linalg.Products } fails { s
  m.fit(x, y, [])?
  m.predict(x)? }?
 }
+
+fn sparse_BernoulliRBM(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, _) = thin(2_000, 2_000, 50, 5)
+    for v in mut x.values { v /= 6.0 }
+    c.run() { let m = sanguine.neural_network.BernoulliRBM { count: 50, rounds: 2 }
+ m.fit(x)?
+ m.transform(x)?.data.clone() }?
+}
