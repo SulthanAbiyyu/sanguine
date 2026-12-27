@@ -619,3 +619,9 @@ def sparse_AffinityPropagation():
 def sparse_SpectralEmbedding():
     x, _ = thin_real(2_000, 5_000, 50, 5)
     return lambda: manifold.SpectralEmbedding(affinity='rbf', gamma=0.001, random_state=0).fit(x).embedding_
+
+
+@case("2000 rows, 5000 columns, 50 values a row", features=['cluster.SpectralClustering'], tolerance=0)
+def sparse_SpectralClustering():
+    x, _ = thin_real(2_000, 5_000, 50, 5)
+    return lambda: cluster.SpectralClustering(5, gamma=0.001, random_state=0).fit(x).labels_

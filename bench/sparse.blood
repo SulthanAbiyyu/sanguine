@@ -685,3 +685,10 @@ fn sparse_SpectralEmbedding(mut c: Case) needs { sanguine.linalg.Products, std.t
  m.fit(x)?
  m.embedding.data.clone() }?
 }
+
+fn sparse_SpectralClustering(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin_real(2_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.cluster.SpectralClustering { count: 5, affinity: .Kernel(.Rbf(.Some(0.001))) }
+ m.fit(x)?
+ m.labels.clone() }?
+}

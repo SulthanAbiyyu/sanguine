@@ -124,3 +124,15 @@ test "AffinityPropagation learns the same from a sparse table" {
         assert full.labels == thin.labels && full.chosen == thin.chosen && near_all(full.centers.data, thin.centers.data) && full.predict(x)? == thin.predict(few)?
     }
 }
+
+test "SpectralClustering learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, weights) = sparse_lumps()
+        for (affinity, naming) in [(sanguine.manifold.Affinity.Kernel(.Rbf(.Some(0.05))), Naming.Means), (.Neighbors(15), .Corners)] {
+            let (full, thin) = (SpectralClustering { count: 4, affinity: affinity.clone(), naming }, SpectralClustering { count: 4, affinity, naming })
+            full.fit(x)?
+            thin.fit(few)?
+            assert full.labels == thin.labels
+        }
+    }
+}
