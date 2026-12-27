@@ -778,3 +778,10 @@ fn sparse_Isomap(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks 
  m.fit(x)?
  m.embedding.data.clone() }?
 }
+
+fn sparse_trustworthiness(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin_real(2_000, 5_000, 50, 5)
+    let r = sanguine.random.State.seeded(1)
+    let placed = sanguine.Matrix { rows: 2_000, cols: 10, data: r.units(20_000) }
+    c.run() { [sanguine.manifold.trustworthiness(x, placed, 5, .By(.Euclidean))?] }?
+}

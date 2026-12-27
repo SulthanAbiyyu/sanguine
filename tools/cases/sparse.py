@@ -703,3 +703,10 @@ def sparse_SimpleImputer():
 def sparse_Isomap():
     x, y = thin_real(1_000, 5_000, 50, 5)
     return lambda: manifold.Isomap().fit(x).embedding_
+
+
+@case("2000 rows, 5000 columns, 50 values a row", features=['manifold.trustworthiness'], tolerance=1e-10)
+def sparse_trustworthiness():
+    x, y = thin_real(2_000, 5_000, 50, 5)
+    placed = np.random.RandomState(1).uniform(size=(2_000, 10))
+    return lambda: [manifold.trustworthiness(x, placed)]

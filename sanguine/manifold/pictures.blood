@@ -4,12 +4,13 @@ namespace sanguine.manifold
 /// Whether rows that are neighbours in `placed` were close in `x` as well: 1 if so, and less the further
 /// away such rows were. `neighbors` must be less than half the number of rows.
 /// sklearn: manifold.trustworthiness
-pub fn trustworthiness(x: sanguine.Matrix, placed: sanguine.Matrix, neighbors: u64, apart: Apart) -> f64 needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
-    let (n, k) = (x.rows, neighbors)
+pub fn trustworthiness<X: sanguine.Table>(x: X, placed: sanguine.Matrix, neighbors: u64, apart: Apart) -> f64 needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (n, k) = (x.height(), neighbors)
     sanguine.check_paired(n, placed.rows)?
     if k == 0 || 2 * k >= n { fail .InvalidParameter { name: "neighbors" } }
-    if apart == .Given && x.cols != n { fail .Shape { expected: n, actual: x.cols } }
-    x.check_finite()?
+    if apart == .Given && x.width() != n { fail .Shape { expected: n, actual: x.width() } }
+    x.check()?
+    if apart == .Given && !x.full() { fail .InvalidParameter { name: "apart" } }
     let finder = sanguine.neighbors.NearestNeighbors {}
     finder.fit(placed)?
     let near = finder.kneighbors_within(k)?
@@ -18,7 +19,7 @@ pub fn trustworthiness(x: sanguine.Matrix, placed: sanguine.Matrix, neighbors: u
         .By(metric) => .Some(sanguine.distance.Reference.new(x, if metric == .Euclidean { .SquaredEuclidean } else { metric })?)
         .Given => .None
     }
-    let size = sanguine.parallel.block_rows(n * (x.cols + k))
+    let size = sanguine.parallel.block_rows(n * (x.width() + k))
     let late: Vec<f64> = Vec.filled(n, 0.0)
     std.tasks.par_for_chunks_mut(mut late, size) { index, mut block =>
         let room: Vec<f64> = Vec.filled(n, 0.0)
@@ -26,7 +27,7 @@ pub fn trustworthiness(x: sanguine.Matrix, placed: sanguine.Matrix, neighbors: u
             let i = index * size + t
             match reference {
                 .Some(r) => r.measure(x, i, 1, mut room)
-                .None => sanguine.kernel.place(mut room, x.row(i))
+                .None => sanguine.kernel.place(mut room, x.values_at(i))
             }
             room[i] = std.f64.INFINITY
             for j in near.of(i) {

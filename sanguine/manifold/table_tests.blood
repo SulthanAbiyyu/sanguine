@@ -27,3 +27,11 @@ test "Isomap learns the same from a sparse table" {
         assert (try given.fit(sanguine.Sparse.from_dense(sanguine.Matrix.zeros(9, 9)))) is .Err(_)
     }
 }
+
+test "trustworthiness learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, y) = thin_groups()
+        let placed = x.select_columns([0, 1])
+        assert trustworthiness(x, placed, 5, .By(.Euclidean))? == trustworthiness(few, placed, 5, .By(.Euclidean))?
+    }
+}
