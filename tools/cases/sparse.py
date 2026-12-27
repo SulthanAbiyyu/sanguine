@@ -802,3 +802,9 @@ def sparse_NuSVC():
 def sparse_SVR():
     x, y = thin(1_000, 5_000, 50, 5)
     return lambda: svm.SVR().fit(x, y).predict(x)
+
+
+@case("1000 rows, 5000 columns, 50 values a row", features=['svm.NuSVR'], tolerance=0.01)
+def sparse_NuSVR():
+    x, y = thin(1_000, 5_000, 50, 5)
+    return lambda: svm.NuSVR().fit(x, y).predict(x)
