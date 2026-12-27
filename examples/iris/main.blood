@@ -1,4 +1,4 @@
-/// Trains a random forest on the iris flowers. The README shows this file.
+/// Trains a random forest on the iris flowers. install.sh starts new projects with it, and the README shows it.
 namespace iris
 
 pub fn main() -> u8 fails { sanguine.Error, std.sys.IoError } {

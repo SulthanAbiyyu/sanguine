@@ -3,4 +3,3 @@
 .build/
 __pycache__/
 *.o
-examples/*/package.lock
