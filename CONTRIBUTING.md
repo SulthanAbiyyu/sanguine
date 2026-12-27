@@ -58,3 +58,5 @@ Do not edit `docs/FEATURES.md` or the files in `docs/benchmarks` by hand. The to
 ## Review and merge
 
 Nobody pushes to `main` directly. CI must pass on Linux and macOS, and every benchmark must still give scikit-learn's results. Then the maintainer, [@SulthanAbiyyu](https://github.com/SulthanAbiyyu), reviews the pull request and merges it.
+
+Your contribution gets the [MIT license](LICENSE) of the project.
