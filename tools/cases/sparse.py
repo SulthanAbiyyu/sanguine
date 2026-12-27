@@ -6,6 +6,7 @@ from sklearn import feature_selection
 from sklearn import preprocessing
 from sklearn import metrics
 from sklearn import neighbors
+from sklearn import cluster
 
 from cases import case
 
@@ -519,3 +520,9 @@ def sparse_RadiusNeighborsTransformer():
 def sparse_NearestCentroid():
     x, y = thin_real(50000, 2_000, 20, 5)
     return lambda: neighbors.NearestCentroid().fit(x, y).predict_proba(x)
+
+
+@case("50000 rows, 2000 columns, 50 values a row", features=['cluster.kmeans_plusplus'], tolerance=1e-08)
+def sparse_kmeans_plusplus():
+    x, _ = thin(50_000, 2_000, 50, 5)
+    return lambda: cluster.kmeans_plusplus(x, 20, random_state=0)[1]

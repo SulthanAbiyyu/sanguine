@@ -1,0 +1,22 @@
+namespace sanguine.cluster
+
+/// Rows around four places, with two of three values zero, and a weight for each row.
+fn sparse_lumps() -> (sanguine.Matrix, sanguine.Sparse, Vec<f64>) {
+    let r = sanguine.random.State.seeded(4)
+    let (chance, size) = (r.units(240 * 9), r.units(240 * 9))
+    let x = sanguine.Matrix { rows: 240, cols: 9, data: [if k % 9 % 4 == k / 9 % 4 { 4.0 + size[k] } else if chance[k] < 0.2 { 2.0 * size[k] - 0.5 } else { 0.0 } for k in 0u64..240 * 9] }
+    (x, sanguine.Sparse.from_dense(x), [0.5 + v for v in r.units(240)])
+}
+
+fn near_all(a: [f64], b: [f64]) -> bool {
+    if a.len() != b.len() { return false }
+    for k in 0..a.len() { if !((a[k] - b[k]).abs() <= 1e-7) { return false } }
+    true
+}
+
+test "kmeans_plusplus learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, weights) = sparse_lumps()
+        assert kmeans_plusplus(x, weights, 6, 3)? == kmeans_plusplus(few, weights, 6, 3)? && kmeans_plusplus(x, [], 1, 3)? == kmeans_plusplus(few, [], 1, 3)?
+    }
+}

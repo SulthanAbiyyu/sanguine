@@ -14,22 +14,48 @@ priv fn stretches(rows: u64) -> Vec<u64> { [t * STRETCH for t in 0..(rows + STRE
 priv fn blocks(rows: u64) -> Vec<u64> { [b for b in 0..(rows + BLOCK - 1) / BLOCK] }
 
 /// The squared length of each row.
-priv fn sizes_of(x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } {
-    let out: Vec<f64> = Vec.filled(x.rows, 0.0)
+priv fn sizes_of<X: sanguine.Table>(x: X) -> Vec<f64> needs { std.tasks.Tasks } {
+    let out: Vec<f64> = Vec.filled(x.height(), 0.0)
     std.tasks.par_for_chunks_mut(mut out, BLOCK) { b, mut block =>
-        for i in 0..block.len() { block[i] = sanguine.kernel.dot(x.row(b * BLOCK + i), x.row(b * BLOCK + i)) }
+        for i in 0..block.len() { block[i] = sanguine.kernel.dot(x.values_at(b * BLOCK + i), x.values_at(b * BLOCK + i)) }
     }
     out
 }
 
 priv fn square_between(a: [f64], b: [f64]) -> f64 requires a.len() == b.len() { sanguine.kernel.sum_pairs(a, b, []) { u, v => (u - v) * (u - v) } }
 
+/// The squared distance of row `i` to a centre whose squared length is `size`.
+priv fn gap<X: sanguine.Table>(x: X, i: u64, center: [f64], size: f64) -> f64 {
+    let row = x.values_at(i)
+    if x.places_at(i) is .Some(places) {
+        let sum = size
+        for k in 0..row.len() { sum += row[k] * (row[k] - 2.0 * center[places[k]]) }
+        return std.f64.max(sum, 0.0)
+    }
+    square_between(row, center)
+}
+
+/// `gap` for rows so close to the centre that it would lose its digits.
+priv fn small_gap<X: sanguine.Table>(x: X, i: u64, center: [f64]) -> f64 {
+    if x.full() { return square_between(x.values_at(i), center) }
+    let rest = center.to_vec()
+    x.add_row(i, -1.0, mut rest)
+    sanguine.kernel.dot(rest, rest)
+}
+
+/// These rows with their zeros.
+priv fn whole<X: sanguine.Table>(x: X, rows: [u64]) -> sanguine.Matrix {
+    let p = x.width()
+    let out = sanguine.Matrix.zeros(rows.len(), p)
+    for t in 0..rows.len() { x.add_row(rows[t], 1.0, mut out.data[t * p..][..p]) }
+    out
+}
+
 /// Equal weights when there are none. Fails unless they fit the rows of `x`.
-priv fn full_weights(x: sanguine.Matrix, weights: [f64]) -> Vec<f64> fails { sanguine.Error } {
-    if x.rows == 0 || x.cols == 0 { fail .Empty }
-    x.check_finite()?
-    if weights.is_empty() { return Vec.filled(x.rows, 1.0) }
-    sanguine.check_paired(x.rows, weights.len())?
+priv fn full_weights<X: sanguine.Table>(x: X, weights: [f64]) -> Vec<f64> fails { sanguine.Error } {
+    x.check()?
+    if weights.is_empty() { return Vec.filled(x.height(), 1.0) }
+    sanguine.check_paired(x.height(), weights.len())?
     let some = false
     for w in weights {
         if !(w >= 0.0 && w < std.f64.INFINITY) { fail .InvalidParameter { name: "weights" } }
@@ -42,15 +68,21 @@ priv fn full_weights(x: sanguine.Matrix, weights: [f64]) -> Vec<f64> fails { san
 /// Places of `count` rows that are far from each other. Draws each one among a few candidates, by their
 /// squared distance to the closest row so far, and keeps the best candidate.
 /// sklearn: cluster.kmeans_plusplus
-pub fn kmeans_plusplus(x: sanguine.Matrix, given: [f64], count: u64, seed: u64) -> Vec<u64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+pub fn kmeans_plusplus<X: sanguine.Table>(x: X, given: [f64], count: u64, seed: u64) -> Vec<u64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let weights = full_weights(x, given)?
-    if count == 0 || count > x.rows { fail .InvalidParameter { name: "count" } }
+    if count == 0 || count > x.height() { fail .InvalidParameter { name: "count" } }
     let r = sanguine.random.State.seeded(seed)
     spread_out(x, sizes_of(x), weights, count, mut r)
 }
 
-priv fn spread_out(x: sanguine.Matrix, sizes: [f64], weights: [f64], count: u64, mut r: sanguine.random.State) -> Vec<u64> needs { sanguine.linalg.Products, std.tasks.Tasks } {
-    let n = x.rows
+priv fn spread_out<X: sanguine.Table>(x: X, sizes: [f64], weights: [f64], count: u64, mut r: sanguine.random.State) -> Vec<u64> needs { sanguine.linalg.Products, std.tasks.Tasks } {
+    let n = x.height()
+    // Without zeros, the columns of each block of rows. The blocks hold whole chunks.
+    let size = std.num.max(BLOCK, ((n + 15) / 16 + CHUNK - 1) / CHUNK * CHUNK)
+    let turned = std.tasks.par_map([b for b in 0..(if x.full() { 0 } else { (n + size - 1) / size })]) { b =>
+        let rows = [i for i in b * size..std.num.min((b + 1) * size, n)]
+        x.pick_rows(rows).flipped(Vec.filled<f64>(rows.len(), 1.0))
+    }
     let trials = 2 + count.to_f64().ln().to_u64()
     let chosen: Vec<u64> = [sanguine.random.place_on(sanguine.random.ladder(weights), r.unit())]
     let far: Vec<f64> = Vec.filled(n, std.f64.INFINITY)
@@ -58,15 +90,19 @@ priv fn spread_out(x: sanguine.Matrix, sizes: [f64], weights: [f64], count: u64,
     let potential: Vec<f64> = Vec.filled(chunks, 0.0)
     let candidates = chosen.clone()
     while true {
-        let own = x.select_rows(candidates)
+        let own = whole(x, candidates)
         let own_sizes = [sizes[c] for c in candidates]
         // For each block: the new distances for every candidate, then the potential of every chunk.
         let found: Vec<Trial> = []
-        let products: Vec<f64> = Vec.filled(std.num.min(n, STRETCH) * own.rows, 0.0)
-        for start in stretches(n) {
+        if !x.full() {
+            let parts = std.tasks.par_map([b for b in 0..turned.len()]) { b => try_rows(x, sizes, weights, far, meetings(turned[b], own), b * size, b * size, turned[b].cols, own, own_sizes) }
+            for part in move parts { found.push(move part) }
+        }
+        let products: Vec<f64> = Vec.filled(if x.full() { std.num.min(n, STRETCH) * own.rows } else { 0 }, 0.0)
+        for start in stretches(if x.full() { n } else { 0 }) {
             let rows = std.num.min(STRETCH, n - start)
-            sanguine.linalg.Products.multiply(own.rows, x.cols, rows, own.data, .AsStored, x.data[start * x.cols..][..rows * x.cols], .Flipped, mut products[..rows * own.rows])
-            let parts = std.tasks.par_map(blocks(rows)) { b => try_rows(x, sizes, weights, far, products[..rows * own.rows], start, start + b * BLOCK, own, own_sizes) }
+            sanguine.linalg.Products.multiply(own.rows, x.width(), rows, own.data, .AsStored, x.stored()[start * x.width()..][..rows * x.width()], .Flipped, mut products[..rows * own.rows])
+            let parts = std.tasks.par_map(blocks(rows)) { b => try_rows(x, sizes, weights, far, products[..rows * own.rows], start, start + b * BLOCK, std.num.min(BLOCK, rows - b * BLOCK), own, own_sizes) }
             for part in move parts { found.push(move part) }
         }
         let sums: Vec<f64> = Vec.filled(candidates.len(), 0.0)
@@ -91,16 +127,27 @@ priv fn spread_out(x: sanguine.Matrix, sizes: [f64], weights: [f64], count: u64,
     chosen
 }
 
+/// The products of the rows of `own` with a block of rows that has these columns. Only looks at rows that
+/// share a column with the chosen one.
+priv fn meetings(columns: sanguine.Sparse, own: sanguine.Matrix) -> Vec<f64> {
+    let rows = columns.cols
+    let out: Vec<f64> = Vec.filled(own.rows * rows, 0.0)
+    for t in 0..own.rows {
+        for j in 0..own.cols { if own.at(t, j) != 0.0 { columns.add_row(j, own.at(t, j), mut out[t * rows..][..rows]) } }
+    }
+    out
+}
+
 priv struct Trial {
     chunks: u64
     far: Vec<f64>
     potential: Vec<f64>
 }
 
-/// What the distances to the closest centre become with each candidate, for the block of rows from `start`
+/// What the distances to the closest centre become with each candidate, for `rows` rows from `start`
 /// on. `products` holds a row for each candidate, with a column for each row of `x` from `first` on.
-priv fn try_rows(x: sanguine.Matrix, sizes: [f64], weights: [f64], far: [f64], products: [f64], first: u64, start: u64, own: sanguine.Matrix, own_sizes: [f64]) -> Trial {
-    let (rows, trials) = (std.num.min(BLOCK, x.rows - start), own.rows)
+priv fn try_rows<X: sanguine.Table>(x: X, sizes: [f64], weights: [f64], far: [f64], products: [f64], first: u64, start: u64, rows: u64, own: sanguine.Matrix, own_sizes: [f64]) -> Trial {
+    let trials = own.rows
     let chunks = (rows + CHUNK - 1) / CHUNK
     let out: Vec<f64> = Vec.filled(trials * rows, 0.0)
     let potential: Vec<f64> = Vec.filled(trials * chunks, 0.0)
@@ -116,7 +163,7 @@ priv fn try_rows(x: sanguine.Matrix, sizes: [f64], weights: [f64], far: [f64], p
                 let square = norms - two * std.simd.f64x4.load_slice(line, i)
                 // So close that the products lost their digits.
                 if std.simd.f64x4.reduce_min(square - std.simd.f64x4.splat(1e-6) * norms) < 0.0 {
-                    square = std.simd.f64x4.from_array([square_between(x.row(start + i), own.row(t)), square_between(x.row(start + i + 1), own.row(t)), square_between(x.row(start + i + 2), own.row(t)), square_between(x.row(start + i + 3), own.row(t))])
+                    square = std.simd.f64x4.from_array([small_gap(x, start + i, own.row(t)), small_gap(x, start + i + 1, own.row(t)), small_gap(x, start + i + 2, own.row(t)), small_gap(x, start + i + 3, own.row(t))])
                 }
                 square = std.simd.f64x4.min(square, std.simd.f64x4.load_slice(far, start + i))
                 std.simd.f64x4.store_slice(square, mut out, t * rows + i)
@@ -125,7 +172,7 @@ priv fn try_rows(x: sanguine.Matrix, sizes: [f64], weights: [f64], far: [f64], p
             }
             let sum = std.simd.f64x4.reduce_add(sums)
             while i < to {
-                let square = std.f64.min(square_between(x.row(start + i), own.row(t)), far[start + i])
+                let square = std.f64.min(small_gap(x, start + i, own.row(t)), far[start + i])
                 out[t * rows + i] = square
                 sum += weights[start + i] * square
                 i += 1
