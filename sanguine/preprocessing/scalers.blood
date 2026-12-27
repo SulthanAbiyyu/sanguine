@@ -5,6 +5,7 @@ namespace sanguine.preprocessing
 priv fn check_thin(x: sanguine.Sparse, cols: u64) fails { sanguine.Error } {
     if x.cols != cols { fail .Shape { expected: cols, actual: x.cols } }
     let checked = try x.check()
+    if checked is .Ok(_) { return }
     // Missing values are fine, but the other checks came before the values.
     if checked is .Err(e) { if !(e is .NonFinite) { fail e.clone() } }
     for v in x.values { if v.is_infinite() { fail .NonFinite } }
@@ -131,6 +132,13 @@ pub fn StandardScaler.partial_fit(mut m: StandardScaler, x: sanguine.Matrix, wei
             }
         }
     }
+    m.absorb(count, mean, spread, drift)
+}
+
+/// Adds what is known about more rows: per column the weight of the values, their mean, and the sums of the
+/// squared gaps to it and of the gaps themselves.
+priv fn StandardScaler.absorb(mut m: StandardScaler, count: [f64], mean: [f64], spread: [f64], drift: [f64]) {
+    let cols = count.len()
     if m.mean.is_empty() {
         m.mean = Vec.filled(cols, 0.0)
         m.variance = Vec.filled(cols, 0.0)
@@ -150,6 +158,58 @@ pub fn StandardScaler.partial_fit(mut m: StandardScaler, x: sanguine.Matrix, wei
         let rounding = total * m.mean[j] * std.f64.EPSILON
         let constant = m.variance[j] <= total * std.f64.EPSILON * m.variance[j] + rounding * rounding
         m.scale[j] = if constant || !m.with_std { 1.0 } else { m.variance[j].sqrt() }
+    }
+}
+
+/// `partial_fit` for sparse tables.
+pub fn StandardScaler.partial_fit_sparse(mut m: StandardScaler, x: sanguine.Sparse, weights: [f64]) fails { sanguine.Error } {
+    if m.with_mean { fail .InvalidParameter { name: "with_mean" } }
+    check_thin(x, if m.mean.is_empty() { x.cols } else { m.mean.len() })?
+    if !weights.is_empty() { sanguine.check_paired(x.rows, weights.len())? }
+    let cols = x.cols
+    let (count, mean): (Vec<f64>, Vec<f64>) = (Vec.filled(cols, sanguine.kernel.total_weight(x.rows, weights)), Vec.filled(cols, 0.0))
+    let stored: Vec<f64> = Vec.filled(cols, 0.0)
+    for i in 0..x.rows {
+        let w = if weights.is_empty() { 1.0 } else { weights[i] }
+        for k in x.starts[i]..x.starts[i + 1] {
+            let (j, v) = (x.places[k], x.values[k])
+            if v.is_nan() {
+                count[j] -= w
+                continue
+            }
+            stored[j] += w
+            mean[j] += w * v
+        }
+    }
+    for j in 0..cols { mean[j] = if count[j] == 0.0 { 0.0 } else { mean[j] / count[j] } }
+    // The zeros all have the same gap.
+    let drift = [-(count[j] - stored[j]) * mean[j] for j in 0..cols]
+    let spread = [(count[j] - stored[j]) * mean[j] * mean[j] for j in 0..cols]
+    for i in 0..x.rows {
+        let w = if weights.is_empty() { 1.0 } else { weights[i] }
+        for k in x.starts[i]..x.starts[i + 1] {
+            let (j, v) = (x.places[k], x.values[k])
+            if v.is_nan() { continue }
+            let gap = v - mean[j]
+            drift[j] += w * gap
+            spread[j] += w * gap * gap
+        }
+    }
+    m.absorb(count, mean, spread, drift)
+}
+
+/// Only without `with_mean`, which would turn zeros into other values.
+impl sanguine.SparseTransformer for StandardScaler {
+    fn fit_sparse(mut m: Self, x: sanguine.Sparse) fails { sanguine.Error } {
+        m.mean = []
+        m.partial_fit_sparse(x, [])?
+    }
+
+    fn transform_sparse(m: Self, x: sanguine.Sparse) -> sanguine.Sparse fails { sanguine.Error } {
+        if m.with_mean { fail .InvalidParameter { name: "with_mean" } }
+        if m.mean.is_empty() { fail .NotFitted }
+        check_thin(x, m.mean.len())?
+        divided_thin(x, m.scale)
     }
 }
 
