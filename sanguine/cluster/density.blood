@@ -54,7 +54,7 @@ pub fn DBSCAN.fit_graph(mut m: DBSCAN, near: sanguine.Sparse, weights: [f64]) fa
 
 /// `DBSCAN` in one call.
 /// sklearn: cluster.dbscan
-pub fn dbscan(x: sanguine.Matrix, weights: [f64], radius: f64, least: f64, metric: sanguine.distance.Metric) -> DBSCAN needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn dbscan<X: sanguine.Table>(x: X, weights: [f64], radius: f64, least: f64, metric: sanguine.distance.Metric) -> DBSCAN needs { std.tasks.Tasks } fails { sanguine.Error } {
     let m = DBSCAN { radius, least, finder: sanguine.neighbors.NearestNeighbors { metric } }
     m.fit(x, weights)?
     m

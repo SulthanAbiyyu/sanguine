@@ -1,8 +1,8 @@
 ---
 schema: sanguine-bench/v1
-case: sparse_DBSCAN
+case: sparse_dbscan
 module: cluster
-features: cluster.DBSCAN
+features: cluster.dbscan
 workload: 10000 rows in 5 groups, 1000 columns, 50 values a row
 date: 2026-12-27
 machine: Apple M4, 10 cores, Darwin 25.6.0
@@ -16,7 +16,7 @@ heap_allocs_per_run: 5083
 heap_bytes_per_run: 84212272
 ---
 
-# sparse_DBSCAN
+# sparse_dbscan
 
 10000 rows in 5 groups, 1000 columns, 50 values a row
 
@@ -24,9 +24,9 @@ heap_bytes_per_run: 84212272
 
 | impl | runs | wall_ms_median | wall_ms_min | wall_ms_p95 | cpu_ms | cpu_util_pct | minstructions | mcycles | peak_rss_mib | work_rss_mib |
 |---|---|---|---|---|---|---|---|---|---|---|
-| sanguine | 5 | 133.763 | 113.451 | 162.178 | 960.676 | 689.67 | 7759.83 | 1993.91 | 56.9531 | 31.9375 |
-| sklearn | 5 | 446.632 | 423.095 | 475.269 | 527.809 | 117.987 | 5176.05 | 1299.73 | 931.406 | 767.828 |
-| sklearn_1t | 5 | 263.689 | 262.711 | 266.69 | 197.844 | 74.9491 | 5143.79 | 1031.87 | 931.266 | 767.547 |
+| sanguine | 5 | 76.1508 | 64.2628 | 82.7334 | 601.243 | 823.289 | 7758.78 | 1793.11 | 56.2812 | 31.1875 |
+| sklearn | 5 | 259.489 | 258.441 | 279.083 | 273.632 | 103.848 | 5175.84 | 1065.59 | 931.219 | 767.922 |
+| sklearn_1t | 5 | 261.46 | 259.107 | 262.55 | 259.578 | 99.5382 | 5175.27 | 1054.85 | 931.234 | 767.953 |
 
 ## Ratios
 
@@ -34,8 +34,8 @@ Above 1 means sanguine used less.
 
 | metric | sklearn_over_sanguine | sklearn_1t_over_sanguine |
 |---|---|---|
-| wall_ms_median | 3.33899 | 1.97132 |
-| cpu_ms | 0.549415 | 0.205943 |
-| minstructions | 0.667032 | 0.662875 |
-| peak_rss_mib | 16.3539 | 16.3514 |
-| work_rss_mib | 24.0416 | 24.0328 |
+| wall_ms_median | 3.40756 | 3.43346 |
+| cpu_ms | 0.45511 | 0.431736 |
+| minstructions | 0.667095 | 0.66702 |
+| peak_rss_mib | 16.5458 | 16.5461 |
+| work_rss_mib | 24.6227 | 24.6237 |

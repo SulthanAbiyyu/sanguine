@@ -600,3 +600,9 @@ def sparse_KernelPCA():
 def sparse_DBSCAN():
     x, _ = thin_lumps(10_000, 1_000, 50, 5)
     return lambda: cluster.DBSCAN(eps=31.25).fit(x).labels_
+
+
+@case("10000 rows in 5 groups, 1000 columns, 50 values a row", features=['cluster.dbscan'], tolerance=0)
+def sparse_dbscan():
+    x, _ = thin_lumps(10_000, 1_000, 50, 5)
+    return lambda: cluster.dbscan(x, eps=31.25)[1]

@@ -106,3 +106,11 @@ test "DBSCAN learns the same from a sparse table" {
         }
     }
 }
+
+test "dbscan learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, weights) = sparse_lumps()
+        let (full, thin) = (dbscan(x, weights, 3.0, 4.0, .Euclidean)?, dbscan(few, weights, 3.0, 4.0, .Euclidean)?)
+        assert full.labels == thin.labels && full.cores == thin.cores
+    }
+}

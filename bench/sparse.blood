@@ -666,3 +666,8 @@ fn sparse_DBSCAN(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error }
  m.fit(x, [])?
  m.labels.clone() }?
 }
+
+fn sparse_dbscan(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin_lumps(10_000, 1_000, 50, 5)
+    c.run() { sanguine.cluster.dbscan(x, [], 31.25, 5.0, .Euclidean)?.labels.clone() }?
+}
