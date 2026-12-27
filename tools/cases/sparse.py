@@ -128,3 +128,9 @@ def sparse_LogisticRegressionCV():
 def sparse_LinearRegression():
     x, y = thin_line(10_000, 2_000, 40)
     return lambda: linear_model.LinearRegression(tol=1e-10).fit(x, y).predict(x)
+
+
+@case("10000 rows, 2000 columns, 40 values a row", features=['linear_model.Ridge'], tolerance=1e-05)
+def sparse_Ridge():
+    x, y = thin_line(10_000, 2_000, 40)
+    return lambda: linear_model.Ridge(tol=1e-10).fit(x, y).predict(x)
