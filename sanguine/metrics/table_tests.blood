@@ -152,3 +152,22 @@ test "paired_cosine_distances learns the same from a sparse table" {
         assert same(whole, [paired_cosine_distances(a, c)?, paired_cosine_distances(a, z)?, paired_cosine_distances(x, c)?])
     }
 }
+
+test "pairwise_kernels learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        assert same(pairwise_kernels(x, y, .Linear)?.data, [pairwise_kernels(a, b, .Linear)?.data, pairwise_kernels(a, y, .Linear)?.data, pairwise_kernels(x, b, .Linear)?.data])
+        assert (try pairwise_kernels(a, gappy(4, 1).columns_only(3), .Linear)).is_err()
+        assert same(pairwise_kernels(x, y, .Rbf(.Some(0.1)))?.data, [pairwise_kernels(a, b, .Rbf(.Some(0.1)))?.data, pairwise_kernels(a, y, .Rbf(.Some(0.1)))?.data, pairwise_kernels(x, b, .Rbf(.Some(0.1)))?.data])
+        assert (try pairwise_kernels(a, gappy(4, 1).columns_only(3), .Rbf(.Some(0.1)))).is_err()
+        assert same(pairwise_kernels(x, y, .Laplacian(.None))?.data, [pairwise_kernels(a, b, .Laplacian(.None))?.data, pairwise_kernels(a, y, .Laplacian(.None))?.data, pairwise_kernels(x, b, .Laplacian(.None))?.data])
+        assert (try pairwise_kernels(a, gappy(4, 1).columns_only(3), .Laplacian(.None))).is_err()
+        assert same(pairwise_kernels(x, y, .Cosine)?.data, [pairwise_kernels(a, b, .Cosine)?.data, pairwise_kernels(a, y, .Cosine)?.data, pairwise_kernels(x, b, .Cosine)?.data])
+        assert (try pairwise_kernels(a, gappy(4, 1).columns_only(3), .Cosine)).is_err()
+        assert same(pairwise_kernels(x, y, .Polynomial { degree: 3, gamma: .None, coef0: 1.0 })?.data, [pairwise_kernels(a, b, .Polynomial { degree: 3, gamma: .None, coef0: 1.0 })?.data, pairwise_kernels(a, y, .Polynomial { degree: 3, gamma: .None, coef0: 1.0 })?.data, pairwise_kernels(x, b, .Polynomial { degree: 3, gamma: .None, coef0: 1.0 })?.data])
+        assert (try pairwise_kernels(a, gappy(4, 1).columns_only(3), .Polynomial { degree: 3, gamma: .None, coef0: 1.0 })).is_err()
+        assert same(pairwise_kernels(x, y, .Sigmoid { gamma: .Some(0.2), coef0: 0.5 })?.data, [pairwise_kernels(a, b, .Sigmoid { gamma: .Some(0.2), coef0: 0.5 })?.data, pairwise_kernels(a, y, .Sigmoid { gamma: .Some(0.2), coef0: 0.5 })?.data, pairwise_kernels(x, b, .Sigmoid { gamma: .Some(0.2), coef0: 0.5 })?.data])
+        assert (try pairwise_kernels(a, gappy(4, 1).columns_only(3), .Sigmoid { gamma: .Some(0.2), coef0: 0.5 })).is_err()
+    }
+}

@@ -444,3 +444,9 @@ fn sparse_paired_cosine_distances(mut c: Case) needs { std.tasks.Tasks } fails {
     let (x, y) = (all.pick_rows([i for i in 0u64..100000]), all.pick_rows([i for i in 100000u64..200000]))
     c.run() { sanguine.metrics.paired_cosine_distances(x, y)? }?
 }
+
+fn sparse_pairwise_kernels(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (all, _) = thin(4000, 5_000, 50, 5)
+    let (x, y) = (all.pick_rows([i for i in 0u64..2000]), all.pick_rows([i for i in 2000u64..4000]))
+    c.run() { sanguine.metrics.pairwise_kernels(x, y, .Rbf(.Some(0.1)))?.data }?
+}

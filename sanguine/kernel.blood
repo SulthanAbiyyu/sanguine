@@ -518,6 +518,23 @@ pub fn exp_all(mut xs: [f64]) {
     for k in full..xs.len() { xs[k] = rest[k - full] }
 }
 
+/// Replaces every value by `term` of it. Inlined for the same reason as `blend`.
+@inline(always)
+pub fn change_all(mut xs: [f64], term: simd<f64, 4> -> simd<f64, 4>) {
+    let full = xs.len() & ~3
+    let i: u64 = 0
+    while i < xs.len() {
+        let out = term(if i < full { std.simd.f64x4.load_slice(xs, i) } else { std.simd.f64x4.from_array(tail_lanes(xs, 0.0)) })
+        if i < full {
+            std.simd.f64x4.store_slice(out, mut xs, i)
+        } else {
+            let last = std.simd.f64x4.to_array(out)
+            for k in i..xs.len() { xs[k] = last[k - full] }
+        }
+        i += 4
+    }
+}
+
 /// Replaces every `a[i]` by `term(a[i], b[i])`. Inlined, because `term` would otherwise be a call through
 /// a pointer for every four values.
 @inline(always)

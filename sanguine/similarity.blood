@@ -22,10 +22,10 @@ pub enum Kernel {
     Chi2(f64)
 }
 
-priv fn Kernel.check(k: Kernel, x: sanguine.Matrix) fails { sanguine.Error } {
-    x.check_finite()?
+priv fn Kernel.check<X: sanguine.Table>(k: Kernel, x: X) fails { sanguine.Error } {
+    x.check()?
     if k is .AdditiveChi2 | .Chi2(_) {
-        for v in x.data {
+        for v in x.stored() {
             if v < 0.0 { fail .InvalidParameter { name: "x" } }
         }
     }
@@ -37,21 +37,79 @@ pub struct Reference {
     pub rows: u64
     pub cols: u64
     priv panels: sanguine.pairs.Panels
+    /// In place of `panels` when the rows are sparse.
+    priv thin: Option<sanguine.pairs.Thin>
 }
 
-pub fn Reference.new(y: sanguine.Matrix, kernel: Kernel) -> Reference fails { sanguine.Error } {
+pub fn Reference.new<X: sanguine.Table>(y: X, kernel: Kernel) -> Reference fails { sanguine.Error } {
     kernel.check(y)?
-    let panels = if kernel == .Cosine {
-        sanguine.pairs.Panels.new(sanguine.distance.unit_rows(y.data, y.cols, false), y.cols)
-    } else {
-        sanguine.pairs.Panels.new(y.data, y.cols)
+    let (rows, cols) = (y.height(), y.width())
+    if y.thinned() is .Some(few) && !(kernel is .AdditiveChi2 | .Chi2(_)) {
+        return Reference { kernel, rows, cols, panels: sanguine.pairs.Panels.new([0.0], 1), thin: .Some(sanguine.pairs.Thin.new(few)) }
     }
-    Reference { kernel, rows: y.rows, cols: y.cols, panels }
+    let data = sanguine.pairs.whole_rows(y, 0, rows)
+    let panels = if kernel == .Cosine {
+        sanguine.pairs.Panels.new(sanguine.distance.unit_rows(data, cols, false), cols)
+    } else {
+        sanguine.pairs.Panels.new(data, cols)
+    }
+    Reference { kernel, rows, cols, panels, thin: .None }
 }
+
+/// Repeated squaring.
+@inline(always)
+priv fn power_of(of: simd<f64, 4>, degree: u64) -> simd<f64, 4> {
+    let (base, power, left) = (of, std.simd.f64x4.splat(1.0), degree)
+    while left > 0 {
+        if left & 1 == 1 { power = power * base }
+        base = base * base
+        left = left >> 1
+    }
+    power
+}
+
+/// The kernel of row `i` of `x` with rows that are sparse.
+priv fn Reference.evaluate_thin<X: sanguine.Table>(r: Reference, t: sanguine.pairs.Thin, x: X, i: u64, mut line: [f64]) {
+    let default_gamma = 1.0 / r.cols.to_f64()
+    match r.kernel {
+        .Rbf(gamma) => {
+            t.gaps(x, i, mut line)
+            let scale = std.simd.f64x4.splat(-gamma.unwrap_or(default_gamma))
+            sanguine.kernel.change_all(mut line, { s => sanguine.simd_math.exp(s * scale) })
+        }
+        .Laplacian(gamma) => {
+            t.steps(x, i, mut line)
+            let scale = std.simd.f64x4.splat(-gamma.unwrap_or(default_gamma))
+            sanguine.kernel.change_all(mut line, { s => sanguine.simd_math.exp(s * scale) })
+        }
+        .Polynomial { degree, gamma, coef0 } => {
+            t.products(x, i, mut line)
+            let (scale, shift) = (std.simd.f64x4.splat(gamma.unwrap_or(default_gamma)), std.simd.f64x4.splat(coef0))
+            sanguine.kernel.change_all(mut line, { s => power_of(std.simd.f64x4.fma(s, scale, shift), degree) })
+        }
+        .Sigmoid { gamma, coef0 } => {
+            t.products(x, i, mut line)
+            let (scale, shift) = (std.simd.f64x4.splat(gamma.unwrap_or(default_gamma)), std.simd.f64x4.splat(coef0))
+            sanguine.kernel.change_all(mut line, { s => sanguine.simd_math.tanh(std.simd.f64x4.fma(s, scale, shift)) })
+        }
+        .Cosine => {
+            t.products(x, i, mut line)
+            let own = sanguine.kernel.dot(x.values_at(i), x.values_at(i))
+            for k in 0..line.len() {
+                let size = own * t.squares[k]
+                line[k] = if size == 0.0 { 0.0 } else { line[k] / size.sqrt() }
+            }
+        }
+        _ => t.products(x, i, mut line)
+    }
+}
+
+/// About how much work it is to compare one row, for `parallel.block_rows`.
+pub fn Reference.row_work(r: Reference) -> u64 { if r.thin is .Some(_) { 8 * r.rows } else { r.cols * r.rows } }
 
 /// Fails unless `evaluate` can take rows of `x`.
-pub fn Reference.check(r: Reference, x: sanguine.Matrix) fails { sanguine.Error } {
-    if x.cols != r.cols { fail .Shape { expected: r.cols, actual: x.cols } }
+pub fn Reference.check<X: sanguine.Table>(r: Reference, x: X) fails { sanguine.Error } {
+    if x.width() != r.cols { fail .Shape { expected: r.cols, actual: x.width() } }
     r.kernel.check(x)?
 }
 
@@ -66,32 +124,28 @@ priv fn chi2_term(sum: simd<f64, 4>, a: simd<f64, 4>, b: simd<f64, 4>) -> simd<f
 
 /// Writes the kernel of rows `start..start + count` of `x` with every reference row. `x` must have
 /// passed `check`.
-pub fn Reference.evaluate(r: Reference, x: sanguine.Matrix, start: u64, count: u64, mut out: [f64])
-    requires start + count <= x.rows
+pub fn Reference.evaluate<X: sanguine.Table>(r: Reference, x: X, start: u64, count: u64, mut out: [f64])
+    requires start + count <= x.height()
     requires out.len() == count * r.rows
 {
-    let block = x.data[start * x.cols..][..count * x.cols]
+    if r.thin is .Some(t) {
+        for i in 0..count { r.evaluate_thin(t, x, start + i, mut out[i * r.rows..][..r.rows]) }
+        return
+    }
+    let own: Vec<f64> = if x.full() { [] } else { sanguine.pairs.whole_rows(x, start, count) }
+    let block = if x.full() { x.stored()[start * r.cols..][..count * r.cols] } else { own[..] }
     let default_gamma = 1.0 / r.cols.to_f64()
     match r.kernel {
         .Linear => sanguine.pairs.each_pair(block, r.panels, mut out, { s, a, b => std.simd.f64x4.fma(a, b, s) }, { s => s })
         .Cosine => {
-            let units = sanguine.distance.unit_rows(block, x.cols, false)
+            let units = sanguine.distance.unit_rows(block, r.cols, false)
             sanguine.pairs.each_pair(units, r.panels, mut out, { s, a, b => std.simd.f64x4.fma(a, b, s) }, { s => s })
         }
         .Polynomial { degree, gamma, coef0 } => {
             let scale = std.simd.f64x4.splat(gamma.unwrap_or(default_gamma))
             let shift = std.simd.f64x4.splat(coef0)
             sanguine.pairs.each_pair(block, r.panels, mut out, { s, a, b => std.simd.f64x4.fma(a, b, s) }, { s =>
-                let base = std.simd.f64x4.fma(s, scale, shift)
-                let power = std.simd.f64x4.splat(1.0)
-                // Repeated squaring.
-                let left = degree
-                while left > 0 {
-                    if left & 1 == 1 { power = power * base }
-                    base = base * base
-                    left = left >> 1
-                }
-                power
+                power_of(std.simd.f64x4.fma(s, scale, shift), degree)
             })
         }
         .Rbf(gamma) => {
