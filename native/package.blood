@@ -1,9 +1,8 @@
 /// Matrix products and factors from the system: Accelerate on macOS, OpenBLAS on Linux.
 Package {
     name: "native"
-    caps: [.Env, .Fs]
-    test_caps: [.Env, .Fs, .Scheduler]
-    deps: [Dep { name: "sanguine", caps: [.Env, .Fs] }, Dep { name: "blas", source: .Blood }, Dep { name: "blas.cblas", source: .Blood, allow_ffi: true }]
+    caps: [.Env, .Fs, .Scheduler]
+    deps: [Dep { name: "sanguine", caps: [.Env, .Fs, .Scheduler] }, Dep { name: "blas", source: .Blood }, Dep { name: "blas.cblas", source: .Blood, allow_ffi: true }]
     ffi: Ffi {
         symbols: ["dgetrf_"]
         macos: Link { frameworks: ["Accelerate"] }

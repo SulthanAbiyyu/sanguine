@@ -1,0 +1,16 @@
+/// Trains a random forest on the iris flowers. The README shows this file.
+namespace iris
+
+pub fn main() -> u8 fails { sanguine.Error, std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let iris = sanguine.datasets.load_iris()
+        let parts = sanguine.model_selection.train_test_split(iris.x, iris.y, .Rest, .Share(0.25), .Shuffled(0))?
+
+        let forest = sanguine.ensemble.RandomForestClassifier { count: 200 }
+        forest.fit(parts.x_train, parts.y_train, [])?
+
+        let accuracy = forest.score(parts.x_test, parts.y_test)?
+        std.sys.Stdio.write_out("accuracy: ${accuracy}\n")?
+        0
+    }
+}
