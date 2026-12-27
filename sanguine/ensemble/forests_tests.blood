@@ -239,3 +239,47 @@ test "forests learn several targets like in scikit-learn" {
         }
     }
 }
+
+test "forests go on from the trees they have" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let t = groups()
+        {
+            let (m, whole) = (RandomForestClassifier { count: 4, starts_warm: true, scores_unseen: true, seed: 7 }, RandomForestClassifier { count: 9, scores_unseen: true, seed: 7 })
+            m.fit(t.x, t.y, [])?
+            m.count = 9
+            m.fit(t.x, t.y, [])?
+            whole.fit(t.x, t.y, [])?
+            assert m.forest.trees.len() == 9 && m.predict_proba(t.q)?.data == whole.predict_proba(t.q)?.data
+            assert m.forest.seeds == whole.forest.seeds && m.forest.unseen_score == whole.forest.unseen_score
+            assert (try m.fit(t.x, t.u, [])).is_err() && (try m.fit(sanguine.Matrix.zeros(60, 2), t.y, [])).is_err()
+            assert (try m.fit_targets(t.x, sanguine.Matrix { rows: 60, cols: 1, data: t.y.clone() }, [])).is_err()
+            m.count = 8
+            assert (try m.fit(t.x, t.y, [])).is_err() && m.forest.trees.len() == 9
+            m.starts_warm = false
+            m.fit(t.x, t.y, [])?
+            assert m.forest.trees.len() == 8
+        }
+        // The later trees can learn from something else.
+        let sorts = RandomForestClassifier { count: 4, starts_warm: true, seed: 7 }
+        sorts.fit(t.x, t.y, [])?
+        sorts.count = 9
+        sorts.fit(t.x, t.y, t.w)?
+        assert near(sorts.predict_proba(t.q)?.data, [0.5555555555555556, 0.0, 0.4444444444444444, 0.6666666666666666, 0.3333333333333333, 0.0, 0.1111111111111111, 0.3333333333333333, 0.5555555555555556, 0.7777777777777778, 0.2222222222222222, 0.0, 0.4444444444444444, 0.3333333333333333, 0.2222222222222222, 0.2222222222222222, 0.0, 0.7777777777777778, 0.6666666666666666, 0.2222222222222222, 0.1111111111111111, 0.2222222222222222, 0.6666666666666666, 0.1111111111111111, 0.1111111111111111, 0.5555555555555556, 0.3333333333333333], 1e-12)
+        let counts = ExtraTreesRegressor { count: 4, starts_warm: true, seed: 7 }
+        counts.fit(t.x, t.z, [])?
+        counts.count = 9
+        counts.fit(t.x, t.z, t.w)?
+        assert near(counts.predict(t.q)?, [-2.2899305555555554, -0.828125, 6.303819444444445, 0.029513888888888888, 1.0069444444444444, -2.359375, 1.1892361111111112, 2.7899305555555554, -3.8159722222222223], 1e-12)
+        let odd = IsolationForest { count: 4, rows: .Some(20), starts_warm: true, seed: 7 }
+        odd.fit(t.x, [])?
+        odd.count = 9
+        odd.fit(t.x, t.w)?
+        assert near(odd.score_samples(t.q)?, [-0.44848643039112096, -0.6100924207755904, -0.4988473900789372, -0.6036708867997529, -0.47925436037279723, -0.4027940276746408, -0.44925380371412305, -0.4489796584836253, -0.47486170388736143], 1e-12)
+        let (some, all) = (RandomTreesEmbedding { count: 2, starts_warm: true, seed: 7 }, RandomTreesEmbedding { count: 6, seed: 7 })
+        some.fit(t.x, [])?
+        some.count = 6
+        some.fit(t.x, [])?
+        all.fit(t.x, [])?
+        assert some.transform(t.q)?.places == all.transform(t.q)?.places
+    }
+}

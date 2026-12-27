@@ -12,6 +12,8 @@ pub struct IsolationForest {
     pub breadth: Breadth = .AsLimited
     /// The part of the rows that is unusual. `.None` takes the threshold of the original paper.
     pub contamination: Option<f64> = .None
+    /// Keeps the trees of the last fit and only grows the missing ones.
+    pub starts_warm: bool = false
     pub seed: u64 = 0
     pub trees: Vec<sanguine.tree.Nodes> = []
     /// Rows with a lower score are unusual.
@@ -25,8 +27,10 @@ pub fn IsolationForest.fit<X: sanguine.Table>(mut m: IsolationForest, x: X, weig
     let rows = std.num.min(m.rows ?? 256, x.height())
     let depth = std.num.max(rows, 2).to_f64().log2().ceil().to_u64()
     let cols = limits_for(sanguine.tree.Limits {}, m.breadth, x.width())?.max_features ?? x.width()
-    let how = sanguine.tree.Isolation { trees: m.count, rows, repeats: m.repeats, cols, depth, seed: m.seed }
-    m.trees = how.grow(x, weights)?
+    let how = sanguine.tree.Isolation { trees: m.count, rows, repeats: m.repeats, cols, depth, seed: m.seed, known: if m.starts_warm { m.trees.len() } else { 0 } }
+    if how.known > 0 { sanguine.check_paired(m.trees[0].cols, x.width())? }
+    let trees = how.grow(x, weights)?
+    if how.known == 0 { m.trees = trees } else { for t in trees { m.trees.push(t.clone()) } }
     m.usual = sanguine.tree.usual_depth(rows.to_f64())
     m.offset = -0.5
     if m.contamination is .Some(share) { m.offset = sanguine.stats.interpolated(m.score_samples(x)?, share)? }
@@ -91,8 +95,8 @@ pub struct Bagged<M> {
     pub unseen_score: Option<f64> = .None
 }
 
-/// The columns, the rows and the seed for each model.
-priv fn Bags.draw<X: sanguine.Table>(b: Bags, x: X, weights: [f64]) -> Vec<(Vec<u64>, Vec<u64>, u64)> fails { sanguine.Error } {
+/// The columns, the rows and the seed for each model after the first `known`.
+priv fn Bags.draw<X: sanguine.Table>(b: Bags, x: X, weights: [f64], known: u64) -> Vec<(Vec<u64>, Vec<u64>, u64)> fails { sanguine.Error } {
     if b.count == 0 { fail .InvalidParameter { name: "count" } }
     if !weights.is_empty() { sanguine.linear_model.check_weights(x.height(), weights)? }
     let cols = columns_of(b.breadth, x.width())?
@@ -102,7 +106,7 @@ priv fn Bags.draw<X: sanguine.Table>(b: Bags, x: X, weights: [f64]) -> Vec<(Vec<
     let steps = if weights.is_empty() { [] } else { sanguine.random.ladder(weights) }
     let r = sanguine.random.State.seeded(b.seed)
     let out: Vec<(Vec<u64>, Vec<u64>, u64)> = []
-    for seed in r.integers(2147483647, b.count) {
+    for seed in r.integers(2147483647, b.count)[known..] {
         let own = sanguine.random.State.seeded(seed)
         let columns = if b.repeats_columns { own.integers(x.width(), cols) } else { sanguine.utils.draw(mut own, x.width(), cols)? }
         let rows = if !weights.is_empty() {
@@ -114,17 +118,17 @@ priv fn Bags.draw<X: sanguine.Table>(b: Bags, x: X, weights: [f64]) -> Vec<(Vec<
     out
 }
 
-/// Fits a model to each bag. `tell` gives a row per row, with a column per class if there are any.
-priv fn Bags.fit_all<X: sanguine.Table, M, E>(b: Bags, x: X, y: [f64], weights: [f64], classes: Vec<f64>, fit: (Bag<X>) -> M fails E, tell: (M, X) -> sanguine.Matrix fails E) -> Bagged<M> fails { sanguine.Error, E } {
+/// Fits a model to each bag that `out` has none for yet. `tell` gives a row per row, with a column per class if there are any.
+priv fn Bags.fit_all<X: sanguine.Table, M, E>(b: Bags, x: X, y: [f64], weights: [f64], fit: (Bag<X>) -> M fails E, tell: (M, X) -> sanguine.Matrix fails E, mut out: Bagged<M>) fails { sanguine.Error, E } {
     sanguine.check_paired(x.height(), y.len())?
-    let out = Bagged<M> { classes: classes.clone() }
+    let classes = out.classes.clone()
     let wide = std.num.max(classes.len(), 1)
     let (unseen, asked) = (sanguine.Matrix.zeros(if b.scores_unseen { x.height() } else { 0 }, wide), Vec.filled(x.height(), 0.0f64))
     // Models with weights that see all columns share one table.
     let shares_table = b.handing == .Weighted && !b.repeats_columns && columns_of(b.breadth, x.width())? == x.width()
     let everyone = [i for i in 0..x.height()]
     let bag = Bag<X> { x: if shares_table { x.pick_rows(everyone) } else { x.pick_rows([]) }, y: y.to_vec(), weights: [], seed: 0 }
-    for (columns, rows, seed) in b.draw(x, weights)? {
+    for (columns, rows, seed) in b.draw(x, weights, out.models.len())? {
         let is_whole = columns.len() == x.width() && !b.repeats_columns
         bag.seed = seed
         if b.handing == .Weighted {
@@ -160,7 +164,6 @@ priv fn Bags.fit_all<X: sanguine.Table, M, E>(b: Bags, x: X, y: [f64], weights: 
     }
     for i in 0..unseen.rows { for c in 0..wide { unseen.set(i, c, unseen.at(i, c) / asked[i]) } }
     out.unseen = unseen
-    out
 }
 
 /// Puts the columns of the classes that a model knows to their places among all.
@@ -197,9 +200,21 @@ pub struct BaggingClassifier { pub bags: Bags = Bags {} }
 /// `chances` gives a column per class, for the classes that a model knows.
 pub fn BaggingClassifier.train<X: sanguine.Table, M, E>(m: BaggingClassifier, x: X, y: [f64], weights: [f64], fit: (Bag<X>) -> M fails E, chances: (M, X) -> sanguine.Matrix fails E) -> Bagged<M> fails { sanguine.Error, E } {
     let classes = sanguine.labels.distinct(y)?
-    let out = m.bags.fit_all<X, M, E>(x, y, weights, classes, fit, chances)?
+    let out = Bagged<M> { classes: classes.clone() }
+    m.bags.fit_all<X, M, E>(x, y, weights, fit, chances, mut out)?
     if m.bags.scores_unseen { out.unseen_score = .Some(sanguine.metrics.accuracy_score(y, sanguine.scores.leaders(out.unseen, classes), [])?) }
     out
+}
+
+/// Adds models to those that `train` made, until there are `bags.count`. They are the ones that a single `train`
+/// with that count would have made too. Cannot go with `scores_unseen`.
+pub fn BaggingClassifier.train_more<X: sanguine.Table, M, E>(m: BaggingClassifier, mut known: Bagged<M>, x: X, y: [f64], weights: [f64], fit: (Bag<X>) -> M fails E, chances: (M, X) -> sanguine.Matrix fails E) fails { sanguine.Error, E } {
+    if m.bags.scores_unseen { fail sanguine.Error.InvalidParameter { name: "scores_unseen" } }
+    if known.models.len() > m.bags.count { fail sanguine.Error.InvalidParameter { name: "count" } }
+    if sanguine.labels.distinct(y)? != known.classes { fail sanguine.Error.InvalidTarget }
+    m.bags.fit_all<X, M, E>(x, y, weights, fit, chances, mut known)?
+    known.unseen = sanguine.Matrix {}
+    known.unseen_score = .None
 }
 
 /// The most likely class of each row.
@@ -214,13 +229,24 @@ pub struct BaggingRegressor { pub bags: Bags = Bags {} }
 
 /// `predict` gives a single column. `Bagged.mean` predicts with the result.
 pub fn BaggingRegressor.train<X: sanguine.Table, M, E>(m: BaggingRegressor, x: X, y: [f64], weights: [f64], fit: (Bag<X>) -> M fails E, predict: (M, X) -> sanguine.Matrix fails E) -> Bagged<M> fails { sanguine.Error, E } {
-    let out = m.bags.fit_all<X, M, E>(x, y, weights, [], fit, predict)?
+    let out = Bagged<M> {}
+    m.bags.fit_all<X, M, E>(x, y, weights, fit, predict, mut out)?
     if m.bags.scores_unseen {
         // As in scikit-learn, 0 stands for no answer here.
         for v in mut out.unseen.data { if v.is_nan() { v = 0.0 } }
         out.unseen_score = .Some(sanguine.metrics.r2_score(y, out.unseen.data, [])?)
     }
     out
+}
+
+/// Adds models to those that `train` made, until there are `bags.count`. They are the ones that a single `train`
+/// with that count would have made too. Cannot go with `scores_unseen`.
+pub fn BaggingRegressor.train_more<X: sanguine.Table, M, E>(m: BaggingRegressor, mut known: Bagged<M>, x: X, y: [f64], weights: [f64], fit: (Bag<X>) -> M fails E, predict: (M, X) -> sanguine.Matrix fails E) fails { sanguine.Error, E } {
+    if m.bags.scores_unseen { fail sanguine.Error.InvalidParameter { name: "scores_unseen" } }
+    if known.models.len() > m.bags.count { fail sanguine.Error.InvalidParameter { name: "count" } }
+    m.bags.fit_all<X, M, E>(x, y, weights, fit, predict, mut known)?
+    known.unseen = sanguine.Matrix {}
+    known.unseen_score = .None
 }
 
 /// Models that were trained one after another, and how much each of them counts.

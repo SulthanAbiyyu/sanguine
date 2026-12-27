@@ -504,6 +504,8 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "RandomForestClassifier" => RandomForestClassifier(mut c)?
             "RandomForestRegressor" => RandomForestRegressor(mut c)?
             "trends_RandomForestClassifier" => trends_RandomForestClassifier(mut c)?
+            "warm_RandomForestClassifier" => warm_RandomForestClassifier(mut c)?
+            "warm_ExtraTreesRegressor" => warm_ExtraTreesRegressor(mut c)?
             "targets_RandomForestRegressor" => targets_RandomForestRegressor(mut c)?
             "targets_RandomForestClassifier" => targets_RandomForestClassifier(mut c)?
             "targets_ExtraTreesRegressor" => targets_ExtraTreesRegressor(mut c)?

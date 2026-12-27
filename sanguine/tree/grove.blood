@@ -11,6 +11,8 @@ pub struct Grove {
     pub draw: Option<u64> = .None
     /// Whether rare classes count more among the rows that a tree got.
     pub is_balanced: bool = false
+    /// How many of the trees exist already. Only the others are grown, with the seeds they would have had anyway.
+    pub known: u64 = 0
 }
 
 /// The rows that the tree with this seed learns from. Rows with more weight come more often.
@@ -28,12 +30,12 @@ pub fn Grove.grow<X: sanguine.Table>(f: Grove, x: X, goal: Goal, weights: [f64])
     check_limits(f.limits)?
     check_trends(f.limits, x.width(), goal.classes, goal.outputs)?
     check_goal(goal)?
-    if f.trees == 0 { fail .InvalidParameter { name: "trees" } }
+    if f.trees == 0 || f.trees < f.known { fail .InvalidParameter { name: "trees" } }
     if f.draw is .Some(count) { if count == 0 { fail .InvalidParameter { name: "draw" } } }
     let columns = Columns.new(x)?
     if f.splitter == .Best { columns.sort() }
     let r = sanguine.random.State.seeded(f.seed)
-    let seeds = r.integers(2147483647, f.trees)
+    let seeds = r.integers(2147483647, f.trees)[f.known..].to_vec()
     let trees = std.tasks.par_map(seeds) { seed =>
         let own = weights.to_vec()
         if f.draw is .Some(count) {
@@ -143,13 +145,15 @@ pub struct Isolation {
     pub cols: u64
     pub depth: u64
     pub seed: u64
+    /// How many of the trees exist already. Only the others are grown.
+    pub known: u64 = 0
 }
 
 /// Grows the trees. The value of a leaf is how many questions it takes to get a row there, and to tell it
 /// from the others in the leaf.
 pub fn Isolation.grow<X: sanguine.Table>(how: Isolation, x: X, weights: [f64]) -> Vec<Nodes> needs { std.tasks.Tasks } fails { sanguine.Error } {
     check_weights(x.height(), weights)?
-    if how.trees == 0 { fail .InvalidParameter { name: "trees" } }
+    if how.trees == 0 || how.trees < how.known { fail .InvalidParameter { name: "trees" } }
     if how.rows == 0 || (!how.repeats && how.rows > x.height()) { fail .InvalidParameter { name: "rows" } }
     if how.cols == 0 || how.cols > x.width() { fail .InvalidParameter { name: "cols" } }
     let columns = Columns.new(x)?
@@ -158,7 +162,7 @@ pub fn Isolation.grow<X: sanguine.Table>(how: Isolation, x: X, weights: [f64]) -
     let y = source.units(x.height())
     let r = sanguine.random.State.seeded(how.seed)
     let picks: Vec<(u64, Vec<u64>, Vec<u64>)> = []
-    for seed in r.integers(2147483647, how.trees) {
+    for seed in r.integers(2147483647, how.trees)[how.known..] {
         let own = sanguine.random.State.seeded(seed)
         let chosen = sanguine.utils.draw(mut own, x.width(), how.cols)?
         let drawn = if weights.is_empty() {

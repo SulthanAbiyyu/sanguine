@@ -260,3 +260,21 @@ fn targets_ExtraTreesClassifier(mut c: Case) needs { std.tasks.Tasks } fails { s
  for part in m.predict_proba_targets(x)? { for v in part.data { out.push(v) } }
  out }?
 }
+
+fn warm_RandomForestClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = valleys(10_000, 20)
+    c.run() { let m = sanguine.ensemble.RandomForestClassifier { count: 50, starts_warm: true }
+ m.fit(x, y, [])?
+ m.count = 100
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}
+
+fn warm_ExtraTreesRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = hills(10_000, 20)
+    c.run() { let m = sanguine.ensemble.ExtraTreesRegressor { count: 50, starts_warm: true }
+ m.fit(x, y, [])?
+ m.count = 100
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}

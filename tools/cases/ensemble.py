@@ -153,3 +153,23 @@ def targets_ExtraTreesRegressor():
 def targets_ExtraTreesClassifier():
     x, y = gorges(10_000, 20)
     return lambda: np.concatenate([p.ravel() for p in ensemble.ExtraTreesClassifier(random_state=0).fit(x, y).predict_proba(x)])
+
+
+@case("10000 rows, 20 columns, 50 trees and then 50 more, fit twice and predict", features=['ensemble.RandomForestClassifier'], tolerance=1e-9)
+def warm_RandomForestClassifier():
+    x, y = valleys(10_000, 20)
+
+    def run():
+        m = ensemble.RandomForestClassifier(50, warm_start=True, random_state=0).fit(x, y)
+        return m.set_params(n_estimators=100).fit(x, y).predict_proba(x)
+    return run
+
+
+@case("10000 rows, 20 columns, 50 trees and then 50 more, fit twice and predict", features=['ensemble.ExtraTreesRegressor'], tolerance=1e-9)
+def warm_ExtraTreesRegressor():
+    x, y = hills(10_000, 20)
+
+    def run():
+        m = ensemble.ExtraTreesRegressor(50, warm_start=True, random_state=0).fit(x, y)
+        return m.set_params(n_estimators=100).fit(x, y).predict(x)
+    return run
