@@ -330,3 +330,9 @@ def sparse_RobustScaler():
 def sparse_QuantileTransformer():
     x, _ = thin(10_000, 500, 50, 5)
     return lambda: preprocessing.QuantileTransformer(n_quantiles=100).fit(x).transform(x).data
+
+
+@case("20000 rows, 1000 columns, 20 values a row", features=['preprocessing.PolynomialFeatures'], tolerance=1e-12)
+def sparse_PolynomialFeatures():
+    x, _ = thin(20_000, 1_000, 20, 5)
+    return lambda: preprocessing.PolynomialFeatures().fit(x).transform(x).data

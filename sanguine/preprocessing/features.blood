@@ -81,6 +81,87 @@ impl sanguine.Transformer for PolynomialFeatures {
     }
 }
 
+/// The products of the few values of a row. Columns come in the same order as from `transform`.
+impl sanguine.SparseTransformer for PolynomialFeatures {
+    fn fit_sparse(mut m: Self, x: sanguine.Sparse) fails { sanguine.Error } {
+        x.check()?
+        m.fit(sanguine.Matrix.zeros(1, x.cols))?
+    }
+
+    fn transform_sparse(m: Self, x: sanguine.Sparse) -> sanguine.Sparse fails { sanguine.Error } {
+        if m.inputs == 0 { fail .NotFitted }
+        if x.cols != m.inputs { fail .Shape { expected: m.inputs, actual: x.cols } }
+        x.check()?
+        let bias: u64 = if m.include_bias { 1 } else { 0 }
+        let width = bias + (if m.degree == 0 { 0 } else { x.cols })
+        // Where the products of each degree start in `products`, and the first column of each product.
+        let (degrees, firsts): (Vec<u64>, Vec<u64>) = ([], [])
+        for t in 0..m.products.len() {
+            if t == 0 || m.products[t].input <= m.products[t - 1].input { degrees.push(t) }
+            firsts.push(width)
+            width += m.products[t].to - m.products[t].from
+        }
+        degrees.push(m.products.len())
+        // At most this many products per row, to make room for all of them at once.
+        let room: u64 = 0
+        for i in 0..x.rows {
+            let (few, some) = (x.row_values(i).len(), 1u64)
+            room += bias
+            for d in 1..m.degree + 1 {
+                some = if m.interaction_only { some * (if few >= d { few + 1 - d } else { 0 }) / d } else { some * (few + d - 1) / d }
+                room += some
+            }
+        }
+        let gap = m.skip_end - m.skip
+        let (starts, places, values) = (Vec.with_capacity<u64>(x.rows + 1), Vec.with_capacity<u64>(room), Vec.with_capacity<f64>(room))
+        starts.push(0)
+        for i in 0..x.rows {
+            let (row, at) = (x.row_values(i), x.row_places(i))
+            let begin = values.len()
+            if m.include_bias {
+                places.push(0)
+                values.push(1.0)
+            }
+            let start = values.len()
+            if m.degree > 0 {
+                for k in 0..row.len() {
+                    places.push(bias + at[k])
+                    values.push(row[k])
+                }
+            }
+            for d in 0..degrees.len() - 1 {
+                let (end, below) = (values.len(), start)
+                for k in 0..row.len() {
+                    // The inputs of a degree follow each other, but the last ones may have no products.
+                    let t = degrees[d] + at[k]
+                    if t >= degrees[d + 1] { break }
+                    let p = m.products[t]
+                    while below < end && places[below] < p.from { below += 1 }
+                    let (shift, factor) = (firsts[t] - p.from, row[k])
+                    for q in below..end {
+                        places.push(places[q] + shift)
+                        values.push(values[q] * factor)
+                    }
+                }
+                start = end
+            }
+            if gap > 0 {
+                let to = begin
+                for k in begin..values.len() {
+                    if places[k] >= m.skip && places[k] < m.skip_end { continue }
+                    places[to] = if places[k] < m.skip { places[k] } else { places[k] - gap }
+                    values[to] = values[k]
+                    to += 1
+                }
+                places.truncate(to)
+                values.truncate(to)
+            }
+            starts.push(values.len())
+        }
+        sanguine.Sparse { rows: x.rows, cols: width - gap, starts, places, values }
+    }
+}
+
 /// Runs plain functions as a transformer. It learns nothing.
 /// sklearn: preprocessing.FunctionTransformer
 pub struct FunctionTransformer {

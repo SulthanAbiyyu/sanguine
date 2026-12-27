@@ -100,3 +100,16 @@ test "QuantileTransformer learns the same from a sparse table" {
     let wrong = QuantileTransformer { count: 7 }
     assert (try wrong.fit_sparse(few)).is_err()
 }
+
+test "PolynomialFeatures learns the same from a sparse table" {
+    let few = gappy()
+    let x = few.to_dense()
+    let all = [PolynomialFeatures {  }, PolynomialFeatures { degree: 3, include_bias: false }, PolynomialFeatures { degree: 4, min_degree: 3, interaction_only: true }, PolynomialFeatures { degree: 3, interaction_only: true }, PolynomialFeatures { degree: 1 }, PolynomialFeatures { degree: 0 }]
+    for m in mut all {
+        m.fit_sparse(few)?
+        let thin = m.transform_sparse(few)?
+        m.fit(x)?
+        assert same(thin, m.transform(x)?)
+        assert same(m.transform_sparse(few)?, m.transform(x)?)
+    }
+}
