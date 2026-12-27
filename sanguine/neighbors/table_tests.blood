@@ -169,3 +169,17 @@ test "KNeighborsTransformer learns the same from a sparse table" {
         }
     }
 }
+
+test "RadiusNeighborsTransformer learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, other, y) = (scattered(60, 1), scattered(25, 2), [(i % 3).to_f64() for i in 0u64..60])
+        let (few, new) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(other))
+        {
+            let (m, thin) = (RadiusNeighborsTransformer { radius: 2.5 }, RadiusNeighborsTransformer { radius: 2.5 })
+            m.fit(x)?
+            thin.fit(few)?
+            let (a, b) = (m.transform(other)?, thin.transform(new)?)
+            assert a.starts == b.starts && near_all(sums(a), sums(b)) && a.cols == b.cols
+        }
+    }
+}

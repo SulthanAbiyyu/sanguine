@@ -90,8 +90,8 @@ pub struct RadiusNeighborsTransformer {
     pub finder: NearestNeighbors = NearestNeighbors {}
 }
 
-pub fn RadiusNeighborsTransformer.fit(mut m: RadiusNeighborsTransformer, x: sanguine.Matrix) fails { sanguine.Error } { m.finder.fit(x)? }
+pub fn RadiusNeighborsTransformer.fit<X: sanguine.Table>(mut m: RadiusNeighborsTransformer, x: X) fails { sanguine.Error } { m.finder.fit(x)? }
 
-pub fn RadiusNeighborsTransformer.transform(m: RadiusNeighborsTransformer, x: sanguine.Matrix) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn RadiusNeighborsTransformer.transform<X: sanguine.Table>(m: RadiusNeighborsTransformer, x: X) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
     linked(m.finder.radius_neighbors(x, m.radius)?, m.links, true)
 }

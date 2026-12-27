@@ -507,3 +507,9 @@ def sparse_radius_neighbors_graph():
 def sparse_KNeighborsTransformer():
     x, y = thin_real(6000, 2_000, 20, 5)
     return lambda: neighbors.KNeighborsTransformer().fit_transform(x).data
+
+
+@case("6000 rows, 2000 columns, 20 values a row", features=['neighbors.RadiusNeighborsTransformer'], tolerance=1e-08)
+def sparse_RadiusNeighborsTransformer():
+    x, y = thin_real(6000, 2_000, 20, 5)
+    return lambda: (lambda g: [g.nnz, g.sum()])(neighbors.RadiusNeighborsTransformer(radius=21.8).fit_transform(x))
