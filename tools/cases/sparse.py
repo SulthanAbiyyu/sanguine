@@ -428,3 +428,9 @@ def sparse_polynomial_kernel():
 def sparse_rbf_kernel():
     x, y = thin(4000, 5_000, 50, 5)[0][:2000], thin(4000, 5_000, 50, 5)[0][2000:]
     return lambda: metrics.pairwise.rbf_kernel(x, y)
+
+
+@case("2000 by 2000 rows, 5000 columns, 50 values a row", features=['metrics.pairwise.laplacian_kernel'], tolerance=1e-09)
+def sparse_laplacian_kernel():
+    x, y = thin(4000, 5_000, 50, 5)[0][:2000], thin(4000, 5_000, 50, 5)[0][2000:]
+    return lambda: metrics.pairwise.laplacian_kernel(x, y)

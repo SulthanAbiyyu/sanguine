@@ -198,3 +198,12 @@ test "rbf_kernel learns the same from a sparse table" {
         assert (try rbf_kernel(a, gappy(4, 1).columns_only(3), .None)).is_err()
     }
 }
+
+test "laplacian_kernel learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        assert same(laplacian_kernel(x, y, .None)?.data, [laplacian_kernel(a, b, .None)?.data, laplacian_kernel(a, y, .None)?.data, laplacian_kernel(x, b, .None)?.data])
+        assert (try laplacian_kernel(a, gappy(4, 1).columns_only(3), .None)).is_err()
+    }
+}
