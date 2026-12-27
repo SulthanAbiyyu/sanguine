@@ -20,14 +20,14 @@ pub struct LocalOutlierFactor {
     pub reach: Vec<f64> = []
 }
 
-pub fn LocalOutlierFactor.fit(mut m: LocalOutlierFactor, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+pub fn LocalOutlierFactor.fit<X: sanguine.Table>(mut m: LocalOutlierFactor, x: X) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     if m.count == 0 { fail .InvalidParameter { name: "count" } }
-    if x.rows < 2 { fail .Empty }
+    if x.height() < 2 { fail .Empty }
     if m.contamination is .Some(share) { if !(share > 0.0 && share <= 0.5) { fail .InvalidParameter { name: "contamination" } } }
     m.finder.fit(x)?
-    m.used = std.num.min(m.count, x.rows - 1)
+    m.used = std.num.min(m.count, x.height() - 1)
     let near = m.finder.kneighbors_within(m.used)?
-    m.reach = [near.distances.at(i, m.used - 1) for i in 0..x.rows]
+    m.reach = [near.distances.at(i, m.used - 1) for i in 0..x.height()]
     m.density = density(near, m.reach)
     m.factors = factors(near, m.density, m.density)
     m.offset = if m.contamination is .Some(share) { sanguine.stats.interpolated(m.factors, share)? } else { -1.5 }
@@ -62,12 +62,12 @@ priv fn factors(near: Neighbors, density: [f64], own: [f64]) -> Vec<f64> {
 pub fn LocalOutlierFactor.labels(m: LocalOutlierFactor) -> Vec<f64> { [if f < m.offset { -1.0 } else { 1.0 } for f in m.factors] }
 
 /// The negative factor of new rows.
-pub fn LocalOutlierFactor.score_samples(m: LocalOutlierFactor, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+pub fn LocalOutlierFactor.score_samples<X: sanguine.Table>(m: LocalOutlierFactor, x: X) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let near = m.finder.kneighbors(x, m.used)?
     factors(near, m.density, density(near, m.reach))
 }
 
 /// 1 for each ordinary new row and -1 for each outlier.
-pub fn LocalOutlierFactor.predict(m: LocalOutlierFactor, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+pub fn LocalOutlierFactor.predict<X: sanguine.Table>(m: LocalOutlierFactor, x: X) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     [if s < m.offset { -1.0 } else { 1.0 } for s in m.score_samples(x)?]
 }

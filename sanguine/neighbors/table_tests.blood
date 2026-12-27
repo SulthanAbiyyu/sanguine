@@ -120,3 +120,16 @@ test "RadiusNeighborsRegressor learns the same from a sparse table" {
         }
     }
 }
+
+test "LocalOutlierFactor learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, other, y) = (scattered(60, 1), scattered(25, 2), [(i % 3).to_f64() for i in 0u64..60])
+        let (few, new) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(other))
+        {
+            let (m, thin) = (LocalOutlierFactor { count: 6, contamination: .Some(0.1) }, LocalOutlierFactor { count: 6, contamination: .Some(0.1) })
+            m.fit(x)?
+            thin.fit(few)?
+            assert near_all(m.factors, thin.factors) && m.labels() == thin.labels() && near_all(m.score_samples(other)?, thin.score_samples(new)?) && m.predict(other)? == thin.predict(new)?
+        }
+    }
+}
