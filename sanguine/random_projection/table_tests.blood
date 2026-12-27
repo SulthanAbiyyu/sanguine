@@ -25,3 +25,21 @@ test "GaussianRandomProjection learns the same from a sparse table" {
         }
     }
 }
+
+test "SparseRandomProjection learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few) = both_tables()
+        {
+            let (full, thin) = (SparseRandomProjection { width: .Columns(4) }, SparseRandomProjection { width: .Columns(4) })
+            full.fit(x)?
+            thin.fit(few)?
+            assert all_near(full.transform(x)?.data, thin.transform(few)?.data)
+        }
+        {
+            let (full, thin) = (SparseRandomProjection { width: .Columns(5), density: .Some(1.0) }, SparseRandomProjection { width: .Columns(5), density: .Some(1.0) })
+            full.fit(x)?
+            thin.fit(few)?
+            assert all_near(full.transform(x)?.data, thin.transform(few)?.data)
+        }
+    }
+}

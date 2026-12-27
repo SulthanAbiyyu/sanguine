@@ -741,3 +741,10 @@ fn sparse_GaussianRandomProjection(mut c: Case) needs { sanguine.linalg.Products
  m.fit(x)?
  m.transform(x)?.data.clone() }?
 }
+
+fn sparse_SparseRandomProjection(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.random_projection.SparseRandomProjection { width: .Columns(500) }
+ m.fit(x)?
+ m.transform(x)?.data.clone() }?
+}

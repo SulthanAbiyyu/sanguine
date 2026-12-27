@@ -114,8 +114,8 @@ pub struct SparseRandomProjection {
     pub components: sanguine.Sparse = sanguine.Sparse { rows: 0, cols: 0, starts: [0], places: [], values: [] }
 }
 
-pub fn SparseRandomProjection.fit(mut m: SparseRandomProjection, x: sanguine.Matrix) needs { std.tasks.Tasks } fails { sanguine.Error } {
-    let (rows, cols) = (m.width.of(x)?, x.cols)
+pub fn SparseRandomProjection.fit<X: sanguine.Table>(mut m: SparseRandomProjection, x: X) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (rows, cols) = (m.width.of(x)?, x.width())
     let density = if m.density is .Some(d) { d } else { 1.0 / cols.to_f64().sqrt() }
     if !(density > 0.0 && density <= 1.0) { fail .InvalidParameter { name: "density" } }
     let r = sanguine.random.State.seeded(m.seed)
@@ -136,17 +136,28 @@ pub fn SparseRandomProjection.fit(mut m: SparseRandomProjection, x: sanguine.Mat
 /// Rows that go through the directions together, two SIMD vectors.
 const LANES: u64 = 8
 
-pub fn SparseRandomProjection.transform(m: SparseRandomProjection, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn SparseRandomProjection.transform<X: sanguine.Table>(m: SparseRandomProjection, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     let k = m.components.rows
     if k == 0 { fail .NotFitted }
-    if x.cols != m.components.cols { fail .Shape { expected: m.components.cols, actual: x.cols } }
-    let out = sanguine.Matrix.zeros(x.rows, k)
+    if x.width() != m.components.cols { fail .Shape { expected: m.components.cols, actual: x.width() } }
+    let out = sanguine.Matrix.zeros(x.height(), k)
+    if !x.full() {
+        // Follows each stored value to the new columns that its column has a part in.
+        let by = m.components.transpose()
+        std.tasks.par_for_chunks_mut(mut out.data, 128 * k) { index, mut part =>
+            for i in 0..part.len() / k {
+                let (row, places) = (x.values_at(index * 128 + i), x.places_at(index * 128 + i))
+                if places is .Some(few) { for t in 0..few.len() { by.add_row(few[t], row[t], mut part[i * k..][..k]) } }
+            }
+        }
+        return out
+    }
     std.tasks.par_for_chunks_mut(mut out.data, LANES * k) { index, mut part =>
         let (first, count) = (index * LANES, part.len() / k)
-        let turned: Vec<f64> = Vec.filled(LANES * x.cols, 0.0)
+        let turned: Vec<f64> = Vec.filled(LANES * x.width(), 0.0)
         for i in 0..count {
-            let row = x.row(first + i)
-            for j in 0..x.cols { turned[j * LANES + i] = row[j] }
+            let row = x.values_at(first + i)
+            for j in 0..x.width() { turned[j * LANES + i] = row[j] }
         }
         for t in 0..k {
             let (low, high) = (std.simd.f64x4.splat(0.0), std.simd.f64x4.splat(0.0))
@@ -163,4 +174,4 @@ pub fn SparseRandomProjection.transform(m: SparseRandomProjection, x: sanguine.M
 }
 
 /// Rows with the original columns that `transform` takes close to `x`.
-pub fn SparseRandomProjection.inverse_transform(m: SparseRandomProjection, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { undone(x, m.components.to_dense())? }
+pub fn SparseRandomProjection.inverse_transform<X: sanguine.Table>(m: SparseRandomProjection, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { undone(x, m.components.to_dense())? }

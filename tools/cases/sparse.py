@@ -669,3 +669,9 @@ def sparse_PolynomialCountSketch():
 def sparse_GaussianRandomProjection():
     x, y = thin(20_000, 5_000, 50, 5)
     return lambda: random_projection.GaussianRandomProjection(100, random_state=0).fit_transform(x)
+
+
+@case("20000 rows, 5000 columns, 50 values a row", features=['random_projection.SparseRandomProjection'], tolerance=1e-10)
+def sparse_SparseRandomProjection():
+    x, y = thin(20_000, 5_000, 50, 5)
+    return lambda: random_projection.SparseRandomProjection(500, dense_output=True, random_state=0).fit_transform(x)
