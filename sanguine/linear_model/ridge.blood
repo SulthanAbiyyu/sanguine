@@ -77,19 +77,26 @@ pub fn line<X: sanguine.Table>(x: X, coef: [f64], intercept: f64) -> Vec<f64> fa
 /// sklearn: linear_model.LinearRegression
 pub struct LinearRegression {
     pub fit_intercept: bool = true
-    /// Directions in which `x` varies less than this, compared to the strongest one, are ignored.
+    /// Directions in which `x` varies less than this, compared to the strongest one, are ignored. Sparse
+    /// tables are solved step by step, until the slope is this small compared to where it started.
     pub tolerance: f64 = 1e-6
     pub coef: Vec<f64> = []
     pub intercept: f64 = 0.0
 }
 
-pub fn LinearRegression.fit(mut m: LinearRegression, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn LinearRegression.fit<X: sanguine.Table>(mut m: LinearRegression, x: X, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    if x.thinned() is .Some(few) {
+        let (coefs, intercepts) = climb_down(few, [y.to_vec()], weights, 0.0, m.fit_intercept, m.tolerance)?
+        m.coef = coefs[0].clone()
+        m.intercept = intercepts[0]
+        return
+    }
     let ready = prepare(x, [y.to_vec()], weights, m.fit_intercept)?
     m.coef = sanguine.linalg.least_squares(ready.x, ready.y[0], m.tolerance)?
     m.intercept = ready.y_mean[0] - sanguine.kernel.dot(ready.x_mean, m.coef)
 }
 
-pub fn LinearRegression.predict(m: LinearRegression, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
+pub fn LinearRegression.predict<X: sanguine.Table>(m: LinearRegression, x: X) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
 
 /// What ridge regression needs to know about `x` and `y`.
 struct Moments {
@@ -151,12 +158,14 @@ priv fn measure<X: sanguine.Table>(x: X, y: Vec<Vec<f64>>, weights: [f64], inter
 
 /// Coefficients and intercepts for every target, from the system over the columns, or the smaller one
 /// over the rows when `x` is wide.
-priv fn shrink(x: sanguine.Matrix, y: Vec<Vec<f64>>, weights: [f64], alpha: f64, intercept: bool) -> (Vec<Vec<f64>>, Vec<f64>) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+priv fn shrink<X: sanguine.Table>(x: X, y: Vec<Vec<f64>>, weights: [f64], alpha: f64, intercept: bool, tolerance: f64) -> (Vec<Vec<f64>>, Vec<f64>) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     if !(alpha >= 0.0 && alpha < std.f64.INFINITY) { fail .InvalidParameter { name: "alpha" } }
-    if x.cols <= x.rows {
+    let (n, p) = (x.height(), x.width())
+    if x.thinned() is .Some(few) && (p > 300 || p > n) { return climb_down(few, y, weights, alpha, intercept, tolerance)? }
+    if p <= n {
         let m = measure(x, y, weights, intercept)?
-        for i in 0..x.cols { m.gram[i * x.cols + i] += alpha }
-        let factor = try sanguine.linalg.Cholesky.new(m.gram, x.cols)
+        for i in 0..p { m.gram[i * p + i] += alpha }
+        let factor = try sanguine.linalg.Cholesky.new(m.gram, p)
         if factor is .Ok(c) {
             let coefs = m.products.clone()
             for coef in mut coefs { c.solve(mut coef) }
@@ -201,10 +210,131 @@ priv fn solve_rows(x: sanguine.Matrix, y: Vec<Vec<f64>>, alpha: f64) -> Vec<Vec<
     out
 }
 
+/// Minimizes `|y - x coef|^2 + alpha |coef|^2` by conjugate gradients, which only need products with `x`. So
+/// zeros that are not stored cost nothing. Among equally good lines it finds the one with the smallest
+/// coefficients. Stops when the slope is `tolerance` times what it was at the start.
+priv fn climb_down(x: sanguine.Sparse, y: Vec<Vec<f64>>, weights: [f64], alpha: f64, intercept: bool, tolerance: f64) -> (Vec<Vec<f64>>, Vec<f64>) fails { sanguine.Error } {
+    let (n, p) = (x.rows, x.cols)
+    x.check()?
+    check_weights(n, weights)?
+    if !(alpha >= 0.0 && alpha < std.f64.INFINITY) { fail .InvalidParameter { name: "alpha" } }
+    if !(tolerance >= 0.0) { fail .InvalidParameter { name: "tolerance" } }
+    for target in y {
+        sanguine.check_paired(n, target.len())?
+        if !sanguine.kernel.all_finite(target) { fail .NonFinite }
+    }
+    let share: Vec<f64> = if weights.is_empty() { Vec.filled(n, 1.0) } else { weights.to_vec() }
+    let x_mean = if intercept { column_means(x, weights) } else { Vec.filled(p, 0.0) }
+    let (coefs, intercepts): (Vec<Vec<f64>>, Vec<f64>) = ([], [])
+    // Four targets take hardly longer than one, so they go together.
+    let many: u64 = if y.len() == 1 { 1 } else { 4 }
+    let first: u64 = 0
+    while first < y.len() {
+        let y_mean: Vec<f64> = Vec.filled(many, 0.0)
+        // The slope at zero, with the targets side by side like in all lists below.
+        let pull: Vec<f64> = Vec.filled(p * many, 0.0)
+        for t in 0..std.num.min(many, y.len() - first) {
+            let target = y[first + t][..]
+            if intercept { y_mean[t] = sanguine.kernel.mean(target, weights) }
+            let one: Vec<f64> = Vec.filled(p, 0.0)
+            x.gather(0, [(target[i] - y_mean[t]) * share[i] for i in 0..n], mut one)
+            for j in 0..p { pull[j * many + t] = one[j] }
+        }
+        let coef: Vec<f64> = Vec.filled(p * many, 0.0)
+        let slope = pull.clone()
+        let bent: Vec<f64> = Vec.filled(p * many, 0.0)
+        let goal = [v * tolerance * tolerance for v in squares(slope, many)]
+        let before: Vec<f64> = Vec.filled(many, std.f64.INFINITY)
+        for turn in 0u64..5 {
+            if turn > 0 {
+                // The slope was only kept up to date, which adds up rounding errors. Go on from the real one
+                // if they matter.
+                let _ = bend_along(x, share, x_mean, coef, alpha, many, mut bent)
+                for j in 0..slope.len() { slope[j] = pull[j] - bent[j] }
+            }
+            let size = squares(slope, many)
+            let open = false
+            for t in 0..many { open = open || (size[t] > 1.5 * goal[t] && size[t] < 0.1 * before[t]) }
+            if !open { break }
+            before = size.clone()
+            let way = slope.clone()
+            for _ in 0..std.num.max(20 * p, 1000) {
+                let curve = bend_along(x, share, x_mean, way, alpha, many, mut bent)
+                let step = [if size[t] > goal[t] && curve[t] > 0.0 { size[t] / curve[t] } else { 0.0 } for t in 0..many]
+                for j in 0..way.len() {
+                    coef[j] += step[j % many] * way[j]
+                    slope[j] -= step[j % many] * bent[j]
+                }
+                let next = squares(slope, many)
+                let moving = false
+                for t in 0..many { moving = moving || (step[t] > 0.0 && next[t] > goal[t]) }
+                if !moving { break }
+                let keep = [if size[t] > 0.0 { next[t] / size[t] } else { 0.0 } for t in 0..many]
+                for j in 0..way.len() { way[j] = slope[j] + keep[j % many] * way[j] }
+                size = next
+            }
+        }
+        if !sanguine.kernel.all_finite(coef) { fail .NonFinite }
+        for t in 0..std.num.min(many, y.len() - first) {
+            let own = [coef[j * many + t] for j in 0..p]
+            intercepts.push(y_mean[t] - sanguine.kernel.dot(x_mean, own))
+            coefs.push(own)
+        }
+        first += many
+    }
+    (coefs, intercepts)
+}
+
+/// The sum of the squares of each of `many` lists that lie side by side.
+priv fn squares(xs: [f64], many: u64) -> Vec<f64> {
+    if many == 1 { return [sanguine.kernel.dot(xs, xs)] }
+    let out: Vec<f64> = Vec.filled(many, 0.0)
+    for k in 0..xs.len() { out[k % many] += xs[k] * xs[k] }
+    out
+}
+
+/// Writes how the slope of the objective changes along `way`, and gives the curvature. Reads `x` once. `many`
+/// is 1 or 4.
+priv fn bend_along(x: sanguine.Sparse, share: [f64], x_mean: [f64], way: [f64], alpha: f64, many: u64, mut out: [f64]) -> Vec<f64> {
+    let p = x.cols
+    for v in mut out { v = 0.0 }
+    let curve = [alpha * v for v in squares(way, many)]
+    if many == 1 {
+        let base = -sanguine.kernel.dot(x_mean, way)
+        let all: f64 = 0.0
+        for i in 0..x.rows {
+            let (values, places) = (x.row_values(i), x.row_places(i))
+            let rise = base + sanguine.kernel.dot_at(values, places, way)
+            let pull = share[i] * rise
+            curve[0] += pull * rise
+            all += pull
+            sanguine.kernel.add_at(mut out, pull, values, places)
+        }
+        sanguine.kernel.add_scaled(mut out, -all, x_mean)
+    } else {
+        let lanes = std.simd.f64x4.splat(0.0)
+        let (base, all, bends) = (lanes, lanes, lanes)
+        for j in 0..p { base = base - std.simd.f64x4.splat(x_mean[j]) * std.simd.f64x4.load_slice(way, 4 * j) }
+        for i in 0..x.rows {
+            let (values, places) = (x.row_values(i), x.row_places(i))
+            let rise = base + sanguine.kernel.dot_at_lanes(values, places, way)
+            let pull = std.simd.f64x4.splat(share[i]) * rise
+            bends = std.simd.f64x4.fma(pull, rise, bends)
+            all = all + pull
+            sanguine.kernel.add_at_lanes(mut out, pull, values, places)
+        }
+        for j in 0..p { std.simd.f64x4.store_slice(std.simd.f64x4.load_slice(out, 4 * j) - all * std.simd.f64x4.splat(x_mean[j]), mut out, 4 * j) }
+        let found = std.simd.f64x4.to_array(bends)
+        for t in 0u64..4 { curve[t] += found[t] }
+    }
+    sanguine.kernel.add_scaled(mut out, alpha, way)
+    curve
+}
+
 /// Coefficients that keep both the squared errors and `alpha |coef|^2` small, without an intercept.
 /// sklearn: linear_model.ridge_regression
 pub fn ridge_regression(x: sanguine.Matrix, y: [f64], alpha: f64, weights: [f64]) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
-    let (coefs, _) = shrink(x, [y.to_vec()], weights, alpha, false)?
+    let (coefs, _) = shrink(x, [y.to_vec()], weights, alpha, false, 1e-4)?
     coefs[0].clone()
 }
 
@@ -213,12 +343,15 @@ pub fn ridge_regression(x: sanguine.Matrix, y: [f64], alpha: f64, weights: [f64]
 pub struct Ridge {
     pub alpha: f64 = 1.0
     pub fit_intercept: bool = true
+    /// For wide sparse tables, which are solved step by step: how small the slope of the objective has to
+    /// get, compared to where it started. Others are solved exactly.
+    pub tolerance: f64 = 1e-4
     pub coef: Vec<f64> = []
     pub intercept: f64 = 0.0
 }
 
 pub fn Ridge.fit(mut m: Ridge, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
-    let (coefs, intercepts) = shrink(x, [y.to_vec()], weights, m.alpha, m.fit_intercept)?
+    let (coefs, intercepts) = shrink(x, [y.to_vec()], weights, m.alpha, m.fit_intercept, m.tolerance)?
     m.coef = coefs[0].clone()
     m.intercept = intercepts[0]
 }
@@ -230,6 +363,9 @@ pub fn Ridge.predict(m: Ridge, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.
 pub struct RidgeClassifier {
     pub alpha: f64 = 1.0
     pub fit_intercept: bool = true
+    /// For wide sparse tables, which are solved step by step: how small the slope of the objective has to
+    /// get, compared to where it started. Others are solved exactly.
+    pub tolerance: f64 = 1e-4
     pub class_weight: sanguine.utils.ClassWeight = .Equal
     pub classes: Vec<f64> = []
     /// One row per class, or a single row for the second of two classes.
@@ -238,9 +374,9 @@ pub struct RidgeClassifier {
 }
 
 pub fn RidgeClassifier.fit(mut m: RidgeClassifier, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
-    let (classes, targets, share) = class_targets(x.rows, y, weights, m.class_weight)?
-    let (lines, intercepts) = shrink(x, targets, share, m.alpha, m.fit_intercept)?
-    let coef = sanguine.Matrix { rows: lines.len(), cols: x.cols, data: Vec.with_capacity<f64>(lines.len() * x.cols) }
+    let (classes, targets, share) = class_targets(x.height(), y, weights, m.class_weight)?
+    let (lines, intercepts) = shrink(x, targets, share, m.alpha, m.fit_intercept, m.tolerance)?
+    let coef = sanguine.Matrix { rows: lines.len(), cols: x.width(), data: Vec.with_capacity<f64>(lines.len() * x.width()) }
     for part in lines {
         for v in part { coef.data.push(v) }
     }

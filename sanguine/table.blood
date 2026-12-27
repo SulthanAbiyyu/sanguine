@@ -7,10 +7,16 @@ pub trait Table {
     fn width(x: Self) -> u64;
     /// The values that are stored, row by row.
     fn stored(x: Self) -> [f64] from { x };
+    /// The stored values of row `i`.
+    fn values_at(x: Self, i: u64) -> [f64] from { x };
+    /// The columns of `values_at`, or nothing when every value is stored.
+    fn places_at(x: Self, i: u64) -> Option<[u64]> from { x };
     /// Fails when the table is empty, does not hold together, or has a NaN or an infinity.
     fn check(x: Self) fails { Error };
     /// Adds `scale` times row `i` to `out`.
     fn add_row(x: Self, i: u64, scale: f64, mut out: [f64]);
+    /// The table without its zeros, unless it is stored in full.
+    fn thinned(x: Self) -> Option<Sparse>;
     /// Whether every value is stored, zeros too.
     fn full(x: Self) -> bool;
     /// Adds the product of row `i` with a table to `out`, for `many` columns of that table.
@@ -35,8 +41,11 @@ impl Table for Matrix {
     fn height(x: Matrix) -> u64 { x.rows }
     fn width(x: Matrix) -> u64 { x.cols }
     fn stored(x: Matrix) -> [f64] { x.data[..] }
+    fn values_at(x: Matrix, i: u64) -> [f64] { x.row(i) }
+    fn places_at(_x: Matrix, _i: u64) -> Option<[u64]> { .None }
     fn check(x: Matrix) fails { Error } { x.check_finite()? }
     fn add_row(x: Matrix, i: u64, scale: f64, mut out: [f64]) { kernel.add_scaled(mut out, scale, x.row(i)) }
+    fn thinned(_x: Matrix) -> Option<Sparse> { .None }
     fn full(_x: Matrix) -> bool { true }
     fn mix(x: Matrix, i: u64, by: [f64], many: u64, mut out: [f64]) {
         let row = x.row(i)
@@ -65,6 +74,8 @@ impl Table for Sparse {
     fn height(x: Sparse) -> u64 { x.rows }
     fn width(x: Sparse) -> u64 { x.cols }
     fn stored(x: Sparse) -> [f64] { x.values[..] }
+    fn values_at(x: Sparse, i: u64) -> [f64] { x.row_values(i) }
+    fn places_at(x: Sparse, i: u64) -> Option<[u64]> { .Some(x.row_places(i)) }
     fn check(x: Sparse) fails { Error } {
         if x.rows == 0 || x.cols == 0 { fail .Empty }
         if x.starts.len() != x.rows + 1 { fail .Shape { expected: x.rows + 1, actual: x.starts.len() } }
@@ -77,8 +88,9 @@ impl Table for Sparse {
         if !kernel.all_finite(x.values) { fail .NonFinite }
     }
     fn add_row(x: Sparse, i: u64, scale: f64, mut out: [f64]) {
-        for k in x.starts[i]..x.starts[i + 1] { out[x.places[k]] += scale * x.values[k] }
+        kernel.add_at(mut out, scale, x.row_values(i), x.row_places(i))
     }
+    fn thinned(x: Sparse) -> Option<Sparse> { .Some(x.clone()) }
     fn full(_x: Sparse) -> bool { false }
     fn mix(x: Sparse, i: u64, by: [f64], many: u64, mut out: [f64]) {
         for k in x.starts[i]..x.starts[i + 1] { kernel.add_scaled(mut out, x.values[k], by[x.places[k] * many..][..many]) }
@@ -146,4 +158,12 @@ pub fn against<X: Table>(x: X, weights: Matrix) -> Matrix needs { linalg.Product
     let by = weights.transpose()
     for i in 0..rows { x.mix(i, by.data, many, mut out.data[i * many..][..many]) }
     out
+}
+
+/// The product of row `i` with `w`.
+pub fn row_dot<X: Table>(x: X, i: u64, w: [f64]) -> f64 {
+    match x.places_at(i) {
+        .Some(places) => kernel.dot_at(x.values_at(i), places, w)
+        .None => kernel.dot(x.values_at(i), w)
+    }
 }

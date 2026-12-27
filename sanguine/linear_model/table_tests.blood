@@ -212,3 +212,17 @@ test "LogisticRegressionCV learns the same from a sparse table" {
         }
     }
 }
+
+test "LinearRegression learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let m = LinearRegression { tolerance: 1e-13 }
+            let other = m.clone()
+            m.fit(x, y, w)?
+            other.fit(few, y, w)?
+            assert alike(m.predict(x)?, other.predict(few)?, 1e-7) && alike(m.coef, other.coef, 1e-6)
+        }
+    }
+}

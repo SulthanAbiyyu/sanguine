@@ -305,6 +305,36 @@ pub fn dot_at(values: [f64], places: [u64], x: [f64]) -> f64 requires places.len
     (a + b) + (c + d)
 }
 
+/// Adds `scale * values[k]` to `out[places[k]]`.
+@inline
+pub fn add_at(mut out: [f64], scale: f64, values: [f64], places: [u64]) requires places.len() == values.len() {
+    for k in 0..values.len() { out[places[k]] += scale * values[k] }
+}
+
+/// `dot_at` for four columns that lie side by side in `x`.
+@inline
+pub fn dot_at_lanes(values: [f64], places: [u64], x: [f64]) -> simd<f64, 4> requires places.len() == values.len() {
+    let (a, b) = (std.simd.f64x4.splat(0.0), std.simd.f64x4.splat(0.0))
+    let full = values.len() & ~1
+    let k: u64 = 0
+    while k < full {
+        a = std.simd.f64x4.fma(std.simd.f64x4.splat(values[k]), std.simd.f64x4.load_slice(x, 4 * places[k]), a)
+        b = std.simd.f64x4.fma(std.simd.f64x4.splat(values[k + 1]), std.simd.f64x4.load_slice(x, 4 * places[k + 1]), b)
+        k += 2
+    }
+    if k < values.len() { a = std.simd.f64x4.fma(std.simd.f64x4.splat(values[k]), std.simd.f64x4.load_slice(x, 4 * places[k]), a) }
+    a + b
+}
+
+/// `add_at` for four columns that lie side by side in `out`.
+@inline
+pub fn add_at_lanes(mut out: [f64], scale: simd<f64, 4>, values: [f64], places: [u64]) requires places.len() == values.len() {
+    for k in 0..values.len() {
+        let at = 4 * places[k]
+        std.simd.f64x4.store_slice(std.simd.f64x4.fma(scale, std.simd.f64x4.splat(values[k]), std.simd.f64x4.load_slice(out, at)), mut out, at)
+    }
+}
+
 /// Adds the dot product of every row of a table with `coef` to `out`.
 pub fn add_lines(mut out: [f64], data: [f64], coef: [f64]) requires data.len() == out.len() * coef.len() { dot_rows(mut out, data, coef.len(), coef) }
 

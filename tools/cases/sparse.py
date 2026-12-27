@@ -122,3 +122,9 @@ def sparse_LogisticRegression():
 def sparse_LogisticRegressionCV():
     x, y = thin(5_000, 1_000, 30, 2)
     return lambda: linear_model.LogisticRegressionCV(Cs=[1, 10], tol=1e-7, max_iter=1000, l1_ratios=(0,), use_legacy_attributes=False).fit(x, y).predict_proba(x)
+
+
+@case("10000 rows, 2000 columns, 40 values a row", features=['linear_model.LinearRegression'], tolerance=1e-05)
+def sparse_LinearRegression():
+    x, y = thin_line(10_000, 2_000, 40)
+    return lambda: linear_model.LinearRegression(tol=1e-10).fit(x, y).predict(x)
