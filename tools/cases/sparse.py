@@ -1079,3 +1079,9 @@ def sparse_SpectralBiclustering():
 def sparse_VotingClassifier():
     x, y = thin(5_000, 2_000, 40, 5)
     return lambda: ensemble.VotingClassifier([('a', tree.DecisionTreeClassifier(max_depth=3, random_state=0)), ('b', tree.DecisionTreeClassifier(max_depth=6, random_state=0))], voting='soft').fit(x, y).predict_proba(x)
+
+
+@case("5000 rows, 2000 columns, 40 values a row, trees of depth 3 and 6", features=['ensemble.VotingRegressor'], tolerance=1e-08)
+def sparse_VotingRegressor():
+    x, y = thin(5_000, 2_000, 40, 5)
+    return lambda: ensemble.VotingRegressor([('a', tree.DecisionTreeRegressor(max_depth=3, random_state=0)), ('b', tree.DecisionTreeRegressor(max_depth=6, random_state=0))]).fit(x, y).predict(x)

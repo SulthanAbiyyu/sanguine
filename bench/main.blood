@@ -745,6 +745,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_SpectralCoclustering" => sparse_SpectralCoclustering(mut c)?
             "sparse_SpectralBiclustering" => sparse_SpectralBiclustering(mut c)?
             "sparse_VotingClassifier" => sparse_VotingClassifier(mut c)?
+            "sparse_VotingRegressor" => sparse_VotingRegressor(mut c)?
             "safe_mask" => safe_mask(mut c)
             "safe_indexing" => safe_indexing(mut c)
             "check_random_state" => check_random_state(mut c)
