@@ -272,10 +272,11 @@ priv fn columns_of(files: [Vec<Lines>], o: SvmlightReader) -> (u64, u64) fails {
     (first, cols)
 }
 
-/// Reads rows in the svmlight format. `Malformed` tells where the first broken line starts.
+/// Reads rows in the svmlight format. `Malformed` tells where the first broken line starts. Files that end in
+/// `.gz` or `.bz2` get unpacked first.
 /// sklearn: datasets.load_svmlight_file
 pub fn load_svmlight_file(path: str, o: SvmlightReader) -> Svmlight needs { std.tasks.Tasks, std.sys.Fs } fails { sanguine.Error, std.Malformed, std.sys.IoError } {
-    let files = [read_parts(std.sys.Fs.read(path)?, o)?]
+    let files = [read_parts(content_of(path)?, o)?]
     let (first, cols) = columns_of(files, o)?
     joined(files[0], first, cols)
 }
@@ -284,7 +285,7 @@ pub fn load_svmlight_file(path: str, o: SvmlightReader) -> Svmlight needs { std.
 /// sklearn: datasets.load_svmlight_files
 pub fn load_svmlight_files(paths: [str], o: SvmlightReader) -> Vec<Svmlight> needs { std.tasks.Tasks, std.sys.Fs } fails { sanguine.Error, std.Malformed, std.sys.IoError } {
     let files: Vec<Vec<Lines>> = []
-    for p in paths { files.push(read_parts(std.sys.Fs.read(p)?, o)?) }
+    for p in paths { files.push(read_parts(content_of(p)?, o)?) }
     let (first, cols) = columns_of(files, o)?
     [joined(f, first, cols) for f in files]
 }

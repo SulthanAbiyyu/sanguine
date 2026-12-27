@@ -19,6 +19,11 @@ def KMeans():
     x = clumps(100_000, 20, 8)
     return lambda: (lambda m: [m.inertia_, m.n_iter_])(cluster.KMeans(8, random_state=0).fit(x))
 
+@case("50000 rows, 20 columns, 100 clusters, against algorithm elkan", features=['cluster.KMeans'], tolerance=1e-9)
+def many_KMeans():
+    x = clumps(50_000, 20, 30)
+    return lambda: (lambda m: [m.inertia_, m.n_iter_])(cluster.KMeans(100, algorithm="elkan", random_state=0).fit(x))
+
 @case("100000 rows, 20 columns, 8 clusters", features=['cluster.k_means'], tolerance=1e-9)
 def k_means():
     x = clumps(100_000, 20, 8)

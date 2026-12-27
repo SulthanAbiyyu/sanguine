@@ -160,6 +160,26 @@ def load_svmlight_file():
     datasets.dump_svmlight_file(x, y, path)
     return lambda: datasets.load_svmlight_file(path)[0].data
 
+@case("20000 rows, 50 columns, packed by gzip", features=['datasets.load_svmlight_file'], tolerance=0)
+def gz_load_svmlight_file():
+    import gzip
+    x = np.random.RandomState(0).random_sample((20_000, 50))
+    path = fresh_folder() + "/rows.txt"
+    datasets.dump_svmlight_file(x, np.arange(20_000) % 3, path)
+    with open(path, "rb") as plain, gzip.open(path + ".gz", "wb") as packed:
+        packed.write(plain.read())
+    return lambda: datasets.load_svmlight_file(path + ".gz")[0].data
+
+@case("300 times 100 rows with 20 columns, packed by bzip2", features=['datasets.load_svmlight_file'], tolerance=0)
+def bz2_load_svmlight_file():
+    import bz2
+    v = np.random.RandomState(0).randint(0, 10000, (100, 20))
+    text = "".join(f"{i % 3} " + " ".join(f"{j}:{v[i, j] / 1000:.3f}" for j in range(20)) + "\n" for i in range(100))
+    path = fresh_folder() + "/rows.bz2"
+    with open(path, "wb") as f:
+        f.write(bz2.compress(text.encode()) * 300)
+    return lambda: datasets.load_svmlight_file(path)[0].data
+
 @case("two files of 20000 rows, 50 columns", features=['datasets.load_svmlight_files'], tolerance=0)
 def load_svmlight_files():
     x = np.random.RandomState(0).random_sample((20_000, 50))

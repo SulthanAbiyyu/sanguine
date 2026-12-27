@@ -11,6 +11,13 @@ priv fn check_thin(x: sanguine.Sparse, cols: u64) fails { sanguine.Error } {
     for v in x.values { if v.is_infinite() { fail .NonFinite } }
 }
 
+/// Every value times the number of its column.
+priv fn stretched_thin(x: sanguine.Sparse, scale: [f64]) -> sanguine.Sparse {
+    let values = Vec.with_capacity<f64>(x.values.len())
+    for k in 0..x.values.len() { values.push(x.values[k] * scale[x.places[k]]) }
+    sanguine.Sparse { rows: x.rows, cols: x.cols, starts: x.starts.clone(), places: x.places.clone(), values }
+}
+
 /// Every column divided by its number.
 priv fn divided_thin(x: sanguine.Sparse, by: [f64]) -> sanguine.Sparse {
     let values = Vec.with_capacity<f64>(x.values.len())
@@ -236,11 +243,26 @@ pub fn StandardScaler.inverse_transform(m: StandardScaler, x: sanguine.Matrix) -
     stretched(x, m.scale, shift)
 }
 
+/// Undoes `transform_sparse`.
+pub fn StandardScaler.inverse_transform_sparse(m: StandardScaler, x: sanguine.Sparse) -> sanguine.Sparse fails { sanguine.Error } {
+    if m.with_mean { fail .InvalidParameter { name: "with_mean" } }
+    if m.mean.is_empty() { fail .NotFitted }
+    check_thin(x, m.mean.len())?
+    stretched_thin(x, m.scale)
+}
+
 /// `StandardScaler` for one table.
 /// sklearn: preprocessing.scale
 pub fn scale(x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
     let scaler = StandardScaler {}
     sanguine.fit_transform(mut scaler, x)?
+}
+
+/// `scale` for a sparse table, which only divides, so that zeros stay zeros.
+pub fn scale_sparse(x: sanguine.Sparse) -> sanguine.Sparse fails { sanguine.Error } {
+    let scaler = StandardScaler { with_mean: false }
+    scaler.fit_sparse(x)?
+    scaler.transform_sparse(x)?
 }
 
 /// Largest and smallest value of each column, skipping NaN. NaN for a column with nothing else.
@@ -410,11 +432,25 @@ pub fn MaxAbsScaler.inverse_transform(m: MaxAbsScaler, x: sanguine.Matrix) -> sa
     stretched(x, [usable(v) for v in m.max_abs], Vec.filled(x.cols, 0.0f64))
 }
 
+/// Undoes `transform_sparse`, except for values it clipped.
+pub fn MaxAbsScaler.inverse_transform_sparse(m: MaxAbsScaler, x: sanguine.Sparse) -> sanguine.Sparse fails { sanguine.Error } {
+    if m.max_abs.is_empty() { fail .NotFitted }
+    check_thin(x, m.max_abs.len())?
+    stretched_thin(x, [usable(v) for v in m.max_abs])
+}
+
 /// `MaxAbsScaler` for one table.
 /// sklearn: preprocessing.maxabs_scale
 pub fn maxabs_scale(x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
     let scaler = MaxAbsScaler {}
     sanguine.fit_transform(mut scaler, x)?
+}
+
+/// `maxabs_scale` for a sparse table, where zeros stay zeros.
+pub fn maxabs_scale_sparse(x: sanguine.Sparse) -> sanguine.Sparse fails { sanguine.Error } {
+    let scaler = MaxAbsScaler {}
+    scaler.fit_sparse(x)?
+    scaler.transform_sparse(x)?
 }
 
 /// Value at `fraction` of the way through the sorted values, with straight lines between them.
@@ -523,11 +559,26 @@ pub fn RobustScaler.inverse_transform(m: RobustScaler, x: sanguine.Matrix) -> sa
     stretched(x, m.scale, m.center)
 }
 
+/// Undoes `transform_sparse`.
+pub fn RobustScaler.inverse_transform_sparse(m: RobustScaler, x: sanguine.Sparse) -> sanguine.Sparse fails { sanguine.Error } {
+    if m.with_centering { fail .InvalidParameter { name: "with_centering" } }
+    if m.scale.is_empty() { fail .NotFitted }
+    check_thin(x, m.scale.len())?
+    stretched_thin(x, m.scale)
+}
+
 /// `RobustScaler` for one table.
 /// sklearn: preprocessing.robust_scale
 pub fn robust_scale(x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
     let scaler = RobustScaler {}
     sanguine.fit_transform(mut scaler, x)?
+}
+
+/// `robust_scale` for a sparse table, which only divides, so that zeros stay zeros.
+pub fn robust_scale_sparse(x: sanguine.Sparse) -> sanguine.Sparse fails { sanguine.Error } {
+    let scaler = RobustScaler { with_centering: false }
+    scaler.fit_sparse(x)?
+    scaler.transform_sparse(x)?
 }
 
 /// Divides each row by its length under `norm`. Zero rows stay as they are.
@@ -625,6 +676,20 @@ pub fn add_dummy_feature(x: sanguine.Matrix, value: f64) -> sanguine.Matrix fail
         for v in x.row(i) { data.push(v) }
     }
     sanguine.Matrix { rows: x.rows, cols: x.cols + 1, data }
+}
+
+/// `add_dummy_feature` for a sparse table.
+pub fn add_dummy_feature_sparse(x: sanguine.Sparse, value: f64) -> sanguine.Sparse fails { sanguine.Error } {
+    x.check()?
+    let size = x.values.len() + x.rows
+    let (places, values) = (Vec.with_capacity<u64>(size), Vec.with_capacity<f64>(size))
+    for i in 0..x.rows {
+        places.push(0)
+        for j in x.row_places(i) { places.push(j + 1) }
+        values.push(value)
+        for v in x.row_values(i) { values.push(v) }
+    }
+    sanguine.Sparse { rows: x.rows, cols: x.cols + 1, starts: [x.starts[i] + i for i in 0..x.rows + 1], places, values }
 }
 
 /// Changes a kernel matrix as if the data behind it had been centered.

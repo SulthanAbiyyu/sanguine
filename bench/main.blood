@@ -323,6 +323,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "KernelDensity" => KernelDensity(mut c)?
             "kmeans_plusplus" => kmeans_plusplus(mut c)?
             "KMeans" => KMeans(mut c)?
+            "many_KMeans" => many_KMeans(mut c)?
             "k_means" => k_means(mut c)?
             "MiniBatchKMeans" => MiniBatchKMeans(mut c)?
             "BisectingKMeans" => BisectingKMeans(mut c)?
@@ -363,6 +364,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "given_GaussianMixture" => given_GaussianMixture(mut c)?
             "BayesianGaussianMixture" => BayesianGaussianMixture(mut c)?
             "GraphicalLasso" => GraphicalLasso(mut c)?
+            "angles_GraphicalLasso" => angles_GraphicalLasso(mut c)?
             "graphical_lasso" => graphical_lasso(mut c)?
             "GraphicalLassoCV" => GraphicalLassoCV(mut c)?
             "MinCovDet" => MinCovDet(mut c)?
@@ -387,6 +389,8 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "load_digits" => load_digits(mut c)
             "dump_svmlight_file" => dump_svmlight_file(mut c)?
             "load_svmlight_file" => load_svmlight_file(mut c)?
+            "gz_load_svmlight_file" => gz_load_svmlight_file(mut c)?
+            "bz2_load_svmlight_file" => bz2_load_svmlight_file(mut c)?
             "load_svmlight_files" => load_svmlight_files(mut c)?
             "load_files" => load_files(mut c)?
             "get_data_home" => get_data_home(mut c)?
@@ -647,6 +651,11 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_SelectFwe" => sparse_SelectFwe(mut c)?
             "sparse_Binarizer" => sparse_Binarizer(mut c)?
             "sparse_Normalizer" => sparse_Normalizer(mut c)?
+            "sparse_scale" => sparse_scale(mut c)?
+            "sparse_maxabs_scale" => sparse_maxabs_scale(mut c)?
+            "sparse_robust_scale" => sparse_robust_scale(mut c)?
+            "sparse_add_dummy_feature" => sparse_add_dummy_feature(mut c)?
+            "sparse_safe_sqr" => sparse_safe_sqr(mut c)?
             "sparse_MaxAbsScaler" => sparse_MaxAbsScaler(mut c)?
             "sparse_StandardScaler" => sparse_StandardScaler(mut c)?
             "sparse_RobustScaler" => sparse_RobustScaler(mut c)?

@@ -92,16 +92,15 @@ A tick means that the feature works and matches scikit-learn on what it covers. 
 | Where | Missing |
 |---|---|
 | `FunctionTransformer` | Sparse input. Your function can take a `Sparse` itself |
-| `scale`, `maxabs_scale`, `robust_scale`, `add_dummy_feature`, `safe_sqr`, and `partial_fit` and `inverse_transform` of the scalers | Sparse input. The scalers themselves take it in `fit_sparse` and `transform_sparse` |
 | Sparse input | `f32` values and 32-bit column numbers |
 | Trees, forests, boosting | Only histogram boosting takes columns with categories |
-| Cluster | `algorithm="elkan"` in `KMeans`, sparse distances in `HDBSCAN` |
-| Covariance | `mode="lars"` in `GraphicalLasso` |
+| Cluster | Sparse distances in `HDBSCAN` |
 | Manifold | Distances of your own. t-SNE reaches the same quality along another path |
 | Text features | Regular expressions. A function can cut words instead |
 | Callbacks | Only `LogisticRegression` reports its steps |
 | Charts | Choice of colors and styles |
-| `load_svmlight_file` and friends | Compressed files |
+
+`algorithm="elkan"` of `KMeans` is not on the list. It finds the same clusters by another way, and `KMeans` here is faster than it, also with [many clusters](benchmarks/cluster/many_KMeans.md).
 
 ## Still slower than scikit-learn
 

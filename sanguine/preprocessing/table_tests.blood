@@ -113,3 +113,33 @@ test "PolynomialFeatures learns the same from a sparse table" {
         assert same(m.transform_sparse(few)?, m.transform(x)?)
     }
 }
+
+test "scaling functions match scikit-learn on a sparse table" {
+    let few = gappy()
+    let x = few.to_dense()
+    let cases: Vec<(sanguine.Sparse, Vec<f64>)> = [(scale_sparse(few)?, [2.9536722725394915, 2.8487597142333914, 1.4240244697248599, 1.672476121739933, 2.2155743982221154, 2.481383427505162, 3.469517604883874, 1.9017930756959271, 2.2490018079021716, 2.8612250349893205, 1.6764546388629353, 0.4597410156528307, 2.4251974270009087, 3.63885380203956, 3.596684783197498, 0.48113972951574746, 1.5902612349697411, 3.230985825698458, 2.062259507411239, 0.39299926988587724, 1.343163646149161, 2.5777884850098136, 3.1710197743182365, 1.427104572794806, 1.0091891052181339, 0.7666235087929186, 0.6211074040810642, 2.3834821313105254, 1.785099870662701, 0.6372517015222139, 2.412027975337955, 2.7876373118508817, 1.0635615413821595, 1.8386663902590528, 2.6117520205390767, 3.6568561018523593, 0.35239716069194654, 3.707103269217273, 2.8128188310195212, 2.399867831814501, 3.0633320356727065, 1.648352477880018, 0.4396938127269801, 1.6251581040125218, 0.4681024600926423, 2.5617070588233775, 1.7886935039295189, 0.8389144742625361, 3.2227847339559945, 0.36393608701210794, 1.8702421718540805, 0.42076050727121445, 0.3892898926745517]), (robust_scale_sparse(few)?, [6.395564314497896, 11.291282077872367, 3.6493120620588986, 15.214916137820904, 8.781602523317863, 22.57373977692001, 13.751704559410381, 17.30106743054682, 5.763460951450802, 6.195389007661488, 6.644759164341448, 0.995473756840418, 6.214993078692401, 2.0843612284370914, 32.71990352459923, 1.0418082307189827, 14.466987607644004, 8.279966950526394, 8.173926954811849, 1.0071294464848446, 2.908342121672403, 6.606034384788649, 1.8163825841235077, 12.982712346520469, 4.0, 0.43912737512035643, 1.344879181736696, 1.3652754448094897, 3.8652632984259205, 5.797231464959491, 6.181244052726854, 1.5967783944795608, 4.215509406048426, 4.711904590636065, 1.4960300539836588, 33.26729643223811, 0.20185558934681908, 8.026962774167249, 11.148827574437744, 21.83217286529938, 7.850324756028797, 3.5691651992858913, 4.0, 6.441441333876658, 1.0135787294787462, 10.153526412751633, 4.583840318753502, 0.4805361521112593, 6.978271499321179, 0.9326499511686143, 1.0712879612298984, 0.9110695557771404, 0.9976235178383851])]
+    for (found, values) in cases {
+        assert found.places == few.places && found.starts == few.starts
+        for k in 0..values.len() { assert (found.values[k] - values[k]).abs() <= 1e-12 * (1.0 + values[k].abs()) }
+    }
+    assert same(maxabs_scale_sparse(few)?, maxabs_scale(x)?) && same(add_dummy_feature_sparse(few, 2.5)?, add_dummy_feature(x, 2.5)?)
+    assert same(sanguine.utils.safe_sqr_sparse(few)?, sanguine.utils.safe_sqr(x)?)
+    few.values[3] = std.f64.INFINITY
+    assert (try add_dummy_feature_sparse(few, 1.0)).is_err() && (try sanguine.utils.safe_sqr_sparse(few)).is_err()
+}
+
+test "scalers undo what they did to a sparse table" {
+    let few = gappy()
+    let x = few.to_dense()
+    let (a, b, c) = (StandardScaler { with_mean: false }, MaxAbsScaler {}, RobustScaler { with_centering: false, low: 0.02, high: 0.98 })
+    assert (try a.inverse_transform_sparse(few)).is_err() && (try b.inverse_transform_sparse(few)).is_err() && (try c.inverse_transform_sparse(few)).is_err()
+    a.fit_sparse(few)?
+    b.fit_sparse(few)?
+    c.fit_sparse(few)?
+    assert same(a.inverse_transform_sparse(a.transform_sparse(few)?)?, x) && same(b.inverse_transform_sparse(b.transform_sparse(few)?)?, x) && same(c.inverse_transform_sparse(c.transform_sparse(few)?)?, x)
+    assert same(a.inverse_transform_sparse(few)?, a.inverse_transform(x)?) && same(b.inverse_transform_sparse(few)?, b.inverse_transform(x)?) && same(c.inverse_transform_sparse(few)?, c.inverse_transform(x)?)
+    a.with_mean = true
+    c.with_centering = true
+    assert (try a.inverse_transform_sparse(few)).is_err() && (try c.inverse_transform_sparse(few)).is_err()
+    assert (try b.inverse_transform_sparse(sanguine.Sparse.from_dense(sanguine.Matrix.zeros(2, 5)))).is_err()
+}

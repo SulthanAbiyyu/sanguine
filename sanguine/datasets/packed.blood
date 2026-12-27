@@ -1,0 +1,259 @@
+namespace sanguine.datasets
+
+/// Bits of a file, the highest of each byte first.
+priv struct Bits {
+    /// The next bits, from the top down. Zeros follow after the end of the file.
+    hold: u64
+    count: u64
+    /// The byte to read next.
+    next: u64
+}
+
+priv fn Bits.fill(mut b: Bits, file: [u8]) {
+    while b.count <= 56 {
+        if b.next < file.len() { b.hold |= file[b.next].to_u64() << (56 - b.count) }
+        b.next += 1
+        b.count += 8
+    }
+}
+
+/// The next `n` bits, 1 to 32 of them.
+priv fn Bits.take(mut b: Bits, file: [u8], n: u64) -> u64 {
+    if b.count < n { b.fill(file) }
+    let out = b.hold >> (64 - n)
+    b.hold <<= n
+    b.count -= n
+    out
+}
+
+/// Bits read so far.
+priv fn Bits.place(b: Bits) -> u64 { b.next * 8 - b.count }
+
+/// Codes up to this long are looked up at once.
+const QUICK: u64 = 10
+/// The longest code.
+const LONGEST: u64 = 20
+
+/// Which bits stand for which symbol.
+priv struct Codes {
+    /// By the next `QUICK` bits: 32 times the symbol plus the length of its code, or 0 for longer codes.
+    quick: Vec<u64>
+    /// For each length the first code, the number of codes, and the place of the first one in `symbols`.
+    first: Vec<u64>
+    count: Vec<u64>
+    start: Vec<u64>
+    symbols: Vec<u64>
+}
+
+priv fn Codes.new(sizes: [u64]) -> Codes {
+    let out = Codes { quick: Vec.filled(1 << QUICK, 0), first: Vec.filled(LONGEST + 1, 0), count: Vec.filled(LONGEST + 1, 0), start: Vec.filled(LONGEST + 1, 0), symbols: [] }
+    for s in sizes { out.count[s] += 1 }
+    let code: u64 = 0
+    for size in 1..LONGEST + 1 {
+        code <<= 1
+        out.first[size] = code
+        out.start[size] = out.symbols.len()
+        for s in 0..sizes.len() {
+            if sizes[s] != size { continue }
+            out.symbols.push(s)
+            if size <= QUICK {
+                let from = code << (QUICK - size)
+                for k in from..std.num.min(from + (1 << (QUICK - size)), 1 << QUICK) { out.quick[k] = 32 * s + size }
+            }
+            code += 1
+        }
+    }
+    out
+}
+
+/// The next symbol, or `None` for bits that stand for nothing.
+priv fn Bits.symbol(mut b: Bits, file: [u8], codes: Codes) -> Option<u64> {
+    if b.count < LONGEST { b.fill(file) }
+    let found = codes.quick[b.hold >> (64 - QUICK)]
+    let (symbol, size) = (found / 32, found % 32)
+    if found == 0 {
+        size = QUICK + 1
+        while true {
+            if size > LONGEST { return .None }
+            let code = b.hold >> (64 - size)
+            if code >= codes.first[size] && code - codes.first[size] < codes.count[size] {
+                symbol = codes.symbols[codes.start[size] + code - codes.first[size]]
+                break
+            }
+            size += 1
+        }
+    }
+    b.hold <<= size
+    b.count -= size
+    .Some(symbol)
+}
+
+/// The checksum of bzip2 after one more byte, for every first byte.
+priv fn check_table() -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in 0u64..256 {
+        let c = i << 24
+        for _ in 0u64..8 { c = if c >= 0x8000_0000 { ((c << 1) ^ 0x04c1_1db7) & 0xffff_ffff } else { c << 1 } }
+        out.push(c.to_u32())
+    }
+    out
+}
+
+/// Unpacks a file that bzip2 packed. Fails with the byte where it stops making sense.
+priv fn unpack_bz2(file: [u8]) -> Vec<u8> fails { std.Malformed } {
+    let (b, out, table) = (Bits { hold: 0, count: 0, next: 0 }, Vec.with_capacity<u8>(file.len() * 4), check_table())
+    // Several packed files after each other are one.
+    while true {
+        let start = b.place() / 8
+        if start > 0 && (start + 4 > file.len() || file[start] != 'B') { return out }
+        if b.take(file, 24) != 0x42_5a68 { fail std.Malformed { at: start } }
+        let level = b.take(file, 8)
+        if level < 0x31 || level > 0x39 { fail std.Malformed { at: start } }
+        let whole: u64 = 0
+        while true {
+            let (high, low) = (b.take(file, 24), b.take(file, 24))
+            let check = b.take(file, 32)
+            let at = std.num.min(b.place() / 8, file.len())
+            if high == 0x17_7245 && low == 0x38_5090 {
+                if check != whole || b.place() > file.len() * 8 { fail std.Malformed { at } }
+                break
+            }
+            if high != 0x31_4159 || low != 0x26_5359 { fail std.Malformed { at } }
+            if unpack_block(file, mut b, (level - 0x30) * 100_000, table, mut out) is .Some(own) {
+                if own != check { fail std.Malformed { at } }
+            } else { fail std.Malformed { at } }
+            whole = (((whole << 1) | (whole >> 31)) & 0xffff_ffff) ^ check
+        }
+        let odd = b.place() % 8
+        if odd > 0 { let _ = b.take(file, 8 - odd) }
+    }
+    out
+}
+
+/// Unpacks one block and gives its checksum, or nothing when it is broken.
+priv fn unpack_block(file: [u8], mut b: Bits, most: u64, table: [u32], mut out: Vec<u8>) -> Option<u64> {
+    // Old files with shuffled bytes are not read.
+    if b.take(file, 1) != 0 { return .None }
+    let first = b.take(file, 24)
+    let groups = b.take(file, 16)
+    let recent: Vec<u8> = []
+    for g in 0u64..16 {
+        if (groups >> (15 - g)) & 1 == 0 { continue }
+        let own = b.take(file, 16)
+        for k in 0u64..16 { if (own >> (15 - k)) & 1 == 1 { recent.push((16 * g + k).to_u8()) } }
+    }
+    if recent.is_empty() { return .None }
+    let symbols = recent.len() + 2
+    let (kinds, stretches) = (b.take(file, 3), b.take(file, 15))
+    if kinds < 2 || kinds > 6 || stretches == 0 { return .None }
+    let order = [0u64 + k for k in 0..kinds]
+    let picks = Vec.with_capacity<u64>(stretches)
+    for _ in 0..stretches {
+        let k: u64 = 0
+        while b.take(file, 1) == 1 {
+            k += 1
+            if k >= kinds { return .None }
+        }
+        let kind = order[k]
+        while k > 0 {
+            order[k] = order[k - 1]
+            k -= 1
+        }
+        order[0] = kind
+        picks.push(kind)
+    }
+    let codes: Vec<Codes> = []
+    for _ in 0..kinds {
+        let (size, sizes): (u64, Vec<u64>) = (b.take(file, 5), [])
+        for _ in 0..symbols {
+            while true {
+                if size == 0 || size > LONGEST { return .None }
+                if b.take(file, 1) == 0 { break }
+                if b.take(file, 1) == 0 { size += 1 } else { size -= 1 }
+            }
+            sizes.push(size)
+        }
+        codes.push(Codes.new(sizes))
+    }
+    // The low byte is a byte of the block. The rest will be the place of the one that follows it.
+    let chain = Vec.with_capacity<u32>(most)
+    let counts: Vec<u64> = Vec.filled(256, 0)
+    let (run, step, ended) = (0u64, 1u64, false)
+    for kind in picks {
+        for _ in 0u64..50 {
+            let s: u64 = 0
+            if b.symbol(file, codes[kind]) is .Some(v) { s = v } else { return .None }
+            if s < 2 {
+                run += step << s
+                if run > most { return .None }
+                step <<= 1
+                continue
+            }
+            if run > 0 {
+                if chain.len() + run > most { return .None }
+                let byte = recent[0]
+                counts[byte.to_u64()] += run
+                for _ in 0..run { chain.push(byte.to_u32()) }
+                run = 0
+                step = 1
+            }
+            if s == symbols - 1 {
+                ended = true
+                break
+            }
+            if chain.len() == most { return .None }
+            let k = s - 1
+            let byte = recent[k]
+            while k > 0 {
+                recent[k] = recent[k - 1]
+                k -= 1
+            }
+            recent[0] = byte
+            counts[byte.to_u64()] += 1
+            chain.push(byte.to_u32())
+        }
+        if ended { break }
+    }
+    if !ended || first >= chain.len() || b.place() > file.len() * 8 { return .None }
+    let sum: u64 = 0
+    for v in mut counts {
+        let own = v
+        v = sum
+        sum += own
+    }
+    for i in 0..chain.len() {
+        let byte = (chain[i] & 0xff).to_u64()
+        chain[counts[byte]] |= i.to_u32() << 8
+        counts[byte] += 1
+    }
+    // After four equal bytes comes the number of further ones.
+    let (at, check) = ((chain[first] >> 8).to_u64(), 0xffff_ffffu32)
+    let (last, equal) = (256u32, 0u64)
+    for _ in 0..chain.len() {
+        let link = chain[at]
+        let byte = link & 0xff
+        at = (link >> 8).to_u64()
+        if equal == 4 {
+            for _ in 0..byte {
+                out.push(last.to_u8())
+                check = (check << 8) ^ table[((check >> 24) ^ last).to_u64()]
+            }
+            equal = 0
+            last = 256
+            continue
+        }
+        equal = if byte == last { equal + 1 } else { 1 }
+        last = byte
+        out.push(byte.to_u8())
+        check = (check << 8) ^ table[((check >> 24) ^ byte).to_u64()]
+    }
+    .Some((check ^ 0xffff_ffff).to_u64())
+}
+
+/// The content of a file. One that ends in `.gz` or `.bz2` gets unpacked.
+priv fn content_of(path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.Malformed, std.sys.IoError } {
+    let raw = std.sys.Fs.read(path)?
+    if std.text.ends_with(path, ".gz") { return std.compress.gzip.decompress(raw, std.u64.MAX) ?? fail std.Malformed { at: 0 } }
+    if std.text.ends_with(path, ".bz2") { return unpack_bz2(raw)? }
+    raw
+}

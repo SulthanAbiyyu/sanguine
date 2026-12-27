@@ -1184,3 +1184,33 @@ def sparse_enet_path():
 def sparse_lasso_path():
     x, y = thin_line(10_000, 300, 20)
     return lambda: linear_model.lasso_path(x, y, tol=1e-8, max_iter=10_000)[1].T
+
+
+@case("50000 rows, 5000 columns, 50 values a row", features=['preprocessing.scale'], tolerance=1e-09)
+def sparse_scale():
+    x, _ = thin(50_000, 5_000, 50, 5)
+    return lambda: np.asarray(preprocessing.scale(x, with_mean=False).sum(axis=0)).ravel()
+
+
+@case("50000 rows, 5000 columns, 50 values a row", features=['preprocessing.maxabs_scale'], tolerance=1e-09)
+def sparse_maxabs_scale():
+    x, _ = thin(50_000, 5_000, 50, 5)
+    return lambda: preprocessing.maxabs_scale(x).data
+
+
+@case("50000 rows, 5000 columns, 50 values a row", features=['preprocessing.robust_scale'], tolerance=1e-09)
+def sparse_robust_scale():
+    x, _ = thin(50_000, 5_000, 50, 5)
+    return lambda: preprocessing.robust_scale(x, with_centering=False).data
+
+
+@case("50000 rows, 5000 columns, 50 values a row", features=['preprocessing.add_dummy_feature'], tolerance=1e-09)
+def sparse_add_dummy_feature():
+    x, _ = thin(50_000, 5_000, 50, 5)
+    return lambda: preprocessing.add_dummy_feature(x).data
+
+
+@case("50000 rows, 5000 columns, 50 values a row", features=['utils.safe_sqr'], tolerance=1e-09)
+def sparse_safe_sqr():
+    x, _ = thin(50_000, 5_000, 50, 5)
+    return lambda: utils.safe_sqr(x).data
