@@ -459,3 +459,9 @@ def sparse_cosine_similarity():
 def sparse_NearestNeighbors():
     x, y = thin_real(6000, 2_000, 20, 5)
     return lambda: neighbors.NearestNeighbors(n_neighbors=10).fit(x).kneighbors(x)[0]
+
+
+@case("6000 rows, 2000 columns, 20 values a row", features=['neighbors.KNeighborsClassifier'], tolerance=1e-08)
+def sparse_KNeighborsClassifier():
+    x, y = thin_real(6000, 2_000, 20, 5)
+    return lambda: neighbors.KNeighborsClassifier().fit(x, y).predict_proba(x)

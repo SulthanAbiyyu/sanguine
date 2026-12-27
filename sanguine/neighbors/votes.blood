@@ -17,8 +17,8 @@ pub fn Voting.weights(v: Voting, far: [f64]) -> Vec<f64> {
 }
 
 /// The place of each label among the sorted classes, which it also returns.
-priv fn encode(x: sanguine.Matrix, y: [f64]) -> (Vec<f64>, Vec<u64>) fails { sanguine.Error } {
-    sanguine.check_paired(x.rows, y.len())?
+priv fn encode<X: sanguine.Table>(x: X, y: [f64]) -> (Vec<f64>, Vec<u64>) fails { sanguine.Error } {
+    sanguine.check_paired(x.height(), y.len())?
     let classes = sanguine.labels.distinct(y)?
     let encoder = sanguine.labels.Encoder.new(classes.clone())
     (classes, [encoder.index(v).to_u64() for v in y])
@@ -34,7 +34,7 @@ pub struct KNeighborsClassifier {
     pub codes: Vec<u64> = []
 }
 
-pub fn KNeighborsClassifier.fit(mut m: KNeighborsClassifier, x: sanguine.Matrix, y: [f64]) fails { sanguine.Error } {
+pub fn KNeighborsClassifier.fit<X: sanguine.Table>(mut m: KNeighborsClassifier, x: X, y: [f64]) fails { sanguine.Error } {
     let (classes, codes) = encode(x, y)?
     m.finder.fit(x)?
     m.classes = classes
@@ -42,10 +42,10 @@ pub fn KNeighborsClassifier.fit(mut m: KNeighborsClassifier, x: sanguine.Matrix,
 }
 
 /// The share of each class among the neighbours, with a row per sample.
-pub fn KNeighborsClassifier.predict_proba(m: KNeighborsClassifier, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+pub fn KNeighborsClassifier.predict_proba<X: sanguine.Table>(m: KNeighborsClassifier, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let near = m.finder.kneighbors(x, m.count)?
-    let out = sanguine.Matrix.zeros(x.rows, m.classes.len())
-    for i in 0..x.rows {
+    let out = sanguine.Matrix.zeros(x.height(), m.classes.len())
+    for i in 0..x.height() {
         let (places, weights) = (near.of(i), m.voting.weights(near.distances.row(i)))
         let total = sanguine.kernel.sum(weights)
         for c in 0..places.len() { out.data[i * out.cols + m.codes[places[c]]] += weights[c] }
@@ -55,7 +55,7 @@ pub fn KNeighborsClassifier.predict_proba(m: KNeighborsClassifier, x: sanguine.M
 }
 
 /// The lowest class wins ties.
-pub fn KNeighborsClassifier.predict(m: KNeighborsClassifier, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+pub fn KNeighborsClassifier.predict<X: sanguine.Table>(m: KNeighborsClassifier, x: X) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     sanguine.scores.leaders(m.predict_proba(x)?, m.classes)
 }
 
