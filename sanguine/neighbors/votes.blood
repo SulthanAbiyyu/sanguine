@@ -107,7 +107,7 @@ pub struct RadiusNeighborsClassifier {
     pub codes: Vec<u64> = []
 }
 
-pub fn RadiusNeighborsClassifier.fit(mut m: RadiusNeighborsClassifier, x: sanguine.Matrix, y: [f64]) fails { sanguine.Error } {
+pub fn RadiusNeighborsClassifier.fit<X: sanguine.Table>(mut m: RadiusNeighborsClassifier, x: X, y: [f64]) fails { sanguine.Error } {
     let (classes, codes) = encode(x, y)?
     m.finder.fit(x)?
     m.classes = classes
@@ -131,11 +131,11 @@ priv fn RadiusNeighborsClassifier.fallback(m: RadiusNeighborsClassifier) -> Opti
 
 /// The share of each class among the neighbours, with a row per sample. All are 0 for a row without
 /// neighbours whose label is not one of the classes.
-pub fn RadiusNeighborsClassifier.predict_proba(m: RadiusNeighborsClassifier, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn RadiusNeighborsClassifier.predict_proba<X: sanguine.Table>(m: RadiusNeighborsClassifier, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     let near = m.finder.radius_neighbors(x, m.radius)?
-    let out = sanguine.Matrix.zeros(x.rows, m.classes.len())
+    let out = sanguine.Matrix.zeros(x.height(), m.classes.len())
     let spare = m.fallback()
-    for i in 0..x.rows {
+    for i in 0..x.height() {
         let (places, weights) = (near.row_places(i), m.voting.weights(near.row_values(i)))
         if places.is_empty() {
             if spare is .Some(label) { for g in 0..out.cols { if m.classes[g] == label { out.set(i, g, 1.0) } } } else { fail .InvalidParameter { name: "radius" } }
@@ -148,11 +148,11 @@ pub fn RadiusNeighborsClassifier.predict_proba(m: RadiusNeighborsClassifier, x: 
     out
 }
 
-pub fn RadiusNeighborsClassifier.predict(m: RadiusNeighborsClassifier, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn RadiusNeighborsClassifier.predict<X: sanguine.Table>(m: RadiusNeighborsClassifier, x: X) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
     let shares = m.predict_proba(x)?
     let out = sanguine.scores.leaders(shares, m.classes)
     if m.fallback() is .Some(label) {
-        for i in 0..x.rows { if sanguine.kernel.sum(shares.row(i)) == 0.0 { out[i] = label } }
+        for i in 0..x.height() { if sanguine.kernel.sum(shares.row(i)) == 0.0 { out[i] = label } }
     }
     out
 }

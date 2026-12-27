@@ -471,3 +471,9 @@ def sparse_KNeighborsClassifier():
 def sparse_KNeighborsRegressor():
     x, y = thin_real(6000, 2_000, 20, 5)
     return lambda: neighbors.KNeighborsRegressor().fit(x, y).predict(x)
+
+
+@case("6000 rows, 2000 columns, 20 values a row", features=['neighbors.RadiusNeighborsClassifier'], tolerance=1e-08)
+def sparse_RadiusNeighborsClassifier():
+    x, y = thin_real(6000, 2_000, 20, 5)
+    return lambda: neighbors.RadiusNeighborsClassifier(21.8, outlier_label='most_frequent').fit(x, y).predict_proba(x)

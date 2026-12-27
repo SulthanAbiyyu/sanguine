@@ -80,3 +80,22 @@ test "KNeighborsRegressor learns the same from a sparse table" {
         }
     }
 }
+
+test "RadiusNeighborsClassifier learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, other, y) = (scattered(60, 1), scattered(25, 2), [(i % 3).to_f64() for i in 0u64..60])
+        let (few, new) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(other))
+        {
+            let (m, thin) = (RadiusNeighborsClassifier { radius: 2.5, outliers: .Common }, RadiusNeighborsClassifier { radius: 2.5, outliers: .Common })
+            m.fit(x, y)?
+            thin.fit(few, y)?
+            assert near_all(m.predict_proba(other)?.data, thin.predict_proba(new)?.data) && m.predict(other)? == thin.predict(new)?
+        }
+        {
+            let (m, thin) = (RadiusNeighborsClassifier { radius: 0.5, outliers: .Label(7.0) }, RadiusNeighborsClassifier { radius: 0.5, outliers: .Label(7.0) })
+            m.fit(x, y)?
+            thin.fit(few, y)?
+            assert near_all(m.predict_proba(other)?.data, thin.predict_proba(new)?.data) && m.predict(other)? == thin.predict(new)?
+        }
+    }
+}
