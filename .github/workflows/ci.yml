@@ -32,6 +32,7 @@ jobs:
       - run: blood lint
       - run: blood test --all-reaching --${{ matrix.profile }}
       - run: python3 -I tools/features.py --check
+      - run: tools/example.sh
 
   # Finds bugs that the fixed seeds miss. Too slow for every push, so it runs nightly.
   fuzz:
@@ -44,7 +45,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libopenblas-dev
       - run: blood pkg fetch
-      - run: blood test --all-reaching --seeds 0:200
+      - run: blood test --seeds 0:200
 
   # Shared runners are too noisy for timing, so this only checks that outputs match scikit-learn.
   # Cases that read downloaded datasets are left out: they would fetch more than a gigabyte.

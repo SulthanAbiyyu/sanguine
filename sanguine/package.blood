@@ -1,7 +1,7 @@
-/// Machine learning in pure Blood: a rewrite of scikit-learn. No FFI. Only the datasets read files.
+/// Machine learning in pure Blood: a rewrite of scikit-learn. No FFI. Only the datasets read files, and
+/// `.Scheduler` lets models use the threads that the program gives them.
 Package {
     name: "sanguine"
     version: "0.1.0"
-    caps: [.Env, .Fs]
-    test_caps: [.Env, .Fs, .Scheduler]
+    caps: [.Env, .Fs, .Scheduler]
 }

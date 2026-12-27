@@ -164,9 +164,10 @@ test "products with a table equal plain loops" (seed: u64) {
 }
 
 test "shifted equals a plain loop" (seed: u64) {
-    let x = [i.to_f64() for i in 0..seed + 1]
-    let to: Vec<f64> = Vec.filled(seed + 1, 0.0)
-    shifted(mut to, x, [1.0f64; 8][..seed + 1], 2.0)
+    let len = seed % 20 + 1
+    let x = [i.to_f64() for i in 0..len]
+    let to: Vec<f64> = Vec.filled(len, 0.0)
+    shifted(mut to, x, Vec.filled<f64>(len, 1.0), 2.0)
     for i in 0..x.len() { assert to[i] == (x[i] - 1.0) * 2.0 }
 }
 

@@ -17,9 +17,12 @@ test "the right scale solves a square bowl at once" {
 }
 
 test "settle finds the bottom of a steep bowl" (seed: u64) {
-    let r = sanguine.random.State.seeded(seed)
-    let found = settle<Vec<f64>, sanguine.Error>(r.normals(2), Goal { tolerance: 1e-9 }, { p => [p[0].exp() - 2.0 + 1000.0 * ((p[1] + p[0]).exp() - 1.0), 1000.0 * ((p[1] + p[0]).exp() - 1.0)] }, { p, _ => [p[0].exp() + 1000.0, 1000.0] }, { b, v => [v[0] / b[0], v[1] / b[1]] })
-    assert found.settled && (found.at[0] - (2.0f64).ln()).abs() < 1e-8 && (found.at[0] + found.at[1]).abs() < 1e-8
+    // From the start of 101, the first steps lead to where the bowl is nearly straight.
+    for from in [seed, 101] {
+        let r = sanguine.random.State.seeded(from)
+        let found = settle<Vec<f64>, sanguine.Error>(r.normals(2), Goal { tolerance: 1e-9 }, { p => [p[0].exp() - 2.0 + 1000.0 * ((p[1] + p[0]).exp() - 1.0), 1000.0 * ((p[1] + p[0]).exp() - 1.0)] }, { p, _ => [p[0].exp() + 1000.0, 1000.0] }, { b, v => [v[0] / b[0], v[1] / b[1]] })
+        assert found.settled && (found.at[0] - (2.0f64).ln()).abs() < 1e-8 && (found.at[0] + found.at[1]).abs() < 1e-8
+    }
 }
 
 test "minimize stops when out of rounds" {

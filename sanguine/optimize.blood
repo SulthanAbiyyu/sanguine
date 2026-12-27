@@ -106,15 +106,22 @@ pub fn settle_with<B, E>(start: Vec<f64>, goal: Goal, slope_at: (Vec<f64>) -> Ve
         let way = memory.way(slope, 1.0, { v => scale(bowl, v) })
         let fall = sanguine.kernel.dot(slope, way)
         let part = 1.0f64
-        let (trial, next) = (at.clone(), slope.clone())
-        for tries in 0u64..40 {
+        let (trial, next, is_found) = (at.clone(), slope.clone(), false)
+        for _ in 0u64..40 {
             trial = [at[i] + part * way[i] for i in 0..at.len()]
             next = slope_at(trial)?
             // Still falling, or not past the lowest point by much. NaN is neither.
-            if sanguine.kernel.dot(next, way) <= 0.1 * -fall || tries == 39 { break }
+            is_found = sanguine.kernel.dot(next, way) <= 0.1 * -fall
+            if is_found { break }
             part *= 0.5
         }
         if !(fall < 0.0) || trial == at { return Lowest { at, value: std.f64.NAN, rounds, settled: true } }
+        if !is_found && !memory.steps.is_empty() && !(steepest(next) <= worst) {
+            // The memory leads much too far, as it does where the function is nearly straight.
+            bowl = carve(at, true)?
+            memory = Memory { steps: [], turns: [] }
+            continue
+        }
         memory.keep([trial[i] - at[i] for i in 0..at.len()], [next[i] - slope[i] for i in 0..at.len()])
         at = trial.clone()
         slope = next.clone()

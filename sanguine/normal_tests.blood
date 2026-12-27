@@ -21,5 +21,6 @@ test "quantile matches SciPy" {
 
 test "quantile undoes cdf" (seed: u64) {
     let r = sanguine.random.State.seeded(seed)
-    for x in r.normals(200) { assert (quantile(cdf(x)) - x).abs() < 1e-12 }
+    // Near 1, `cdf` has fewer digits left for each step of `x`.
+    for x in r.normals(200) { assert (quantile(cdf(x)) - x).abs() < 1e-13 + 10.0 * std.f64.EPSILON * (0.5 * x * x).exp() }
 }
