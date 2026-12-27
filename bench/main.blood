@@ -663,6 +663,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_KMeans" => sparse_KMeans(mut c)?
             "sparse_k_means" => sparse_k_means(mut c)?
             "sparse_MiniBatchKMeans" => sparse_MiniBatchKMeans(mut c)?
+            "sparse_BisectingKMeans" => sparse_BisectingKMeans(mut c)?
             "safe_mask" => safe_mask(mut c)
             "safe_indexing" => safe_indexing(mut c)
             "check_random_state" => check_random_state(mut c)

@@ -74,3 +74,23 @@ test "MiniBatchKMeans learns the same from a sparse table" {
         }
     }
 }
+
+test "BisectingKMeans learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, weights) = sparse_lumps()
+        {
+            let (m, thin) = (BisectingKMeans { count: 5 }, BisectingKMeans { count: 5 })
+            m.fit(x, weights)?
+            thin.fit(few, weights)?
+            assert m.labels == thin.labels && near_all(m.centers.data, thin.centers.data) && (m.inertia - thin.inertia).abs() < 1e-7 * m.inertia
+            assert m.predict(x)? == thin.predict(few)?
+        }
+        {
+            let (m, thin) = (BisectingKMeans { count: 4, spread: true, split_by: .Size, tries: 2 }, BisectingKMeans { count: 4, spread: true, split_by: .Size, tries: 2 })
+            m.fit(x, weights)?
+            thin.fit(few, weights)?
+            assert m.labels == thin.labels && near_all(m.centers.data, thin.centers.data) && (m.inertia - thin.inertia).abs() < 1e-7 * m.inertia
+            assert m.predict(x)? == thin.predict(few)?
+        }
+    }
+}

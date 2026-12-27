@@ -544,3 +544,9 @@ def sparse_k_means():
 def sparse_MiniBatchKMeans():
     x, _ = thin(50_000, 2_000, 50, 5)
     return lambda: (lambda m: [m.inertia_, m.n_steps_])(cluster.MiniBatchKMeans(8, random_state=0).fit(x))
+
+
+@case("50000 rows, 2000 columns, 50 values a row", features=['cluster.BisectingKMeans'], tolerance=1e-08)
+def sparse_BisectingKMeans():
+    x, _ = thin(50_000, 2_000, 50, 5)
+    return lambda: [cluster.BisectingKMeans(8, max_iter=20, random_state=0).fit(x).inertia_]
