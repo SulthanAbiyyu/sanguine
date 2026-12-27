@@ -949,3 +949,9 @@ def sparse_validation_curve():
 def sparse_permutation_test_score():
     x, y = thin_line(5_000, 500, 20)
     return lambda: model_selection.permutation_test_score(linear_model.Ridge(tol=1e-10), x, y, cv=model_selection.KFold(5), n_permutations=5, random_state=0)[1]
+
+
+@case("5000 rows, 500 columns, 20 values a row, Ridge, 3 penalties", features=['model_selection.GridSearchCV'], tolerance=1e-05)
+def sparse_GridSearchCV():
+    x, y = thin_line(5_000, 500, 20)
+    return lambda: model_selection.GridSearchCV(linear_model.Ridge(tol=1e-10), {"alpha": [0.1, 1.0, 10.0]}, cv=model_selection.KFold(5)).fit(x, y).cv_results_['mean_test_score']

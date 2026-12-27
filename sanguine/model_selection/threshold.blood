@@ -33,8 +33,8 @@ pub struct Tuned<M> {
 }
 
 /// `rate` scores rows, and `measure` compares true classes with predicted ones.
-pub fn TunedThresholdClassifierCV.search<M, E>(m: TunedThresholdClassifierCV, x: sanguine.Matrix, y: [f64], plan: Plan, fit: (sanguine.Matrix, Vec<f64>) -> M fails E, rate: (M, sanguine.Matrix) -> Vec<f64> fails E, measure: (Vec<f64>, Vec<f64>) -> f64 fails E) -> Tuned<M> fails { sanguine.Error, E } {
-    sanguine.check_paired(x.rows, y.len())?
+pub fn TunedThresholdClassifierCV.search<X: sanguine.Table, M, E>(m: TunedThresholdClassifierCV, x: X, y: [f64], plan: Plan, fit: (X, Vec<f64>) -> M fails E, rate: (M, X) -> Vec<f64> fails E, measure: (Vec<f64>, Vec<f64>) -> f64 fails E) -> Tuned<M> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.height(), y.len())?
     let distinct = sanguine.labels.distinct(y)?
     if distinct.len() != 2 { fail .InvalidTarget }
     if m.count < 2 { fail .InvalidParameter { name: "count" } }
@@ -72,7 +72,7 @@ pub fn TunedThresholdClassifierCV.search<M, E>(m: TunedThresholdClassifierCV, x:
         for i in 0..m.count { scores[i] += line[i] / places.len().to_f64() }
     }
     let best = highest(scores)
-    let model = fit(x.clone(), y.to_vec())?
+    let model = fit(x, y.to_vec())?
     Tuned { model, decision: FixedThresholdClassifier { threshold: thresholds[best], below, above }, best_score: scores[best], thresholds, scores }
 }
 

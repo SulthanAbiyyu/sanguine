@@ -1060,3 +1060,9 @@ fn sparse_permutation_test_score(mut c: Case) needs { sanguine.linalg.Products }
     let (x, y) = thin_line(5_000, 500, 20)
     c.run() { sanguine.model_selection.permutation_test_score<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, 5, 0, { t => sanguine.model_selection.KFold {}.split(t.len())? }, { a, b => line_of(1.0, a, b)? }, { m, a, b => worth(m, a, b)? })?.mixed_scores }?
 }
+
+fn sparse_GridSearchCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(5_000, 500, 20)
+    let plan = sanguine.model_selection.KFold {}.split(5_000)?
+    c.run() { sanguine.model_selection.GridSearchCV { grid: sanguine.model_selection.ParameterGrid { axes: [("alpha", [0.1, 1.0, 10.0])] } }.search<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { s, a, b => line_of(s.get("alpha")?, a, b)? }, { m, a, b => worth(m, a, b)? })?.mean_scores }?
+}
