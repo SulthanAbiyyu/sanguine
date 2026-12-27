@@ -90,9 +90,9 @@ pub struct SVR {
     pub is_settled: bool = true
 }
 
-pub fn SVR.fit(mut m: SVR, x: sanguine.Matrix, y: [f64], weights: [f64]) fails { sanguine.Error } {
+pub fn SVR.fit<X: sanguine.Table>(mut m: SVR, x: X, y: [f64], weights: [f64]) fails { sanguine.Error } {
     if !(m.epsilon >= 0.0) { fail .InvalidParameter { name: "epsilon" } }
-    sanguine.check_paired(x.rows, y.len())?
+    sanguine.check_paired(x.height(), y.len())?
     if !sanguine.kernel.all_finite(y) { fail .NonFinite }
     let effort = effort_of(m.tolerance, m.max_steps, m.is_shrinking, m.cache_mb)
     let (support, found) = tube(x, y, weights, m.c, .Wide(m.epsilon), m.kernel, effort)?
@@ -103,7 +103,7 @@ pub fn SVR.fit(mut m: SVR, x: sanguine.Matrix, y: [f64], weights: [f64]) fails {
     m.is_settled = found.is_settled
 }
 
-pub fn SVR.predict(m: SVR, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { m.support.sums(x, m.dual_coef, m.intercept)? }
+pub fn SVR.predict<X: sanguine.Table>(m: SVR, x: X) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { m.support.sums(x, m.dual_coef, m.intercept)? }
 
 /// The slopes of the line, for a linear kernel.
 pub fn SVR.coef(m: SVR) -> Vec<f64> fails { sanguine.Error } { m.support.line(m.dual_coef)? }

@@ -72,3 +72,16 @@ test "NuSVC learns the same from a sparse table" {
         }
     }
 }
+
+test "SVR learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, _, z) = sparse_groups()
+        let weights = [0.5 + (i % 4).to_f64() for i in 0u64..120]
+        for m in [SVR {  }, SVR { kernel: .Linear, epsilon: 0.05, tolerance: 1e-9 }] {
+            let (full, thin) = (m.clone(), m.clone())
+            full.fit(x, z, weights)?
+            thin.fit(few, z, weights)?
+            assert same_to(full.predict(x)?, thin.predict(few)?, 1e-6)
+        }
+    }
+}

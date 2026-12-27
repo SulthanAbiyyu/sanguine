@@ -883,3 +883,10 @@ fn sparse_NuSVC(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } 
  m.fit(x, y, [])?
  m.decision_function(x)?.data.clone() }?
 }
+
+fn sparse_SVR(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(1_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.svm.SVR {}
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
