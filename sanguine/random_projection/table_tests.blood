@@ -13,3 +13,15 @@ fn all_near(a: [f64], b: [f64]) -> bool {
     for k in 0..a.len() { if !((a[k] - b[k]).abs() <= 1e-9 || (a[k].is_nan() && b[k].is_nan())) { return false } }
     true
 }
+
+test "GaussianRandomProjection learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few) = both_tables()
+        {
+            let (full, thin) = (GaussianRandomProjection { width: .Columns(4) }, GaussianRandomProjection { width: .Columns(4) })
+            full.fit(x)?
+            thin.fit(few)?
+            assert all_near(full.transform(x)?.data, thin.transform(few)?.data) && all_near(full.inverse_transform(sanguine.Matrix { rows: 70, cols: 4, data: x.data[..280].to_vec() })?.data, full.inverse_transform(sanguine.Sparse.from_dense(sanguine.Matrix { rows: 70, cols: 4, data: x.data[..280].to_vec() }))?.data)
+        }
+    }
+}

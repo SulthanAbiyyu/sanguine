@@ -10,6 +10,7 @@ from sklearn import cluster
 from sklearn import decomposition
 from sklearn import manifold
 from sklearn import kernel_approximation
+from sklearn import random_projection
 
 from cases import case
 
@@ -662,3 +663,9 @@ def sparse_AdditiveChi2Sampler():
 def sparse_PolynomialCountSketch():
     x, y = thin(20_000, 5_000, 50, 5)
     return lambda: kernel_approximation.PolynomialCountSketch(random_state=0).fit_transform(x)
+
+
+@case("20000 rows, 5000 columns, 50 values a row", features=['random_projection.GaussianRandomProjection'], tolerance=1e-10)
+def sparse_GaussianRandomProjection():
+    x, y = thin(20_000, 5_000, 50, 5)
+    return lambda: random_projection.GaussianRandomProjection(100, random_state=0).fit_transform(x)
