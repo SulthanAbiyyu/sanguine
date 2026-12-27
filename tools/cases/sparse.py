@@ -257,3 +257,9 @@ def sparse_mutual_info_classif():
 def sparse_mutual_info_regression():
     x, y = thin_line(2_000, 100, 10)
     return lambda: feature_selection.mutual_info_regression(x, y + np.arange(2000) * 389 % 2000 / 2000, random_state=0)
+
+
+@case("50000 rows, 5000 columns, 50 values a row", features=['feature_selection.GenericUnivariateSelect'], tolerance=1e-09)
+def sparse_GenericUnivariateSelect():
+    x, y = thin(50_000, 5_000, 50, 5)
+    return lambda: feature_selection.GenericUnivariateSelect(feature_selection.chi2, mode='k_best', param=500).fit(x, y).transform(x).data

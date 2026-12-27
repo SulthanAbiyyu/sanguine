@@ -81,3 +81,16 @@ test "mutual_info_regression learns the same from a sparse table" {
         assert near(mutual_info_regression(x, aims, kinds, 3, 0)?, mutual_info_regression(few, aims, kinds, 3, 0)?, 1e-12)
     }
 }
+
+test "GenericUnivariateSelect learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y, few) = counts()
+        for rating in [Rating.Classes, .Counts, .Lines, .SharedWithClasses] {
+            let m = GenericUnivariateSelect { rating: rating, rule: .Best(3) }
+            let other = GenericUnivariateSelect { rating: rating, rule: .Best(3) }
+            m.fit(x, y)?
+            other.fit(few, y)?
+            if rating != .SharedWithClasses { assert m.selection.kept == other.selection.kept && m.transform(x)?.data == other.transform(few)?.to_dense().data }
+        }
+    }
+}
