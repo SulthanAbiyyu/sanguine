@@ -153,3 +153,15 @@ test "MultiOutputClassifier learns the same from a sparse table" {
         assert alike(full, thin)
     }
 }
+
+test "RegressorChain learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, y, _) = thin_line()
+        let many = sanguine.Matrix { rows: 60, cols: 3, data: [y[k / 3] * (k % 3 + 1).to_f64() + x.at(k / 3, k % 3 + 1) for k in 0u64..180] }
+        let full = { let m = RegressorChain.fit<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, many, .AsGiven, .None, { a, b => line_of(1.0, a, b)? }, { m, a => m.predict(a)? })?
+ m.predict<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, { m, a => m.predict(a)? })?.data }
+        let thin = { let m = RegressorChain.fit<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(few, many, .AsGiven, .None, { a, b => line_of(1.0, a, b)? }, { m, a => m.predict(a)? })?
+ m.predict<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(few, { m, a => m.predict(a)? })?.data }
+        assert alike(full, thin)
+    }
+}
