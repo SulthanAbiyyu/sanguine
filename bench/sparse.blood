@@ -260,3 +260,11 @@ fn sparse_r_regression(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.E
     let (x, y) = thin(50_000, 5_000, 50, 5)
     c.run() { sanguine.feature_selection.r_regression(x, y, .Means)? }?
 }
+
+fn sparse_f_regression(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(50_000, 5_000, 50, 5)
+    c.run() { let r = sanguine.feature_selection.f_regression(x, y, .Means)?
+ let out = r.scores.clone()
+ out.append_copy(r.chances)
+ out }?
+}

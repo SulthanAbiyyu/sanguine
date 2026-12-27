@@ -56,3 +56,11 @@ test "r_regression learns the same from a sparse table" {
         for about in [About.Means, .Zero] { assert near(r_regression(x, y, about)?, r_regression(few, y, about)?, 1e-12) }
     }
 }
+
+test "f_regression learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y, few) = counts()
+        let (a, b) = (f_regression(x, y, .Means)?, f_regression(few, y, .Means)?)
+        assert near(a.scores, b.scores, 1e-9) && near(a.chances, b.chances, 1e-9)
+    }
+}

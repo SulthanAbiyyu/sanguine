@@ -187,9 +187,9 @@ pub fn r_regression<X: sanguine.Table>(x: X, y: [f64], about: About) -> Vec<f64>
 
 /// Tests for every column whether a line through it explains the target.
 /// sklearn: feature_selection.f_regression
-pub fn f_regression(x: sanguine.Matrix, y: [f64], about: About) -> Rated needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn f_regression<X: sanguine.Table>(x: X, y: [f64], about: About) -> Rated needs { std.tasks.Tasks } fails { sanguine.Error } {
     let r = r_regression(x, y, about)?
-    let freedom = x.rows.to_f64() - (if about == .Means { 2.0 } else { 1.0 })
+    let freedom = x.height().to_f64() - (if about == .Means { 2.0 } else { 1.0 })
     let out = Rated {}
     for v in r {
         let f = v * v / (1.0 - v * v) * freedom
