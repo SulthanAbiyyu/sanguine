@@ -20,6 +20,6 @@ fn cube_root(v: f64) -> f64 { v.cbrt() }
 
 fn TransformedTargetRegressor(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let (x, y) = regression(20_000, 20)
-    c.run() { { let model = sanguine.compose.TransformedTargetRegressor.fit<sanguine.linear_model.Ridge, sanguine.Error>(cube_root, cube, x, y, { a, b => fitted(1.0, a, b)? })?
- model.predict<sanguine.linear_model.Ridge, sanguine.Error>(x, { m, a => m.predict(a)? })? } }?
+    c.run() { { let model = sanguine.compose.TransformedTargetRegressor.fit<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(cube_root, cube, x, y, { a, b => fitted(1.0, a, b)? })?
+ model.predict<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, { m, a => m.predict(a)? })? } }?
 }

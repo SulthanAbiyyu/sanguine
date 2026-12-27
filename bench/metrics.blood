@@ -510,7 +510,7 @@ fn pairwise_kernels(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Erro
     c.run() { sanguine.metrics.pairwise_kernels(x, y, .Rbf(.Some(0.1)))?.data }?
 }
 
-fn linear_kernel(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+fn linear_kernel(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let (x, y) = two_samples(1_000, 20)
     c.run() { sanguine.metrics.linear_kernel(x, y)?.data }?
 }
@@ -535,7 +535,7 @@ fn sigmoid_kernel(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error 
     c.run() { sanguine.metrics.sigmoid_kernel(x, y, .None, 1.0)?.data }?
 }
 
-fn cosine_similarity(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+fn cosine_similarity(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let (x, y) = two_samples(1_000, 20)
     c.run() { sanguine.metrics.cosine_similarity(x, y)?.data }?
 }

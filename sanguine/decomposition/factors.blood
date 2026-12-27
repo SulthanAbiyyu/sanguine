@@ -108,7 +108,7 @@ priv fn FactorAnalysis.inner(m: FactorAnalysis) -> (Vec<f64>, sanguine.linalg.Ch
 }
 
 /// The expected factors of each row.
-pub fn FactorAnalysis.transform(m: FactorAnalysis, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn FactorAnalysis.transform(m: FactorAnalysis, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let (scaled, factor) = m.inner()?
     let (k, p) = (m.components.rows, m.mean.len())
     if x.cols != p { fail .Shape { expected: p, actual: x.cols } }
@@ -140,7 +140,7 @@ pub fn FactorAnalysis.precision(m: FactorAnalysis) -> sanguine.Matrix needs { sa
 }
 
 /// The log likelihood of each row.
-pub fn FactorAnalysis.score_samples(m: FactorAnalysis, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn FactorAnalysis.score_samples(m: FactorAnalysis, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let precision = m.precision()?
     let p = m.mean.len()
     if x.cols != p { fail .Shape { expected: p, actual: x.cols } }
@@ -157,4 +157,4 @@ pub fn FactorAnalysis.score_samples(m: FactorAnalysis, x: sanguine.Matrix) -> Ve
 }
 
 /// The mean log likelihood.
-pub fn FactorAnalysis.score(m: FactorAnalysis, x: sanguine.Matrix) -> f64 needs { sanguine.linalg.Products } fails { sanguine.Error } { sanguine.kernel.mean(m.score_samples(x)?, []) }
+pub fn FactorAnalysis.score(m: FactorAnalysis, x: sanguine.Matrix) -> f64 needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { sanguine.kernel.mean(m.score_samples(x)?, []) }

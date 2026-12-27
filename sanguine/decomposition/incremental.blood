@@ -15,20 +15,21 @@ pub struct IncrementalPCA {
     spread: f64 = 0.0
 }
 
-pub fn IncrementalPCA.fit(mut m: IncrementalPCA, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
-    if x.rows == 0 || x.cols == 0 { fail .Empty }
+pub fn IncrementalPCA.fit<X: sanguine.Table>(mut m: IncrementalPCA, x: X) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.height() == 0 || x.width() == 0 { fail .Empty }
+    if !x.full() { x.check()? }
     m.axes = Axes {}
     m.seen = 0
     m.spread = 0.0
-    let size = m.batch ?? 5 * x.cols
+    let size = m.batch ?? 5 * x.width()
     if size == 0 { fail .InvalidParameter { name: "batch" } }
     let least = m.count ?? 0
     let from: u64 = 0
-    while from < x.rows {
+    while from < x.height() {
         // A last batch that is too small joins the one before it.
-        let to = if from + size + least > x.rows { x.rows } else { from + size }
-        if x.rows - from > size && to == x.rows && least == 0 { to = from + size }
-        m.partial_fit(x.select_rows([i for i in from..to]))?
+        let to = if from + size + least > x.height() { x.height() } else { from + size }
+        if x.height() - from > size && to == x.height() && least == 0 { to = from + size }
+        m.partial_fit(sanguine.with_zeros(x.pick_rows([i for i in from..to])))?
         from = to
     }
 }

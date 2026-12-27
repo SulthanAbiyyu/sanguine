@@ -27,8 +27,8 @@ pub struct SpectralClustering {
     pub labels: Vec<f64> = []
 }
 
-pub fn SpectralClustering.fit(mut m: SpectralClustering, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
-    x.check_finite()?
+pub fn SpectralClustering.fit<X: sanguine.Table>(mut m: SpectralClustering, x: X) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    x.check()?
     m.fit_graph(m.affinity.graph(x)?)?
 }
 

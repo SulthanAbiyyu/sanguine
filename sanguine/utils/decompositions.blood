@@ -12,48 +12,54 @@ pub fn fast_logdet(a: sanguine.Matrix) -> f64 needs { sanguine.linalg.Products }
 /// Columns of length 1, at right angles to each other, that nearly span the columns of `x`.
 /// Multiplying by `x` and back `rounds` times sharpens the result.
 /// sklearn: utils.extmath.randomized_range_finder
-pub fn randomized_range_finder(x: sanguine.Matrix, size: u64, rounds: u64, seed: u64) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
-    x.check_finite()?
+pub fn randomized_range_finder<X: sanguine.Table>(x: X, size: u64, rounds: u64, seed: u64) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    x.check()?
     if size == 0 { fail .InvalidParameter { name: "size" } }
+    range_of(x, sanguine.turned(x), false, size, rounds, seed)
+}
+
+/// `randomized_range_finder` for `x`, or for `x^T` when `flips`.
+priv fn range_of<X: sanguine.Table>(x: X, back: Option<sanguine.Sparse>, flips: bool, size: u64, rounds: u64, seed: u64) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } {
     let r = sanguine.random.State.seeded(seed)
-    let (rows, cols) = (x.rows, x.cols)
+    let (rows, cols) = if flips { (x.width(), x.height()) } else { (x.height(), x.width()) }
     let kept = size
     let q = r.normals(cols * kept)
     let ahead: Vec<f64> = Vec.filled(rows * kept, 0.0)
     for _ in 0..rounds {
-        sanguine.linalg.Products.multiply(rows, cols, kept, x.data, .AsStored, q, .AsStored, mut ahead)
+        sanguine.product(x, back, flips, q, kept, mut ahead)
         let between = sanguine.linalg.orthonormal(ahead, rows, kept)
         let width = between.cols
         q = Vec.filled(cols * width, 0.0)
-        sanguine.linalg.Products.multiply(cols, rows, width, x.data, .Flipped, between.data, .AsStored, mut q)
+        sanguine.product(x, back, !flips, between.data, width, mut q)
         let basis = sanguine.linalg.orthonormal(q, cols, width)
         q = basis.data.clone()
         kept = basis.cols
         ahead = Vec.filled(rows * kept, 0.0)
     }
-    sanguine.linalg.Products.multiply(rows, cols, kept, x.data, .AsStored, q, .AsStored, mut ahead)
+    sanguine.product(x, back, flips, q, kept, mut ahead)
     sanguine.linalg.orthonormal(ahead, rows, kept)
 }
 
 /// The `count` largest singular values and their vectors, much faster than a full decomposition.
 /// sklearn: utils.extmath.randomized_svd
-pub fn randomized_svd(x: sanguine.Matrix, count: u64, seed: u64) -> sanguine.linalg.Svd needs { sanguine.linalg.Products } fails { sanguine.Error } {
-    let few = count.to_f64() < 0.1 * std.num.min(x.rows, x.cols).to_f64()
+pub fn randomized_svd<X: sanguine.Table>(x: X, count: u64, seed: u64) -> sanguine.linalg.Svd needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let few = count.to_f64() < 0.1 * std.num.min(x.height(), x.width()).to_f64()
     randomized_svd_in(x, count, if few { 7 } else { 4 }, seed)?
 }
 
 /// `randomized_svd` that multiplies by `x` and back a given number of times.
-pub fn randomized_svd_in(x: sanguine.Matrix, count: u64, rounds: u64, seed: u64) -> sanguine.linalg.Svd needs { sanguine.linalg.Products } fails { sanguine.Error } {
-    let short = std.num.min(x.rows, x.cols)
+pub fn randomized_svd_in<X: sanguine.Table>(x: X, count: u64, rounds: u64, seed: u64) -> sanguine.linalg.Svd needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    x.check()?
+    let short = std.num.min(x.height(), x.width())
     if count == 0 || count > short { fail .InvalidParameter { name: "count" } }
-    let turned = x.rows < x.cols
-    let work = if turned { x.transpose() } else { x.clone() }
-    let q = randomized_range_finder(work, std.num.min(count + 10, short), rounds, seed)?
-    let small = sanguine.Matrix.zeros(q.cols, work.cols)
-    sanguine.linalg.Products.multiply(q.cols, work.rows, work.cols, q.data, .Flipped, work.data, .AsStored, mut small.data)
-    let parts = sanguine.linalg.svd(small)?
-    let u = sanguine.Matrix.zeros(work.rows, parts.s.len())
-    sanguine.linalg.Products.multiply(work.rows, q.cols, u.cols, q.data, .AsStored, parts.u.data, .AsStored, mut u.data)
+    let turned = x.height() < x.width()
+    let back = sanguine.turned(x)
+    let q = range_of(x, back, turned, std.num.min(count + 10, short), rounds, seed)
+    let small = sanguine.Matrix.zeros(short, q.cols)
+    sanguine.product(x, back, !turned, q.data, q.cols, mut small.data)
+    let parts = sanguine.linalg.svd(small.transpose())?
+    let u = sanguine.Matrix.zeros(q.rows, parts.s.len())
+    sanguine.linalg.Products.multiply(q.rows, q.cols, u.cols, q.data, .AsStored, parts.u.data, .AsStored, mut u.data)
     let whole = sanguine.linalg.Svd { u, s: parts.s.clone(), vt: parts.vt.clone() }
     whole.fix_signs(turned)
     let left = first_columns(whole.u, count)

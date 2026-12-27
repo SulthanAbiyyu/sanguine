@@ -33,11 +33,13 @@ git commit                                                        # the hook run
 | `f64` only, row-major `Matrix` | One numeric path to test. `f32` can come later as a separate kernel |
 | Targets and class labels are `[f64]` | One estimator interface for regression and classification, as in NumPy |
 | Estimators are structs: parameters are fields with defaults, `fit` fills the rest | Closest to scikit-learn, and `clone` is built in |
+| Models take any `sanguine.Table`, which is a `Matrix` or a `Sparse` | One algorithm for both, so the answers are the same up to rounding. The compiler makes a version for each. scikit-learn has separate code for sparse tables in many places |
+| `SparseTransformer` is a trait of its own | It gives a `Sparse` for a `Sparse`. `Pipeline`, `FeatureUnion` and `ColumnTransformer` have it when their parts do |
 | Transformers are composed by generics | Blood has no trait objects. `Pipeline<A, B>` resolves at compile time |
 | The `*Display` classes give SVG | scikit-learn wraps matplotlib. `sanguine.plot` needs no other library |
 | `sanguine.random.State` reproduces NumPy's `RandomState` | Seeded algorithms can be compared with scikit-learn exactly, and both sides of a benchmark build the same data |
 | Loops over pairs of rows say `needs { std.tasks.Tasks }` | They run on all cores, and the program decides how many by choosing the task layer in `main`. This replaces `n_jobs` |
-| Models are plain structs, and model selection takes closures | Blood traits cannot use threads or BLAS, but a closure can use the services of its caller. Only `Transformer` and `FitCallback` are traits |
+| Models are plain structs, and model selection takes closures | Blood traits cannot use threads or BLAS, but a closure can use the services of its caller. Only `Table`, `Transformer`, `SparseTransformer` and `FitCallback` are traits |
 | Matrix products say `needs { sanguine.linalg.Products }` | `main` picks `sanguine.linalg.Pure`, which is Blood, or `native.Blas`, which calls Accelerate or OpenBLAS. `native.Blas` also hands LU factors to LAPACK: on Apple chips only Accelerate reaches the matrix coprocessor, and `fast_logdet` is about twice as slow without it |
 | `caps: [.Env, .Fs, .Scheduler]` | `.Scheduler` lets models use the threads that `main` provides. Only the readers and writers in `datasets` use files, and they say so with `needs { std.sys.Fs }`. The library cannot touch the network or the clock |
 | The `fetch_*` functions and the two sample pictures are in the package `data` | Only programs that download need the network, `tar`, `zip` and `image`. `main` brings the network with `http.Client.Host` |
@@ -89,9 +91,11 @@ A tick means that the feature works and matches scikit-learn on what it covers. 
 
 | Where | Missing |
 |---|---|
-| Nearly all models | Sparse input. It works in the text features, `LatentDirichletAllocation` and `utils.sparsefuncs` |
+| `FunctionTransformer` | Sparse input. Your function can take a `Sparse` itself |
+| `scale`, `maxabs_scale`, `robust_scale`, `add_dummy_feature`, `safe_sqr`, and `partial_fit` and `inverse_transform` of the scalers | Sparse input. The scalers themselves take it in `fit_sparse` and `transform_sparse` |
+| Sparse input | `f32` values and 32-bit column numbers |
 | Trees, forests, boosting | Several targets, monotonic limits and warm starts. Only histogram boosting takes columns with categories, and it has no separate validation set |
-| SVM | Sparse input and kernels of your own |
+| SVM | Kernels of your own |
 | Gaussian processes | Several targets, optimizers of your own, warm starts |
 | Neural networks | Several targets |
 | Mixture, NMF, dictionary learning | Given starting values |
@@ -111,6 +115,8 @@ Speed is a goal for every feature, so these are open work, not accepted results.
 |---|---|---|
 | Eigenvectors of a 1000 x 1000 matrix | about 0.9x | Not a feature of its own. Smaller ones are faster than LAPACK |
 | `fetch_file` | about 1.1x | Nearly all of the time is the SHA-256 of the file, which only one core can work on. It takes 19 times less memory |
+| `train_test_split`, `utils.shuffle` and `utils.resample` for sparse tables | 0.6x to 1.0x | They only copy rows. Column numbers take 64 bits here and 32 bits in SciPy, so there is a third more to copy, and only one core does it |
+| `SGDOneClassSVM`, `Normalizer` and `LinearSVR` for sparse tables | about 1.0x to 1.1x | The same steps as in scikit-learn, on one core |
 | `clear_data_home` | about 1.0x | Nearly all of the time is the system deleting files |
 
 Two more are faster, but take more memory:

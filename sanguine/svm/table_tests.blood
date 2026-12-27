@@ -1,0 +1,113 @@
+namespace sanguine.svm
+
+/// Rows of three groups with and without their zeros, the group of each, and a number for each.
+fn sparse_groups() -> (sanguine.Matrix, sanguine.Sparse, Vec<f64>, Vec<f64>) {
+    let r = sanguine.random.State.seeded(3)
+    let (chance, size) = (r.units(120 * 9), r.units(120 * 9))
+    let x = sanguine.Matrix { rows: 120, cols: 9, data: [if k % 3 == k / 9 % 3 { 0.6 + size[k] } else if chance[k] < 0.35 { 1.5 * size[k] } else { 0.0 } for k in 0u64..120 * 9] }
+    (x, sanguine.Sparse.from_dense(x), [(i % 3).to_f64() for i in 0u64..120], [x.at(i, 0) - 2.0 * x.at(i, 4) + 0.3 * x.at(i, 7) * x.at(i, 1) for i in 0u64..120])
+}
+
+fn same_to(a: [f64], b: [f64], tolerance: f64) -> bool {
+    if a.len() != b.len() || a.is_empty() { return false }
+    for k in 0..a.len() { if !((a[k] - b[k]).abs() <= tolerance) { return false } }
+    true
+}
+
+test "LinearSVC learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, y, _) = sparse_groups()
+        let weights = [0.5 + (i % 4).to_f64() for i in 0u64..120]
+        for m in [LinearSVC {}, LinearSVC { is_dual: .Some(true) }, LinearSVC { loss: .Hinge }, LinearSVC { penalty: .L1 }, LinearSVC { rounds: .CrammerSinger }, LinearSVC { fit_intercept: false }] {
+            let (full, thin) = (m.clone(), m.clone())
+            full.fit(x, y, weights)?
+            thin.fit(few, y, weights)?
+            assert same_to(full.coef.data, thin.coef.data, 1e-7) && same_to(full.intercept, thin.intercept, 1e-7) && full.predict(x)? == thin.predict(few)?
+        }
+    }
+}
+
+test "LinearSVR learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, _, z) = sparse_groups()
+        let weights = [0.5 + (i % 4).to_f64() for i in 0u64..120]
+        for m in [LinearSVR {}, LinearSVR { is_squared: true }, LinearSVR { is_squared: true, is_dual: .Some(true), epsilon: 0.1 }] {
+            let (full, thin) = (m.clone(), m.clone())
+            full.fit(x, z, weights)?
+            thin.fit(few, z, weights)?
+            assert same_to(full.coef, thin.coef, 1e-7) && same_to(full.predict(x)?, thin.predict(few)?, 1e-7)
+        }
+    }
+}
+
+test "l1_min_c learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, y, _) = sparse_groups()
+        for loss in [MinLoss.SquaredHinge, .Log] { assert same_to([l1_min_c(x, y, loss, .Some(1.0))?], [l1_min_c(few, y, loss, .Some(1.0))?], 1e-12) }
+    }
+}
+
+test "SVC learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, y, _) = sparse_groups()
+        let weights = [0.5 + (i % 4).to_f64() for i in 0u64..120]
+        for m in [SVC {  }, SVC { kernel: .Linear, tolerance: 1e-9 }, SVC { kernel: .Polynomial { degree: 2, gamma: .Scale, coef0: 1.0 }, has_chances: true }, SVC { kernel: .Sigmoid { gamma: .Auto, coef0: 0.0 } }] {
+            let (full, thin) = (m.clone(), m.clone())
+            full.fit(x, y, weights)?
+            thin.fit(few, y, weights)?
+            assert same_to(full.decision_function(x)?.data, thin.decision_function(few)?.data, 1e-6)
+        }
+    }
+}
+
+test "NuSVC learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, y, _) = sparse_groups()
+        let weights = [0.5 + (i % 4).to_f64() for i in 0u64..120]
+        for m in [NuSVC { nu: 0.3 }, NuSVC { nu: 0.4, kernel: .Linear }] {
+            let (full, thin) = (m.clone(), m.clone())
+            full.fit(x, y, weights)?
+            thin.fit(few, y, weights)?
+            assert same_to(full.decision_function(x)?.data, thin.decision_function(few)?.data, 1e-6)
+        }
+    }
+}
+
+test "SVR learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, _, z) = sparse_groups()
+        let weights = [0.5 + (i % 4).to_f64() for i in 0u64..120]
+        for m in [SVR {  }, SVR { kernel: .Linear, epsilon: 0.05, tolerance: 1e-9 }] {
+            let (full, thin) = (m.clone(), m.clone())
+            full.fit(x, z, weights)?
+            thin.fit(few, z, weights)?
+            assert same_to(full.predict(x)?, thin.predict(few)?, 1e-6)
+        }
+    }
+}
+
+test "NuSVR learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, _, z) = sparse_groups()
+        let weights = [0.5 + (i % 4).to_f64() for i in 0u64..120]
+        for m in [NuSVR {  }, NuSVR { kernel: .Linear, nu: 0.3, tolerance: 1e-9 }] {
+            let (full, thin) = (m.clone(), m.clone())
+            full.fit(x, z, weights)?
+            thin.fit(few, z, weights)?
+            assert same_to(full.predict(x)?, thin.predict(few)?, 1e-6)
+        }
+    }
+}
+
+test "OneClassSVM learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, _, _) = sparse_groups()
+        let weights = [0.5 + (i % 4).to_f64() for i in 0u64..120]
+        for m in [OneClassSVM {  }, OneClassSVM { kernel: .Linear, nu: 0.2 }] {
+            let (full, thin) = (m.clone(), m.clone())
+            full.fit(x, weights)?
+            thin.fit(few, weights)?
+            assert same_to(full.decision_function(x)?, thin.decision_function(few)?, 1e-6)
+        }
+    }
+}

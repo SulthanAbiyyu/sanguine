@@ -1,0 +1,25 @@
+namespace sanguine
+
+test "a sparse table gives the products of the full one" {
+    provide { std.tasks.PoolTasks, linalg.Pure } {
+        let full = Matrix.from_vec(3, 4, [0.0, 2.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.5, 0.0])?
+        let few = Sparse.from_dense(full)
+        let weights = Matrix.from_vec(2, 4, [1.0, 2.0, 3.0, 4.0, -1.0, 0.5, 2.0, 0.0])?
+        assert against(few, weights)?.data == [0.0, 1.0, 0.0, 0.0, 4.5, -2.0]
+        assert against(full, weights)? == against(few, weights)?
+        assert few.above(0.5)?.to_dense() == full.above(0.5)?
+        assert try { few.above(-0.5)? } is .Err(.InvalidParameter { .. })
+        assert try { against(few, Matrix.zeros(2, 3))? } is .Err(.Shape { .. })
+    }
+}
+
+test "a sparse table that does not hold together is refused" {
+    let good = Sparse.from_dense(Matrix.identity(3))
+    good.check()?
+    assert try { Sparse { places: [0, 1, 3], ..good.clone() }.check()? } is .Err(.Shape { .. })
+    assert try { Sparse { starts: [0, 1, 3], ..good.clone() }.check()? } is .Err(.Shape { .. })
+    assert try { Sparse { starts: [0, 1, 2, 2], ..good.clone() }.check()? } is .Err(.Shape { .. })
+    assert try { Sparse { starts: [0, 2, 1, 3], ..good.clone() }.check()? } is .Err(.Shape { .. })
+    assert try { Sparse { values: [1.0, std.f64.NAN, 1.0], ..good.clone() }.check()? } is .Err(.NonFinite)
+    assert try { Sparse { rows: 0, cols: 3, starts: [0], places: [], values: [] }.check()? } is .Err(.Empty)
+}

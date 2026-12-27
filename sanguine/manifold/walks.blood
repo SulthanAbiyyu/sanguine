@@ -113,14 +113,14 @@ priv fn walk_from(graph: sanguine.Sparse, start: u64, mut line: Line, mut far: [
 }
 
 /// Links every two parts at the two rows that are closest.
-priv fn bridged(graph: sanguine.Sparse, x: sanguine.Matrix, apart: Apart, part: [u64], count: u64) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
+priv fn bridged<X: sanguine.Table>(graph: sanguine.Sparse, x: X, around: Around, part: [u64], count: u64) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
     let extra: Vec<Vec<(u64, f64)>> = [[] for _ in 0..graph.rows]
     let members = [[i for i in 0..graph.rows if part[i] == p] for p in 0..count]
     for a in 1..count {
         for b in 0..a {
-            let far = match apart {
-                .By(metric) => sanguine.metrics.pairwise_distances(x.select_rows(members[a]), x.select_rows(members[b]), metric)?
-                .Given => x.select_rows(members[a]).select_columns(members[b])
+            let far = match around.apart {
+                .By(metric) => sanguine.metrics.pairwise_distances(x.pick_rows(members[a]), x.pick_rows(members[b]), metric)?
+                .Given => around.gaps.select_rows(members[a]).select_columns(members[b])
             }
             let k = sanguine.kernel.min_index(far.data)
             let (i, j) = (members[a][k / far.cols], members[b][k % far.cols])
@@ -145,35 +145,38 @@ priv fn bridged(graph: sanguine.Sparse, x: sanguine.Matrix, apart: Apart, part: 
 priv struct Around {
     apart: Apart = .By(.Euclidean)
     finder: sanguine.neighbors.NearestNeighbors = sanguine.neighbors.NearestNeighbors {}
-    rows: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    count: u64 = 0
+    /// The distances between all of them, if these were given.
+    gaps: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
 }
 
-priv fn find_around(mut a: Around, x: sanguine.Matrix, apart: Apart) needs { std.tasks.Tasks } fails { sanguine.Error } {
+priv fn find_around<X: sanguine.Table>(mut a: Around, x: X, apart: Apart) needs { std.tasks.Tasks } fails { sanguine.Error } {
     a.apart = apart
+    a.count = x.height()
     match apart {
         .By(metric) => {
             a.finder = sanguine.neighbors.NearestNeighbors { metric }
             a.finder.fit(x)?
-            a.rows = x.clone()
         }
-        .Given => { a.rows = gaps(apart, x)? }
+        .Given => { a.gaps = gaps(apart, x)? }
     }
 }
 
 /// The `k` closest rows, or all within `radius` if that is given. With `skip_own`, `x` holds the fitted
 /// rows, which are not next to themselves.
-priv fn links_around(a: Around, x: sanguine.Matrix, k: u64, radius: Option<f64>, skip_own: bool) -> sanguine.Sparse needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
-    let n = a.rows.rows
+priv fn links_around<X: sanguine.Table>(a: Around, x: X, k: u64, radius: Option<f64>, skip_own: bool) -> sanguine.Sparse needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let n = a.count
     if a.apart is .By(_) {
         if radius is .Some(r) { return without_own(a.finder.radius_neighbors(x, r)?, skip_own) }
         let found = if skip_own { a.finder.kneighbors_within(k)? } else { a.finder.kneighbors(x, k)? }
         return found.to_graph(n, .Distances)
     }
-    if x.cols != n { fail .Shape { expected: n, actual: x.cols } }
+    if x.width() != n { fail .Shape { expected: n, actual: x.width() } }
+    if !x.full() { fail .InvalidParameter { name: "x" } }
     if radius is .None && (k == 0 || k + (if skip_own { 1 } else { 0 }) > n) { fail .InvalidParameter { name: "neighbors" } }
-    let out = sanguine.Sparse { rows: x.rows, cols: n, starts: [0], places: [], values: [] }
-    for i in 0..x.rows {
-        let row = x.row(i)
+    let out = sanguine.Sparse { rows: x.height(), cols: n, starts: [0], places: [], values: [] }
+    for i in 0..x.height() {
+        let row = if skip_own { a.gaps.row(i) } else { x.values_at(i) }
         let near = sanguine.stats.argsort(row)
         if skip_own { near = [j for j in near if j != i] }
         match radius {
@@ -224,19 +227,19 @@ pub struct Isomap {
     error: f64 = 0.0
 }
 
-pub fn Isomap.fit(mut m: Isomap, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
-    if x.rows < 2 { fail .Empty }
+pub fn Isomap.fit<X: sanguine.Table>(mut m: Isomap, x: X) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.height() < 2 { fail .Empty }
     if m.radius is .Some(r) { if !(r > 0.0) { fail .InvalidParameter { name: "radius" } } }
     find_around(mut m.around, x, m.apart)?
-    let graph = both_ways(links_around(m.around, m.around.rows, m.neighbors, m.radius, true)?)
+    let graph = both_ways(links_around(m.around, x, m.neighbors, m.radius, true)?)
     let (part, count) = parts_of(graph)
     m.parts = count
-    if count > 1 { graph = bridged(graph, m.around.rows, m.apart, part, count)? }
+    if count > 1 { graph = bridged(graph, x, m.around, part, count)? }
     m.distances = shortest_ways(graph)
     let inner = inner_of(m.distances)
     let found = main_ways(inner, m.count)?
     m.embedding = along(found)
-    m.error = std.f64.max(sanguine.kernel.dot(inner.table.data, inner.table.data) - sanguine.kernel.dot(found.values, found.values), 0.0).sqrt() / x.rows.to_f64()
+    m.error = std.f64.max(sanguine.kernel.dot(inner.table.data, inner.table.data) - sanguine.kernel.dot(found.values, found.values), 0.0).sqrt() / x.height().to_f64()
     m.eigenvalues = found.values.clone()
     m.ways = found.vectors.clone()
     m.means = inner.means.clone()
@@ -247,13 +250,13 @@ pub fn Isomap.fit(mut m: Isomap, x: sanguine.Matrix) needs { sanguine.linalg.Pro
 pub fn Isomap.reconstruction_error(m: Isomap) -> f64 { m.error }
 
 /// Places new rows among the old ones.
-pub fn Isomap.transform(m: Isomap, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+pub fn Isomap.transform<X: sanguine.Table>(m: Isomap, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     if m.embedding.rows == 0 { fail .NotFitted }
-    x.check_finite()?
+    x.check()?
     let graph = links_around(m.around, x, m.neighbors, m.radius, false)?
-    for i in 0..x.rows { if graph.starts[i] == graph.starts[i + 1] { fail .InvalidParameter { name: "radius" } } }
+    for i in 0..x.height() { if graph.starts[i] == graph.starts[i + 1] { fail .InvalidParameter { name: "radius" } } }
     let (n, cols) = (m.embedding.rows, m.count)
-    let out = sanguine.Matrix.zeros(x.rows, cols)
+    let out = sanguine.Matrix.zeros(x.height(), cols)
     let size = sanguine.parallel.block_rows(n * (m.neighbors + cols))
     std.tasks.par_for_chunks_mut(mut out.data, cols * size) { index, mut block =>
         let far: Vec<f64> = Vec.filled(n, 0.0)

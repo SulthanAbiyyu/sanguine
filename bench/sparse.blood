@@ -1,0 +1,1306 @@
+namespace bench
+
+/// `thin`, and a target that depends on every value.
+fn thin_line(rows: u64, cols: u64, few: u64) -> (sanguine.Sparse, Vec<f64>) {
+    let (x, _) = thin(rows, cols, few, 5)
+    let coef = [(j % 7).to_f64() - 3.0 for j in 0..cols]
+    let y = [sanguine.kernel.dot_at(x.row_values(i), x.row_places(i), coef) + (i % 11).to_f64() for i in 0..rows]
+    (x, y)
+}
+
+/// A table with `few` values per row, spread over all columns, and a class for every row.
+fn thin(rows: u64, cols: u64, few: u64, classes: u64) -> (sanguine.Sparse, Vec<f64>) {
+    let r = sanguine.random.State.seeded(0)
+    let (where, size, step) = (r.units(rows * few), r.units(rows * few), cols / few)
+    let places = [k % few * step + (where[k] * step.to_f64()).to_u64() for k in 0..rows * few]
+    let values = [(size[k] * (2 + (k / few % classes + places[k]) % 5).to_f64()).ceil() for k in 0..rows * few]
+    (sanguine.Sparse { rows, cols, starts: [i * few for i in 0..rows + 1], places, values }, [(i % classes).to_f64() for i in 0..rows])
+}
+
+/// `thin` with values that hardly ever repeat, for distances without ties.
+fn thin_real(rows: u64, cols: u64, few: u64, classes: u64) -> (sanguine.Sparse, Vec<f64>) {
+    let (x, y) = thin(rows, cols, few, classes)
+    for k in 0..x.values.len() { x.values[k] = x.values[k] * (1.0 + (k.to_f64() * 0.6180339887498949).fract()) }
+    (x, y)
+}
+
+/// `thin_real` where every class has its own columns. Every tenth row has far larger values and fits nowhere.
+fn thin_lumps(rows: u64, cols: u64, few: u64, classes: u64) -> (sanguine.Sparse, Vec<f64>) {
+    let (x, y) = thin_real(rows, cols / classes, few, classes)
+    for k in 0..x.places.len() {
+        x.places[k] += k / few % classes * (cols / classes)
+        if k / few % 10 == 9 { x.values[k] = 3.0 * x.values[k] }
+    }
+    x.cols = cols
+    (x, y)
+}
+
+fn sparse_MultinomialNB(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.naive_bayes.MultinomialNB {}
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}
+
+fn sparse_ComplementNB(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.naive_bayes.ComplementNB {}
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}
+
+fn sparse_BernoulliNB(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.naive_bayes.BernoulliNB {}
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}
+
+fn sparse_ElasticNet(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(10_000, 2_000, 40)
+    c.run() { let m = sanguine.linear_model.ElasticNet { alpha: 0.05, tolerance: 1e-8 }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn sparse_Lasso(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(10_000, 2_000, 40)
+    c.run() { let m = sanguine.linear_model.Lasso { alpha: 0.05, tolerance: 1e-8 }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn sparse_MultiTaskElasticNet(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(3_000, 1_000, 30)
+    let both = sanguine.Matrix { rows: x.rows, cols: 2, data: [if k % 2 == 0 { y[k / 2] } else { (k / 2 % 5).to_f64() - y[k / 2] } for k in 0..2 * x.rows] }
+    c.run() { let m = sanguine.linear_model.MultiTaskElasticNet { alpha: 0.05, tolerance: 1e-8 }
+ m.fit(x, both)?
+ m.predict(x)?.data.clone() }?
+}
+
+fn sparse_MultiTaskLasso(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(3_000, 1_000, 30)
+    let both = sanguine.Matrix { rows: x.rows, cols: 2, data: [if k % 2 == 0 { y[k / 2] } else { (k / 2 % 5).to_f64() - y[k / 2] } for k in 0..2 * x.rows] }
+    c.run() { let m = sanguine.linear_model.MultiTaskLasso { alpha: 0.05, tolerance: 1e-8 }
+ m.fit(x, both)?
+ m.predict(x)?.data.clone() }?
+}
+
+fn sparse_ElasticNetCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(3_000, 1_000, 30)
+    let plan = sanguine.model_selection.KFold { splits: 5 }.split(x.rows)?
+    c.run() { let m = sanguine.linear_model.ElasticNetCV { path: sanguine.linear_model.PathOptions { count: 20, least: 0.01, tolerance: 1e-7 } }
+ m.fit(x, y, plan)?
+ m.predict(x)? }?
+}
+
+fn sparse_LassoCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(3_000, 1_000, 30)
+    let plan = sanguine.model_selection.KFold { splits: 5 }.split(x.rows)?
+    c.run() { let m = sanguine.linear_model.LassoCV { path: sanguine.linear_model.PathOptions { count: 20, least: 0.01, tolerance: 1e-7 } }
+ m.fit(x, y, plan)?
+ m.predict(x)? }?
+}
+
+fn sparse_MultiTaskElasticNetCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(3_000, 1_000, 30)
+    let both = sanguine.Matrix { rows: x.rows, cols: 2, data: [if k % 2 == 0 { y[k / 2] } else { (k / 2 % 5).to_f64() - y[k / 2] } for k in 0..2 * x.rows] }
+    let plan = sanguine.model_selection.KFold { splits: 5 }.split(x.rows)?
+    c.run() { let m = sanguine.linear_model.MultiTaskElasticNetCV { path: sanguine.linear_model.PathOptions { count: 20, least: 0.01, tolerance: 1e-7 } }
+ m.fit(x, both, plan)?
+ m.predict(x)?.data.clone() }?
+}
+
+fn sparse_MultiTaskLassoCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(3_000, 1_000, 30)
+    let both = sanguine.Matrix { rows: x.rows, cols: 2, data: [if k % 2 == 0 { y[k / 2] } else { (k / 2 % 5).to_f64() - y[k / 2] } for k in 0..2 * x.rows] }
+    let plan = sanguine.model_selection.KFold { splits: 5 }.split(x.rows)?
+    c.run() { let m = sanguine.linear_model.MultiTaskLassoCV { path: sanguine.linear_model.PathOptions { count: 20, least: 0.01, tolerance: 1e-7 } }
+ m.fit(x, both, plan)?
+ m.predict(x)?.data.clone() }?
+}
+
+fn sparse_PoissonRegressor(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 5_000, 50, 5)
+    let y = [v + 1.0 for v in y]
+    c.run() { let m = sanguine.linear_model.PoissonRegressor { alpha: 0.1, tolerance: 1e-7 }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn sparse_GammaRegressor(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 5_000, 50, 5)
+    let y = [v + 1.0 for v in y]
+    c.run() { let m = sanguine.linear_model.GammaRegressor { alpha: 0.1, tolerance: 1e-7 }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn sparse_TweedieRegressor(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 5_000, 50, 5)
+    let y = [v + 1.0 for v in y]
+    c.run() { let m = sanguine.linear_model.TweedieRegressor { alpha: 0.1, tolerance: 1e-7, power: 1.5 }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn sparse_LogisticRegression(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.linear_model.LogisticRegression { tolerance: 1e-8 }
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}
+
+fn sparse_LogisticRegressionCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 1_000, 30, 2)
+    let plan = sanguine.model_selection.StratifiedKFold { splits: 5 }.split(y)?
+    c.run() { let m = sanguine.linear_model.LogisticRegressionCV { alphas: [1.0, 0.1], tolerance: 1e-7 }
+ m.fit(x, y, [], plan)?
+ m.predict_proba(x)?.data.clone() }?
+}
+
+fn sparse_LinearRegression(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(10_000, 2_000, 40)
+    c.run() { let m = sanguine.linear_model.LinearRegression { tolerance: 1e-10 }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn sparse_Ridge(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(10_000, 2_000, 40)
+    c.run() { let m = sanguine.linear_model.Ridge { tolerance: 1e-10 }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn sparse_RidgeClassifier(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(10_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.linear_model.RidgeClassifier { tolerance: 1e-8 }
+ m.fit(x, y, [])?
+ m.decision_function(x)?.data.clone() }?
+}
+
+fn sparse_RidgeCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(10_000, 300, 20)
+    c.run() { let m = sanguine.linear_model.RidgeCV {  }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn sparse_RidgeClassifierCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(10_000, 300, 20, 5)
+    c.run() { let m = sanguine.linear_model.RidgeClassifierCV {  }
+ m.fit(x, y, [])?
+ m.best.decision_function(x)?.data.clone() }?
+}
+
+fn sparse_SGDRegressor(mut c: Case) fails { sanguine.Error } {
+    let (x, y) = thin_line(10_000, 2_000, 40)
+    c.run() { let m = sanguine.linear_model.SGDRegressor { alpha: 0.01, steps: sanguine.linear_model.Steps { pace: .Inverse(0.25), start: 0.001, max_rounds: 20, tolerance: -std.f64.INFINITY } }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn sparse_SGDClassifier(mut c: Case) needs { std.tasks.Tasks, sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.linear_model.SGDClassifier { steps: sanguine.linear_model.Steps { max_rounds: 20, tolerance: -std.f64.INFINITY } }
+ m.fit(x, y, [])?
+ m.decision_function(x)?.data.clone() }?
+}
+
+fn sparse_Perceptron(mut c: Case) needs { std.tasks.Tasks, sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.linear_model.Perceptron { steps: sanguine.linear_model.Steps { pace: .Constant, start: 1.0, max_rounds: 20, tolerance: -std.f64.INFINITY } }
+ m.fit(x, y, [])?
+ m.model.decision_function(x)?.data.clone() }?
+}
+
+fn sparse_SGDOneClassSVM(mut c: Case) fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.linear_model.SGDOneClassSVM { steps: sanguine.linear_model.Steps { max_rounds: 20, tolerance: -std.f64.INFINITY } }
+ m.fit(x, [])?
+ m.decision_function(x)? }?
+}
+
+fn sparse_HuberRegressor(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(5_000, 200, 20)
+    c.run() { let m = sanguine.linear_model.HuberRegressor { tolerance: 1e-7 }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn sparse_QuantileRegressor(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(500, 50, 10)
+    c.run() { let m = sanguine.linear_model.QuantileRegressor { alpha: 0.01 }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn sparse_RANSACRegressor(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(5_000, 200, 20)
+    c.run() { let m = sanguine.linear_model.RANSACRegressor { sample: 250, threshold: 20.0, max_trials: 10, stop_probability: 1.0 }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn sparse_SelectorMixin(mut c: Case) fails { sanguine.Error } {
+    let (x, y) = thin(50_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.feature_selection.SelectorMixin { kept: [j % 3 != 0 for j in 0..x.cols] }
+ m.transform(x)?.values.clone() }?
+}
+
+fn sparse_VarianceThreshold(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(50_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.feature_selection.VarianceThreshold { threshold: 0.02 }
+ m.fit(x)?
+ let out = m.variances.clone()
+ out.append_copy(m.transform(x)?.values)
+ out }?
+}
+
+fn sparse_chi2(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(50_000, 5_000, 50, 5)
+    c.run() { let r = sanguine.feature_selection.chi2(x, y)?
+ let out = r.scores.clone()
+ out.append_copy(r.chances)
+ out }?
+}
+
+fn sparse_f_classif(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(50_000, 5_000, 50, 5)
+    c.run() { let r = sanguine.feature_selection.f_classif(x, y)?
+ let out = r.scores.clone()
+ out.append_copy(r.chances)
+ out }?
+}
+
+fn sparse_r_regression(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(50_000, 5_000, 50, 5)
+    c.run() { sanguine.feature_selection.r_regression(x, y, .Means)? }?
+}
+
+fn sparse_f_regression(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(50_000, 5_000, 50, 5)
+    c.run() { let r = sanguine.feature_selection.f_regression(x, y, .Means)?
+ let out = r.scores.clone()
+ out.append_copy(r.chances)
+ out }?
+}
+
+fn sparse_mutual_info_classif(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(10_000, 500, 20, 5)
+    c.run() { sanguine.feature_selection.mutual_info_classif(x, y, Vec.filled(x.cols, true), 3, 0)? }?
+}
+
+fn sparse_mutual_info_regression(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin_line(2_000, 100, 10)
+    c.run() { sanguine.feature_selection.mutual_info_regression(x, [y[i] + (i * 389 % 2000).to_f64() / 2000.0 for i in 0..x.rows], Vec.filled(x.cols, true), 3, 0)? }?
+}
+
+fn sparse_GenericUnivariateSelect(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(50_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.feature_selection.GenericUnivariateSelect { rating: .Counts, rule: .Best(500) }
+ m.fit(x, y)?
+ m.transform(x)?.values.clone() }?
+}
+
+fn sparse_SelectPercentile(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(50_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.feature_selection.SelectPercentile { rating: .Counts, percentile: 20.0 }
+ m.fit(x, y)?
+ m.transform(x)?.values.clone() }?
+}
+
+fn sparse_SelectKBest(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(50_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.feature_selection.SelectKBest { rating: .Counts, count: 500 }
+ m.fit(x, y)?
+ m.transform(x)?.values.clone() }?
+}
+
+fn sparse_SelectFpr(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(50_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.feature_selection.SelectFpr { rating: .Classes, alpha: 0.3 }
+ m.fit(x, y)?
+ m.transform(x)?.values.clone() }?
+}
+
+fn sparse_SelectFdr(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(50_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.feature_selection.SelectFdr { rating: .Classes, alpha: 0.9 }
+ m.fit(x, y)?
+ m.transform(x)?.values.clone() }?
+}
+
+fn sparse_SelectFwe(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(50_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.feature_selection.SelectFwe { rating: .Classes, alpha: 0.9 }
+ m.fit(x, y)?
+ m.transform(x)?.values.clone() }?
+}
+
+fn sparse_Binarizer(mut c: Case) fails { sanguine.Error } {
+    let (x, _) = thin(50_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.preprocessing.Binarizer { threshold: 1.5 }
+ m.fit_sparse(x)?
+ let out = m.transform_sparse(x)?
+ out.values }?
+}
+
+fn sparse_Normalizer(mut c: Case) fails { sanguine.Error } {
+    let (x, _) = thin(50_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.preprocessing.Normalizer {  }
+ m.fit_sparse(x)?
+ let out = m.transform_sparse(x)?
+ out.values }?
+}
+
+fn sparse_MaxAbsScaler(mut c: Case) fails { sanguine.Error } {
+    let (x, _) = thin(50_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.preprocessing.MaxAbsScaler {  }
+ m.fit_sparse(x)?
+ let out = m.transform_sparse(x)?
+ out.values }?
+}
+
+fn sparse_StandardScaler(mut c: Case) fails { sanguine.Error } {
+    let (x, _) = thin(50_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.preprocessing.StandardScaler { with_mean: false }
+ m.fit_sparse(x)?
+ let out = m.transform_sparse(x)?
+ out.values }?
+}
+
+fn sparse_RobustScaler(mut c: Case) fails { sanguine.Error } {
+    let (x, _) = thin(50_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.preprocessing.RobustScaler { with_centering: false, low: 0.02, high: 0.98 }
+ m.fit_sparse(x)?
+ let out = m.transform_sparse(x)?
+ out.values }?
+}
+
+fn sparse_QuantileTransformer(mut c: Case) fails { sanguine.Error } {
+    let (x, _) = thin(10_000, 500, 50, 5)
+    c.run() { let m = sanguine.preprocessing.QuantileTransformer { count: 100 }
+ m.fit_sparse(x)?
+ let out = m.transform_sparse(x)?.transpose()
+ out.values }?
+}
+
+fn sparse_PolynomialFeatures(mut c: Case) fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 1_000, 20, 5)
+    c.run() { let m = sanguine.preprocessing.PolynomialFeatures {  }
+ m.fit_sparse(x)?
+ let out = m.transform_sparse(x)?
+ out.values }?
+}
+
+fn sparse_pairwise_distances(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (all, _) = thin(2000, 5_000, 50, 5)
+    let (x, y) = (all.pick_rows([i for i in 0u64..1000]), all.pick_rows([i for i in 1000u64..2000]))
+    c.run() { sanguine.metrics.pairwise_distances(x, y, .Manhattan)?.data }?
+}
+
+fn sparse_euclidean_distances(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (all, _) = thin(4000, 5_000, 50, 5)
+    let (x, y) = (all.pick_rows([i for i in 0u64..2000]), all.pick_rows([i for i in 2000u64..4000]))
+    c.run() { sanguine.metrics.euclidean_distances(x, y)?.data }?
+}
+
+fn sparse_manhattan_distances(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (all, _) = thin(4000, 5_000, 50, 5)
+    let (x, y) = (all.pick_rows([i for i in 0u64..2000]), all.pick_rows([i for i in 2000u64..4000]))
+    c.run() { sanguine.metrics.manhattan_distances(x, y)?.data }?
+}
+
+fn sparse_cosine_distances(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (all, _) = thin(4000, 5_000, 50, 5)
+    let (x, y) = (all.pick_rows([i for i in 0u64..2000]), all.pick_rows([i for i in 2000u64..4000]))
+    c.run() { sanguine.metrics.cosine_distances(x, y)?.data }?
+}
+
+fn sparse_pairwise_distances_chunked(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (all, _) = thin(4000, 5_000, 50, 5)
+    let (x, y) = (all.pick_rows([i for i in 0u64..2000]), all.pick_rows([i for i in 2000u64..4000]))
+    c.run() { let out: Vec<f64> = []
+ sanguine.metrics.pairwise_distances_chunked(x, y, .Euclidean, 500) { _, part => for i in 0..part.rows { out.push(sanguine.kernel.sum(part.row(i))) } }?
+ out }?
+}
+
+fn sparse_pairwise_distances_argmin_min(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (all, _) = thin(4000, 5_000, 50, 5)
+    let (x, y) = (all.pick_rows([i for i in 0u64..2000]), all.pick_rows([i for i in 2000u64..4000]))
+    c.run() { sanguine.metrics.pairwise_distances_argmin_min(x, y, .Euclidean)?.distances.clone() }?
+}
+
+fn sparse_pairwise_distances_argmin(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (all, _) = thin(4000, 5_000, 50, 5)
+    let (x, y) = (all.pick_rows([i for i in 0u64..2000]), all.pick_rows([i for i in 2000u64..4000]))
+    c.run() { [v.to_f64() for v in sanguine.metrics.pairwise_distances_argmin(x, y, .Euclidean)?] }?
+}
+
+fn sparse_paired_distances(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (all, _) = thin(200000, 5_000, 50, 5)
+    let (x, y) = (all.pick_rows([i for i in 0u64..100000]), all.pick_rows([i for i in 100000u64..200000]))
+    c.run() { sanguine.metrics.paired_distances(x, y, .Manhattan)? }?
+}
+
+fn sparse_paired_euclidean_distances(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (all, _) = thin(200000, 5_000, 50, 5)
+    let (x, y) = (all.pick_rows([i for i in 0u64..100000]), all.pick_rows([i for i in 100000u64..200000]))
+    c.run() { sanguine.metrics.paired_euclidean_distances(x, y)? }?
+}
+
+fn sparse_paired_manhattan_distances(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (all, _) = thin(200000, 5_000, 50, 5)
+    let (x, y) = (all.pick_rows([i for i in 0u64..100000]), all.pick_rows([i for i in 100000u64..200000]))
+    c.run() { sanguine.metrics.paired_manhattan_distances(x, y)? }?
+}
+
+fn sparse_paired_cosine_distances(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (all, _) = thin(200000, 5_000, 50, 5)
+    let (x, y) = (all.pick_rows([i for i in 0u64..100000]), all.pick_rows([i for i in 100000u64..200000]))
+    c.run() { sanguine.metrics.paired_cosine_distances(x, y)? }?
+}
+
+fn sparse_pairwise_kernels(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (all, _) = thin(4000, 5_000, 50, 5)
+    let (x, y) = (all.pick_rows([i for i in 0u64..2000]), all.pick_rows([i for i in 2000u64..4000]))
+    c.run() { sanguine.metrics.pairwise_kernels(x, y, .Rbf(.Some(0.1)))?.data }?
+}
+
+fn sparse_linear_kernel(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (all, _) = thin(4000, 5_000, 50, 5)
+    let (x, y) = (all.pick_rows([i for i in 0u64..2000]), all.pick_rows([i for i in 2000u64..4000]))
+    c.run() { sanguine.metrics.linear_kernel(x, y)?.data }?
+}
+
+fn sparse_polynomial_kernel(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (all, _) = thin(4000, 5_000, 50, 5)
+    let (x, y) = (all.pick_rows([i for i in 0u64..2000]), all.pick_rows([i for i in 2000u64..4000]))
+    c.run() { sanguine.metrics.polynomial_kernel(x, y, 3, .None, 1.0)?.data }?
+}
+
+fn sparse_rbf_kernel(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (all, _) = thin(4000, 5_000, 50, 5)
+    let (x, y) = (all.pick_rows([i for i in 0u64..2000]), all.pick_rows([i for i in 2000u64..4000]))
+    c.run() { sanguine.metrics.rbf_kernel(x, y, .None)?.data }?
+}
+
+fn sparse_laplacian_kernel(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (all, _) = thin(4000, 5_000, 50, 5)
+    let (x, y) = (all.pick_rows([i for i in 0u64..2000]), all.pick_rows([i for i in 2000u64..4000]))
+    c.run() { sanguine.metrics.laplacian_kernel(x, y, .None)?.data }?
+}
+
+fn sparse_sigmoid_kernel(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (all, _) = thin(4000, 5_000, 50, 5)
+    let (x, y) = (all.pick_rows([i for i in 0u64..2000]), all.pick_rows([i for i in 2000u64..4000]))
+    c.run() { sanguine.metrics.sigmoid_kernel(x, y, .None, 1.0)?.data }?
+}
+
+fn sparse_cosine_similarity(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (all, _) = thin(4000, 5_000, 50, 5)
+    let (x, y) = (all.pick_rows([i for i in 0u64..2000]), all.pick_rows([i for i in 2000u64..4000]))
+    c.run() { sanguine.metrics.cosine_similarity(x, y)?.data }?
+}
+
+fn sparse_NearestNeighbors(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin_real(6000, 2_000, 20, 5)
+    c.run() { let m = sanguine.neighbors.NearestNeighbors {}
+ m.fit(x)?
+ m.kneighbors(x, 10)?.distances.data.clone() }?
+}
+
+fn sparse_KNeighborsClassifier(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin_real(6000, 2_000, 20, 5)
+    c.run() { let m = sanguine.neighbors.KNeighborsClassifier {}
+ m.fit(x, y)?
+ m.predict_proba(x)?.data.clone() }?
+}
+
+fn sparse_KNeighborsRegressor(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin_real(6000, 2_000, 20, 5)
+    c.run() { let m = sanguine.neighbors.KNeighborsRegressor {}
+ m.fit(x, y)?
+ m.predict(x)? }?
+}
+
+fn sparse_RadiusNeighborsClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin_real(6000, 2_000, 20, 5)
+    c.run() { let m = sanguine.neighbors.RadiusNeighborsClassifier { radius: 21.8, outliers: .Common }
+ m.fit(x, y)?
+ m.predict_proba(x)?.data.clone() }?
+}
+
+fn sparse_RadiusNeighborsRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin_real(6000, 2_000, 20, 5)
+    c.run() { let m = sanguine.neighbors.RadiusNeighborsRegressor { radius: 21.8 }
+ m.fit(x, y)?
+ m.predict(x)? }?
+}
+
+fn sparse_LocalOutlierFactor(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin_real(6000, 2_000, 20, 5)
+    c.run() { let m = sanguine.neighbors.LocalOutlierFactor {}
+ m.fit(x)?
+ m.factors.clone() }?
+}
+
+fn sparse_kneighbors_graph(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin_real(6000, 2_000, 20, 5)
+    c.run() { sanguine.neighbors.kneighbors_graph(x, 10, .Euclidean, .Distances, false)?.values.clone() }?
+}
+
+fn sparse_radius_neighbors_graph(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin_real(6000, 2_000, 20, 5)
+    c.run() { let g = sanguine.neighbors.radius_neighbors_graph(x, 21.8, .Euclidean, .Distances, false)?
+ [g.values.len().to_f64(), sanguine.kernel.sum(g.values)] }?
+}
+
+fn sparse_KNeighborsTransformer(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin_real(6000, 2_000, 20, 5)
+    c.run() { let m = sanguine.neighbors.KNeighborsTransformer {}
+ m.fit(x)?
+ m.transform(x)?.values.clone() }?
+}
+
+fn sparse_RadiusNeighborsTransformer(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin_real(6000, 2_000, 20, 5)
+    c.run() { let m = sanguine.neighbors.RadiusNeighborsTransformer { radius: 21.8 }
+ m.fit(x)?
+ let g = m.transform(x)?
+ [g.values.len().to_f64(), sanguine.kernel.sum(g.values)] }?
+}
+
+fn sparse_NearestCentroid(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin_real(50000, 2_000, 20, 5)
+    c.run() { let m = sanguine.neighbors.NearestCentroid {}
+ m.fit(x, y)?
+ m.predict_proba(x)?.data.clone() }?
+}
+
+fn sparse_kmeans_plusplus(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(50_000, 2_000, 50, 5)
+    c.run() { [v.to_f64() for v in sanguine.cluster.kmeans_plusplus(x, [], 20, 0)?] }?
+}
+
+fn sparse_KMeans(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(50_000, 2_000, 50, 5)
+    c.run() { let m = sanguine.cluster.KMeans { max_rounds: 20 }
+ m.fit(x, [])?
+ [m.inertia, m.rounds.to_f64()] }?
+}
+
+fn sparse_k_means(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(10_000, 2_000, 50, 5)
+    c.run() { let m = sanguine.cluster.k_means(x, [], 8, 0, 0)?
+ [m.inertia, m.rounds.to_f64()] }?
+}
+
+fn sparse_MiniBatchKMeans(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(50_000, 2_000, 50, 5)
+    c.run() { let m = sanguine.cluster.MiniBatchKMeans {}
+ m.fit(x, [])?
+ [m.inertia, m.steps.to_f64()] }?
+}
+
+fn sparse_BisectingKMeans(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(50_000, 2_000, 50, 5)
+    c.run() { let m = sanguine.cluster.BisectingKMeans { max_rounds: 20 }
+ m.fit(x, [])?
+ [m.inertia] }?
+}
+
+fn sparse_TruncatedSVD(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.decomposition.TruncatedSVD { count: 10 }
+ let _ = m.fit_transform(x)?
+ let out = m.singular.clone()
+ out.append_copy(m.shares)
+ out }?
+}
+
+fn sparse_NMF(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.decomposition.NMF { count: .Some(10), max_rounds: 50 }
+ let _ = m.fit_transform(x)?
+ m.components.data.clone() }?
+}
+
+fn sparse_MiniBatchNMF(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.decomposition.MiniBatchNMF { count: .Some(10), max_rounds: 5 }
+ let _ = m.fit_transform(x)?
+ m.components.data.clone() }?
+}
+
+fn sparse_PCA(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.decomposition.PCA { keep: .Count(10) }
+ m.fit(x)?
+ let out = m.axes.variance.clone()
+ out.append_copy(m.axes.shares)
+ out }?
+}
+
+fn sparse_IncrementalPCA(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(5_000, 500, 25, 5)
+    c.run() { let m = sanguine.decomposition.IncrementalPCA { count: .Some(10), batch: .Some(1_000) }
+ m.fit(x)?
+ let out = m.axes.variance.clone()
+ out.append_copy(m.axes.shares)
+ out }?
+}
+
+fn sparse_KernelPCA(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(2_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.decomposition.KernelPCA { count: .Some(5), kernel: .Rbf(.Some(0.001)) }
+ let _ = m.fit_transform(x)?
+ m.values.clone() }?
+}
+
+fn sparse_DBSCAN(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin_lumps(10_000, 1_000, 50, 5)
+    c.run() { let m = sanguine.cluster.DBSCAN { radius: 31.25 }
+ m.fit(x, [])?
+ m.labels.clone() }?
+}
+
+fn sparse_dbscan(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin_lumps(10_000, 1_000, 50, 5)
+    c.run() { sanguine.cluster.dbscan(x, [], 31.25, 5.0, .Euclidean)?.labels.clone() }?
+}
+
+fn sparse_AffinityPropagation(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin_real(1_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.cluster.AffinityPropagation { max_rounds: 30 }
+ m.fit(x)?
+ m.labels.clone() }?
+}
+
+fn sparse_SpectralEmbedding(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin_real(2_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.manifold.SpectralEmbedding { affinity: .Kernel(.Rbf(.Some(0.001))) }
+ m.fit(x)?
+ m.embedding.data.clone() }?
+}
+
+fn sparse_SpectralClustering(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin_real(2_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.cluster.SpectralClustering { count: 5, affinity: .Kernel(.Rbf(.Some(0.001))) }
+ m.fit(x)?
+ m.labels.clone() }?
+}
+
+fn sparse_HDBSCAN(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin_lumps(4_000, 1_000, 50, 5)
+    c.run() { let m = sanguine.cluster.HDBSCAN { smallest: 5 }
+ m.fit(x)?
+ let out = m.labels.clone()
+ out.append_copy(m.strengths)
+ out }?
+}
+
+fn sparse_Birch(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin_real(2_000, 1_000, 50, 5)
+    c.run() { let m = sanguine.cluster.Birch { threshold: 15.0, count: 5 }
+ m.fit(x)?
+ m.labels.clone() }?
+}
+
+fn sparse_Nystroem(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(5_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.kernel_approximation.Nystroem { kernel: .Rbf(.Some(0.001)) }
+ m.fit(x)?
+ m.transform(x)?.data.clone() }?
+}
+
+fn sparse_RBFSampler(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.kernel_approximation.RBFSampler { gamma: .Scale }
+ m.fit(x)?
+ m.transform(x)?.data.clone() }?
+}
+
+fn sparse_AdditiveChi2Sampler(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 5_000, 50, 5)
+    c.run() { sanguine.kernel_approximation.AdditiveChi2Sampler {}.transform_sparse(x)?.values.clone() }?
+}
+
+fn sparse_PolynomialCountSketch(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.kernel_approximation.PolynomialCountSketch {  }
+ m.fit(x)?
+ m.transform(x)?.data.clone() }?
+}
+
+fn sparse_GaussianRandomProjection(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.random_projection.GaussianRandomProjection { width: .Columns(100) }
+ m.fit(x)?
+ m.transform(x)?.data.clone() }?
+}
+
+fn sparse_SparseRandomProjection(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.random_projection.SparseRandomProjection { width: .Columns(500) }
+ m.fit(x)?
+ m.transform(x)?.data.clone() }?
+}
+
+fn sparse_KernelRidge(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(3_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.kernel_ridge.KernelRidge { kernel: .Rbf(.Some(0.001)) }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn sparse_MissingIndicator(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 5_000, 50, 5)
+    for k in 0..x.values.len() { if k % 10 == 3 { x.values[k] = std.f64.NAN } }
+    c.run() { let m = sanguine.impute.MissingIndicator {}
+ m.fit_sparse(x)?
+ [v.to_f64() for v in m.transform_sparse(x)?.places] }?
+}
+
+fn sparse_SimpleImputer(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 5_000, 50, 5)
+    for k in 0..x.values.len() { if k % 10 == 3 { x.values[k] = std.f64.NAN } }
+    c.run() { let m = sanguine.impute.SimpleImputer { filling: .Median }
+ m.fit_sparse(x)?
+ m.transform_sparse(x)?.values.clone() }?
+}
+
+fn sparse_Isomap(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin_real(1_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.manifold.Isomap {}
+ m.fit(x)?
+ m.embedding.data.clone() }?
+}
+
+fn sparse_trustworthiness(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin_real(2_000, 5_000, 50, 5)
+    let r = sanguine.random.State.seeded(1)
+    let placed = sanguine.Matrix { rows: 2_000, cols: 10, data: r.units(20_000) }
+    c.run() { [sanguine.manifold.trustworthiness(x, placed, 5, .By(.Euclidean))?] }?
+}
+
+fn sparse_TSNE(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin_lumps(2_000, 1_000, 50, 5)
+    c.run() { let m = sanguine.manifold.TSNE { start: .Random }
+ m.fit(x)?
+ [sanguine.manifold.trustworthiness(x, m.embedding, 5, .By(.Euclidean))?] }?
+}
+
+fn sparse_LabelPropagation(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin_real(2_000, 5_000, 50, 5)
+    let some = [if i % 7 == 0 { y[i] } else { -1.0 } for i in 0..y.len()]
+    c.run() { let m = sanguine.semi_supervised.LabelPropagation { closeness: .Kernel(.Rbf(.Some(0.001))), max_rounds: 30 }
+ m.fit(x, some)?
+ m.predict_proba(x)?.data.clone() }?
+}
+
+fn sparse_LabelSpreading(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin_real(2_000, 5_000, 50, 5)
+    let some = [if i % 7 == 0 { y[i] } else { -1.0 } for i in 0..y.len()]
+    c.run() { let m = sanguine.semi_supervised.LabelSpreading { closeness: .Kernel(.Rbf(.Some(0.001))), max_rounds: 30 }
+ m.fit(x, some)?
+ m.predict_proba(x)?.data.clone() }?
+}
+
+/// A `Ridge` that is as exact for sparse tables as for others.
+fn line_of<X: sanguine.Table>(alpha: f64, x: X, y: [f64]) -> sanguine.linear_model.Ridge needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let m = sanguine.linear_model.Ridge { alpha, tolerance: 1e-10 }
+    m.fit(x, y, [])?
+    m
+}
+
+fn worth<X: sanguine.Table>(m: sanguine.linear_model.Ridge, x: X, y: [f64]) -> f64 fails { sanguine.Error } { sanguine.metrics.r2_score(y, m.predict(x)?, [])? }
+
+fn sides_of<X: sanguine.Table>(x: X, y: [f64]) -> sanguine.linear_model.LogisticRegression needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let m = sanguine.linear_model.LogisticRegression { tolerance: 1e-8, max_rounds: 1000 }
+    m.fit(x, y, [])?
+    m
+}
+
+/// Four targets for every row that follow its first columns. With `marks` they are 0 or 1.
+fn four_targets(x: sanguine.Sparse, marks: bool) -> sanguine.Matrix {
+    let out = sanguine.Matrix.zeros(x.rows, 4)
+    for i in 0..x.rows { for t in 0u64..4 {
+        let v = x.row_values(i)[t] + (i * (t + 3) % 7).to_f64()
+        out.set(i, t, if marks { if v > 5.0 { 1.0 } else { 0.0 } } else { v })
+    } }
+    out
+}
+
+fn bayes_thin<X: sanguine.Table>(x: X, y: [f64], w: [f64]) -> sanguine.naive_bayes.MultinomialNB fails { sanguine.Error } {
+    let m = sanguine.naive_bayes.MultinomialNB {}
+    m.fit(x, y, w)?
+    m
+}
+
+fn sparse_SelfTrainingClassifier(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 5_000, 50, 5)
+    let some = [if i % 7 == 0 { y[i] } else { -1.0 } for i in 0..y.len()]
+    c.run() { let m = sanguine.semi_supervised.SelfTrainingClassifier {}
+ m.search<sanguine.Sparse, sanguine.naive_bayes.MultinomialNB, sanguine.Error>(x, some, { a, b => bayes_thin(a, b, [])? }, { n, a => n.predict_proba(a)? })?.labels.clone() }?
+}
+
+fn sparse_CalibratedClassifierCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 5_000, 50, 5)
+    c.run() { let plan = sanguine.model_selection.StratifiedKFold {}.split(y)?
+ let m = sanguine.calibration.CalibratedClassifierCV.fit<sanguine.Sparse, sanguine.naive_bayes.MultinomialNB, sanguine.Error>(x, y, [], plan, sanguine.calibration.Setup { told: .Chances }, { a, b, w => bayes_thin(a, b, w)? }, { m, a => m.predict_proba(a)? })?
+ m.predict_proba<sanguine.Sparse, sanguine.naive_bayes.MultinomialNB, sanguine.Error>(x, { m, a => m.predict_proba(a)? })?.data }?
+}
+
+fn sparse_MLPClassifier(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 2_000, 50, 5)
+    c.run() { let m = sanguine.neural_network.MLPClassifier { training: sanguine.neural_network.Training { hidden: [50], max_rounds: 3 } }
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}
+
+fn sparse_MLPRegressor(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 2_000, 50, 5)
+    c.run() { let m = sanguine.neural_network.MLPRegressor { training: sanguine.neural_network.Training { hidden: [50], max_rounds: 3 } }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn sparse_BernoulliRBM(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, _) = thin(2_000, 2_000, 50, 5)
+    for v in mut x.values { v /= 6.0 }
+    c.run() { let m = sanguine.neural_network.BernoulliRBM { count: 50, rounds: 2 }
+ m.fit(x)?
+ m.transform(x)?.data.clone() }?
+}
+
+fn sparse_LinearSVC(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.svm.LinearSVC {}
+ m.fit(x, y, [])?
+ m.coef.data.clone() }?
+}
+
+fn sparse_LinearSVR(mut c: Case) fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.svm.LinearSVR { c: 0.1, max_rounds: 50 }
+ m.fit(x, y, [])?
+ m.coef.clone() }?
+}
+
+fn sparse_l1_min_c(mut c: Case) fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 5_000, 50, 5)
+    c.run() { [sanguine.svm.l1_min_c(x, y, .SquaredHinge, .Some(1.0))?] }?
+}
+
+fn sparse_SVC(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin_real(1_200, 1_000, 50, 5)
+    c.run() { let m = sanguine.svm.SVC { c: 0.5 }
+ m.fit(x, y, [])?
+ m.decision_function(x)?.data.clone() }?
+}
+
+fn sparse_NuSVC(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin_real(1_200, 1_000, 50, 5)
+    c.run() { let m = sanguine.svm.NuSVC { nu: 0.3 }
+ m.fit(x, y, [])?
+ m.decision_function(x)?.data.clone() }?
+}
+
+fn sparse_SVR(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(1_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.svm.SVR {}
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn sparse_NuSVR(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(1_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.svm.NuSVR {}
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn sparse_OneClassSVM(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(1_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.svm.OneClassSVM { nu: 0.2 }
+ m.fit(x, [])?
+ m.decision_function(x)? }?
+}
+
+fn sparse_DecisionTreeRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.tree.DecisionTreeRegressor { limits: sanguine.tree.Limits { max_depth: .Some(12) } }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn sparse_DecisionTreeClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.tree.DecisionTreeClassifier { limits: sanguine.tree.Limits { max_depth: .Some(12) } }
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}
+
+fn sparse_ExtraTreeRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.tree.ExtraTreeRegressor { limits: sanguine.tree.Limits { max_depth: .Some(12) } }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn sparse_ExtraTreeClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.tree.ExtraTreeClassifier { limits: sanguine.tree.Limits { max_depth: .Some(12), max_features: .Some(44) } }
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}
+
+fn sparse_RandomForestClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.ensemble.RandomForestClassifier { count: 20 }
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}
+
+fn sparse_RandomForestRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.ensemble.RandomForestRegressor { count: 10 }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn sparse_ExtraTreesClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.ensemble.ExtraTreesClassifier { count: 20 }
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}
+
+fn sparse_ExtraTreesRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.ensemble.ExtraTreesRegressor { count: 10 }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn sparse_RandomTreesEmbedding(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.ensemble.RandomTreesEmbedding {  }
+ m.fit(x, [])?
+ [v.to_f64() for v in m.transform(x)?.places] }?
+}
+
+fn sparse_IsolationForest(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.ensemble.IsolationForest {  }
+ m.fit(x, [])?
+ m.score_samples(x)? }?
+}
+
+fn sparse_GradientBoostingRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.ensemble.GradientBoostingRegressor { boost: sanguine.ensemble.Boost { count: 20 } }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn sparse_GradientBoostingClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.ensemble.GradientBoostingClassifier { boost: sanguine.ensemble.Boost { count: 10 } }
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}
+
+fn sparse_BaggingClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.ensemble.BaggingClassifier {  }
+ let got = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, y, [], { b => sort_tree(b.x, b.y, b.weights, .None, b.seed)? }, { m, a => m.predict_proba(a)? })?
+ got.mean<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, { m, a => m.predict_proba(a)? })?.data.clone() }?
+}
+
+fn sparse_BaggingRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.ensemble.BaggingRegressor {  }
+ let got = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, y, [], { b => count_tree(b.x, b.y, b.weights, .None, b.seed)? }, { m, a => column_of(m.predict(a)?) })?
+ got.mean<sanguine.Sparse, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, { m, a => column_of(m.predict(a)?) })?.data.clone() }?
+}
+
+fn sparse_AdaBoostClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.ensemble.AdaBoostClassifier {  }
+ let got = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, y, [], { a, b, w, s => sort_tree(a, b, w, .Some(1), s)? }, { m, a => m.predict(a)? })?
+ got.predict_proba<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, .None, { m, a => m.predict(a)? })?.data.clone() }?
+}
+
+fn sparse_AdaBoostRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.ensemble.AdaBoostRegressor { count: 20 }
+ let got = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, y, [], { a, b, s => count_tree(a, b, [], .Some(3), s)? }, { m, a => m.predict(a)? })?
+ got.median<sanguine.Sparse, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, .None, { m, a => m.predict(a)? })? }?
+}
+
+fn sparse_cross_val_score(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(10_000, 2_000, 40)
+    let plan = sanguine.model_selection.KFold {}.split(10_000)?
+    c.run() { sanguine.model_selection.cross_val_score<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => line_of(1.0, a, b)? }, { m, a, b => worth(m, a, b)? })? }?
+}
+
+fn sparse_cross_validate(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(10_000, 2_000, 40)
+    let plan = sanguine.model_selection.KFold {}.split(10_000)?
+    c.run() { sanguine.model_selection.cross_validate<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => line_of(1.0, a, b)? }, { m, a, b => worth(m, a, b)? })?.train_scores }?
+}
+
+fn sparse_cross_val_predict(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(10_000, 2_000, 40)
+    let plan = sanguine.model_selection.KFold {}.split(10_000)?
+    c.run() { sanguine.model_selection.cross_val_predict<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => line_of(1.0, a, b)? }, { m, a => m.predict(a)? })? }?
+}
+
+fn sparse_learning_curve(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(5_000, 500, 20)
+    let plan = sanguine.model_selection.KFold {}.split(5_000)?
+    c.run() { sanguine.model_selection.learning_curve<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, [1_000, 2_000, 4_000], { a, b => line_of(1.0, a, b)? }, { m, a, b => worth(m, a, b)? })?.test_scores.data }?
+}
+
+fn sparse_validation_curve(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(5_000, 500, 20)
+    let plan = sanguine.model_selection.KFold {}.split(5_000)?
+    c.run() { sanguine.model_selection.validation_curve<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, [0.1, 1.0, 10.0], { v, a, b => line_of(v, a, b)? }, { m, a, b => worth(m, a, b)? })?.test_scores.data }?
+}
+
+fn sparse_permutation_test_score(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(5_000, 500, 20)
+    c.run() { sanguine.model_selection.permutation_test_score<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, 5, 0, { t => sanguine.model_selection.KFold {}.split(t.len())? }, { a, b => line_of(1.0, a, b)? }, { m, a, b => worth(m, a, b)? })?.mixed_scores }?
+}
+
+fn sparse_GridSearchCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(5_000, 500, 20)
+    let plan = sanguine.model_selection.KFold {}.split(5_000)?
+    c.run() { sanguine.model_selection.GridSearchCV { grid: sanguine.model_selection.ParameterGrid { axes: [("alpha", [0.1, 1.0, 10.0])] } }.search<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { s, a, b => line_of(s.get("alpha")?, a, b)? }, { m, a, b => worth(m, a, b)? })?.mean_scores }?
+}
+
+fn sparse_RandomizedSearchCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(5_000, 500, 20)
+    let plan = sanguine.model_selection.KFold {}.split(5_000)?
+    c.run() { sanguine.model_selection.RandomizedSearchCV { sampler: sanguine.model_selection.ParameterSampler { grid: sanguine.model_selection.ParameterGrid { axes: [("alpha", [0.1, 1.0, 10.0])] }, count: 2 } }.search<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { s, a, b => line_of(s.get("alpha")?, a, b)? }, { m, a, b => worth(m, a, b)? })?.mean_scores }?
+}
+
+fn sparse_HalvingGridSearchCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(5_000, 500, 20)
+    let plan = sanguine.model_selection.KFold {}.split(5_000)?
+    c.run() { { let all = sanguine.model_selection.HalvingGridSearchCV { grid: sanguine.model_selection.ParameterGrid { axes: [("alpha", [0.1, 1.0, 10.0])] }, halving: sanguine.model_selection.Halving { first_rows: .Some(500) } }.search<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { s, a, b => line_of(s.get("alpha")?, a, b)? }, { m, a, b => worth(m, a, b)? })?.mean_scores
+ all[all.len() - 1..].to_vec() } }?
+}
+
+fn sparse_HalvingRandomSearchCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(5_000, 500, 20)
+    let plan = sanguine.model_selection.KFold {}.split(5_000)?
+    c.run() { { let all = sanguine.model_selection.HalvingRandomSearchCV { grid: sanguine.model_selection.ParameterGrid { axes: [("alpha", [0.1, 1.0, 10.0])] }, halving: sanguine.model_selection.Halving { first_rows: .Some(500) } }.search<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { s, a, b => line_of(s.get("alpha")?, a, b)? }, { m, a, b => worth(m, a, b)? })?.mean_scores
+ all[all.len() - 1..].to_vec() } }?
+}
+
+fn sparse_SelectFromModel(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(10_000, 2_000, 40)
+    c.run() { sanguine.feature_selection.SelectFromModel {}.search<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, { a, b => line_of(1.0, a, b)? }, { m => weights_of(m) })?.model.coef }?
+}
+
+fn sparse_RFE(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(2_000, 60, 6)
+    c.run() { [v.to_f64() for v in sanguine.feature_selection.RFE { keep: .Count(20), step: .Count(5) }.search<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, { a, b => line_of(1.0, a, b)? }, { m => weights_of(m) })?.ranking] }?
+}
+
+fn sparse_RFECV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(2_000, 60, 6)
+    let plan = sanguine.model_selection.KFold {}.split(2_000)?
+    c.run() { sanguine.feature_selection.RFECV { step: .Count(10) }.search<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => line_of(1.0, a, b)? }, { m => weights_of(m) }, { m, a, b => worth(m, a, b)? })?.scores.data }?
+}
+
+fn sparse_SequentialFeatureSelector(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(1_000, 12, 4)
+    let plan = sanguine.model_selection.KFold {}.split(1_000)?
+    c.run() { [v.to_f64() for v in sanguine.feature_selection.SequentialFeatureSelector { until: .Keep(.Count(3)) }.search<sanguine.Sparse, sanguine.Error>(x, { part => sanguine.kernel.sum(sanguine.model_selection.cross_val_score<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(part, y, plan, { a, b => line_of(1.0, a, b)? }, { m, a, b => worth(m, a, b)? })?) })?.places()] }?
+}
+
+fn sparse_OneVsRestClassifier(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 1_000, 30, 4)
+    c.run() { { let m = sanguine.multiclass.OneVsRestClassifier.fit<sanguine.Sparse, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, y, { a, b => sides_of(a, b)? })?
+ m.predict<sanguine.Sparse, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, .Decisions, { m, a => m.decision_function(a)?.data.clone() })? } }?
+}
+
+fn sparse_OneVsOneClassifier(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 1_000, 30, 4)
+    c.run() { { let m = sanguine.multiclass.OneVsOneClassifier.fit<sanguine.Sparse, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, y, { a, b => sides_of(a, b)? })?
+ m.predict<sanguine.Sparse, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, .Decisions, { m, a => m.decision_function(a)?.data.clone() })? } }?
+}
+
+fn sparse_OutputCodeClassifier(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 1_000, 30, 4)
+    c.run() { { let m = sanguine.multiclass.OutputCodeClassifier.fit<sanguine.Sparse, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, y, 1.5, .Decisions, 0, { a, b => sides_of(a, b)? })?
+ m.predict<sanguine.Sparse, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, { m, a => m.decision_function(a)?.data.clone() })? } }?
+}
+
+fn sparse_MultiOutputRegressor(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, _) = thin(5_000, 1_000, 30, 5)
+    let many = four_targets(x, false)
+    c.run() { { let m = sanguine.multioutput.Regressor.fit<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, many, { a, b => line_of(1.0, a, b)? })?
+ m.predict<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, { m, a => m.predict(a)? })?.data } }?
+}
+
+fn sparse_MultiOutputClassifier(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, _) = thin(5_000, 1_000, 30, 5)
+    let many = four_targets(x, true)
+    c.run() { { let m = sanguine.multioutput.Classifier.fit<sanguine.Sparse, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, many, { a, b => sides_of(a, b)? })?
+ m.predict<sanguine.Sparse, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, { m, a => m.predict(a)? })?.data } }?
+}
+
+fn sparse_RegressorChain(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, _) = thin(5_000, 1_000, 30, 5)
+    let many = four_targets(x, false)
+    c.run() { { let m = sanguine.multioutput.RegressorChain.fit<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, many, .AsGiven, .None, { a, b => line_of(1.0, a, b)? }, { m, a => m.predict(a)? })?
+ m.predict<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, { m, a => m.predict(a)? })?.data } }?
+}
+
+fn sparse_ClassifierChain(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, _) = thin(5_000, 1_000, 30, 5)
+    let many = four_targets(x, true)
+    c.run() { { let m = sanguine.multioutput.ClassifierChain.fit<sanguine.Sparse, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, many, .AsGiven, .None, { a, b => sides_of(a, b)? }, { m, a => m.predict(a)? })?
+ m.predict<sanguine.Sparse, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, { m, a => m.predict(a)? }, { m, a => m.predict(a)? })?.data } }?
+}
+
+fn sparse_TransformedTargetRegressor(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(10_000, 2_000, 40)
+    c.run() { { let m = sanguine.compose.TransformedTargetRegressor.fit<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>({ v => v.cbrt() }, { v => v * v * v }, x, y, { a, b => line_of(1.0, a, b)? })?
+ m.predict<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, { m, a => m.predict(a)? })? } }?
+}
+
+fn sparse_SpectralCoclustering(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.cluster.SpectralCoclustering { count: 5 }
+ m.fit(x)?
+ m.row_labels.clone() }?
+}
+
+fn sparse_SpectralBiclustering(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 2_000, 40, 5)
+    for k in 0..x.places.len() { if x.places[k] % 5 == k / 40 % 5 { x.values[k] = x.values[k] + 40.0 + (20 * (k / 40 % 5)).to_f64() } }
+    c.run() { let m = sanguine.cluster.SpectralBiclustering { row_count: 5, column_count: 5, width: 4, best: 4, leveling: .Once }
+ m.fit(x)?
+ m.row_labels.clone() }?
+}
+
+fn sparse_VotingClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.ensemble.VotingClassifier { voting: .Soft }
+ { let got = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, y, [], 2, { k, a, b, w => sort_tree(a, b, w, .Some(3 * k + 3), 0)? })?
+ m.predict_proba<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(got, x, { m, a => m.predict_proba(a)? })?.data.clone() } }?
+}
+
+fn sparse_VotingRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 2_000, 40, 5)
+    c.run() { let m = sanguine.ensemble.VotingRegressor {  }
+ { let got = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, y, [], 2, { k, a, b, w => count_tree(a, b, w, .Some(3 * k + 3), 0)? })?
+ got.mean<sanguine.Sparse, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, { m, a => m.predict(a)? })? } }?
+}
+
+fn sparse_StackingClassifier(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 2_000, 40, 5)
+    let plan = sanguine.model_selection.StratifiedKFold {}.split(y)?
+    c.run() { let m = sanguine.ensemble.StackingClassifier {  }
+ { let got = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, y, [], 2, plan, { k, a, b, w => sort_tree(a, b, w, .Some(3 * k + 3), 0)? }, { m, a => m.predict_proba(a)? }, { a, b, w => sort_tree(a, b, w, .Some(3), 0)? })?
+ got.predict<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, { m, a => m.predict_proba(a)? }, { m, a => m.predict(a)? })? } }?
+}
+
+fn sparse_StackingRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 2_000, 40, 5)
+    let plan = sanguine.model_selection.KFold {}.split(5_000)?
+    c.run() { let m = sanguine.ensemble.StackingRegressor {  }
+ { let got = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeRegressor, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, y, [], 2, plan, { k, a, b, w => count_tree(a, b, w, .Some(3 * k + 3), 0)? }, { m, a => column_of(m.predict(a)?) }, { a, b, w => count_tree(a, b, w, .Some(3), 0)? })?
+ got.predict<sanguine.Sparse, sanguine.tree.DecisionTreeRegressor, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, { m, a => column_of(m.predict(a)?) }, { m, a => m.predict(a)? })? } }?
+}
+
+fn sparse_TunedThresholdClassifierCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin(10_000, 2_000, 40, 2)
+    let plan = sanguine.model_selection.StratifiedKFold {}.split(y)?
+    c.run() { { let got = sanguine.model_selection.TunedThresholdClassifierCV { count: 100 }.search<sanguine.Sparse, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, y, plan, { a, b => sides_of(a, b)? }, { m, a => m.decision_function(a)?.data.clone() }, { t, p => sanguine.metrics.balanced_accuracy_score(t, p, [], false)? })?
+ [got.decision.threshold, got.best_score] } }?
+}
+
+fn sparse_Pipeline(mut c: Case) fails { sanguine.Error } {
+    let (x, _) = thin(50_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.pipeline.Pipeline { first: sanguine.preprocessing.MaxAbsScaler {}, second: sanguine.preprocessing.Normalizer {} }
+ m.fit_sparse(x)?
+ m.transform_sparse(x)?.values.clone() }?
+}
+
+fn sparse_FeatureUnion(mut c: Case) fails { sanguine.Error } {
+    let (x, _) = thin(50_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.pipeline.FeatureUnion { first: sanguine.preprocessing.MaxAbsScaler {}, second: sanguine.preprocessing.Binarizer {} }
+ m.fit_sparse(x)?
+ m.transform_sparse(x)?.values.clone() }?
+}
+
+fn sparse_ColumnTransformer(mut c: Case) fails { sanguine.Error } {
+    let (x, _) = thin(50_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.compose.ColumnTransformer { first: sanguine.preprocessing.MaxAbsScaler {}, first_columns: [j for j in 0u64..2_000], second: sanguine.preprocessing.Binarizer {}, second_columns: [j for j in 2_000u64..4_000], rest: .Keep }
+ m.fit_sparse(x)?
+ m.transform_sparse(x)?.values.clone() }?
+}
+
+fn sparse_DummyClassifier(mut c: Case) fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.dummy.Classifier { strategy: .Stratified }
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}
+
+fn sparse_DummyRegressor(mut c: Case) fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.dummy.Regressor { strategy: .Median }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}
+
+fn sparse_train_test_split(mut c: Case) fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 5_000, 50, 5)
+    c.run() { let parts = sanguine.model_selection.train_test_split(x, y, .Rest, .Rest, .Shuffled(0))?
+ parts.x_test.values.clone() }?
+}
+
+fn sparse_resample(mut c: Case) fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 5_000, 50, 5)
+    c.run() { sanguine.utils.resample(x, 20_000, true, 0)?.values }?
+}
+
+fn sparse_shuffle(mut c: Case) fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 5_000, 50, 5)
+    c.run() { sanguine.utils.shuffle(x, 0)?.values }?
+}
+
+fn sparse_silhouette_samples(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 2_000, 40, 5)
+    c.run() { sanguine.metrics.silhouette_samples(x, y, .Euclidean)? }?
+}
+
+fn sparse_silhouette_score(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 2_000, 40, 5)
+    c.run() { [sanguine.metrics.silhouette_score(x, y, .Euclidean)?] }?
+}
+
+fn sparse_ridge_regression(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(20_000, 300, 20)
+    c.run() { sanguine.linear_model.ridge_regression(x, y, 1.0, [])? }?
+}
+
+fn sparse_enet_path(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(10_000, 300, 20)
+    c.run() { sanguine.linear_model.enet_path(x, y, 0.5, sanguine.linear_model.PathOptions { tolerance: 1e-8, max_rounds: 10_000 })?.coefs.data }?
+}
+
+fn sparse_lasso_path(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(10_000, 300, 20)
+    c.run() { sanguine.linear_model.lasso_path(x, y, sanguine.linear_model.PathOptions { tolerance: 1e-8, max_rounds: 10_000 })?.coefs.data }?
+}

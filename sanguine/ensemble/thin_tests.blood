@@ -1,0 +1,281 @@
+namespace sanguine.ensemble
+
+/// Numbers as a table of one column.
+fn column_of(v: Vec<f64>) -> sanguine.Matrix { sanguine.Matrix { rows: v.len(), cols: 1, data: v.clone() } }
+
+/// Rows with many zeros in both forms, and targets that are whole numbers, whose sums have no rounding.
+fn sparse_grove() -> (sanguine.Matrix, sanguine.Sparse, Vec<f64>) {
+    let r = sanguine.random.State.seeded(5)
+    let (chance, size) = (r.units(160 * 12), r.normals(160 * 12))
+    let x = sanguine.Matrix { rows: 160, cols: 12, data: [if chance[k] < 0.3 || k % 12 == 3 { (size[k] * 8.0).round() / 4.0 } else { 0.0 } for k in 0u64..160 * 12] }
+    (x, sanguine.Sparse.from_dense(x), [(2.0 * x.at(i, 1) + x.at(i, 3) - x.at(i, 7) * x.at(i, 3)).round() for i in 0u64..160])
+}
+
+test "RandomForestClassifier learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks } {
+        let (x, few, z) = sparse_grove()
+        let y = [(v.abs() % 3.0) for v in z]
+        let all: Vec<Vec<f64>> = [[], [(i % 4).to_f64() for i in 0u64..160]]
+        for m in [RandomForestClassifier { count: 6 }, RandomForestClassifier { count: 5, scores_unseen: true, sample: .Share(0.6), limits: sanguine.tree.Limits { max_depth: .Some(4) } }] {
+            for w in all {
+                let (full, thin) = (m.clone(), m.clone())
+                full.fit(x, y, w)?
+                thin.fit(few, y, w)?
+                let (a, b) = (full.predict_proba(x)?.data.clone(), thin.predict_proba(few)?.data.clone())
+                assert a.len() == b.len() && !a.is_empty()
+                for k in 0..a.len() { assert (a[k] - b[k]).abs() < 1e-9 }
+            }
+        }
+    }
+}
+
+test "RandomForestRegressor learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks } {
+        let (x, few, z) = sparse_grove()
+        let all: Vec<Vec<f64>> = [[], [(i % 4).to_f64() for i in 0u64..160]]
+        for m in [RandomForestRegressor { count: 6 }, RandomForestRegressor { count: 5, breadth: .Share(0.5), limits: sanguine.tree.Limits { max_depth: .Some(4) } }] {
+            for w in all {
+                let (full, thin) = (m.clone(), m.clone())
+                full.fit(x, z, w)?
+                thin.fit(few, z, w)?
+                let (a, b) = (full.predict(x)?.clone(), thin.predict(few)?.clone())
+                assert a.len() == b.len() && !a.is_empty()
+                for k in 0..a.len() { assert (a[k] - b[k]).abs() < 1e-9 }
+            }
+        }
+    }
+}
+
+test "ExtraTreesClassifier learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks } {
+        let (x, few, z) = sparse_grove()
+        let y = [(v.abs() % 3.0) for v in z]
+        let all: Vec<Vec<f64>> = [[], [(i % 4).to_f64() for i in 0u64..160]]
+        for m in [ExtraTreesClassifier { count: 6 }, ExtraTreesClassifier { count: 5, balances_trees: true, sample: .AsMany, limits: sanguine.tree.Limits { max_depth: .Some(4) } }] {
+            for w in all {
+                let (full, thin) = (m.clone(), m.clone())
+                full.fit(x, y, w)?
+                thin.fit(few, y, w)?
+                let (a, b) = (full.predict_proba(x)?.data.clone(), thin.predict_proba(few)?.data.clone())
+                assert a.len() == b.len() && !a.is_empty()
+                for k in 0..a.len() { assert (a[k] - b[k]).abs() < 1e-9 }
+            }
+        }
+    }
+}
+
+test "ExtraTreesRegressor learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks } {
+        let (x, few, z) = sparse_grove()
+        let all: Vec<Vec<f64>> = [[], [(i % 4).to_f64() for i in 0u64..160]]
+        for m in [ExtraTreesRegressor { count: 6 }, ExtraTreesRegressor { count: 5, breadth: .Log, limits: sanguine.tree.Limits { max_depth: .Some(4) } }] {
+            for w in all {
+                let (full, thin) = (m.clone(), m.clone())
+                full.fit(x, z, w)?
+                thin.fit(few, z, w)?
+                let (a, b) = (full.predict(x)?.clone(), thin.predict(few)?.clone())
+                assert a.len() == b.len() && !a.is_empty()
+                for k in 0..a.len() { assert (a[k] - b[k]).abs() < 1e-9 }
+            }
+        }
+    }
+}
+
+test "RandomTreesEmbedding learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks } {
+        let (x, few, _) = sparse_grove()
+        let all: Vec<Vec<f64>> = [[], [(i % 4).to_f64() for i in 0u64..160]]
+        for m in [RandomTreesEmbedding { count: 6 }, RandomTreesEmbedding { count: 4, limits: sanguine.tree.Limits { max_leaves: .Some(5) } }] {
+            for w in all {
+                let (full, thin) = (m.clone(), m.clone())
+                full.fit(x, w)?
+                thin.fit(few, w)?
+                let (a, b) = (full.transform(x)?.places.clone(), thin.transform(few)?.places.clone())
+                assert a.len() == b.len() && !a.is_empty()
+                for k in 0..a.len() { assert a[k] == b[k] }
+            }
+        }
+    }
+}
+
+test "IsolationForest learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks } {
+        let (x, few, _) = sparse_grove()
+        let all: Vec<Vec<f64>> = [[], [(i % 4).to_f64() for i in 0u64..160]]
+        for m in [IsolationForest { count: 9, rows: .Some(90) }, IsolationForest { count: 5, rows: .Some(40), repeats: true, breadth: .Share(0.5), contamination: .Some(0.1) }] {
+            for w in all {
+                let (full, thin) = (m.clone(), m.clone())
+                full.fit(x, w)?
+                thin.fit(few, w)?
+                let (a, b) = (full.score_samples(x)?.clone(), thin.score_samples(few)?.clone())
+                assert a.len() == b.len() && !a.is_empty()
+                for k in 0..a.len() { assert (a[k] - b[k]).abs() < 1e-9 }
+            }
+        }
+    }
+}
+
+test "GradientBoostingRegressor learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks } {
+        let (x, few, z) = sparse_grove()
+        let all: Vec<Vec<f64>> = [[], [(i % 4).to_f64() for i in 0u64..160]]
+        for m in [GradientBoostingRegressor { boost: Boost { count: 3, limits: sanguine.tree.Limits { max_depth: .Some(2), min_leaf: 10 } } }, GradientBoostingRegressor { boost: Boost { count: 6, share: 0.7, patience: .Some(2), limits: sanguine.tree.Limits { max_depth: .Some(2), min_leaf: 10 } } }] {
+            for w in all {
+                let (full, thin) = (m.clone(), m.clone())
+                full.fit(x, z, w)?
+                thin.fit(few, z, w)?
+                let (a, b) = (full.predict(x)?.clone(), thin.predict(few)?.clone())
+                assert a.len() == b.len() && !a.is_empty()
+                for k in 0..a.len() { assert (a[k] - b[k]).abs() < 1e-9 }
+            }
+        }
+    }
+}
+
+test "GradientBoostingClassifier learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks } {
+        let (x, few, z) = sparse_grove()
+        let y = [(v.abs() % 3.0) for v in z]
+        let all: Vec<Vec<f64>> = [[], [(i % 4).to_f64() for i in 0u64..160]]
+        for m in [GradientBoostingClassifier { boost: Boost { count: 1, limits: sanguine.tree.Limits { max_depth: .Some(2), min_leaf: 10 } } }, GradientBoostingClassifier { boost: Boost { count: 2, share: 0.7, limits: sanguine.tree.Limits { max_depth: .Some(2), min_leaf: 10 } } }] {
+            for w in all {
+                let (full, thin) = (m.clone(), m.clone())
+                full.fit(x, y, w)?
+                thin.fit(few, y, w)?
+                let (a, b) = (full.predict_proba(x)?.data.clone(), thin.predict_proba(few)?.data.clone())
+                assert a.len() == b.len() && !a.is_empty()
+                for k in 0..a.len() { assert (a[k] - b[k]).abs() < 1e-9 }
+            }
+        }
+    }
+}
+
+test "BaggingClassifier learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks } {
+        let (x, few, z) = sparse_grove()
+        let y = [(v.abs() % 3.0) for v in z]
+        let weights = [(i % 4).to_f64() for i in 0u64..160]
+        for m in [BaggingClassifier { bags: Bags { count: 4, scores_unseen: true } }, BaggingClassifier { bags: Bags { count: 4, handing: .Repeated, breadth: .Share(0.5) } }, BaggingClassifier { bags: Bags { count: 3, repeats_columns: true } }] {
+            let full = m.train<sanguine.Matrix, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, y, weights, { b => sort_tree(b.x, b.y, b.weights, .None, b.seed)? }, { m, a => m.predict_proba(a)? })?
+            let thin = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(few, y, weights, { b => sort_tree(b.x, b.y, b.weights, .None, b.seed)? }, { m, a => m.predict_proba(a)? })?
+            let a = full.mean<sanguine.Matrix, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, { m, a => m.predict_proba(a)? })?.data.clone()
+            let b = thin.mean<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(few, { m, a => m.predict_proba(a)? })?.data.clone()
+            assert full.models.len() == thin.models.len() && a.len() == b.len()
+            for k in 0..a.len() { assert (a[k] - b[k]).abs() < 1e-9 }
+        }
+    }
+}
+
+test "BaggingRegressor learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks } {
+        let (x, few, z) = sparse_grove()
+        let y = [v for v in z]
+        let weights = [(i % 4).to_f64() for i in 0u64..160]
+        for m in [BaggingRegressor { bags: Bags { count: 4, scores_unseen: true } }, BaggingRegressor { bags: Bags { count: 4, sample: .Share(0.5), breadth: .Share(0.7) } }] {
+            let full = m.train<sanguine.Matrix, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, y, weights, { b => count_tree(b.x, b.y, b.weights, .None, b.seed)? }, { m, a => column_of(m.predict(a)?) })?
+            let thin = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(few, y, weights, { b => count_tree(b.x, b.y, b.weights, .None, b.seed)? }, { m, a => column_of(m.predict(a)?) })?
+            let a = full.mean<sanguine.Matrix, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, { m, a => column_of(m.predict(a)?) })?.data.clone()
+            let b = thin.mean<sanguine.Sparse, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(few, { m, a => column_of(m.predict(a)?) })?.data.clone()
+            assert full.models.len() == thin.models.len() && a.len() == b.len()
+            for k in 0..a.len() { assert (a[k] - b[k]).abs() < 1e-9 }
+        }
+    }
+}
+
+test "AdaBoostClassifier learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks } {
+        let (x, few, z) = sparse_grove()
+        let y = [(v.abs() % 3.0) for v in z]
+        let weights = [(i % 4).to_f64() for i in 0u64..160]
+        for m in [AdaBoostClassifier { count: 5 }] {
+            let full = m.train<sanguine.Matrix, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, y, weights, { a, b, w, s => sort_tree(a, b, w, .Some(1), s)? }, { m, a => m.predict(a)? })?
+            let thin = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(few, y, weights, { a, b, w, s => sort_tree(a, b, w, .Some(1), s)? }, { m, a => m.predict(a)? })?
+            let a = full.predict_proba<sanguine.Matrix, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, .None, { m, a => m.predict(a)? })?.data.clone()
+            let b = thin.predict_proba<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(few, .None, { m, a => m.predict(a)? })?.data.clone()
+            assert full.models.len() == thin.models.len() && a.len() == b.len()
+            for k in 0..a.len() { assert (a[k] - b[k]).abs() < 1e-9 }
+        }
+    }
+}
+
+test "AdaBoostRegressor learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks } {
+        let (x, few, z) = sparse_grove()
+        let y = [v for v in z]
+        let weights = [(i % 4).to_f64() for i in 0u64..160]
+        for m in [AdaBoostRegressor { count: 4 }, AdaBoostRegressor { count: 3, loss: .Square }] {
+            let full = m.train<sanguine.Matrix, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, y, weights, { a, b, s => count_tree(a, b, [], .Some(3), s)? }, { m, a => m.predict(a)? })?
+            let thin = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(few, y, weights, { a, b, s => count_tree(a, b, [], .Some(3), s)? }, { m, a => m.predict(a)? })?
+            let a = full.median<sanguine.Matrix, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, .None, { m, a => m.predict(a)? })?
+            let b = thin.median<sanguine.Sparse, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(few, .None, { m, a => m.predict(a)? })?
+            assert full.models.len() == thin.models.len() && a.len() == b.len()
+            for k in 0..a.len() { assert (a[k] - b[k]).abs() < 1e-9 }
+        }
+    }
+}
+
+test "VotingClassifier learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks } {
+        let (x, few, z) = sparse_grove()
+        let y = [(v.abs() % 3.0) for v in z]
+        let weights = [(i % 4 + 1).to_f64() for i in 0u64..160]
+        for m in [VotingClassifier { voting: .Soft }, VotingClassifier { voting: .Soft, weights: [1.0, 3.0] }] {
+            let full = { let got = m.train<sanguine.Matrix, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, y, weights, 2, { k, a, b, w => sort_tree(a, b, w, .Some(3 * k + 3), 0)? })?
+ m.predict_proba<sanguine.Matrix, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(got, x, { m, a => m.predict_proba(a)? })?.data.clone() }
+            let thin = { let got = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(few, y, weights, 2, { k, a, b, w => sort_tree(a, b, w, .Some(3 * k + 3), 0)? })?
+ m.predict_proba<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(got, few, { m, a => m.predict_proba(a)? })?.data.clone() }
+            assert full.len() == thin.len() && !full.is_empty()
+            for k in 0..full.len() { assert (full[k] - thin[k]).abs() < 1e-9 }
+        }
+    }
+}
+
+test "VotingRegressor learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks } {
+        let (x, few, z) = sparse_grove()
+        let y = [v for v in z]
+        let weights = [(i % 4 + 1).to_f64() for i in 0u64..160]
+        for m in [VotingRegressor {  }, VotingRegressor { weights: [1.0, 3.0] }] {
+            let full = { let got = m.train<sanguine.Matrix, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, y, weights, 2, { k, a, b, w => count_tree(a, b, w, .Some(3 * k + 3), 0)? })?
+ got.mean<sanguine.Matrix, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, { m, a => m.predict(a)? })? }
+            let thin = { let got = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(few, y, weights, 2, { k, a, b, w => count_tree(a, b, w, .Some(3 * k + 3), 0)? })?
+ got.mean<sanguine.Sparse, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(few, { m, a => m.predict(a)? })? }
+            assert full.len() == thin.len() && !full.is_empty()
+            for k in 0..full.len() { assert (full[k] - thin[k]).abs() < 1e-9 }
+        }
+    }
+}
+
+test "StackingClassifier learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks } {
+        let (x, few, z) = sparse_grove()
+        let y = [(v.abs() % 3.0) for v in z]
+        let weights = [(i % 4 + 1).to_f64() for i in 0u64..160]
+        let plan = sanguine.model_selection.StratifiedKFold { splits: 4 }.split(y)?
+        for m in [StackingClassifier {  }, StackingClassifier { passthrough: true }] {
+            let full = { let got = m.train<sanguine.Matrix, sanguine.tree.DecisionTreeClassifier, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, y, weights, 2, plan, { k, a, b, w => sort_tree(a, b, w, .Some(3 * k + 3), 0)? }, { m, a => m.predict_proba(a)? }, { a, b, w => sort_tree(a, b, w, .Some(3), 0)? })?
+ got.predict<sanguine.Matrix, sanguine.tree.DecisionTreeClassifier, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(x, { m, a => m.predict_proba(a)? }, { m, a => m.predict(a)? })? }
+            let thin = { let got = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(few, y, weights, 2, plan, { k, a, b, w => sort_tree(a, b, w, .Some(3 * k + 3), 0)? }, { m, a => m.predict_proba(a)? }, { a, b, w => sort_tree(a, b, w, .Some(3), 0)? })?
+ got.predict<sanguine.Sparse, sanguine.tree.DecisionTreeClassifier, sanguine.tree.DecisionTreeClassifier, sanguine.Error>(few, { m, a => m.predict_proba(a)? }, { m, a => m.predict(a)? })? }
+            assert full.len() == thin.len() && !full.is_empty()
+            for k in 0..full.len() { assert (full[k] - thin[k]).abs() < 1e-9 }
+        }
+    }
+}
+
+test "StackingRegressor learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks } {
+        let (x, few, z) = sparse_grove()
+        let y = [v for v in z]
+        let weights = [(i % 4 + 1).to_f64() for i in 0u64..160]
+        let plan = sanguine.model_selection.KFold { splits: 4 }.split(160)?
+        for m in [StackingRegressor {  }, StackingRegressor { passthrough: true }] {
+            let full = { let got = m.train<sanguine.Matrix, sanguine.tree.DecisionTreeRegressor, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, y, weights, 2, plan, { k, a, b, w => count_tree(a, b, w, .Some(3 * k + 3), 0)? }, { m, a => column_of(m.predict(a)?) }, { a, b, w => count_tree(a, b, w, .Some(3), 0)? })?
+ got.predict<sanguine.Matrix, sanguine.tree.DecisionTreeRegressor, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, { m, a => column_of(m.predict(a)?) }, { m, a => m.predict(a)? })? }
+            let thin = { let got = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeRegressor, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(few, y, weights, 2, plan, { k, a, b, w => count_tree(a, b, w, .Some(3 * k + 3), 0)? }, { m, a => column_of(m.predict(a)?) }, { a, b, w => count_tree(a, b, w, .Some(3), 0)? })?
+ got.predict<sanguine.Sparse, sanguine.tree.DecisionTreeRegressor, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(few, { m, a => column_of(m.predict(a)?) }, { m, a => m.predict(a)? })? }
+            assert full.len() == thin.len() && !full.is_empty()
+            for k in 0..full.len() { assert (full[k] - thin[k]).abs() < 1e-9 }
+        }
+    }
+}

@@ -43,11 +43,12 @@ priv enum Bowls {
 }
 
 /// Measures the curvature from the probabilities `p`, one class after another, and the share of each row.
-priv fn carve_classes(x: sanguine.Matrix, p: [f64], share: [f64], alpha: f64, intercept: bool, careful: bool) -> Bowls needs { sanguine.linalg.Products } fails { sanguine.Error } {
-    let (n, wide) = (x.rows, x.cols + 1)
+priv fn carve_classes<X: sanguine.Table>(x: X, p: [f64], share: [f64], alpha: f64, intercept: bool, careful: bool) -> Bowls needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (n, width) = (x.height(), x.width())
+    let wide = width + 1
     let count = p.len() / n
     let size = count * wide
-    if size > 600 || x.cols > n {
+    if size > 600 || width > n {
         // Looks at each class alone, which is close enough to point the way.
         let bowls: Vec<Bowl> = []
         for c in 0..count {
@@ -68,19 +69,21 @@ priv fn carve_classes(x: sanguine.Matrix, p: [f64], share: [f64], alpha: f64, in
     let part: Vec<f64> = Vec.filled(m * wide, 0.0)
     let own: Vec<f64> = Vec.filled(wide * wide, 0.0)
     let spread: Vec<f64> = Vec.filled(m * size, 0.0)
+    let row: Vec<f64> = Vec.filled(width, 0.0)
     for c in 0..count {
         for k in 0..m {
             let i = rows[k]
             let q = p[c * n + i]
             let root = (scale * share[i] * q).sqrt()
             let factor = (scale * share[i]).sqrt() * q
-            let row = x.row(i)
-            for j in 0..x.cols {
+            for v in mut row { v = 0.0 }
+            x.add_row(i, 1.0, mut row)
+            for j in 0..width {
                 part[k * wide + j] = row[j] * root
                 spread[k * size + c * wide + j] = row[j] * factor
             }
-            part[k * wide + x.cols] = base * root
-            spread[k * size + c * wide + x.cols] = base * factor
+            part[k * wide + width] = base * root
+            spread[k * size + c * wide + width] = base * factor
         }
         sanguine.linalg.Products.multiply(wide, m, wide, part, .Flipped, part, .AsStored, mut own)
         for a in 0..wide {
@@ -93,7 +96,7 @@ priv fn carve_classes(x: sanguine.Matrix, p: [f64], share: [f64], alpha: f64, in
     let trace: f64 = 0.0
     for a in 0..size { trace += all[a * size + a] / size.to_f64() }
     for a in 0..size {
-        let penalty = if a % wide == x.cols { 0.0 } else { alpha }
+        let penalty = if a % wide == width { 0.0 } else { alpha }
         all[a * size + a] += penalty + 1e-10 * trace + std.f64.MIN_POSITIVE
         // Moving all classes alike changes nothing. Curvature along that way keeps the system solvable, and
         // slopes never point there.
@@ -102,10 +105,22 @@ priv fn carve_classes(x: sanguine.Matrix, p: [f64], share: [f64], alpha: f64, in
     .Joint(sanguine.linalg.Cholesky.new(all, size)?)
 }
 
+/// The product of each row of `coef`, one per class, with the rows from `at` on. The scores for the first
+/// class come first, then those for the next.
+priv fn score_classes<X: sanguine.Table>(x: X, at: u64, coef: [f64], count: u64, mut out: [f64]) needs { sanguine.linalg.Products } {
+    let (p, size) = (x.width(), out.len() / count)
+    if x.full() {
+        sanguine.linalg.Products.multiply(count, p, size, coef, .AsStored, x.stored()[at * p..][..size * p], .Flipped, mut out)
+        return
+    }
+    for v in mut out { v = 0.0 }
+    for c in 0..count { x.add_lines(at, coef[c * p..][..p], mut out[c * size..][..size]) }
+}
+
 /// Fits scores for three or more classes at once. `start` and the result hold the coefficients and the
 /// intercept of the first class, then those of the next.
-priv fn fit_classes(x: sanguine.Matrix, y: [u32], count: u64, weights: [f64], alpha: f64, intercept: bool, start: [f64], goal: sanguine.optimize.Goal, watch: (u64, Vec<f64>) -> bool) -> sanguine.optimize.Lowest needs { sanguine.linalg.Products } fails { sanguine.Error } {
-    let (n, p) = (x.rows, x.cols)
+priv fn fit_classes<X: sanguine.Table>(x: X, y: [u32], count: u64, weights: [f64], alpha: f64, intercept: bool, start: [f64], goal: sanguine.optimize.Goal, watch: (u64, Vec<f64>) -> bool) -> sanguine.optimize.Lowest needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (n, p) = (x.height(), x.width())
     let wide = p + 1
     let total = sanguine.kernel.total_weight(n, weights)
     let share: Vec<f64> = if weights.is_empty() { Vec.filled(n, 1.0 / total) } else { [w / total for w in weights] }
@@ -122,8 +137,7 @@ priv fn fit_classes(x: sanguine.Matrix, y: [u32], count: u64, weights: [f64], al
         let at: u64 = 0
         while at < n {
             let size = std.num.min(block, n - at)
-            let rows = x.data[at * p..][..size * p]
-            sanguine.linalg.Products.multiply(count, p, size, coef, .AsStored, rows, .Flipped, mut scores[..size * count])
+            score_classes(x, at, coef, count, mut scores[..size * count])
             for c in 0..count {
                 let base = std.simd.f64x4.splat(w[c * wide + p])
                 sanguine.kernel.blend(mut scores[c * size..][..size], share[at..][..size]) { a, _ => a + base }
@@ -134,8 +148,12 @@ priv fn fit_classes(x: sanguine.Matrix, y: [u32], count: u64, weights: [f64], al
                 sanguine.kernel.blend(mut scores[c * size..][..size], share[at..][..size]) { a, b => a * b }
                 if intercept { out[c * wide + p] += sanguine.kernel.sum(scores[c * size..][..size]) }
             }
-            sanguine.linalg.Products.multiply(count, size, p, scores[..size * count], .AsStored, rows, .AsStored, mut turned)
-            for c in 0..count { sanguine.kernel.add_scaled(mut out[c * wide..][..p], 1.0, turned[c * p..][..p]) }
+            if x.full() {
+                sanguine.linalg.Products.multiply(count, size, p, scores[..size * count], .AsStored, x.stored()[at * p..][..size * p], .AsStored, mut turned)
+                for c in 0..count { sanguine.kernel.add_scaled(mut out[c * wide..][..p], 1.0, turned[c * p..][..p]) }
+            } else {
+                for c in 0..count { x.gather(at, scores[c * size..][..size], mut out[c * wide..][..p]) }
+            }
             at += size
         }
         for c in 0..count { sanguine.kernel.add_scaled(mut out[c * wide..][..p], alpha, w[c * wide..][..p]) }
@@ -143,7 +161,7 @@ priv fn fit_classes(x: sanguine.Matrix, y: [u32], count: u64, weights: [f64], al
     }, { w, careful =>
         let coef = [w[k / p * wide + k % p] for k in 0..count * p]
         let all: Vec<f64> = Vec.filled(count * n, 0.0)
-        sanguine.linalg.Products.multiply(count, p, n, coef, .AsStored, x.data, .Flipped, mut all)
+        score_classes(x, 0, coef, count, mut all)
         for k in 0..all.len() { all[k] += w[k / n * wide + p] }
         soften(mut all, n)
         carve_classes(x, all, share, alpha, intercept, careful)?
@@ -186,69 +204,70 @@ pub struct LogisticRegression {
     pub rounds: u64 = 0
 }
 
-pub fn LogisticRegression.fit(mut m: LogisticRegression, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn LogisticRegression.fit<X: sanguine.Table>(mut m: LogisticRegression, x: X, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     m.fit_from(x, y, weights, [])?
 }
 
 /// `start` holds the coefficients and the intercept of each class of a similar model. It only saves time.
-priv fn LogisticRegression.fit_from(mut m: LogisticRegression, x: sanguine.Matrix, y: [f64], weights: [f64], start: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+priv fn LogisticRegression.fit_from<X: sanguine.Table>(mut m: LogisticRegression, x: X, y: [f64], weights: [f64], start: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     m.fit_watched(x, y, weights, start, { _ => false })?
 }
 
 /// Hands over the model after each step, unless it has an L1 penalty.
-priv fn LogisticRegression.fit_watched(mut m: LogisticRegression, x: sanguine.Matrix, y: [f64], weights: [f64], start: [f64], each: (LogisticRegression) -> bool) needs { sanguine.linalg.Products } fails { sanguine.Error } {
-    sanguine.check_paired(x.rows, y.len())?
-    if x.cols == 0 { fail .Empty }
+priv fn LogisticRegression.fit_watched<X: sanguine.Table>(mut m: LogisticRegression, x: X, y: [f64], weights: [f64], start: [f64], each: (LogisticRegression) -> bool) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (n, p) = (x.height(), x.width())
+    sanguine.check_paired(n, y.len())?
+    if p == 0 { fail .Empty }
     check_penalty(m.alpha, m.l1_ratio, m.tolerance)?
-    check_weights(x.rows, weights)?
+    check_weights(n, weights)?
     let classes = sanguine.labels.distinct(y)?
     if classes.len() < 2 { fail .InvalidTarget }
     let share = row_shares(m.class_weight, y, weights)?
-    let alpha = m.alpha / sanguine.kernel.total_weight(x.rows, share)
+    let alpha = m.alpha / sanguine.kernel.total_weight(n, share)
     let goal = sanguine.optimize.Goal { tolerance: m.tolerance, max_rounds: m.max_rounds }
     if classes.len() == 2 {
         let target: Vec<f64> = [if v == classes[1] { 1.0 } else { 0.0 } for v in y]
-        let found = fit_curve(x, target, share, .Odds, alpha * (1.0 - m.l1_ratio), alpha * m.l1_ratio, m.fit_intercept, start, goal, { round, w => each(LogisticRegression { alpha: m.alpha, classes: classes.clone(), coef: sanguine.Matrix { rows: 1, cols: x.cols, data: w[..x.cols].to_vec() }, intercept: [w[x.cols]], rounds: round }) })?
-        m.coef = sanguine.Matrix { rows: 1, cols: x.cols, data: found.coef.clone() }
+        let found = fit_curve(x, target, share, .Odds, alpha * (1.0 - m.l1_ratio), alpha * m.l1_ratio, m.fit_intercept, start, goal, { round, w => each(LogisticRegression { alpha: m.alpha, classes: classes.clone(), coef: sanguine.Matrix { rows: 1, cols: p, data: w[..p].to_vec() }, intercept: [w[p]], rounds: round }) })?
+        m.coef = sanguine.Matrix { rows: 1, cols: p, data: found.coef.clone() }
         m.intercept = [found.intercept]
         m.rounds = found.rounds
     } else {
         if m.l1_ratio != 0.0 { fail .InvalidParameter { name: "l1_ratio" } }
-        x.check_finite()?
-        let wide = x.cols + 1
+        x.check()?
+        let wide = p + 1
         let found = fit_classes(x, sanguine.labels.Encoder.new(classes.clone()).encode(y)?, classes.len(), share, alpha, m.fit_intercept, start, goal, { round, w =>
-            each(LogisticRegression { alpha: m.alpha, classes: classes.clone(), coef: sanguine.Matrix { rows: classes.len(), cols: x.cols, data: [w[k / x.cols * wide + k % x.cols] for k in 0..classes.len() * x.cols] }, intercept: [w[c * wide + x.cols] for c in 0..classes.len()], rounds: round })
+            each(LogisticRegression { alpha: m.alpha, classes: classes.clone(), coef: sanguine.Matrix { rows: classes.len(), cols: p, data: [w[k / p * wide + k % p] for k in 0..classes.len() * p] }, intercept: [w[c * wide + p] for c in 0..classes.len()], rounds: round })
         })?
-        m.coef = sanguine.Matrix { rows: classes.len(), cols: x.cols, data: [found.at[k / x.cols * wide + k % x.cols] for k in 0..classes.len() * x.cols] }
-        m.intercept = [found.at[c * wide + x.cols] for c in 0..classes.len()]
+        m.coef = sanguine.Matrix { rows: classes.len(), cols: p, data: [found.at[k / p * wide + k % p] for k in 0..classes.len() * p] }
+        m.intercept = [found.at[c * wide + p] for c in 0..classes.len()]
         m.rounds = found.rounds
     }
     m.classes = classes
 }
 
 /// How far each row is on the side of each class. Two classes give one column, positive for the second.
-pub fn LogisticRegression.decision_function(m: LogisticRegression, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn LogisticRegression.decision_function<X: sanguine.Table>(m: LogisticRegression, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     scores(x, m.coef, m.intercept)?
 }
 
-pub fn LogisticRegression.predict(m: LogisticRegression, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn LogisticRegression.predict<X: sanguine.Table>(m: LogisticRegression, x: X) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
     pick(scores(x, m.coef, m.intercept)?, m.classes)
 }
 
 /// A column for every class.
-pub fn LogisticRegression.predict_proba(m: LogisticRegression, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn LogisticRegression.predict_proba<X: sanguine.Table>(m: LogisticRegression, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let found = scores(x, m.coef, m.intercept)?.transpose()
     if found.rows == 1 {
-        let data: Vec<f64> = Vec.filled(x.rows, 0.0)
+        let data: Vec<f64> = Vec.filled(x.height(), 0.0)
         std.slice.for_each(found.data) { v => data.push(v) }
-        found = sanguine.Matrix { rows: 2, cols: x.rows, data }
+        found = sanguine.Matrix { rows: 2, cols: x.height(), data }
     }
-    soften(mut found.data, x.rows)
+    soften(mut found.data, x.height())
     found.transpose()
 }
 
 /// Logarithm of `predict_proba`.
-pub fn LogisticRegression.predict_log_proba(m: LogisticRegression, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn LogisticRegression.predict_log_proba<X: sanguine.Table>(m: LogisticRegression, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let found = m.predict_proba(x)?
     for v in mut found.data { v = v.ln() }
     found
@@ -280,13 +299,13 @@ pub struct LogisticRegressionCV {
     pub best: LogisticRegression = LogisticRegression {}
 }
 
-pub fn LogisticRegressionCV.fit(mut m: LogisticRegressionCV, x: sanguine.Matrix, y: [f64], weights: [f64], plan: sanguine.model_selection.Plan) needs { sanguine.linalg.Products } fails { sanguine.Error } {
-    sanguine.check_paired(x.rows, y.len())?
+pub fn LogisticRegressionCV.fit<X: sanguine.Table>(mut m: LogisticRegressionCV, x: X, y: [f64], weights: [f64], plan: sanguine.model_selection.Plan) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    sanguine.check_paired(x.height(), y.len())?
     if m.l1_ratios.is_empty() { fail .InvalidParameter { name: "l1_ratios" } }
     if plan.len() == 0 { fail .Empty }
     let alphas = if m.alphas.is_empty() { [(10.0f64).pow(4.0 - 8.0 * i.to_f64() / 9.0) for i in 0u64..10] } else { m.alphas.clone() }
     let share = row_shares(m.class_weight, y, weights)?
-    check_weights(x.rows, share)?
+    check_weights(x.height(), share)?
     let grades = sanguine.Matrix.zeros(alphas.len(), m.l1_ratios.len())
     let (best, best_ratio, most) = (0u64, 0u64, -std.f64.INFINITY)
     for k in 0..plan.len() {
@@ -328,14 +347,14 @@ pub fn LogisticRegressionCV.fit(mut m: LogisticRegressionCV, x: sanguine.Matrix,
     m.best.fit(x, y, share)?
 }
 
-pub fn LogisticRegressionCV.predict(m: LogisticRegressionCV, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } { m.best.predict(x)? }
+pub fn LogisticRegressionCV.predict<X: sanguine.Table>(m: LogisticRegressionCV, x: X) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } { m.best.predict(x)? }
 
-pub fn LogisticRegressionCV.predict_proba(m: LogisticRegressionCV, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } { m.best.predict_proba(x)? }
+pub fn LogisticRegressionCV.predict_proba<X: sanguine.Table>(m: LogisticRegressionCV, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } { m.best.predict_proba(x)? }
 
 /// Like `fit`, and hands over the model as it stands after every step. `true` stops there. `rounds` tells which step it is. An error ends the fit and comes back.
 /// Not for `l1_ratio` above 0.
 /// sklearn: callback.CallbackSupportMixin
-pub fn LogisticRegression.fit_with(mut m: LogisticRegression, x: sanguine.Matrix, y: [f64], weights: [f64], each: (LogisticRegression) -> Result<bool, sanguine.Error>) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn LogisticRegression.fit_with<X: sanguine.Table>(mut m: LogisticRegression, x: X, y: [f64], weights: [f64], each: (LogisticRegression) -> Result<bool, sanguine.Error>) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     if m.l1_ratio != 0.0 { fail .InvalidParameter { name: "l1_ratio" } }
     let trouble: Option<sanguine.Error> = .None
     m.fit_watched(x, y, weights, [], { now =>

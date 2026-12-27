@@ -216,7 +216,7 @@ pub struct MiniBatchDictionaryLearning {
     pub random: sanguine.random.State = sanguine.random.State.seeded(0)
 }
 
-priv fn MiniBatchDictionaryLearning.begin(mut m: MiniBatchDictionaryLearning, x: sanguine.Matrix) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+priv fn MiniBatchDictionaryLearning.begin(mut m: MiniBatchDictionaryLearning, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let k = m.count.unwrap_or(x.cols)
     if k == 0 { fail .InvalidParameter { name: "count" } }
     if m.batch == 0 { fail .InvalidParameter { name: "batch" } }

@@ -2,10 +2,11 @@
 namespace sanguine.kernel_approximation
 
 /// Random waves over the rows: a direction and a shift per new column.
-priv fn waves(x: sanguine.Matrix, directions: sanguine.Matrix, shifts: [f64]) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } {
+priv fn waves<X: sanguine.Table>(x: X, directions: sanguine.Matrix, shifts: [f64]) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } {
     let k = shifts.len()
-    let out = sanguine.Matrix.zeros(x.rows, k)
-    sanguine.linalg.Products.multiply(x.rows, x.cols, k, x.data, .AsStored, directions.data, .AsStored, mut out.data)
+    let out = sanguine.Matrix.zeros(x.height(), k)
+    if x.full() { sanguine.linalg.Products.multiply(x.height(), x.width(), k, x.stored(), .AsStored, directions.data, .AsStored, mut out.data) }
+    else { sanguine.thin_product(x, directions.data, k, mut out.data) }
     let size = std.simd.f64x4.splat((2.0 / k.to_f64()).sqrt())
     // The cosine is the sine a quarter turn on.
     let turned = [s + 1.5707963267948966 for s in shifts]
@@ -37,29 +38,31 @@ pub struct RBFSampler {
     pub offsets: Vec<f64> = []
 }
 
-pub fn RBFSampler.fit(mut m: RBFSampler, x: sanguine.Matrix) fails { sanguine.Error } {
-    if x.rows == 0 || x.cols == 0 { fail .Empty }
+pub fn RBFSampler.fit<X: sanguine.Table>(mut m: RBFSampler, x: X) fails { sanguine.Error } {
+    if x.height() == 0 || x.width() == 0 { fail .Empty }
     if m.count == 0 { fail .InvalidParameter { name: "count" } }
-    x.check_finite()?
+    x.check()?
     let gamma = match m.gamma {
         .Value(v) => v
         .Scale => {
-            let mean = sanguine.kernel.sum(x.data) / x.data.len().to_f64()
-            let variance = sanguine.kernel.sum_pairs(x.data, x.data, []) { a, _ => (a - mean) * (a - mean) } / x.data.len().to_f64()
-            if variance == 0.0 { 1.0 } else { 1.0 / (x.cols.to_f64() * variance) }
+            let (values, all) = (x.stored(), (x.height() * x.width()).to_f64())
+            let mean = sanguine.kernel.sum(values) / all
+            let zeros = (all - values.len().to_f64()) * mean * mean
+            let variance = (sanguine.kernel.sum_pairs(values, values, []) { a, _ => (a - mean) * (a - mean) } + zeros) / all
+            if variance == 0.0 { 1.0 } else { 1.0 / (x.width().to_f64() * variance) }
         }
     }
     if !(gamma >= 0.0) { fail .InvalidParameter { name: "gamma" } }
     let r = sanguine.random.State.seeded(m.seed)
-    let data = r.normals(x.cols * m.count)
+    let data = r.normals(x.width() * m.count)
     for v in mut data { v *= (2.0 * gamma).sqrt() }
-    m.weights = sanguine.Matrix { rows: x.cols, cols: m.count, data }
+    m.weights = sanguine.Matrix { rows: x.width(), cols: m.count, data }
     m.offsets = [2.0 * std.f64.PI * u for u in r.units(m.count)]
 }
 
-pub fn RBFSampler.transform(m: RBFSampler, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+pub fn RBFSampler.transform<X: sanguine.Table>(m: RBFSampler, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     if m.offsets.is_empty() { fail .NotFitted }
-    if x.cols != m.weights.rows { fail .Shape { expected: m.weights.rows, actual: x.cols } }
+    if x.width() != m.weights.rows { fail .Shape { expected: m.weights.rows, actual: x.width() } }
     waves(x, m.weights, m.offsets)
 }
 
@@ -109,34 +112,67 @@ pub struct AdditiveChi2Sampler {
     pub interval: Option<f64> = .None
 }
 
-pub fn AdditiveChi2Sampler.transform(m: AdditiveChi2Sampler, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+/// How far the points of the spectrum are apart, and the size of the wave of each.
+priv fn AdditiveChi2Sampler.spectrum<X: sanguine.Table>(m: AdditiveChi2Sampler, x: X) -> (f64, Vec<f64>) fails { sanguine.Error } {
     if m.steps == 0 || (m.interval.is_none() && m.steps > 3) { fail .InvalidParameter { name: "steps" } }
     let gap = if m.interval is .Some(v) { v } else { [0.8f64, 0.5, 0.4][m.steps - 1] }
     if !(gap >= 0.0) { fail .InvalidParameter { name: "interval" } }
-    if x.rows == 0 || x.cols == 0 { fail .Empty }
-    x.check_finite()?
-    for v in x.data { if v < 0.0 { fail .InvalidParameter { name: "x" } } }
-    let (p, wide) = (x.cols, x.cols * (2 * m.steps - 1))
-    // The size of each wave.
+    if x.height() == 0 || x.width() == 0 { fail .Empty }
+    x.check()?
+    for v in x.stored() { if v < 0.0 { fail .InvalidParameter { name: "x" } } }
     let sizes: Vec<f64> = [{
         let a = std.f64.PI * j.to_f64() * gap
         if j == 0 { gap.sqrt() } else { (4.0 * gap / (a.exp() + (-a).exp())).sqrt() }
     } for j in 0..m.steps]
+    (gap, sizes)
+}
+
+/// The waves of some values, one wave after the other.
+priv fn waves_of(row: [f64], gap: f64, sizes: [f64], mut out: [f64]) {
+    let (p, quarter) = (row.len(), std.simd.f64x4.splat(1.5707963267948966))
+    for j in 0..sizes.len() {
+        let (size, turn) = (std.simd.f64x4.splat(sizes[j]), std.simd.f64x4.splat(j.to_f64() * gap))
+        if j == 0 {
+            sanguine.kernel.blend(mut out[..p], row) { _, v => size * sanguine.simd_math.sqrt(v) }
+        } else {
+            let at = (2 * j - 1) * p
+            sanguine.kernel.blend(mut out[at..][..p], row) { _, v => wave(v, size, turn, quarter) }
+            sanguine.kernel.blend(mut out[at + p..][..p], row) { _, v => wave(v, size, turn, std.simd.f64x4.splat(0.0)) }
+        }
+    }
+}
+
+/// `transform` that keeps the table sparse: a zero has only zeros as its waves.
+pub fn AdditiveChi2Sampler.transform_sparse(m: AdditiveChi2Sampler, x: sanguine.Sparse) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (gap, sizes) = m.spectrum(x)?
+    let many = 2 * m.steps - 1
+    let parts = std.tasks.par_map([t * 256 for t in 0..(x.rows + 255) / 256]) { from =>
+        let to = std.num.min(from + 256, x.rows)
+        let count = many * (x.starts[to] - x.starts[from])
+        let (places, values): (Vec<u64>, Vec<f64>) = (Vec.with_capacity<u64>(count), Vec.filled(count, 0.0))
+        for i in from..to {
+            let at = many * (x.starts[i] - x.starts[from])
+            for w in 0..many { for j in x.row_places(i) { places.push(w * x.cols + j) } }
+            waves_of(x.row_values(i), gap, sizes, mut values[at..][..many * x.row_values(i).len()])
+        }
+        (places, values)
+    }
+    let out = sanguine.Sparse { rows: x.rows, cols: many * x.cols, starts: [many * s for s in x.starts], places: Vec.with_capacity<u64>(many * x.values.len()), values: Vec.with_capacity<f64>(many * x.values.len()) }
+    for (places, values) in parts {
+        out.places.append_copy(places)
+        out.values.append_copy(values)
+    }
+    out
+}
+
+pub fn AdditiveChi2Sampler.transform(m: AdditiveChi2Sampler, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (gap, sizes) = m.spectrum(x)?
+    let (p, wide) = (x.cols, x.cols * (2 * m.steps - 1))
     let out = sanguine.Matrix.zeros(x.rows, wide)
     std.tasks.par_for_chunks_mut(mut out.data, 64 * wide) { index, mut part =>
         for i in 0..part.len() / wide {
             let row = x.row(index * 64 + i)
-            for j in 0..m.steps {
-                let (size, turn) = (std.simd.f64x4.splat(sizes[j]), std.simd.f64x4.splat(j.to_f64() * gap))
-                let quarter = std.simd.f64x4.splat(1.5707963267948966)
-                if j == 0 {
-                    sanguine.kernel.blend(mut part[i * wide..][..p], row) { _, v => size * sanguine.simd_math.sqrt(v) }
-                } else {
-                    let at = i * wide + (2 * j - 1) * p
-                    sanguine.kernel.blend(mut part[at..][..p], row) { _, v => wave(v, size, turn, quarter) }
-                    sanguine.kernel.blend(mut part[at + p..][..p], row) { _, v => wave(v, size, turn, std.simd.f64x4.splat(0.0)) }
-                }
-            }
+            waves_of(row, gap, sizes, mut part[i * wide..][..wide])
         }
     }
     out
@@ -165,37 +201,42 @@ pub struct PolynomialCountSketch {
     pub cols: u64 = 0
 }
 
-pub fn PolynomialCountSketch.fit(mut m: PolynomialCountSketch, x: sanguine.Matrix) fails { sanguine.Error } {
-    if x.rows == 0 || x.cols == 0 { fail .Empty }
+pub fn PolynomialCountSketch.fit<X: sanguine.Table>(mut m: PolynomialCountSketch, x: X) fails { sanguine.Error } {
+    if x.height() == 0 || x.width() == 0 { fail .Empty }
     if m.count == 0 { fail .InvalidParameter { name: "count" } }
     if m.degree == 0 { fail .InvalidParameter { name: "degree" } }
     if !(m.gamma >= 0.0) { fail .InvalidParameter { name: "gamma" } }
     if !(m.coef0 >= 0.0) { fail .InvalidParameter { name: "coef0" } }
-    x.check_finite()?
-    let wide = x.cols + (if m.coef0 == 0.0 { 0 } else { 1 })
+    x.check()?
+    let wide = x.width() + (if m.coef0 == 0.0 { 0 } else { 1 })
     let r = sanguine.random.State.seeded(m.seed)
     m.places = r.integers(m.count, m.degree * wide)
     m.signs = [if v == 1 { 1.0 } else { -1.0 } for v in r.integers(2, m.degree * wide)]
-    m.cols = x.cols
+    m.cols = x.width()
 }
 
 /// Up to this many products per output, adding them up beats the Fourier transform.
 const FEW: u64 = 192
 
-pub fn PolynomialCountSketch.transform(m: PolynomialCountSketch, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn PolynomialCountSketch.transform<X: sanguine.Table>(m: PolynomialCountSketch, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     if m.cols == 0 { fail .NotFitted }
-    if x.cols != m.cols { fail .Shape { expected: m.cols, actual: x.cols } }
+    if x.width() != m.cols { fail .Shape { expected: m.cols, actual: x.width() } }
     let (k, wide) = (m.count, m.places.len() / m.degree)
     let (scale, own) = (m.gamma.sqrt(), m.coef0.sqrt())
     let waves: Option<sanguine.fourier.Waves> = if std.num.min(k, wide) > FEW { .Some(sanguine.fourier.Waves.at_least(2 * k - 1)) } else { .None }
-    let out = sanguine.Matrix.zeros(x.rows, k)
+    let out = sanguine.Matrix.zeros(x.height(), k)
     std.tasks.par_for_chunks_mut(mut out.data, 32 * k) { index, mut part =>
         let (one, twice): (Vec<f64>, Vec<f64>) = (Vec.filled(k, 0.0), Vec.filled(2 * k, 0.0))
         for i in 0..part.len() / k {
-            let (row, line) = (x.row(index * 32 + i), i * k)
+            let (row, at, line) = (x.values_at(index * 32 + i), x.places_at(index * 32 + i), i * k)
             for d in 0..m.degree {
                 for v in mut one { v = 0.0 }
-                for j in 0..wide { one[m.places[d * wide + j]] += m.signs[d * wide + j] * (if j < x.cols { row[j] * scale } else { own }) }
+                let (places, signs) = (m.places[d * wide..][..wide], m.signs[d * wide..][..wide])
+                match at {
+                    .Some(few) => for t in 0..few.len() { one[places[few[t]]] += signs[few[t]] * row[t] * scale }
+                    .None => for j in 0..row.len() { one[places[j]] += signs[j] * (row[j] * scale) }
+                }
+                if wide > x.width() { one[places[x.width()]] += signs[x.width()] * own }
                 if d == 0 {
                     for t in 0..k { part[line + t] = one[t] }
                     continue

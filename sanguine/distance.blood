@@ -38,16 +38,16 @@ priv fn Metric.simplified(m: Metric) -> Metric fails { sanguine.Error } {
 
 /// Fails unless `x` suits the metric: not empty, finite apart from NaN where that means missing, and
 /// two columns for positions on a sphere.
-priv fn Metric.check(m: Metric, x: sanguine.Matrix) fails { sanguine.Error } {
+priv fn Metric.check<X: sanguine.Table>(m: Metric, x: X) fails { sanguine.Error } {
     if m == .NanEuclidean {
-        if x.rows == 0 || x.cols == 0 { fail .Empty }
-        for v in x.data {
+        if x.height() == 0 || x.width() == 0 { fail .Empty }
+        for v in x.stored() {
             if v.is_infinite() { fail .NonFinite }
         }
         return
     }
-    x.check_finite()?
-    if m == .Haversine && x.cols != 2 { fail .Shape { expected: 2, actual: x.cols } }
+    x.check()?
+    if m == .Haversine && x.width() != 2 { fail .Shape { expected: 2, actual: x.width() } }
 }
 
 /// Copies rows scaled to unit length, after subtracting each row's mean if `centered`. A zero row
@@ -75,23 +75,50 @@ pub struct Reference {
     pub rows: u64
     pub cols: u64
     priv panels: sanguine.pairs.Panels
+    /// In place of `panels` when the rows are sparse and the metric gains from it.
+    priv thin: Option<sanguine.pairs.Thin>
 }
 
-pub fn Reference.new(y: sanguine.Matrix, metric: Metric) -> Reference fails { sanguine.Error } {
+pub fn Reference.new<X: sanguine.Table>(y: X, metric: Metric) -> Reference fails { sanguine.Error } {
     let simple = metric.simplified()?
     simple.check(y)?
-    let panels = match simple {
-        .Cosine => sanguine.pairs.Panels.new(unit_rows(y.data, y.cols, false), y.cols)
-        .Correlation => sanguine.pairs.Panels.new(unit_rows(y.data, y.cols, true), y.cols)
-        .Haversine => sanguine.pairs.Panels.new(with_cosines(y.data), 3)
-        _ => sanguine.pairs.Panels.new(y.data, y.cols)
+    let (rows, cols) = (y.height(), y.width())
+    if y.thinned() is .Some(few) && simple is .Euclidean | .SquaredEuclidean | .Manhattan | .Cosine {
+        return Reference { metric: simple, rows, cols, panels: sanguine.pairs.Panels.new([0.0], 1), thin: .Some(sanguine.pairs.Thin.new(few)) }
     }
-    Reference { metric: simple, rows: y.rows, cols: y.cols, panels }
+    let data = sanguine.pairs.whole_rows(y, 0, rows)
+    let panels = match simple {
+        .Cosine => sanguine.pairs.Panels.new(unit_rows(data, cols, false), cols)
+        .Correlation => sanguine.pairs.Panels.new(unit_rows(data, cols, true), cols)
+        .Haversine => sanguine.pairs.Panels.new(with_cosines(data), 3)
+        _ => sanguine.pairs.Panels.new(data, cols)
+    }
+    Reference { metric: simple, rows, cols, panels, thin: .None }
 }
 
+/// The distances from row `i` of `x` to rows that are sparse.
+priv fn Reference.measure_thin<X: sanguine.Table>(r: Reference, t: sanguine.pairs.Thin, x: X, i: u64, mut line: [f64]) {
+    if r.metric == .Manhattan {
+        t.steps(x, i, mut line)
+    } else if r.metric == .Cosine {
+        t.products(x, i, mut line)
+        let own = sanguine.kernel.dot(x.values_at(i), x.values_at(i))
+        for k in 0..line.len() {
+            let size = own * t.squares[k]
+            line[k] = if size == 0.0 { 1.0 } else { (1.0 - line[k] / size.sqrt()).clamp(0.0, 2.0) }
+        }
+    } else {
+        t.gaps(x, i, mut line)
+        if r.metric == .Euclidean { for v in mut line { v = v.sqrt() } }
+    }
+}
+
+/// About how much work it is to measure one row, for `parallel.block_rows`.
+pub fn Reference.row_work(r: Reference) -> u64 { if r.thin is .Some(_) { 8 * r.rows } else { r.cols * r.rows } }
+
 /// Fails unless `measure` can take rows of `x`.
-pub fn Reference.check(r: Reference, x: sanguine.Matrix) fails { sanguine.Error } {
-    if x.cols != r.cols { fail .Shape { expected: r.cols, actual: x.cols } }
+pub fn Reference.check<X: sanguine.Table>(r: Reference, x: X) fails { sanguine.Error } {
+    if x.width() != r.cols { fail .Shape { expected: r.cols, actual: x.width() } }
     r.metric.check(x)?
 }
 
@@ -103,14 +130,19 @@ priv fn squared(sum: simd<f64, 4>, a: simd<f64, 4>, b: simd<f64, 4>) -> simd<f64
 
 /// Writes the distances from rows `start..start + count` of `x` to every reference row. `x` must have
 /// passed `check`.
-pub fn Reference.measure(r: Reference, x: sanguine.Matrix, start: u64, count: u64, mut out: [f64])
-    requires start + count <= x.rows
+pub fn Reference.measure<X: sanguine.Table>(r: Reference, x: X, start: u64, count: u64, mut out: [f64])
+    requires start + count <= x.height()
     requires out.len() == count * r.rows
 {
     let zero = std.simd.f64x4.splat(0.0)
     let one = std.simd.f64x4.splat(1.0)
     let two = std.simd.f64x4.splat(2.0)
-    let block = x.data[start * x.cols..][..count * x.cols]
+    if r.thin is .Some(t) {
+        for i in 0..count { r.measure_thin(t, x, start + i, mut out[i * r.rows..][..r.rows]) }
+        return
+    }
+    let own: Vec<f64> = if x.full() { [] } else { sanguine.pairs.whole_rows(x, start, count) }
+    let block = if x.full() { x.stored()[start * r.cols..][..count * r.cols] } else { own[..] }
     let columns = r.cols.to_f64()
     match r.metric {
         .Euclidean => sanguine.pairs.each_pair(block, r.panels, mut out, { s, a, b => squared(s, a, b) }, { s => sanguine.simd_math.sqrt(s) })
@@ -124,7 +156,7 @@ pub fn Reference.measure(r: Reference, x: sanguine.Matrix, start: u64, count: u6
             s + sanguine.simd_math.pow(sanguine.simd_math.abs(a - b), p)
         }, { s => sanguine.simd_math.pow(s, 1.0 / p) })
         .Cosine | .Correlation => {
-            let units = unit_rows(block, x.cols, r.metric == .Correlation)
+            let units = unit_rows(block, r.cols, r.metric == .Correlation)
             sanguine.pairs.each_pair(units, r.panels, mut out, { s, a, b => std.simd.f64x4.fma(a, b, s) }, { s =>
                 let far = std.simd.f64x4.select(s < -one, two, one - s)
                 std.simd.f64x4.select(s > one, zero, far)
@@ -248,8 +280,8 @@ pub fn Metric.between(m: Metric, a: [f64], b: [f64]) -> f64
 }
 
 /// The metric in its fastest form, once both matrices and its parameter are known to be valid.
-pub fn Metric.checked(m: Metric, x: sanguine.Matrix, y: sanguine.Matrix) -> Metric fails { sanguine.Error } {
-    if x.cols != y.cols { fail .Shape { expected: x.cols, actual: y.cols } }
+pub fn Metric.checked<X: sanguine.Table, Y: sanguine.Table>(m: Metric, x: X, y: Y) -> Metric fails { sanguine.Error } {
+    if x.width() != y.width() { fail .Shape { expected: x.width(), actual: y.width() } }
     let simple = m.simplified()?
     simple.check(x)?
     simple.check(y)?

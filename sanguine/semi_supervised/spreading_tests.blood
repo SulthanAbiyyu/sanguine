@@ -102,19 +102,19 @@ test "SelfTrainingClassifier matches scikit-learn" {
         let y = [if i % 5 < 3 { -1.0 } else { t.y[i] } for i in 0u64..60]
         {
             let m = SelfTrainingClassifier { trust: .Above(0.6) }
-            let got = m.search<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.x, y, { a, b => logit(a, b)? }, { m, a => m.predict_proba(a)? })?
+            let got = m.search<sanguine.Matrix, sanguine.linear_model.LogisticRegression, sanguine.Error>(t.x, y, { a, b => logit(a, b)? }, { m, a => m.predict_proba(a)? })?
             assert got.labels == [-1.0, 3.0, 2.0, 3.0, 0.0, -1.0, -1.0, 3.0, 0.0, 1.0, 2.0, 3.0, 0.0, 1.0, 2.0, 3.0, 0.0, 0.0, 2.0, 3.0, 2.0, 1.0, 3.0, 3.0, 0.0, 2.0, 2.0, 3.0, 0.0, 1.0, -1.0, 3.0, 2.0, 1.0, 2.0, 3.0, 2.0, 1.0, 2.0, 3.0, 3.0, 1.0, 0.0, 3.0, 0.0, 1.0, 2.0, 3.0, 0.0, 1.0, 2.0, 3.0, 0.0, 1.0, 2.0, 3.0, -1.0, 1.0, 2.0, 3.0] && got.rounds == 5 && got.ending == .NoChange
             assert [if v is .Some(n) { n.to_f64() } else { -1.0 } for v in got.labeled_in] == [-1.0, 1.0, 1.0, 0.0, 0.0, -1.0, -1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 4.0, 0.0, 0.0, 1.0, 1.0, 3.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 2.0, 1.0, 1.0, 0.0, 0.0, -1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 3.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 2.0, 2.0, 0.0, 0.0, 1.0, -1.0, 1.0, 0.0, 0.0]
         }
         {
             let m = SelfTrainingClassifier { trust: .Best(10), max_rounds: .None }
-            let got = m.search<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.x, y, { a, b => logit(a, b)? }, { m, a => m.predict_proba(a)? })?
+            let got = m.search<sanguine.Matrix, sanguine.linear_model.LogisticRegression, sanguine.Error>(t.x, y, { a, b => logit(a, b)? }, { m, a => m.predict_proba(a)? })?
             assert got.labels == [0.0, 3.0, 2.0, 3.0, 0.0, 1.0, 2.0, 3.0, 0.0, 1.0, 2.0, 3.0, 0.0, 1.0, 2.0, 3.0, 0.0, 0.0, 2.0, 3.0, 2.0, 1.0, 3.0, 3.0, 0.0, 2.0, 2.0, 3.0, 0.0, 1.0, 1.0, 3.0, 2.0, 1.0, 2.0, 3.0, 2.0, 1.0, 2.0, 3.0, 3.0, 1.0, 0.0, 3.0, 0.0, 1.0, 2.0, 3.0, 0.0, 1.0, 2.0, 3.0, 0.0, 1.0, 2.0, 3.0, 3.0, 1.0, 2.0, 3.0] && got.rounds == 4 && got.ending == .AllLabeled
             assert [if v is .Some(n) { n.to_f64() } else { -1.0 } for v in got.labeled_in] == [4.0, 1.0, 1.0, 0.0, 0.0, 3.0, 3.0, 2.0, 0.0, 0.0, 3.0, 2.0, 4.0, 0.0, 0.0, 2.0, 1.0, 4.0, 0.0, 0.0, 3.0, 1.0, 1.0, 0.0, 0.0, 3.0, 1.0, 2.0, 0.0, 0.0, 4.0, 3.0, 2.0, 0.0, 0.0, 2.0, 2.0, 3.0, 0.0, 0.0, 4.0, 2.0, 3.0, 0.0, 0.0, 1.0, 2.0, 1.0, 0.0, 0.0, 2.0, 3.0, 3.0, 0.0, 0.0, 1.0, 4.0, 1.0, 0.0, 0.0]
         }
         {
             let m = SelfTrainingClassifier { trust: .Above(0.5), max_rounds: .Some(1) }
-            let got = m.search<sanguine.linear_model.LogisticRegression, sanguine.Error>(t.x, y, { a, b => logit(a, b)? }, { m, a => m.predict_proba(a)? })?
+            let got = m.search<sanguine.Matrix, sanguine.linear_model.LogisticRegression, sanguine.Error>(t.x, y, { a, b => logit(a, b)? }, { m, a => m.predict_proba(a)? })?
             assert got.labels == [-1.0, 3.0, 2.0, 3.0, 0.0, 1.0, -1.0, 3.0, 0.0, 1.0, 2.0, 3.0, 1.0, 1.0, 2.0, 3.0, 0.0, -1.0, 2.0, 3.0, 2.0, 1.0, 3.0, 3.0, 0.0, 2.0, 2.0, 3.0, 0.0, 1.0, 1.0, 3.0, 2.0, 1.0, 2.0, 3.0, 2.0, 1.0, 2.0, 3.0, 0.0, 1.0, 0.0, 3.0, 0.0, 1.0, 2.0, 3.0, 0.0, 1.0, 2.0, 0.0, -1.0, 1.0, 2.0, 3.0, -1.0, 1.0, 2.0, 3.0] && got.rounds == 1 && got.ending == .MaxRounds
             assert [if v is .Some(n) { n.to_f64() } else { -1.0 } for v in got.labeled_in] == [-1.0, 1.0, 1.0, 0.0, 0.0, 1.0, -1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, -1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, -1.0, 0.0, 0.0, 1.0, -1.0, 1.0, 0.0, 0.0]
         }

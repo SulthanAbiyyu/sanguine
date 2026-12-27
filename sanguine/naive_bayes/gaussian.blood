@@ -4,9 +4,13 @@ namespace sanguine.naive_bayes
 /// Fails unless there is a class for every row, and a weight or none at all.
 priv fn check_rows(x: sanguine.Matrix, y: [f64], weights: [f64]) fails { sanguine.Error } {
     if x.rows == 0 || x.cols == 0 { fail .Empty }
-    sanguine.check_paired(x.rows, y.len())?
+    check_paired_rows(x.rows, y, weights)?
+}
+
+priv fn check_paired_rows(rows: u64, y: [f64], weights: [f64]) fails { sanguine.Error } {
+    sanguine.check_paired(rows, y.len())?
     if weights.is_empty() { return }
-    sanguine.check_paired(x.rows, weights.len())?
+    sanguine.check_paired(rows, weights.len())?
     for w in weights { if !(w >= 0.0 && w < std.f64.INFINITY) { fail .InvalidParameter { name: "weights" } } }
 }
 

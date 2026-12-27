@@ -1,0 +1,227 @@
+namespace sanguine.metrics
+
+/// Two of three values are zero. Row 3 has no other values, and row 5 is the same in every table.
+fn gappy(rows: u64, seed: u64) -> sanguine.Matrix {
+    let r = sanguine.random.State.seeded(seed)
+    let (chance, size) = (r.units(rows * 7), r.units(rows * 7))
+    sanguine.Matrix { rows, cols: 7, data: [if k / 7 == 3 { 0.0 } else if k / 7 == 5 { (k % 3).to_f64() } else if chance[k] < 0.35 { 2.0 * size[k] - 0.7 } else { 0.0 } for k in 0..rows * 7] }
+}
+
+fn sanguine.Matrix.columns_only(x: sanguine.Matrix, count: u64) -> sanguine.Matrix { x.pick_columns([j for j in 0..count]) }
+
+fn same(whole: [f64], others: Vec<Vec<f64>>) -> bool {
+    for own in others {
+        if own.len() != whole.len() { return false }
+        for k in 0..own.len() { if !((own[k] - whole[k]).abs() <= 1e-12) { return false } }
+    }
+    true
+}
+
+test "pairwise_distances learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        assert same(pairwise_distances(x, y, .Euclidean)?.data, [pairwise_distances(a, b, .Euclidean)?.data, pairwise_distances(a, y, .Euclidean)?.data, pairwise_distances(x, b, .Euclidean)?.data])
+        assert (try pairwise_distances(a, gappy(4, 1).columns_only(3), .Euclidean)).is_err()
+        assert same(pairwise_distances(x, y, .SquaredEuclidean)?.data, [pairwise_distances(a, b, .SquaredEuclidean)?.data, pairwise_distances(a, y, .SquaredEuclidean)?.data, pairwise_distances(x, b, .SquaredEuclidean)?.data])
+        assert (try pairwise_distances(a, gappy(4, 1).columns_only(3), .SquaredEuclidean)).is_err()
+        assert same(pairwise_distances(x, y, .Manhattan)?.data, [pairwise_distances(a, b, .Manhattan)?.data, pairwise_distances(a, y, .Manhattan)?.data, pairwise_distances(x, b, .Manhattan)?.data])
+        assert (try pairwise_distances(a, gappy(4, 1).columns_only(3), .Manhattan)).is_err()
+        assert same(pairwise_distances(x, y, .Cosine)?.data, [pairwise_distances(a, b, .Cosine)?.data, pairwise_distances(a, y, .Cosine)?.data, pairwise_distances(x, b, .Cosine)?.data])
+        assert (try pairwise_distances(a, gappy(4, 1).columns_only(3), .Cosine)).is_err()
+        assert same(pairwise_distances(x, y, .Chebyshev)?.data, [pairwise_distances(a, b, .Chebyshev)?.data, pairwise_distances(a, y, .Chebyshev)?.data, pairwise_distances(x, b, .Chebyshev)?.data])
+        assert (try pairwise_distances(a, gappy(4, 1).columns_only(3), .Chebyshev)).is_err()
+        assert same(pairwise_distances(x, y, .Minkowski(3.0))?.data, [pairwise_distances(a, b, .Minkowski(3.0))?.data, pairwise_distances(a, y, .Minkowski(3.0))?.data, pairwise_distances(x, b, .Minkowski(3.0))?.data])
+        assert (try pairwise_distances(a, gappy(4, 1).columns_only(3), .Minkowski(3.0))).is_err()
+    }
+}
+
+test "euclidean_distances learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        assert same(euclidean_distances(x, y)?.data, [euclidean_distances(a, b)?.data, euclidean_distances(a, y)?.data, euclidean_distances(x, b)?.data])
+        assert (try euclidean_distances(a, gappy(4, 1).columns_only(3))).is_err()
+    }
+}
+
+test "manhattan_distances learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        assert same(manhattan_distances(x, y)?.data, [manhattan_distances(a, b)?.data, manhattan_distances(a, y)?.data, manhattan_distances(x, b)?.data])
+        assert (try manhattan_distances(a, gappy(4, 1).columns_only(3))).is_err()
+    }
+}
+
+test "cosine_distances learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        assert same(cosine_distances(x, y)?.data, [cosine_distances(a, b)?.data, cosine_distances(a, y)?.data, cosine_distances(x, b)?.data])
+        assert (try cosine_distances(a, gappy(4, 1).columns_only(3))).is_err()
+    }
+}
+
+test "pairwise_distances_chunked learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        let (whole, from) = (pairwise_distances(x, y, .Euclidean)?, 0u64)
+        pairwise_distances_chunked(a, b, .Euclidean, 5) { start, part =>
+            assert start == from && same(part.data, [whole.data[start * 18..][..part.data.len()].to_vec()])
+            from += part.rows
+        }?
+        assert from == 23
+    }
+}
+
+test "pairwise_distances_argmin_min learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        for metric in [sanguine.distance.Metric.Euclidean, .Manhattan, .Cosine] {
+            let (whole, few) = (pairwise_distances_argmin_min(x, y, metric)?, pairwise_distances_argmin_min(a, b, metric)?)
+            assert whole.indices == few.indices && same(whole.distances, [few.distances])
+        }
+    }
+}
+
+test "pairwise_distances_argmin learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        assert pairwise_distances_argmin(x, y, .Euclidean)? == pairwise_distances_argmin(a, b, .Euclidean)?
+    }
+}
+
+test "paired_distances learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        let z = gappy(23, 5)
+        let c = sanguine.Sparse.from_dense(z)
+        let whole: Vec<f64> = []
+        whole = paired_distances(x, z, .Euclidean)?
+        assert same(whole, [paired_distances(a, c, .Euclidean)?, paired_distances(a, z, .Euclidean)?, paired_distances(x, c, .Euclidean)?])
+        whole = paired_distances(x, z, .SquaredEuclidean)?
+        assert same(whole, [paired_distances(a, c, .SquaredEuclidean)?, paired_distances(a, z, .SquaredEuclidean)?, paired_distances(x, c, .SquaredEuclidean)?])
+        whole = paired_distances(x, z, .Manhattan)?
+        assert same(whole, [paired_distances(a, c, .Manhattan)?, paired_distances(a, z, .Manhattan)?, paired_distances(x, c, .Manhattan)?])
+        whole = paired_distances(x, z, .Cosine)?
+        assert same(whole, [paired_distances(a, c, .Cosine)?, paired_distances(a, z, .Cosine)?, paired_distances(x, c, .Cosine)?])
+        whole = paired_distances(x, z, .Chebyshev)?
+        assert same(whole, [paired_distances(a, c, .Chebyshev)?, paired_distances(a, z, .Chebyshev)?, paired_distances(x, c, .Chebyshev)?])
+        whole = paired_distances(x, z, .Minkowski(3.0))?
+        assert same(whole, [paired_distances(a, c, .Minkowski(3.0))?, paired_distances(a, z, .Minkowski(3.0))?, paired_distances(x, c, .Minkowski(3.0))?])
+    }
+}
+
+test "paired_euclidean_distances learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        let z = gappy(23, 5)
+        let c = sanguine.Sparse.from_dense(z)
+        let whole: Vec<f64> = []
+        whole = paired_euclidean_distances(x, z)?
+        assert same(whole, [paired_euclidean_distances(a, c)?, paired_euclidean_distances(a, z)?, paired_euclidean_distances(x, c)?])
+    }
+}
+
+test "paired_manhattan_distances learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        let z = gappy(23, 5)
+        let c = sanguine.Sparse.from_dense(z)
+        let whole: Vec<f64> = []
+        whole = paired_manhattan_distances(x, z)?
+        assert same(whole, [paired_manhattan_distances(a, c)?, paired_manhattan_distances(a, z)?, paired_manhattan_distances(x, c)?])
+    }
+}
+
+test "paired_cosine_distances learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        let z = gappy(23, 5)
+        let c = sanguine.Sparse.from_dense(z)
+        let whole: Vec<f64> = []
+        whole = paired_cosine_distances(x, z)?
+        assert same(whole, [paired_cosine_distances(a, c)?, paired_cosine_distances(a, z)?, paired_cosine_distances(x, c)?])
+    }
+}
+
+test "pairwise_kernels learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        assert same(pairwise_kernels(x, y, .Linear)?.data, [pairwise_kernels(a, b, .Linear)?.data, pairwise_kernels(a, y, .Linear)?.data, pairwise_kernels(x, b, .Linear)?.data])
+        assert (try pairwise_kernels(a, gappy(4, 1).columns_only(3), .Linear)).is_err()
+        assert same(pairwise_kernels(x, y, .Rbf(.Some(0.1)))?.data, [pairwise_kernels(a, b, .Rbf(.Some(0.1)))?.data, pairwise_kernels(a, y, .Rbf(.Some(0.1)))?.data, pairwise_kernels(x, b, .Rbf(.Some(0.1)))?.data])
+        assert (try pairwise_kernels(a, gappy(4, 1).columns_only(3), .Rbf(.Some(0.1)))).is_err()
+        assert same(pairwise_kernels(x, y, .Laplacian(.None))?.data, [pairwise_kernels(a, b, .Laplacian(.None))?.data, pairwise_kernels(a, y, .Laplacian(.None))?.data, pairwise_kernels(x, b, .Laplacian(.None))?.data])
+        assert (try pairwise_kernels(a, gappy(4, 1).columns_only(3), .Laplacian(.None))).is_err()
+        assert same(pairwise_kernels(x, y, .Cosine)?.data, [pairwise_kernels(a, b, .Cosine)?.data, pairwise_kernels(a, y, .Cosine)?.data, pairwise_kernels(x, b, .Cosine)?.data])
+        assert (try pairwise_kernels(a, gappy(4, 1).columns_only(3), .Cosine)).is_err()
+        assert same(pairwise_kernels(x, y, .Polynomial { degree: 3, gamma: .None, coef0: 1.0 })?.data, [pairwise_kernels(a, b, .Polynomial { degree: 3, gamma: .None, coef0: 1.0 })?.data, pairwise_kernels(a, y, .Polynomial { degree: 3, gamma: .None, coef0: 1.0 })?.data, pairwise_kernels(x, b, .Polynomial { degree: 3, gamma: .None, coef0: 1.0 })?.data])
+        assert (try pairwise_kernels(a, gappy(4, 1).columns_only(3), .Polynomial { degree: 3, gamma: .None, coef0: 1.0 })).is_err()
+        assert same(pairwise_kernels(x, y, .Sigmoid { gamma: .Some(0.2), coef0: 0.5 })?.data, [pairwise_kernels(a, b, .Sigmoid { gamma: .Some(0.2), coef0: 0.5 })?.data, pairwise_kernels(a, y, .Sigmoid { gamma: .Some(0.2), coef0: 0.5 })?.data, pairwise_kernels(x, b, .Sigmoid { gamma: .Some(0.2), coef0: 0.5 })?.data])
+        assert (try pairwise_kernels(a, gappy(4, 1).columns_only(3), .Sigmoid { gamma: .Some(0.2), coef0: 0.5 })).is_err()
+    }
+}
+
+test "linear_kernel learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        assert same(linear_kernel(x, y)?.data, [linear_kernel(a, b)?.data, linear_kernel(a, y)?.data, linear_kernel(x, b)?.data])
+        assert (try linear_kernel(a, gappy(4, 1).columns_only(3))).is_err()
+    }
+}
+
+test "polynomial_kernel learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        assert same(polynomial_kernel(x, y, 3, .None, 1.0)?.data, [polynomial_kernel(a, b, 3, .None, 1.0)?.data, polynomial_kernel(a, y, 3, .None, 1.0)?.data, polynomial_kernel(x, b, 3, .None, 1.0)?.data])
+        assert (try polynomial_kernel(a, gappy(4, 1).columns_only(3), 3, .None, 1.0)).is_err()
+    }
+}
+
+test "rbf_kernel learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        assert same(rbf_kernel(x, y, .None)?.data, [rbf_kernel(a, b, .None)?.data, rbf_kernel(a, y, .None)?.data, rbf_kernel(x, b, .None)?.data])
+        assert (try rbf_kernel(a, gappy(4, 1).columns_only(3), .None)).is_err()
+    }
+}
+
+test "laplacian_kernel learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        assert same(laplacian_kernel(x, y, .None)?.data, [laplacian_kernel(a, b, .None)?.data, laplacian_kernel(a, y, .None)?.data, laplacian_kernel(x, b, .None)?.data])
+        assert (try laplacian_kernel(a, gappy(4, 1).columns_only(3), .None)).is_err()
+    }
+}
+
+test "sigmoid_kernel learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        assert same(sigmoid_kernel(x, y, .None, 1.0)?.data, [sigmoid_kernel(a, b, .None, 1.0)?.data, sigmoid_kernel(a, y, .None, 1.0)?.data, sigmoid_kernel(x, b, .None, 1.0)?.data])
+        assert (try sigmoid_kernel(a, gappy(4, 1).columns_only(3), .None, 1.0)).is_err()
+    }
+}
+
+test "cosine_similarity learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        assert same(cosine_similarity(x, y)?.data, [cosine_similarity(a, b)?.data, cosine_similarity(a, y)?.data, cosine_similarity(x, b)?.data])
+        assert (try cosine_similarity(a, gappy(4, 1).columns_only(3))).is_err()
+    }
+}

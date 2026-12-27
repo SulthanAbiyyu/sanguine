@@ -284,6 +284,120 @@ pub fn place(mut to: [f64], from: [f64]) requires to.len() == from.len() {
     if from.len() & 1 != 0 { to[i] = from[i] }
 }
 
+/// Divides every value by `by`.
+pub fn divide(mut xs: [f64], by: f64) {
+    let full = xs.len() & ~3
+    let lanes = std.simd.f64x4.splat(by)
+    let k: u64 = 0
+    while k < full {
+        std.simd.f64x4.store_slice(std.simd.f64x4.load_slice(xs, k) / lanes, mut xs, k)
+        k += 4
+    }
+    for t in full..xs.len() { xs[t] = xs[t] / by }
+}
+
+/// The sum of `values[k] * x[places[k]]`.
+@inline
+pub fn dot_at(values: [f64], places: [u64], x: [f64]) -> f64 requires places.len() == values.len() {
+    // Four sums at a time, because each addition has to wait for the one before.
+    let (a, b, c, d) = (0.0f64, 0.0f64, 0.0f64, 0.0f64)
+    let full = values.len() & ~3
+    let k: u64 = 0
+    while k < full {
+        let (v, at) = (values[k..][..4], places[k..][..4])
+        a = v[0].fma(x[at[0]], a)
+        b = v[1].fma(x[at[1]], b)
+        c = v[2].fma(x[at[2]], c)
+        d = v[3].fma(x[at[3]], d)
+        k += 4
+    }
+    while k < values.len() {
+        a = values[k].fma(x[places[k]], a)
+        k += 1
+    }
+    (a + b) + (c + d)
+}
+
+/// Adds `scale * values[k]` to `out[places[k]]`.
+@inline
+pub fn add_at(mut out: [f64], scale: f64, values: [f64], places: [u64]) requires places.len() == values.len() {
+    let full = values.len() & ~3
+    let k: u64 = 0
+    while k < full {
+        let (v, at) = (values[k..][..4], places[k..][..4])
+        out[at[0]] = scale.fma(v[0], out[at[0]])
+        out[at[1]] = scale.fma(v[1], out[at[1]])
+        out[at[2]] = scale.fma(v[2], out[at[2]])
+        out[at[3]] = scale.fma(v[3], out[at[3]])
+        k += 4
+    }
+    while k < values.len() {
+        out[places[k]] = scale.fma(values[k], out[places[k]])
+        k += 1
+    }
+}
+
+/// Adds `values[k]` times row `places[k]` of `table` to `out`, for every `k`. Rows are as long as `out`.
+pub fn mix_rows(mut out: [f64], values: [f64], places: [u64], table: [f64]) requires places.len() == values.len() {
+    let many = out.len()
+    if many < 16 {
+        for k in 0..values.len() { add_scaled(mut out, values[k], table[places[k] * many..][..many]) }
+        return
+    }
+    let j: u64 = 0
+    // The sums stay in registers while the rows go by.
+    while j + 16 <= many {
+        let (a, b) = (std.simd.f64x4.load_slice(out, j), std.simd.f64x4.load_slice(out, j + 4))
+        let (c, d) = (std.simd.f64x4.load_slice(out, j + 8), std.simd.f64x4.load_slice(out, j + 12))
+        for k in 0..values.len() {
+            let (v, row) = (std.simd.f64x4.splat(values[k]), table[places[k] * many + j..][..16])
+            a = std.simd.f64x4.fma(v, std.simd.f64x4.load_slice(row, 0), a)
+            b = std.simd.f64x4.fma(v, std.simd.f64x4.load_slice(row, 4), b)
+            c = std.simd.f64x4.fma(v, std.simd.f64x4.load_slice(row, 8), c)
+            d = std.simd.f64x4.fma(v, std.simd.f64x4.load_slice(row, 12), d)
+        }
+        std.simd.f64x4.store_slice(a, mut out, j)
+        std.simd.f64x4.store_slice(b, mut out, j + 4)
+        std.simd.f64x4.store_slice(c, mut out, j + 8)
+        std.simd.f64x4.store_slice(d, mut out, j + 12)
+        j += 16
+    }
+    while j + 4 <= many {
+        let a = std.simd.f64x4.load_slice(out, j)
+        for k in 0..values.len() { a = std.simd.f64x4.fma(std.simd.f64x4.splat(values[k]), std.simd.f64x4.load_slice(table, places[k] * many + j), a) }
+        std.simd.f64x4.store_slice(a, mut out, j)
+        j += 4
+    }
+    while j < many {
+        for k in 0..values.len() { out[j] = values[k].fma(table[places[k] * many + j], out[j]) }
+        j += 1
+    }
+}
+
+/// `dot_at` for four columns that lie side by side in `x`.
+@inline
+pub fn dot_at_lanes(values: [f64], places: [u64], x: [f64]) -> simd<f64, 4> requires places.len() == values.len() {
+    let (a, b) = (std.simd.f64x4.splat(0.0), std.simd.f64x4.splat(0.0))
+    let full = values.len() & ~1
+    let k: u64 = 0
+    while k < full {
+        a = std.simd.f64x4.fma(std.simd.f64x4.splat(values[k]), std.simd.f64x4.load_slice(x, 4 * places[k]), a)
+        b = std.simd.f64x4.fma(std.simd.f64x4.splat(values[k + 1]), std.simd.f64x4.load_slice(x, 4 * places[k + 1]), b)
+        k += 2
+    }
+    if k < values.len() { a = std.simd.f64x4.fma(std.simd.f64x4.splat(values[k]), std.simd.f64x4.load_slice(x, 4 * places[k]), a) }
+    a + b
+}
+
+/// `add_at` for four columns that lie side by side in `out`.
+@inline
+pub fn add_at_lanes(mut out: [f64], scale: simd<f64, 4>, values: [f64], places: [u64]) requires places.len() == values.len() {
+    for k in 0..values.len() {
+        let at = 4 * places[k]
+        std.simd.f64x4.store_slice(std.simd.f64x4.fma(scale, std.simd.f64x4.splat(values[k]), std.simd.f64x4.load_slice(out, at)), mut out, at)
+    }
+}
+
 /// Adds the dot product of every row of a table with `coef` to `out`.
 pub fn add_lines(mut out: [f64], data: [f64], coef: [f64]) requires data.len() == out.len() * coef.len() { dot_rows(mut out, data, coef.len(), coef) }
 
@@ -443,6 +557,29 @@ priv fn exp_lanes(v: simd<f64, 4>) -> simd<f64, 4> {
     std.simd.f64x4.select(v > std.simd.f64x4.splat(709.782712893384), std.simd.f64x4.splat(std.f64.INFINITY), low)
 }
 
+/// `dot_at` with eight vectors at once. Their values for the same place are next to each other in `x`.
+pub fn dot_at_eight(values: [f64], places: [u64], x: [f64]) -> [f64; 8] requires places.len() == values.len() {
+    let zero = std.simd.f64x4.splat(0.0)
+    // Two values at a time, because each addition has to wait for the one before.
+    let (a, b, c, d) = (zero, zero, zero, zero)
+    let full = values.len() & ~1
+    let k: u64 = 0
+    while k < full {
+        let (first, second) = (std.simd.f64x4.splat(values[k]), std.simd.f64x4.splat(values[k + 1]))
+        a = std.simd.f64x4.fma(first, std.simd.f64x4.load_slice(x, 8 * places[k]), a)
+        b = std.simd.f64x4.fma(first, std.simd.f64x4.load_slice(x, 8 * places[k] + 4), b)
+        c = std.simd.f64x4.fma(second, std.simd.f64x4.load_slice(x, 8 * places[k + 1]), c)
+        d = std.simd.f64x4.fma(second, std.simd.f64x4.load_slice(x, 8 * places[k + 1] + 4), d)
+        k += 2
+    }
+    if k < values.len() {
+        a = std.simd.f64x4.fma(std.simd.f64x4.splat(values[k]), std.simd.f64x4.load_slice(x, 8 * places[k]), a)
+        b = std.simd.f64x4.fma(std.simd.f64x4.splat(values[k]), std.simd.f64x4.load_slice(x, 8 * places[k] + 4), b)
+    }
+    let (low, high) = (std.simd.f64x4.to_array(a + c), std.simd.f64x4.to_array(b + d))
+    [low[0], low[1], low[2], low[3], high[0], high[1], high[2], high[3]]
+}
+
 /// Replaces every value by its exponential.
 pub fn exp_all(mut xs: [f64]) {
     let full = xs.len() & ~3
@@ -453,6 +590,23 @@ pub fn exp_all(mut xs: [f64]) {
     }
     let rest = std.simd.f64x4.to_array(exp_lanes(std.simd.f64x4.from_array(tail_lanes(xs, 0.0))))
     for k in full..xs.len() { xs[k] = rest[k - full] }
+}
+
+/// Replaces every value by `term` of it. Inlined for the same reason as `blend`.
+@inline(always)
+pub fn change_all(mut xs: [f64], term: simd<f64, 4> -> simd<f64, 4>) {
+    let full = xs.len() & ~3
+    let i: u64 = 0
+    while i < xs.len() {
+        let out = term(if i < full { std.simd.f64x4.load_slice(xs, i) } else { std.simd.f64x4.from_array(tail_lanes(xs, 0.0)) })
+        if i < full {
+            std.simd.f64x4.store_slice(out, mut xs, i)
+        } else {
+            let last = std.simd.f64x4.to_array(out)
+            for k in i..xs.len() { xs[k] = last[k - full] }
+        }
+        i += 4
+    }
 }
 
 /// Replaces every `a[i]` by `term(a[i], b[i])`. Inlined, because `term` would otherwise be a call through

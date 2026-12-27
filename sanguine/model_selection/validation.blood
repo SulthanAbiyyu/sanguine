@@ -6,8 +6,8 @@ namespace sanguine.model_selection
 
 /// One score per division: fits on the train rows and measures on the others.
 /// sklearn: model_selection.cross_val_score
-pub fn cross_val_score<M, E>(x: sanguine.Matrix, y: [f64], plan: Plan, fit: (sanguine.Matrix, Vec<f64>) -> M fails E, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> Vec<f64> fails { sanguine.Error, E } {
-    sanguine.check_paired(x.rows, y.len())?
+pub fn cross_val_score<X: sanguine.Table, M, E>(x: X, y: [f64], plan: Plan, fit: (X, Vec<f64>) -> M fails E, score: (M, X, Vec<f64>) -> f64 fails E) -> Vec<f64> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.height(), y.len())?
     let out = Vec.with_capacity<f64>(plan.len())
     for k in 0..plan.len() {
         let rows = plan.at(k)
@@ -26,8 +26,8 @@ pub struct Validation<M> {
 
 /// Like `cross_val_score`, but keeps the models and also measures them on the rows they learned from.
 /// sklearn: model_selection.cross_validate
-pub fn cross_validate<M, E>(x: sanguine.Matrix, y: [f64], plan: Plan, fit: (sanguine.Matrix, Vec<f64>) -> M fails E, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> Validation<M> fails { sanguine.Error, E } {
-    sanguine.check_paired(x.rows, y.len())?
+pub fn cross_validate<X: sanguine.Table, M, E>(x: X, y: [f64], plan: Plan, fit: (X, Vec<f64>) -> M fails E, score: (M, X, Vec<f64>) -> f64 fails E) -> Validation<M> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.height(), y.len())?
     let models: Vec<M> = []
     let sides: Vec<Vec<f64>> = [[], []]
     for k in 0..plan.len() {
@@ -46,10 +46,10 @@ pub fn cross_validate<M, E>(x: sanguine.Matrix, y: [f64], plan: Plan, fit: (sang
 /// A prediction for every row from the model that did not learn from it. Fails unless the plan tests
 /// every row exactly once.
 /// sklearn: model_selection.cross_val_predict
-pub fn cross_val_predict<M, E>(x: sanguine.Matrix, y: [f64], plan: Plan, fit: (sanguine.Matrix, Vec<f64>) -> M fails E, predict: (M, sanguine.Matrix) -> Vec<f64> fails E) -> Vec<f64> fails { sanguine.Error, E } {
-    sanguine.check_paired(x.rows, y.len())?
-    let out: Vec<f64> = Vec.filled(x.rows, 0.0)
-    let done = Vec.filled(x.rows, false)
+pub fn cross_val_predict<X: sanguine.Table, M, E>(x: X, y: [f64], plan: Plan, fit: (X, Vec<f64>) -> M fails E, predict: (M, X) -> Vec<f64> fails E) -> Vec<f64> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.height(), y.len())?
+    let out: Vec<f64> = Vec.filled(x.height(), 0.0)
+    let done = Vec.filled(x.height(), false)
     let count: u64 = 0
     for k in 0..plan.len() {
         let rows = plan.at(k)
@@ -64,7 +64,7 @@ pub fn cross_val_predict<M, E>(x: sanguine.Matrix, y: [f64], plan: Plan, fit: (s
             count += 1
         }
     }
-    if count != x.rows { fail .InvalidParameter { name: "plan" } }
+    if count != x.height() { fail .InvalidParameter { name: "plan" } }
     out
 }
 
@@ -76,15 +76,15 @@ pub struct Curve {
 
 /// How the scores change as the model sees more rows. `sizes` counts train rows.
 /// sklearn: model_selection.learning_curve
-pub fn learning_curve<M, E>(x: sanguine.Matrix, y: [f64], plan: Plan, sizes: [u64], fit: (sanguine.Matrix, Vec<f64>) -> M fails E, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> Curve fails { sanguine.Error, E } {
-    sanguine.check_paired(x.rows, y.len())?
+pub fn learning_curve<X: sanguine.Table, M, E>(x: X, y: [f64], plan: Plan, sizes: [u64], fit: (X, Vec<f64>) -> M fails E, score: (M, X, Vec<f64>) -> f64 fails E) -> Curve fails { sanguine.Error, E } {
+    sanguine.check_paired(x.height(), y.len())?
     let sides = [sanguine.Matrix.zeros(sizes.len(), plan.len()), sanguine.Matrix.zeros(sizes.len(), plan.len())]
     for k in 0..plan.len() {
         let rows = plan.at(k)
         let (x_train, y_train) = (rows.train.take(x), rows.train.pick(y))
         let (x_held, y_held) = (rows.held.take(x), rows.held.pick(y))
         for s in 0..sizes.len() {
-            if sizes[s] == 0 || sizes[s] > x_train.rows { fail .InvalidParameter { name: "sizes" } }
+            if sizes[s] == 0 || sizes[s] > x_train.height() { fail .InvalidParameter { name: "sizes" } }
             let first = Rows.Runs([(0, sizes[s])])
             let (x_part, y_part) = (first.take(x_train), first.pick(y_train))
             let model = fit(x_part, y_part)?
@@ -112,8 +112,8 @@ pub fn train_counts(plan: Plan, shares: [f64]) -> Vec<u64> fails { sanguine.Erro
 
 /// How the scores change with one setting of the model.
 /// sklearn: model_selection.validation_curve
-pub fn validation_curve<M, E>(x: sanguine.Matrix, y: [f64], plan: Plan, values: [f64], fit: (f64, sanguine.Matrix, Vec<f64>) -> M fails E, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> Curve fails { sanguine.Error, E } {
-    sanguine.check_paired(x.rows, y.len())?
+pub fn validation_curve<X: sanguine.Table, M, E>(x: X, y: [f64], plan: Plan, values: [f64], fit: (f64, X, Vec<f64>) -> M fails E, score: (M, X, Vec<f64>) -> f64 fails E) -> Curve fails { sanguine.Error, E } {
+    sanguine.check_paired(x.height(), y.len())?
     let sides = [sanguine.Matrix.zeros(values.len(), plan.len()), sanguine.Matrix.zeros(values.len(), plan.len())]
     for k in 0..plan.len() {
         let rows = plan.at(k)
@@ -141,14 +141,14 @@ pub struct PermutationTest {
 /// Compares the mean score with the scores of `rounds` fits to mixed targets. `split` makes the plan for
 /// some targets, so that a stratified plan can follow them.
 /// sklearn: model_selection.permutation_test_score
-pub fn permutation_test_score<M, E>(x: sanguine.Matrix, y: [f64], rounds: u64, seed: u64, split: ([f64]) -> Plan fails E, fit: (sanguine.Matrix, Vec<f64>) -> M fails E, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> PermutationTest fails { sanguine.Error, E } {
+pub fn permutation_test_score<X: sanguine.Table, M, E>(x: X, y: [f64], rounds: u64, seed: u64, split: ([f64]) -> Plan fails E, fit: (X, Vec<f64>) -> M fails E, score: (M, X, Vec<f64>) -> f64 fails E) -> PermutationTest fails { sanguine.Error, E } {
     if rounds == 0 { fail .InvalidParameter { name: "rounds" } }
     let r = sanguine.random.State.seeded(seed)
     let means = Vec.with_capacity<f64>(rounds + 1)
     let targets = y.to_vec()
     for round in 0..rounds + 1 {
         if round > 0 { targets = [y[i] for i in r.permutation(y.len())] }
-        sanguine.check_paired(x.rows, y.len())?
+        sanguine.check_paired(x.height(), y.len())?
         let plan = split(targets)?
         let sum: f64 = 0.0
         for k in 0..plan.len() {

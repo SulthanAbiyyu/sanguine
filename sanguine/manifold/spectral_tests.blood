@@ -39,3 +39,25 @@ test "SpectralEmbedding matches scikit-learn, also with many rows" {
         assert near(many.embedding.select_rows([i * 40 for i in 0u64..10]).data, [0.003251779724371051, 0.016933927259789434, -0.011225868778005287, -0.016886609670414367, 0.0021741493985944216, -0.004538915153380893, 0.0011681345339452863, 0.012174948694801941, 0.0017854125296528406, 0.016982893828723738, -0.0015167424443296928, 0.015343636171485105, -0.005170584829580641, -0.007698064200798425, -0.006471672219092775, -0.005140132803033306, 0.004503534680919974, 0.01742260815231868, 0.0002758070387046369, 0.016160107572230673], 1e-7)
     }
 }
+
+test "SpectralEmbedding learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let r = sanguine.random.State.seeded(6)
+        let size = r.units(300)
+        let x = sanguine.Matrix { rows: 60, cols: 5, data: [if (k * 7 + k / 5) % 3 == 0 { 0.0 } else { 4.0 * size[k] } for k in 0u64..300] }
+        let few = sanguine.Sparse.from_dense(x)
+        for affinity in [Affinity.Neighbors(12), .Kernel(.Rbf(.Some(0.2)))] {
+            let (full, thin) = (SpectralEmbedding { affinity: affinity.clone() }, SpectralEmbedding { affinity })
+            full.fit(x)?
+            thin.fit(few)?
+            for k in 0..full.embedding.data.len() { assert (full.embedding.data[k] - thin.embedding.data[k]).abs() < 1e-7 }
+        }
+        let links = sanguine.neighbors.kneighbors_graph(x, 12, .Euclidean, .Ones, true)?
+        let both = links.to_dense()
+        for i in 0..60 { for j in 0..60 { both.set(i, j, 0.5 * (links.to_dense().at(i, j) + links.to_dense().at(j, i))) } }
+        let (full, thin) = (SpectralEmbedding { affinity: .Given }, SpectralEmbedding { affinity: .Given })
+        full.fit(both)?
+        thin.fit(sanguine.Sparse.from_dense(both))?
+        for k in 0..full.embedding.data.len() { assert (full.embedding.data[k] - thin.embedding.data[k]).abs() < 1e-7 }
+    }
+}

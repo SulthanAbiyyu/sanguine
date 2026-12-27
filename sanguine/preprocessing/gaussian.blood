@@ -42,6 +42,30 @@ priv fn upper_place(points: [f64], v: f64) -> u64 {
     start + (if points[start] <= v { 1 } else { 0 })
 }
 
+/// What `v` turns into in a column with these quantiles.
+priv fn QuantileTransformer.turn(m: QuantileTransformer, points: [f64], ranks: [f64], margin: f64, low_end: f64, high_end: f64, v: f64) -> f64 {
+    let last = points.len() - 1
+    let rank = if v - margin <= points[0] {
+        0.0
+    } else if v + margin >= points[last] {
+        1.0
+    } else {
+        let below = upper_place(points, v) - 1
+        if points[below] == v {
+            // Equal quantiles share the middle of their ranks.
+            let first = below
+            while first > 0 && points[first - 1] == v { first -= 1 }
+            0.5 * (ranks[below] + ranks[first])
+        } else {
+            ranks[below] + (ranks[below + 1] - ranks[below]) / (points[below + 1] - points[below]) * (v - points[below])
+        }
+    }
+    match m.target {
+        .Uniform => rank
+        .Normal => std.f64.min(std.f64.max(sanguine.normal.quantile(rank), low_end), high_end)
+    }
+}
+
 impl sanguine.Transformer for QuantileTransformer {
     fn fit(mut m: Self, x: sanguine.Matrix) fails { sanguine.Error } {
         check_table(x, x.cols)?
@@ -86,29 +110,75 @@ impl sanguine.Transformer for QuantileTransformer {
                     out.set(i, j, v)
                     continue
                 }
-                let rank = if v - margin <= points[0] {
-                    0.0
-                } else if v + margin >= points[last] {
-                    1.0
-                } else {
-                    let below = upper_place(points, v) - 1
-                    if points[below] == v {
-                        // Equal quantiles share the middle of their ranks.
-                        let first = below
-                        while first > 0 && points[first - 1] == v { first -= 1 }
-                        0.5 * (ranks[below] + ranks[first])
-                    } else {
-                        ranks[below] + (ranks[below + 1] - ranks[below]) / (points[below + 1] - points[below]) * (v - points[below])
-                    }
-                }
-                let value = match m.target {
-                    .Uniform => rank
-                    .Normal => std.f64.min(std.f64.max(sanguine.normal.quantile(rank), low_end), high_end)
-                }
-                out.set(i, j, value)
+                out.set(i, j, m.turn(points, ranks, margin, low_end, high_end, v))
             }
         }
         out
+    }
+}
+
+/// Fails unless a column can keep its zeros, which needs them to be the smallest values.
+priv fn check_counts(x: sanguine.Sparse, cols: u64) fails { sanguine.Error } {
+    check_thin(x, cols)?
+    for v in x.values { if v < 0.0 { fail .InvalidParameter { name: "x" } } }
+}
+
+/// For values that are not negative. Zeros stay zero, also when the target is normal. Draws from the values
+/// of the columns that hold more than `subsample`.
+impl sanguine.SparseTransformer for QuantileTransformer {
+    fn fit_sparse(mut m: Self, x: sanguine.Sparse) fails { sanguine.Error } {
+        check_counts(x, x.cols)?
+        if m.count < 2 { fail .InvalidParameter { name: "count" } }
+        if m.subsample > 0 && m.count > m.subsample { fail .InvalidParameter { name: "subsample" } }
+        let r = sanguine.random.State.seeded(m.seed)
+        let step = 1.0 / (m.count - 1).to_f64()
+        let turned = x.transpose()
+        m.quantiles = []
+        for j in 0..x.cols {
+            let own = turned.row_values(j)
+            let total = x.rows
+            let values: Vec<f64> = if m.subsample > 0 && own.len() > m.subsample {
+                total = m.subsample
+                let order = r.permutation(own.len())
+                [own[k] for k in order[..m.subsample * own.len() / x.rows]]
+            } else { own.to_vec() }
+            let zeros = total - values.len()
+            values = [v for v in values if !v.is_nan()]
+            std.slice.sort_f64(mut values)
+            let size = zeros + values.len()
+            if size == 0 {
+                m.quantiles.push(Vec.filled(m.count, std.f64.NAN))
+                continue
+            }
+            let points = Vec.with_capacity<f64>(m.count)
+            for k in 0..m.count {
+                // The same place as `step_quantile` finds, with the zeros in front of the values.
+                let place = size.to_f64() * (if k + 1 == m.count { 1.0 } else { k.to_f64() * step * 100.0 / 100.0 }) - 1.0
+                let first = std.num.min(std.f64.max(place, 0.0).floor().to_u64(), size - 1)
+                let second = std.num.min(first + 1, size - 1)
+                let low = if first < zeros { 0.0 } else { values[first - zeros] }
+                let high = if second < zeros { 0.0 } else { values[second - zeros] }
+                points.push(if place < 0.0 { low } else if place.fract() == 0.0 { low + (high - low) * 0.5 } else { high })
+            }
+            m.quantiles.push(points)
+        }
+    }
+
+    fn transform_sparse(m: Self, x: sanguine.Sparse) -> sanguine.Sparse fails { sanguine.Error } {
+        if m.quantiles.is_empty() { fail .NotFitted }
+        check_counts(x, m.quantiles.len())?
+        let ranks = [m.rank(k) for k in 0..m.quantiles[0].len()]
+        let (low_end, high_end) = (sanguine.normal.quantile(RANK_MARGIN), sanguine.normal.quantile(1.0 - RANK_MARGIN))
+        let margin = if m.target == .Normal { RANK_MARGIN } else { 0.0 }
+        let turned = x.transpose()
+        for j in 0..x.cols {
+            let points = m.quantiles[j].view_of()
+            for k in turned.starts[j]..turned.starts[j + 1] {
+                let v = turned.values[k]
+                if !v.is_nan() && !points[0].is_nan() { turned.values[k] = m.turn(points, ranks, margin, low_end, high_end, v) }
+            }
+        }
+        turned.transpose()
     }
 }
 

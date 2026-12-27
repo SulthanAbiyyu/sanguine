@@ -9,7 +9,7 @@ pub struct Rated {
 }
 
 /// Sums over the rows of each class, how many these are, and the squares of all rows, after taking the
-/// first row out of all.
+/// first row out of all. Sparse tables stay as they are.
 priv struct Totals {
     sums: sanguine.Matrix
     counts: Vec<f64>
@@ -21,15 +21,21 @@ const STRETCH: u64 = 4096
 
 priv fn stretches(rows: u64) -> Vec<u64> { [t * STRETCH for t in 0..(rows + STRETCH - 1) / STRETCH] }
 
-priv fn totals(x: sanguine.Matrix, places: [u32], classes: u64) -> Totals needs { std.tasks.Tasks } {
-    let p = x.cols
-    let shift = x.row(0)
-    let parts = std.tasks.par_map(stretches(x.rows)) { start =>
+priv fn totals<X: sanguine.Table>(x: X, places: [u32], classes: u64) -> Totals needs { std.tasks.Tasks } {
+    let p = x.width()
+    let shift = if x.full() { x.values_at(0).to_vec() } else { [] }
+    let parts = std.tasks.par_map(stretches(x.height())) { start =>
         let out = Totals { sums: sanguine.Matrix.zeros(classes, p), counts: Vec.filled(classes, 0.0), squares: Vec.filled(p, 0.0) }
-        for i in start..std.num.min(start + STRETCH, x.rows) {
+        for i in start..std.num.min(start + STRETCH, x.height()) {
             let c = places[i].to_u64()
             out.counts[c] += 1.0
-            sanguine.kernel.add_moments(mut out.sums.data[c * p..][..p], mut out.squares, x.row(i), shift)
+            let row = x.values_at(i)
+            if x.places_at(i) is .Some(at) {
+                sanguine.kernel.add_at(mut out.sums.data[c * p..][..p], 1.0, row, at)
+                for k in 0..row.len() { out.squares[at[k]] += row[k] * row[k] }
+            } else {
+                sanguine.kernel.add_moments(mut out.sums.data[c * p..][..p], mut out.squares, row, shift)
+            }
         }
         out
     }
@@ -82,16 +88,16 @@ pub fn f_oneway(groups: [sanguine.Matrix]) -> Rated needs { std.tasks.Tasks } fa
     compared(totals(all, places, groups.len()))
 }
 
-priv fn check_table(x: sanguine.Matrix, y: [f64]) fails { sanguine.Error } {
-    sanguine.check_paired(x.rows, y.len())?
-    if x.cols == 0 { fail .Empty }
-    x.check_finite()?
+priv fn check_table<X: sanguine.Table>(x: X, y: [f64]) fails { sanguine.Error } {
+    sanguine.check_paired(x.height(), y.len())?
+    if x.width() == 0 { fail .Empty }
+    x.check()?
     if !sanguine.kernel.all_finite(y) { fail .NonFinite }
 }
 
 /// `f_oneway` with a group per class.
 /// sklearn: feature_selection.f_classif
-pub fn f_classif(x: sanguine.Matrix, y: [f64]) -> Rated needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn f_classif<X: sanguine.Table>(x: X, y: [f64]) -> Rated needs { std.tasks.Tasks } fails { sanguine.Error } {
     check_table(x, y)?
     let classes = sanguine.labels.distinct(y)?
     let count = classes.len()
@@ -101,16 +107,16 @@ pub fn f_classif(x: sanguine.Matrix, y: [f64]) -> Rated needs { std.tasks.Tasks 
 
 /// Tests for counts whether they depend on the class. `x` must not have negative values.
 /// sklearn: feature_selection.chi2
-pub fn chi2(x: sanguine.Matrix, y: [f64]) -> Rated needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn chi2<X: sanguine.Table>(x: X, y: [f64]) -> Rated needs { std.tasks.Tasks } fails { sanguine.Error } {
     check_table(x, y)?
-    for v in x.data { if v < 0.0 { fail .InvalidParameter { name: "x" } } }
+    for v in x.stored() { if v < 0.0 { fail .InvalidParameter { name: "x" } } }
     let classes = sanguine.labels.distinct(y)?
     let k = classes.len()
     let places = sanguine.labels.Encoder.new(classes).encode(y)?
-    let p = x.cols
-    let parts = std.tasks.par_map(stretches(x.rows)) { start =>
+    let p = x.width()
+    let parts = std.tasks.par_map(stretches(x.height())) { start =>
         let sums = sanguine.Matrix.zeros(k, p)
-        for i in start..std.num.min(start + STRETCH, x.rows) { sanguine.kernel.add_scaled(mut sums.data[places[i].to_u64() * p..][..p], 1.0, x.row(i)) }
+        for i in start..std.num.min(start + STRETCH, x.height()) { x.add_row(i, 1.0, mut sums.data[places[i].to_u64() * p..][..p]) }
         sums
     }
     let (seen, counts): (sanguine.Matrix, Vec<f64>) = (sanguine.Matrix.zeros(k, p), Vec.filled(k, 0.0))
@@ -121,7 +127,7 @@ pub fn chi2(x: sanguine.Matrix, y: [f64]) -> Rated needs { std.tasks.Tasks } fai
         let (all, sum): (f64, f64) = (0.0, 0.0)
         for c in 0..k { all += seen.at(c, j) }
         for c in 0..k {
-            let expected = counts[c] / x.rows.to_f64() * all
+            let expected = counts[c] / x.height().to_f64() * all
             let gap = seen.at(c, j) - expected
             sum += gap * gap / expected
         }
@@ -137,19 +143,32 @@ pub enum About { Means, Zero }
 
 /// The correlation of every column with the target. 0 for columns that do not vary.
 /// sklearn: feature_selection.r_regression
-pub fn r_regression(x: sanguine.Matrix, y: [f64], about: About) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn r_regression<X: sanguine.Table>(x: X, y: [f64], about: About) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
     check_table(x, y)?
-    let (n, p) = (x.rows, x.cols)
+    let (n, p) = (x.height(), x.width())
     let centered = about == .Means
-    let shift = if centered { x.row(0).to_vec() } else { Vec.filled(p, 0.0f64) }
+    let shift = if centered && x.full() { x.values_at(0).to_vec() } else { Vec.filled(p, 0.0f64) }
     let mean = if centered { sanguine.kernel.sum(y) / n.to_f64() } else { 0.0 }
     let target = [v - mean for v in y]
     let parts = std.tasks.par_map(stretches(n)) { start =>
         let end = std.num.min(start + STRETCH, n)
         let (sums, squares, products): (Vec<f64>, Vec<f64>, Vec<f64>) = (Vec.filled(p, 0.0), Vec.filled(p, 0.0), Vec.filled(p, 0.0))
-        let block = x.data[start * p..end * p]
-        sanguine.kernel.add_moments(mut sums, mut squares, block, shift)
-        sanguine.kernel.add_rows(mut products, block, target[start..end])
+        if x.full() {
+            let block = x.stored()[start * p..end * p]
+            sanguine.kernel.add_moments(mut sums, mut squares, block, shift)
+            sanguine.kernel.add_rows(mut products, block, target[start..end])
+        } else {
+            for i in start..end {
+                if x.places_at(i) is .Some(at) {
+                    let row = x.values_at(i)
+                    for k in 0..row.len() {
+                        sums[at[k]] += row[k]
+                        squares[at[k]] += row[k] * row[k]
+                        products[at[k]] += row[k] * target[i]
+                    }
+                }
+            }
+        }
         (sums, squares, products)
     }
     let (sums, squares, products): (Vec<f64>, Vec<f64>, Vec<f64>) = (Vec.filled(p, 0.0), Vec.filled(p, 0.0), Vec.filled(p, 0.0))
@@ -168,9 +187,9 @@ pub fn r_regression(x: sanguine.Matrix, y: [f64], about: About) -> Vec<f64> need
 
 /// Tests for every column whether a line through it explains the target.
 /// sklearn: feature_selection.f_regression
-pub fn f_regression(x: sanguine.Matrix, y: [f64], about: About) -> Rated needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn f_regression<X: sanguine.Table>(x: X, y: [f64], about: About) -> Rated needs { std.tasks.Tasks } fails { sanguine.Error } {
     let r = r_regression(x, y, about)?
-    let freedom = x.rows.to_f64() - (if about == .Means { 2.0 } else { 1.0 })
+    let freedom = x.height().to_f64() - (if about == .Means { 2.0 } else { 1.0 })
     let out = Rated {}
     for v in r {
         let f = v * v / (1.0 - v * v) * freedom

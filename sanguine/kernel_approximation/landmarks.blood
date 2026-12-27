@@ -12,18 +12,22 @@ pub struct Nystroem {
     pub components: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
     pub indices: Vec<u64> = []
     pub normalization: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    known: Option<sanguine.similarity.Reference> = .None
 }
 
-pub fn Nystroem.fit(mut m: Nystroem, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
-    if x.rows == 0 || x.cols == 0 { fail .Empty }
+pub fn Nystroem.fit<X: sanguine.Table>(mut m: Nystroem, x: X) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.height() == 0 || x.width() == 0 { fail .Empty }
     if m.count == 0 { fail .InvalidParameter { name: "count" } }
-    x.check_finite()?
+    x.check()?
     let r = sanguine.random.State.seeded(m.seed)
-    let n = std.num.min(m.count, x.rows)
-    m.indices = r.permutation(x.rows)
+    let n = std.num.min(m.count, x.height())
+    m.indices = r.permutation(x.height())
     m.indices.truncate(n)
-    m.components = x.select_rows(m.indices)
-    let similar = sanguine.metrics.pairwise_kernels(m.components, m.components, m.kernel)?
+    let picked = x.pick_rows(m.indices)
+    let known = sanguine.similarity.Reference.new(picked, m.kernel)?
+    let similar = known.table(picked)?
+    m.known = .Some(known)
+    m.components = sanguine.with_zeros(picked)
     let parts = sanguine.linalg.symmetric(similar.data, n)?
     // One over the root of the kernel. Directions without any length stay finite.
     let scaled = parts.vectors.clone()
@@ -35,11 +39,10 @@ pub fn Nystroem.fit(mut m: Nystroem, x: sanguine.Matrix) needs { sanguine.linalg
     sanguine.linalg.Products.multiply(n, n, n, parts.vectors.data, .Flipped, scaled.data, .AsStored, mut m.normalization.data)
 }
 
-pub fn Nystroem.transform(m: Nystroem, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+pub fn Nystroem.transform<X: sanguine.Table>(m: Nystroem, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let n = m.components.rows
-    if n == 0 { fail .NotFitted }
-    let similar = sanguine.metrics.pairwise_kernels(x, m.components, m.kernel)?
-    let out = sanguine.Matrix.zeros(x.rows, n)
-    sanguine.linalg.Products.multiply(x.rows, n, n, similar.data, .AsStored, m.normalization.data, .Flipped, mut out.data)
+    let similar = if m.known is .Some(known) { known.table(x)? } else { fail .NotFitted }
+    let out = sanguine.Matrix.zeros(x.height(), n)
+    sanguine.linalg.Products.multiply(x.height(), n, n, similar.data, .AsStored, m.normalization.data, .Flipped, mut out.data)
     out
 }

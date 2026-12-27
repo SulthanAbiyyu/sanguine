@@ -23,7 +23,7 @@ fn line_of_three() -> (sanguine.Matrix, Vec<f64>) {
 test "SelectFromModel matches scikit-learn" {
     provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
         let (x, y) = line_of_three()
-        let got = SelectFromModel {}.search<sanguine.linear_model.Ridge, sanguine.Error>(x, y, { a, b => ridge(a, b)? }, { m => weights_of(m) })?
+        let got = SelectFromModel {}.search<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, { a, b => ridge(a, b)? }, { m => weights_of(m) })?
         assert got.selection.kept == [true, false, true, false, false, true, false, true] && got.model.coef.len() == 8
         let few = SelectFromModel { bar: .Median(0.5), most: .Some(5) }
         assert few.choose(weights_of(got.model))?.kept == [true, false, true, false, false, true, false, true]
@@ -44,11 +44,11 @@ test "SelectFromModel matches scikit-learn" {
 test "RFE matches scikit-learn" {
     provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
         let (x, y) = line_of_three()
-        let got = RFE { keep: .Count(3) }.search<sanguine.linear_model.Ridge, sanguine.Error>(x, y, { a, b => ridge(a, b)? }, { m => weights_of(m) })?
+        let got = RFE { keep: .Count(3) }.search<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, { a, b => ridge(a, b)? }, { m => weights_of(m) })?
         assert got.ranking == [1, 6, 1, 5, 3, 1, 4, 2] && near(got.model.coef, [2.9987011845905647, -2.065066524862624, 0.9740182500617275], 1e-9)
-        assert RFE { step: .Count(3) }.search<sanguine.linear_model.Ridge, sanguine.Error>(x, y, { a, b => ridge(a, b)? }, { m => weights_of(m) })?.ranking == [1, 3, 1, 3, 2, 1, 3, 1]
-        assert (try RFE { keep: .Count(0) }.search<sanguine.linear_model.Ridge, sanguine.Error>(x, y, { a, b => ridge(a, b)? }, { m => weights_of(m) })).is_err()
-        assert (try RFE { keep: .Share(1.5) }.search<sanguine.linear_model.Ridge, sanguine.Error>(x, y, { a, b => ridge(a, b)? }, { m => weights_of(m) })).is_err()
+        assert RFE { step: .Count(3) }.search<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, { a, b => ridge(a, b)? }, { m => weights_of(m) })?.ranking == [1, 3, 1, 3, 2, 1, 3, 1]
+        assert (try RFE { keep: .Count(0) }.search<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, { a, b => ridge(a, b)? }, { m => weights_of(m) })).is_err()
+        assert (try RFE { keep: .Share(1.5) }.search<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, { a, b => ridge(a, b)? }, { m => weights_of(m) })).is_err()
     }
 }
 
@@ -57,12 +57,12 @@ test "RFECV matches scikit-learn" {
         let (x, y) = line_of_three()
         let plan = sanguine.model_selection.KFold { splits: 4 }.split(80)?
         {
-            let got = RFECV {  }.search<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => ridge(a, b)? }, { m => weights_of(m) }, { m, a, b => explained(m, a, b)? })?
+            let got = RFECV {  }.search<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => ridge(a, b)? }, { m => weights_of(m) }, { m, a, b => explained(m, a, b)? })?
             assert got.best.ranking == [1, 3, 1, 2, 1, 1, 1, 1] && got.counts == [1, 2, 3, 4, 5, 6, 7, 8]
             assert near([sanguine.kernel.sum(got.scores.column(t)) / 4.0 for t in 0..got.counts.len()], [0.579606275119996, 0.8886851055098425, 0.9163603781443829, 0.9819917878678989, 0.9819128827645194, 0.9820055210515096, 0.9819191633312551, 0.9819459960792027], 1e-9)
         }
         {
-            let got = RFECV { step: .Count(3), least: 2 }.search<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => ridge(a, b)? }, { m => weights_of(m) }, { m, a, b => explained(m, a, b)? })?
+            let got = RFECV { step: .Count(3), least: 2 }.search<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => ridge(a, b)? }, { m => weights_of(m) }, { m, a, b => explained(m, a, b)? })?
             assert got.best.ranking == [1, 1, 1, 1, 1, 1, 1, 1] && got.counts == [2, 5, 8]
             assert near([sanguine.kernel.sum(got.scores.column(t)) / 4.0 for t in 0..got.counts.len()], [0.8886851055098425, 0.9817782727958292, 0.9819459960792027], 1e-9)
         }
@@ -73,16 +73,78 @@ test "SequentialFeatureSelector matches scikit-learn" {
     provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
         let (x, y) = line_of_three()
         let plan = sanguine.model_selection.KFold { splits: 4 }.split(80)?
-        assert SequentialFeatureSelector { until: .Keep(.Count(3)) }.search<sanguine.Error>(x, { a => rated_by(a, y, plan)? })?.kept == [true, false, true, false, false, true, false, false]
-        assert SequentialFeatureSelector { until: .Keep(.Count(3)), direction: .Backward }.search<sanguine.Error>(x, { a => rated_by(a, y, plan)? })?.kept == [true, false, true, false, false, true, false, false]
-        assert SequentialFeatureSelector { until: .Gain(0.01) }.search<sanguine.Error>(x, { a => rated_by(a, y, plan)? })?.kept == [true, false, true, false, false, true, false, false]
-        assert SequentialFeatureSelector { until: .Gain(-0.02), direction: .Backward }.search<sanguine.Error>(x, { a => rated_by(a, y, plan)? })?.kept == [true, false, true, false, false, true, false, false]
-        assert (try SequentialFeatureSelector { until: .Keep(.Count(8)) }.search<sanguine.Error>(x, { a => rated_by(a, y, plan)? })).is_err()
-        assert (try SequentialFeatureSelector { until: .Gain(-1.0) }.search<sanguine.Error>(x, { a => rated_by(a, y, plan)? })).is_err()
+        assert SequentialFeatureSelector { until: .Keep(.Count(3)) }.search<sanguine.Matrix, sanguine.Error>(x, { a => rated_by(a, y, plan)? })?.kept == [true, false, true, false, false, true, false, false]
+        assert SequentialFeatureSelector { until: .Keep(.Count(3)), direction: .Backward }.search<sanguine.Matrix, sanguine.Error>(x, { a => rated_by(a, y, plan)? })?.kept == [true, false, true, false, false, true, false, false]
+        assert SequentialFeatureSelector { until: .Gain(0.01) }.search<sanguine.Matrix, sanguine.Error>(x, { a => rated_by(a, y, plan)? })?.kept == [true, false, true, false, false, true, false, false]
+        assert SequentialFeatureSelector { until: .Gain(-0.02), direction: .Backward }.search<sanguine.Matrix, sanguine.Error>(x, { a => rated_by(a, y, plan)? })?.kept == [true, false, true, false, false, true, false, false]
+        assert (try SequentialFeatureSelector { until: .Keep(.Count(8)) }.search<sanguine.Matrix, sanguine.Error>(x, { a => rated_by(a, y, plan)? })).is_err()
+        assert (try SequentialFeatureSelector { until: .Gain(-1.0) }.search<sanguine.Matrix, sanguine.Error>(x, { a => rated_by(a, y, plan)? })).is_err()
     }
 }
 
 fn rated_by(x: sanguine.Matrix, y: [f64], plan: sanguine.model_selection.Plan) -> f64 needs { sanguine.linalg.Products } fails { sanguine.Error } {
-    let scores = sanguine.model_selection.cross_val_score<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => ridge(a, b)? }, { m, a, b => explained(m, a, b)? })?
+    let scores = sanguine.model_selection.cross_val_score<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => ridge(a, b)? }, { m, a, b => explained(m, a, b)? })?
     sanguine.kernel.sum(scores) / scores.len().to_f64()
+}
+
+/// A table with zeros in both forms, targets on a line, and three classes.
+fn thin_line() -> (sanguine.Matrix, sanguine.Sparse, Vec<f64>, Vec<f64>) {
+    let r = sanguine.random.State.seeded(3)
+    let x = sanguine.Matrix { rows: 60, cols: 6, data: [if v.abs() > 0.7 { v } else { 0.0 } for v in r.normals(360)] }
+    let noise = r.normals(60)
+    let y = [2.0 * x.at(i, 0) - x.at(i, 4) + 0.5 * noise[i] for i in 0u64..60]
+    (x, sanguine.Sparse.from_dense(x), y, [if v > 0.8 { 2.0 } else if v > -0.8 { 1.0 } else { 0.0 } for v in y])
+}
+
+/// A `Ridge` that is as exact for sparse tables as for others.
+fn line_of<X: sanguine.Table>(alpha: f64, x: X, y: [f64]) -> sanguine.linear_model.Ridge needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let m = sanguine.linear_model.Ridge { alpha, tolerance: 1e-12 }
+    m.fit(x, y, [])?
+    m
+}
+
+fn worth<X: sanguine.Table>(m: sanguine.linear_model.Ridge, x: X, y: [f64]) -> f64 fails { sanguine.Error } { sanguine.metrics.r2_score(y, m.predict(x)?, [])? }
+
+fn alike(a: [f64], b: [f64]) -> bool {
+    if a.len() != b.len() || a.is_empty() { return false }
+    for i in 0..a.len() { if !((a[i] - b[i]).abs() < 1e-7) { return false } }
+    true
+}
+
+test "SelectFromModel learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, y, _) = thin_line()
+        let full = SelectFromModel {}.search<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, { a, b => line_of(1.0, a, b)? }, { m => weights_of(m) })?.model.coef
+        let thin = SelectFromModel {}.search<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(few, y, { a, b => line_of(1.0, a, b)? }, { m => weights_of(m) })?.model.coef
+        assert alike(full, thin)
+    }
+}
+
+test "RFE learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, y, _) = thin_line()
+        let full = RFE { keep: .Count(2) }.search<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, { a, b => line_of(1.0, a, b)? }, { m => weights_of(m) })?.ranking
+        let thin = RFE { keep: .Count(2) }.search<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(few, y, { a, b => line_of(1.0, a, b)? }, { m => weights_of(m) })?.ranking
+        assert full == thin && !full.is_empty()
+    }
+}
+
+test "RFECV learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, y, _) = thin_line()
+        let plan = sanguine.model_selection.KFold { splits: 4 }.split(60)?
+        let full = RFECV {}.search<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => line_of(1.0, a, b)? }, { m => weights_of(m) }, { m, a, b => worth(m, a, b)? })?.scores.data
+        let thin = RFECV {}.search<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(few, y, plan, { a, b => line_of(1.0, a, b)? }, { m => weights_of(m) }, { m, a, b => worth(m, a, b)? })?.scores.data
+        assert alike(full, thin)
+    }
+}
+
+test "SequentialFeatureSelector learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, y, _) = thin_line()
+        let plan = sanguine.model_selection.KFold { splits: 4 }.split(60)?
+        let full = SequentialFeatureSelector { until: .Keep(.Count(3)) }.search<sanguine.Matrix, sanguine.Error>(x, { part => sanguine.kernel.sum(sanguine.model_selection.cross_val_score<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(part, y, plan, { a, b => line_of(1.0, a, b)? }, { m, a, b => worth(m, a, b)? })?) })?.kept
+        let thin = SequentialFeatureSelector { until: .Keep(.Count(3)) }.search<sanguine.Sparse, sanguine.Error>(few, { part => sanguine.kernel.sum(sanguine.model_selection.cross_val_score<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(part, y, plan, { a, b => line_of(1.0, a, b)? }, { m, a, b => worth(m, a, b)? })?) })?.kept
+        assert full == thin && !full.is_empty()
+    }
 }

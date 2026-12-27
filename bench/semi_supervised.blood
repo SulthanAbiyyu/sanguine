@@ -21,5 +21,5 @@ fn SelfTrainingClassifier(mut c: Case) needs { sanguine.linalg.Products } fails 
     let (x, all) = camps(20_000, 20, 3)
     let y = [if i % 5 == 0 { all[i] } else { -1.0 } for i in 0u64..20_000]
     c.run() { let m = sanguine.semi_supervised.SelfTrainingClassifier { trust: .Above(0.6) }
- m.search<sanguine.linear_model.LogisticRegression, sanguine.Error>(x, y, { a, b => logit(a, b)? }, { m, a => m.predict_proba(a)? })?.labels.clone() }?
+ m.search<sanguine.Matrix, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, y, { a, b => logit(a, b)? }, { m, a => m.predict_proba(a)? })?.labels.clone() }?
 }

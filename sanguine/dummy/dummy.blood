@@ -24,8 +24,8 @@ pub struct Classifier {
     pub prior: Vec<f64> = []
 }
 
-pub fn Classifier.fit(mut m: Classifier, x: sanguine.Matrix, y: [f64], weights: [f64]) fails { sanguine.Error } {
-    sanguine.check_paired(x.rows, y.len())?
+pub fn Classifier.fit<X: sanguine.Table>(mut m: Classifier, x: X, y: [f64], weights: [f64]) fails { sanguine.Error } {
+    sanguine.check_paired(x.height(), y.len())?
     if !weights.is_empty() { sanguine.check_paired(y.len(), weights.len())? }
     let encoder = sanguine.labels.Encoder.new(sanguine.labels.distinct(y)?)
     if m.strategy is .Constant(value) {
@@ -60,36 +60,36 @@ priv fn Classifier.draws(m: Classifier, rows: u64) -> Vec<u64> {
     out
 }
 
-pub fn Classifier.predict(m: Classifier, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } {
+pub fn Classifier.predict<X: sanguine.Table>(m: Classifier, x: X) -> Vec<f64> fails { sanguine.Error } {
     if m.classes.is_empty() { fail .NotFitted }
     match m.strategy {
-        .Prior | .MostFrequent => Vec.filled(x.rows, m.classes[most(m.prior)])
-        .Stratified => [m.classes[k] for k in m.draws(x.rows)]
+        .Prior | .MostFrequent => Vec.filled(x.height(), m.classes[most(m.prior)])
+        .Stratified => [m.classes[k] for k in m.draws(x.height())]
         .Uniform => {
             let r = sanguine.random.State.seeded(m.seed)
-            [m.classes[k] for k in r.integers(m.classes.len(), x.rows)]
+            [m.classes[k] for k in r.integers(m.classes.len(), x.height())]
         }
-        .Constant(value) => Vec.filled(x.rows, value)
+        .Constant(value) => Vec.filled(x.height(), value)
     }
 }
 
 /// One column per class.
-pub fn Classifier.predict_proba(m: Classifier, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+pub fn Classifier.predict_proba<X: sanguine.Table>(m: Classifier, x: X) -> sanguine.Matrix fails { sanguine.Error } {
     if m.classes.is_empty() { fail .NotFitted }
     let cols = m.classes.len()
-    let out = sanguine.Matrix.zeros(x.rows, cols)
+    let out = sanguine.Matrix.zeros(x.height(), cols)
     let fixed = match m.strategy {
         .Prior => m.prior.clone()
         .MostFrequent => one_hot(cols, most(m.prior))
         .Uniform => Vec.filled(cols, 1.0 / cols.to_f64())
         .Constant(value) => [if c == value { 1.0 } else { 0.0 } for c in m.classes]
         .Stratified => {
-            let picks = m.draws(x.rows)
-            for i in 0..x.rows { out.set(i, picks[i], 1.0) }
+            let picks = m.draws(x.height())
+            for i in 0..x.height() { out.set(i, picks[i], 1.0) }
             return out
         }
     }
-    for i in 0..x.rows {
+    for i in 0..x.height() {
         for j in 0..cols { out.set(i, j, fixed[j]) }
     }
     out
@@ -122,8 +122,8 @@ pub struct Regressor {
     pub value: Option<f64> = .None
 }
 
-pub fn Regressor.fit(mut m: Regressor, x: sanguine.Matrix, y: [f64], weights: [f64]) fails { sanguine.Error } {
-    sanguine.check_paired(x.rows, y.len())?
+pub fn Regressor.fit<X: sanguine.Table>(mut m: Regressor, x: X, y: [f64], weights: [f64]) fails { sanguine.Error } {
+    sanguine.check_paired(x.height(), y.len())?
     if !weights.is_empty() { sanguine.check_paired(y.len(), weights.len())? }
     if !sanguine.kernel.all_finite(y) { fail .NonFinite }
     let value = match m.strategy {
@@ -135,7 +135,7 @@ pub fn Regressor.fit(mut m: Regressor, x: sanguine.Matrix, y: [f64], weights: [f
     m.value = .Some(value)
 }
 
-pub fn Regressor.predict(m: Regressor, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } {
-    if m.value is .Some(value) { return Vec.filled(x.rows, value) }
+pub fn Regressor.predict<X: sanguine.Table>(m: Regressor, x: X) -> Vec<f64> fails { sanguine.Error } {
+    if m.value is .Some(value) { return Vec.filled(x.height(), value) }
     fail .NotFitted
 }

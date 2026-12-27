@@ -4,12 +4,13 @@ namespace sanguine.manifold
 /// Whether rows that are neighbours in `placed` were close in `x` as well: 1 if so, and less the further
 /// away such rows were. `neighbors` must be less than half the number of rows.
 /// sklearn: manifold.trustworthiness
-pub fn trustworthiness(x: sanguine.Matrix, placed: sanguine.Matrix, neighbors: u64, apart: Apart) -> f64 needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
-    let (n, k) = (x.rows, neighbors)
+pub fn trustworthiness<X: sanguine.Table>(x: X, placed: sanguine.Matrix, neighbors: u64, apart: Apart) -> f64 needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (n, k) = (x.height(), neighbors)
     sanguine.check_paired(n, placed.rows)?
     if k == 0 || 2 * k >= n { fail .InvalidParameter { name: "neighbors" } }
-    if apart == .Given && x.cols != n { fail .Shape { expected: n, actual: x.cols } }
-    x.check_finite()?
+    if apart == .Given && x.width() != n { fail .Shape { expected: n, actual: x.width() } }
+    x.check()?
+    if apart == .Given && !x.full() { fail .InvalidParameter { name: "apart" } }
     let finder = sanguine.neighbors.NearestNeighbors {}
     finder.fit(placed)?
     let near = finder.kneighbors_within(k)?
@@ -18,7 +19,7 @@ pub fn trustworthiness(x: sanguine.Matrix, placed: sanguine.Matrix, neighbors: u
         .By(metric) => .Some(sanguine.distance.Reference.new(x, if metric == .Euclidean { .SquaredEuclidean } else { metric })?)
         .Given => .None
     }
-    let size = sanguine.parallel.block_rows(n * (x.cols + k))
+    let size = sanguine.parallel.block_rows(n * (x.width() + k))
     let late: Vec<f64> = Vec.filled(n, 0.0)
     std.tasks.par_for_chunks_mut(mut late, size) { index, mut block =>
         let room: Vec<f64> = Vec.filled(n, 0.0)
@@ -26,7 +27,7 @@ pub fn trustworthiness(x: sanguine.Matrix, placed: sanguine.Matrix, neighbors: u
             let i = index * size + t
             match reference {
                 .Some(r) => r.measure(x, i, 1, mut room)
-                .None => sanguine.kernel.place(mut room, x.row(i))
+                .None => sanguine.kernel.place(mut room, x.values_at(i))
             }
             room[i] = std.f64.INFINITY
             for j in near.of(i) {
@@ -114,11 +115,11 @@ priv fn care(far: [f64], wanted: f64, own: Option<u64>, mut out: [f64]) {
 }
 
 /// How much each two rows care for each other, for the neighbours of each row. Everything adds up to 1.
-priv fn cared_near(x: sanguine.Matrix, apart: Apart, perplexity: f64) -> sanguine.Sparse needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
-    let k = std.num.min(x.rows - 1, (3.0 * perplexity + 1.0).to_u64())
+priv fn cared_near<X: sanguine.Table>(x: X, apart: Apart, perplexity: f64) -> sanguine.Sparse needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let k = std.num.min(x.height() - 1, (3.0 * perplexity + 1.0).to_u64())
     let around = Around {}
     find_around(mut around, x, apart)?
-    let near = links_around(around, around.rows, k, .None, true)?
+    let near = links_around(around, x, k, .None, true)?
     let size = sanguine.parallel.block_rows(60 * k)
     let wanted = perplexity.ln()
     let care_of: Vec<f64> = Vec.filled(near.values.len(), 0.0)
@@ -136,7 +137,7 @@ priv fn cared_near(x: sanguine.Matrix, apart: Apart, perplexity: f64) -> sanguin
 }
 
 /// `cared_near` for all pairs of rows.
-priv fn cared_all(x: sanguine.Matrix, apart: Apart, perplexity: f64) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+priv fn cared_all<X: sanguine.Table>(x: X, apart: Apart, perplexity: f64) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     let far = gaps(apart, x)?
     let n = far.rows
     let one_way = sanguine.Matrix.zeros(n, n)
@@ -450,11 +451,11 @@ priv fn slide(cared: Cared, mut places: [f64], cols: u64, mut crowd: Vec<u64>, b
 /// Rounds in which neighbours pull harder.
 const FIRST: u64 = 250
 
-priv fn TSNE.first_places(m: TSNE, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+priv fn TSNE.first_places<X: sanguine.Table>(m: TSNE, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let r = sanguine.random.State.seeded(m.seed)
     match m.start {
         .At(places) => {
-            if places.rows != x.rows { fail .Shape { expected: x.rows, actual: places.rows } }
+            if places.rows != x.height() { fail .Shape { expected: x.height(), actual: places.rows } }
             if places.cols != m.count { fail .Shape { expected: m.count, actual: places.cols } }
             places.check_finite()?
             return places.clone()
@@ -464,7 +465,7 @@ priv fn TSNE.first_places(m: TSNE, x: sanguine.Matrix) -> sanguine.Matrix needs 
             let pca = sanguine.decomposition.PCA { keep: .Count(m.count) }
             pca.fit(x)?
             let out = pca.axes.transform(x)?
-            let spread = (pca.axes.variance[0] * (x.rows - 1).to_f64() / x.rows.to_f64()).sqrt()
+            let spread = (pca.axes.variance[0] * (x.height() - 1).to_f64() / x.height().to_f64()).sqrt()
             if spread >= 1e-12 {
                 for v in mut out.data { v *= 1e-4 / spread }
                 return out
@@ -472,22 +473,22 @@ priv fn TSNE.first_places(m: TSNE, x: sanguine.Matrix) -> sanguine.Matrix needs 
         }
         .Random => {}
     }
-    sanguine.Matrix { rows: x.rows, cols: m.count, data: [1e-4 * v for v in r.normals(x.rows * m.count)] }
+    sanguine.Matrix { rows: x.height(), cols: m.count, data: [1e-4 * v for v in r.normals(x.height() * m.count)] }
 }
 
-pub fn TSNE.fit(mut m: TSNE, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
-    if x.rows < 2 || x.cols == 0 { fail .Empty }
-    x.check_finite()?
+pub fn TSNE.fit<X: sanguine.Table>(mut m: TSNE, x: X) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.height() < 2 || x.width() == 0 { fail .Empty }
+    x.check()?
     if m.count == 0 || m.count > 3 { fail .InvalidParameter { name: "count" } }
-    if !(m.perplexity > 0.0 && m.perplexity < x.rows.to_f64()) { fail .InvalidParameter { name: "perplexity" } }
+    if !(m.perplexity > 0.0 && m.perplexity < x.height().to_f64()) { fail .InvalidParameter { name: "perplexity" } }
     if !(m.exaggeration >= 1.0) { fail .InvalidParameter { name: "exaggeration" } }
     if m.max_rounds < FIRST { fail .InvalidParameter { name: "max_rounds" } }
     if m.push is .Grouped(angle) { if !(angle >= 0.0 && angle <= 1.0) { fail .InvalidParameter { name: "push" } } }
-    let rate = m.rate ?? std.f64.max(x.rows.to_f64() / m.exaggeration / 4.0, 50.0)
+    let rate = m.rate ?? std.f64.max(x.height().to_f64() / m.exaggeration / 4.0, 50.0)
     if !(rate > 0.0) { fail .InvalidParameter { name: "rate" } }
     let places = m.first_places(x)?
     let cared: Cared = if m.push == .EveryPair { .All(cared_all(x, m.apart, m.perplexity)?) } else { .Near(cared_near(x, m.apart, m.perplexity)?) }
-    let crowd = [i for i in 0..x.rows]
+    let crowd = [i for i in 0..x.height()]
     let end = slide(cared, mut places.data, m.count, mut crowd, m, rate, m.exaggeration, 0, FIRST)
     if m.max_rounds > end.0 { end = slide(cared, mut places.data, m.count, mut crowd, m, rate, 1.0, end.0, m.max_rounds) }
     m.rounds = end.0

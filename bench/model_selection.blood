@@ -126,37 +126,37 @@ fn r2(model: sanguine.linear_model.Ridge, x: sanguine.Matrix, y: [f64]) -> f64 f
 fn cross_val_score(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let (x, y) = regression(20_000, 20)
     let plan = sanguine.model_selection.KFold {}.split(20_000)?
-    c.run() { sanguine.model_selection.cross_val_score<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })? }?
+    c.run() { sanguine.model_selection.cross_val_score<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })? }?
 }
 
 fn cross_validate(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let (x, y) = regression(20_000, 20)
     let plan = sanguine.model_selection.KFold {}.split(20_000)?
-    c.run() { { let got = sanguine.model_selection.cross_validate<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })?
+    c.run() { { let got = sanguine.model_selection.cross_validate<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })?
  got.train_scores.clone() } }?
 }
 
 fn cross_val_predict(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let (x, y) = regression(20_000, 20)
     let plan = sanguine.model_selection.KFold {}.split(20_000)?
-    c.run() { sanguine.model_selection.cross_val_predict<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => fitted(1.0, a, b)? }, { m, a => m.predict(a)? })? }?
+    c.run() { sanguine.model_selection.cross_val_predict<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => fitted(1.0, a, b)? }, { m, a => m.predict(a)? })? }?
 }
 
 fn learning_curve(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let (x, y) = regression(20_000, 20)
     let plan = sanguine.model_selection.KFold {}.split(20_000)?
-    c.run() { sanguine.model_selection.learning_curve<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, [1_600, 5_200, 8_800, 12_400, 16_000], { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })?.test_scores.data }?
+    c.run() { sanguine.model_selection.learning_curve<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, [1_600, 5_200, 8_800, 12_400, 16_000], { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })?.test_scores.data }?
 }
 
 fn validation_curve(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let (x, y) = regression(20_000, 20)
     let plan = sanguine.model_selection.KFold {}.split(20_000)?
-    c.run() { sanguine.model_selection.validation_curve<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, [0.1, 1.0, 10.0], { v, a, b => fitted(v, a, b)? }, { m, a, b => r2(m, a, b)? })?.test_scores.data }?
+    c.run() { sanguine.model_selection.validation_curve<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, [0.1, 1.0, 10.0], { v, a, b => fitted(v, a, b)? }, { m, a, b => r2(m, a, b)? })?.test_scores.data }?
 }
 
 fn permutation_test_score(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let (x, y) = regression(20_000, 20)
-    c.run() { { let got = sanguine.model_selection.permutation_test_score<sanguine.linear_model.Ridge, sanguine.Error>(x, y, 10, 0, { t => sanguine.model_selection.KFold {}.split(t.len())? }, { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })?
+    c.run() { { let got = sanguine.model_selection.permutation_test_score<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, 10, 0, { t => sanguine.model_selection.KFold {}.split(t.len())? }, { a, b => fitted(1.0, a, b)? }, { m, a, b => r2(m, a, b)? })?
  got.mixed_scores.clone() } }?
 }
 
@@ -164,7 +164,7 @@ fn GridSearchCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine
     let (x, y) = regression(20_000, 20)
     let plan = sanguine.model_selection.KFold {}.split(20_000)?
     c.run() { { let grid = sanguine.model_selection.ParameterGrid { axes: [("alpha", [0.01, 0.1, 0.5, 1.0, 5.0, 10.0, 50.0, 100.0, 1_000.0])] }
- let got = sanguine.model_selection.GridSearchCV { grid }.search<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { s, a, b => fitted(s.get("alpha")?, a, b)? }, { m, a, b => r2(m, a, b)? })?
+ let got = sanguine.model_selection.GridSearchCV { grid }.search<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { s, a, b => fitted(s.get("alpha")?, a, b)? }, { m, a, b => r2(m, a, b)? })?
  got.mean_scores.clone() } }?
 }
 
@@ -172,7 +172,7 @@ fn RandomizedSearchCV(mut c: Case) needs { sanguine.linalg.Products } fails { sa
     let (x, y) = regression(20_000, 20)
     let plan = sanguine.model_selection.KFold {}.split(20_000)?
     c.run() { { let grid = sanguine.model_selection.ParameterGrid { axes: [("alpha", [0.01, 0.1, 0.5, 1.0, 5.0, 10.0, 50.0, 100.0, 1_000.0])] }
- let got = sanguine.model_selection.RandomizedSearchCV { sampler: sanguine.model_selection.ParameterSampler { grid, count: 5 } }.search<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { s, a, b => fitted(s.get("alpha")?, a, b)? }, { m, a, b => r2(m, a, b)? })?
+ let got = sanguine.model_selection.RandomizedSearchCV { sampler: sanguine.model_selection.ParameterSampler { grid, count: 5 } }.search<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { s, a, b => fitted(s.get("alpha")?, a, b)? }, { m, a, b => r2(m, a, b)? })?
  got.mean_scores.clone() } }?
 }
 
@@ -180,7 +180,7 @@ fn HalvingGridSearchCV(mut c: Case) needs { sanguine.linalg.Products } fails { s
     let (x, y) = regression(20_000, 20)
     let plan = sanguine.model_selection.KFold {}.split(20_000)?
     c.run() { { let grid = sanguine.model_selection.ParameterGrid { axes: [("alpha", [0.01, 0.1, 0.5, 1.0, 5.0, 10.0, 50.0, 100.0, 1_000.0])] }
- let got = sanguine.model_selection.HalvingGridSearchCV { grid }.search<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { s, a, b => fitted(s.get("alpha")?, a, b)? }, { m, a, b => r2(m, a, b)? })?
+ let got = sanguine.model_selection.HalvingGridSearchCV { grid }.search<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { s, a, b => fitted(s.get("alpha")?, a, b)? }, { m, a, b => r2(m, a, b)? })?
  got.mean_scores[got.rounds.len() - 1..].to_vec() } }?
 }
 
@@ -188,7 +188,7 @@ fn HalvingRandomSearchCV(mut c: Case) needs { sanguine.linalg.Products } fails {
     let (x, y) = regression(20_000, 20)
     let plan = sanguine.model_selection.KFold {}.split(20_000)?
     c.run() { { let grid = sanguine.model_selection.ParameterGrid { axes: [("alpha", [0.01, 0.1, 0.5, 1.0, 5.0, 10.0, 50.0, 100.0, 1_000.0])] }
- let got = sanguine.model_selection.HalvingRandomSearchCV { grid, halving: sanguine.model_selection.Halving { first_rows: .Some(2_000) } }.search<sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { s, a, b => fitted(s.get("alpha")?, a, b)? }, { m, a, b => r2(m, a, b)? })?
+ let got = sanguine.model_selection.HalvingRandomSearchCV { grid, halving: sanguine.model_selection.Halving { first_rows: .Some(2_000) } }.search<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { s, a, b => fitted(s.get("alpha")?, a, b)? }, { m, a, b => r2(m, a, b)? })?
  got.mean_scores[got.rounds.len() - 1..].to_vec() } }?
 }
 
@@ -207,7 +207,7 @@ fn FixedThresholdClassifier(mut c: Case) needs { sanguine.linalg.Products } fail
 fn TunedThresholdClassifierCV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let (x, y) = classification(20_000, 20, 2)
     c.run() { { let plan = sanguine.model_selection.StratifiedKFold {}.split(y)?
- let got = sanguine.model_selection.TunedThresholdClassifierCV {}.search<sanguine.linear_model.RidgeClassifier, sanguine.Error>(x, y, plan, { a, b => fitted_classes(a, b)? }, { m, a => m.decision_function(a)?.data.clone() }, { t, p => sanguine.metrics.balanced_accuracy_score(t, p, [], false)? })?
+ let got = sanguine.model_selection.TunedThresholdClassifierCV {}.search<sanguine.Matrix, sanguine.linear_model.RidgeClassifier, sanguine.Error>(x, y, plan, { a, b => fitted_classes(a, b)? }, { m, a => m.decision_function(a)?.data.clone() }, { t, p => sanguine.metrics.balanced_accuracy_score(t, p, [], false)? })?
  [got.decision.threshold, got.best_score] } }?
 }
 

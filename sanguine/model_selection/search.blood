@@ -35,8 +35,8 @@ priv fn means(scores: sanguine.Matrix) -> Vec<f64> {
     [sanguine.kernel.sum(scores.row(i)) / scores.cols.to_f64() for i in 0..scores.rows]
 }
 
-priv fn try_all<M, E>(x: sanguine.Matrix, y: [f64], plan: Plan, candidates: [Settings], fit: (Settings, sanguine.Matrix, Vec<f64>) -> M fails E, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
-    sanguine.check_paired(x.rows, y.len())?
+priv fn try_all<X: sanguine.Table, M, E>(x: X, y: [f64], plan: Plan, candidates: [Settings], fit: (Settings, X, Vec<f64>) -> M fails E, score: (M, X, Vec<f64>) -> f64 fails E) -> sanguine.Matrix fails { sanguine.Error, E } {
+    sanguine.check_paired(x.height(), y.len())?
     if candidates.is_empty() { fail .InvalidParameter { name: "candidates" } }
     let out = sanguine.Matrix.zeros(candidates.len(), plan.len())
     for k in 0..plan.len() {
@@ -56,9 +56,9 @@ priv fn try_all<M, E>(x: sanguine.Matrix, y: [f64], plan: Plan, candidates: [Set
 /// sklearn: model_selection.GridSearchCV
 pub struct GridSearchCV { pub grid: ParameterGrid }
 
-pub fn GridSearchCV.search<M, E>(m: GridSearchCV, x: sanguine.Matrix, y: [f64], plan: Plan, fit: (Settings, sanguine.Matrix, Vec<f64>) -> M fails E, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> Search<M> fails { sanguine.Error, E } {
+pub fn GridSearchCV.search<X: sanguine.Table, M, E>(m: GridSearchCV, x: X, y: [f64], plan: Plan, fit: (Settings, X, Vec<f64>) -> M fails E, score: (M, X, Vec<f64>) -> f64 fails E) -> Search<M> fails { sanguine.Error, E } {
     let candidates = m.grid.all()
-    let scores = try_all<M, E>(x, y, plan, candidates, { s, a, b => fit(s, a, b)? }, { model, a, b => score(model, a, b)? })?
+    let scores = try_all<X, M, E>(x, y, plan, candidates, { s, a, b => fit(s, a, b)? }, { model, a, b => score(model, a, b)? })?
     let mean_scores = means(scores)
     let best = highest(mean_scores)
     let model = fit(candidates[best], x, y.to_vec())?
@@ -78,9 +78,9 @@ priv fn highest(xs: [f64]) -> u64 {
 /// sklearn: model_selection.RandomizedSearchCV
 pub struct RandomizedSearchCV { pub sampler: ParameterSampler }
 
-pub fn RandomizedSearchCV.search<M, E>(m: RandomizedSearchCV, x: sanguine.Matrix, y: [f64], plan: Plan, fit: (Settings, sanguine.Matrix, Vec<f64>) -> M fails E, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> Search<M> fails { sanguine.Error, E } {
+pub fn RandomizedSearchCV.search<X: sanguine.Table, M, E>(m: RandomizedSearchCV, x: X, y: [f64], plan: Plan, fit: (Settings, X, Vec<f64>) -> M fails E, score: (M, X, Vec<f64>) -> f64 fails E) -> Search<M> fails { sanguine.Error, E } {
     let candidates = m.sampler.all()?
-    let scores = try_all<M, E>(x, y, plan, candidates, { s, a, b => fit(s, a, b)? }, { model, a, b => score(model, a, b)? })?
+    let scores = try_all<X, M, E>(x, y, plan, candidates, { s, a, b => fit(s, a, b)? }, { model, a, b => score(model, a, b)? })?
     let mean_scores = means(scores)
     let best = highest(mean_scores)
     let model = fit(candidates[best], x, y.to_vec())?
@@ -112,10 +112,10 @@ priv fn rounds_for(n: u64, factor: u64) -> u64 {
     out
 }
 
-priv fn halve<M, E>(h: Halving, first_rows: u64, move start: Vec<Settings>, x: sanguine.Matrix, y: [f64], plan: Plan, fit: (Settings, sanguine.Matrix, Vec<f64>) -> M fails E, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> Search<M> fails { sanguine.Error, E } {
+priv fn halve<X: sanguine.Table, M, E>(h: Halving, first_rows: u64, move start: Vec<Settings>, x: X, y: [f64], plan: Plan, fit: (Settings, X, Vec<f64>) -> M fails E, score: (M, X, Vec<f64>) -> f64 fails E) -> Search<M> fails { sanguine.Error, E } {
     if h.factor < 2 { fail .InvalidParameter { name: "factor" } }
-    if first_rows == 0 || first_rows > x.rows { fail .InvalidParameter { name: "first_rows" } }
-    let last_round = std.num.min(rounds_for(x.rows / first_rows, h.factor), rounds_for(start.len(), h.factor))
+    if first_rows == 0 || first_rows > x.height() { fail .InvalidParameter { name: "first_rows" } }
+    let last_round = std.num.min(rounds_for(x.height() / first_rows, h.factor), rounds_for(start.len(), h.factor))
     let current = start
     let candidates: Vec<Settings> = []
     let rounds: Vec<u64> = []
@@ -124,8 +124,8 @@ priv fn halve<M, E>(h: Halving, first_rows: u64, move start: Vec<Settings>, x: s
     let rows = first_rows
     let best: u64 = 0
     for round in 0..last_round + 1 {
-        let part = thin(plan, std.num.min(rows, x.rows).to_f64() / x.rows.to_f64(), h.seed)?
-        let found = try_all<M, E>(x, y, part, current, { s, a, b => fit(s, a, b)? }, { model, a, b => score(model, a, b)? })?
+        let part = thin(plan, std.num.min(rows, x.height()).to_f64() / x.height().to_f64(), h.seed)?
+        let found = try_all<X, M, E>(x, y, part, current, { s, a, b => fit(s, a, b)? }, { model, a, b => score(model, a, b)? })?
         let found_means = means(found)
         best = candidates.len() + highest(found_means)
         for c in 0..current.len() {
@@ -168,15 +168,15 @@ pub struct HalvingGridSearchCV {
     pub halving: Halving = Halving {}
 }
 
-pub fn HalvingGridSearchCV.search<M, E>(m: HalvingGridSearchCV, x: sanguine.Matrix, y: [f64], plan: Plan, fit: (Settings, sanguine.Matrix, Vec<f64>) -> M fails E, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> Search<M> fails { sanguine.Error, E } {
+pub fn HalvingGridSearchCV.search<X: sanguine.Table, M, E>(m: HalvingGridSearchCV, x: X, y: [f64], plan: Plan, fit: (Settings, X, Vec<f64>) -> M fails E, score: (M, X, Vec<f64>) -> f64 fails E) -> Search<M> fails { sanguine.Error, E } {
     let candidates = m.grid.all()
     let first_rows = m.halving.least(plan)
     if m.halving.first_rows is .None && m.halving.factor >= 2 {
-        let spare = x.rows
+        let spare = x.height()
         for _ in 0..rounds_for(candidates.len(), m.halving.factor) { spare /= m.halving.factor }
         first_rows = std.num.max(first_rows, spare)
     }
-    halve<M, E>(m.halving, first_rows, candidates, x, y, plan, { s, a, b => fit(s, a, b)? }, { model, a, b => score(model, a, b)? })?
+    halve<X, M, E>(m.halving, first_rows, candidates, x, y, plan, { s, a, b => fit(s, a, b)? }, { model, a, b => score(model, a, b)? })?
 }
 
 /// Like `HalvingGridSearchCV`, but starts with random combinations: as many as leave about `factor`
@@ -187,9 +187,9 @@ pub struct HalvingRandomSearchCV {
     pub halving: Halving = Halving {}
 }
 
-pub fn HalvingRandomSearchCV.search<M, E>(m: HalvingRandomSearchCV, x: sanguine.Matrix, y: [f64], plan: Plan, fit: (Settings, sanguine.Matrix, Vec<f64>) -> M fails E, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> Search<M> fails { sanguine.Error, E } {
+pub fn HalvingRandomSearchCV.search<X: sanguine.Table, M, E>(m: HalvingRandomSearchCV, x: X, y: [f64], plan: Plan, fit: (Settings, X, Vec<f64>) -> M fails E, score: (M, X, Vec<f64>) -> f64 fails E) -> Search<M> fails { sanguine.Error, E } {
     let first_rows = m.halving.least(plan)
-    if first_rows == 0 || first_rows > x.rows { fail .InvalidParameter { name: "first_rows" } }
-    let picks = sanguine.utils.sample_without_replacement(m.grid.len(), std.num.min(x.rows / first_rows, m.grid.len()), m.halving.seed)?
-    halve<M, E>(m.halving, first_rows, [m.grid.at(i) for i in picks], x, y, plan, { s, a, b => fit(s, a, b)? }, { model, a, b => score(model, a, b)? })?
+    if first_rows == 0 || first_rows > x.height() { fail .InvalidParameter { name: "first_rows" } }
+    let picks = sanguine.utils.sample_without_replacement(m.grid.len(), std.num.min(x.height() / first_rows, m.grid.len()), m.halving.seed)?
+    halve<X, M, E>(m.halving, first_rows, [m.grid.at(i) for i in picks], x, y, plan, { s, a, b => fit(s, a, b)? }, { model, a, b => score(model, a, b)? })?
 }

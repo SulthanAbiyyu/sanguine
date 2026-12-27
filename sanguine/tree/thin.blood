@@ -1,0 +1,415 @@
+namespace sanguine.tree
+
+/// The values of a sparse table that are not zero, by column and by row.
+priv struct Thin {
+    /// Where the entries of each column start in `Columns.sorted`.
+    starts: Vec<u64>
+    row_starts: Vec<u64>
+    row_places: Vec<u32>
+    row_values: Vec<f32>
+}
+
+/// `Columns` without the zeros. Fails when a value is missing or too large for an `f32`.
+priv fn thin_columns(x: sanguine.Sparse) -> Columns fails { sanguine.Error } {
+    let (row_starts, places, values): (Vec<u64>, Vec<u32>, Vec<f32>) = ([0], [], [])
+    for i in 0..x.rows {
+        let (own, at) = (x.row_values(i), x.row_places(i))
+        for k in 0..own.len() {
+            let v = own[k].to_f32()
+            if !(v.abs() < std.f32.INFINITY) { fail .NonFinite }
+            if v == 0.0 { continue }
+            places.push(at[k].to_u32())
+            values.push(v)
+        }
+        row_starts.push(places.len())
+    }
+    by_column(x.rows, x.cols, row_starts, places, values)
+}
+
+priv fn by_column(rows: u64, cols: u64, move row_starts: Vec<u64>, move row_places: Vec<u32>, move row_values: Vec<f32>) -> Columns {
+    let starts: Vec<u64> = Vec.filled(cols + 1, 0)
+    for j in row_places { starts[j.to_u64() + 1] += 1 }
+    for j in 0..cols { starts[j + 1] += starts[j] }
+    let next = starts.clone()
+    let entries: Vec<u64> = Vec.filled(row_places.len(), 0)
+    for i in 0..rows {
+        for k in row_starts[i]..row_starts[i + 1] {
+            let j = row_places[k].to_u64()
+            entries[next[j]] = pack(row_values[k], i)
+            next[j] += 1
+        }
+    }
+    Columns { rows, cols, values: [], has_missing: Vec.filled(cols, false), sorted: entries, thin: .Some(Thin { starts, row_starts, row_places, row_values }) }
+}
+
+/// Some of the rows and columns, in the given order.
+fn Columns.cut(c: Columns, rows: [u64], cols: [u64]) -> Columns {
+    if c.thin is .Some(t) {
+        let to: Vec<u32> = Vec.filled(c.cols, NONE)
+        for k in 0..cols.len() { to[cols[k]] = k.to_u32() }
+        let (row_starts, places, values): (Vec<u64>, Vec<u32>, Vec<f32>) = ([0], [], [])
+        for i in rows {
+            for k in t.row_starts[i]..t.row_starts[i + 1] {
+                let j = to[t.row_places[k].to_u64()]
+                if j == NONE { continue }
+                places.push(j)
+                values.push(t.row_values[k])
+            }
+            row_starts.push(places.len())
+        }
+        return by_column(rows.len(), cols.len(), row_starts, places, values)
+    }
+    let values = Vec.with_capacity<f32>(rows.len() * cols.len())
+    for j in cols { for i in rows { values.push(c.values[j * c.rows + i]) } }
+    Columns { rows: rows.len(), cols: cols.len(), values, has_missing: [c.has_missing[j] for j in cols], sorted: [], thin: .None }
+}
+
+/// Puts entries in the order of their values, and equal ones in the order of their rows.
+priv fn sort_entries(mut xs: [u64]) {
+    if xs.len() < 2 { return }
+    for e in mut xs { e = (to_key(value_of(e)).to_u64() << 32) | row_of(e) }
+    if xs.len() <= SHORT { std.slice.sort_u64(mut xs) } else { sort_digits(mut xs) }
+    for e in mut xs { e = (from_key((e >> 32).to_u32()).to_u64() << 32) | row_of(e) }
+}
+
+/// The entries of the rows of one node, by column. Finding a column here beats going through all of its
+/// entries once a node is small.
+priv struct Basket {
+    from: Vec<u32>
+    size: Vec<u32>
+    touched: Vec<u32>
+    held: Vec<u64>
+    is_filled: bool
+}
+
+fn Basket.fill(mut b: Basket, t: Thin, rows: [u32]) {
+    for j in b.touched { b.size[j.to_u64()] = 0 }
+    b.touched.clear()
+    b.is_filled = true
+    for r in rows {
+        for k in t.row_starts[r.to_u64()]..t.row_starts[r.to_u64() + 1] {
+            let j = t.row_places[k].to_u64()
+            if b.size[j] == 0 { b.touched.push(j.to_u32()) }
+            b.size[j] += 1
+        }
+    }
+    let count: u32 = 0
+    for j in b.touched {
+        b.from[j.to_u64()] = count
+        count += b.size[j.to_u64()]
+        b.size[j.to_u64()] = 0
+    }
+    if b.held.len() < count.to_u64() { b.held = Vec.filled(count.to_u64(), 0) }
+    for r in rows {
+        for k in t.row_starts[r.to_u64()]..t.row_starts[r.to_u64() + 1] {
+            let j = t.row_places[k].to_u64()
+            b.held[(b.from[j] + b.size[j]).to_u64()] = pack(t.row_values[k], r.to_u64())
+            b.size[j] += 1
+        }
+    }
+}
+
+/// Writes the entries of column `j` in the node `start..end` to `out`, and gives their number.
+priv fn pick_out(entries: [u64], t: Thin, b: Basket, place: [u32], j: u64, start: u64, end: u64, in_order: bool, mut out: [u64]) -> u64 {
+    if b.is_filled {
+        let n = b.size[j].to_u64()
+        let held = b.held[b.from[j].to_u64()..][..n]
+        for k in 0..n { out[k] = held[k] }
+        if in_order { sort_entries(mut out[..n]) }
+        return n
+    }
+    let (n, low, high) = (0u64, start.to_u32(), end.to_u32())
+    for e in entries[t.starts[j]..t.starts[j + 1]] {
+        let at = place[row_of(e)]
+        out[n] = e
+        n += if at >= low && at < high { 1 } else { 0 }
+    }
+    n
+}
+
+/// The lowest and the highest of `n` values, of which those that are not in `list` are zero.
+priv fn reach(list: [u64], n: u64) -> (f32, f32) {
+    let (least, most) = if list.len() < n { (0.0f32, 0.0f32) } else { (std.f32.INFINITY, -std.f32.INFINITY) }
+    for e in list {
+        least = std.f32.min(least, value_of(e))
+        most = std.f32.max(most, value_of(e))
+    }
+    (least, most)
+}
+
+/// Rates the splits after each entry of `run`, which comes after `passed` others. `next` is the value behind it.
+priv fn rate_run(g: Goal, way: Way, weights: [f64], total: Sums, room: Room, n: u64, passed: u64, run: [u64], next: Option<f32>, mut bench: Bench, mut running: (f64, f64, f64), mut best: Found) {
+    let from: u64 = 0
+    while from < run.len() {
+        let count = std.num.min(BLOCK, run.len() - from)
+        advance(g, way, weights, run[from..][..count], total, mut bench, mut running)
+        rate(g, way, total, passed + from + 1, count, mut bench)
+        for k in 0..count {
+            let above = if from + k + 1 < run.len() { value_of(run[from + k + 1]) } else { next ?? -std.f32.INFINITY }
+            best.offer(bench, k, passed + from + k + 1, n, total, room, value_of(run[from + k]), above)
+        }
+        from += count
+    }
+}
+
+/// Takes split `k` of the block, with `p` of `n` rows on the left, if it is allowed and better.
+@inline
+fn Found.offer(mut best: Found, bench: Bench, k: u64, p: u64, n: u64, total: Sums, room: Room, below: f32, above: f32) {
+    if !(bench.score[k] > best.score) || !(above > below + GAP) { return }
+    if p < room.rows || n - p < room.rows { return }
+    if bench.weight[k] < room.weight || total.weight - bench.weight[k] < room.weight { return }
+    best.score = bench.score[k]
+    best.count = p
+    best.missing_left = p > n - p
+    best.threshold = below.to_f64() / 2.0 + above.to_f64() / 2.0
+}
+
+/// `advance` for all rows that are zero at once. Their sums are what the entries leave of the total.
+priv fn pass_zeros(g: Goal, way: Way, weights: [f64], list: [u64], total: Sums, mut b: Bench, mut running: (f64, f64, f64)) {
+    let (w, x, y) = running
+    let rest = total.weight
+    if way == .Total {
+        let sum = total.parts[0]
+        for e in list {
+            let step = weight_of(weights, row_of(e))
+            rest -= step
+            sum = std.f64.fma(-step, g.y[row_of(e)], sum)
+        }
+        x += sum
+    } else {
+        for c in 0..g.classes { b.rest[c] = total.parts[c] }
+        for e in list {
+            let step = weight_of(weights, row_of(e))
+            rest -= step
+            b.rest[g.codes[row_of(e)].to_u64()] -= step
+        }
+        if way == .Pair { x += b.rest[1] } else {
+            for c in 0..g.classes {
+                let (before, step) = (b.left[c], b.rest[c])
+                let after = before + step
+                b.left[c] = after
+                x += step * (before + after)
+                y -= step * (2.0 * total.parts[c] - before - after)
+                if way == .Spread { b.history[c * BLOCK] = after }
+            }
+        }
+    }
+    w += rest
+    b.weight[0] = w
+    b.a[0] = x
+    b.b[0] = y
+    running = (w, x, y)
+}
+
+/// `scan` for a column of `n` values, of which those that are not in `list` are zero.
+priv fn scan_thin(g: Goal, way: Way, weights: [f64], total: Sums, room: Room, list: [u64], n: u64, mut bench: Bench) -> Found {
+    let best = Found { score: -std.f64.INFINITY, count: n, threshold: 0.0, missing_left: false, errors: (0.0, 0.0) }
+    let low: u64 = 0
+    while low < list.len() && value_of(list[low]) < 0.0 { low += 1 }
+    let zeros = n - list.len()
+    let first: Option<f32> = if low < list.len() { .Some(value_of(list[low])) } else { .None }
+    let square: f64 = 0.0
+    if way == .Squares { for v in total.parts { square += v * v } }
+    for v in mut bench.left { v = 0.0 }
+    let running = (0.0f64, 0.0f64, square)
+    rate_run(g, way, weights, total, room, n, 0, list[..low], if zeros > 0 { .Some(0.0) } else { first }, mut bench, mut running, mut best)
+    if zeros > 0 {
+        pass_zeros(g, way, weights, list, total, mut bench, mut running)
+        if first is .Some(above) {
+            rate(g, way, total, low + zeros, 1, mut bench)
+            best.offer(bench, 0, low + zeros, n, total, room, 0.0, above)
+        }
+    }
+    rate_run(g, way, weights, total, room, n, low + zeros, list[low..], .None, mut bench, mut running, mut best)
+    best
+}
+
+/// The sums of the entries up to `edge`, or of those above it, and their number.
+priv fn add_side(g: Goal, weights: [f64], list: [u64], edge: f32, is_left: bool, mut side: Sums) -> u64 {
+    side.weight = 0.0
+    for v in mut side.parts { v = 0.0 }
+    let count: u64 = 0
+    for e in list {
+        if (value_of(e) <= edge) != is_left { continue }
+        let row = row_of(e)
+        let w = weight_of(weights, row)
+        count += 1
+        side.weight += w
+        if g.classes > 0 { side.parts[g.codes[row].to_u64()] += w } else { side.parts[0] += w * g.y[row] }
+    }
+    count
+}
+
+/// `judge` for a column of `n` values, of which those that are not in `list` are zero.
+priv fn judge_thin(g: Goal, weights: [f64], list: [u64], n: u64, threshold: f64, total: Sums, room: Room, mut left: Sums, mut right: Sums) -> Found {
+    let edge = round_down(threshold)
+    // Adds up the side that the zeros are not on.
+    let zeros_left = 0.0 <= edge
+    let count: u64 = 0
+    if zeros_left {
+        count = add_side(g, weights, list, edge, false, mut right)
+        rest(total, right, mut left)
+    } else {
+        count = add_side(g, weights, list, edge, true, mut left)
+        rest(total, left, mut right)
+    }
+    let to = if zeros_left { n - count } else { count }
+    let out = Found { score: -std.f64.INFINITY, count: to, threshold, missing_left: to > n - to, errors: (0.0, 0.0) }
+    if to < room.rows || n - to < room.rows || left.weight < room.weight || right.weight < room.weight { return out }
+    out.score = score_of(g, total, left, right, out.errors)
+    out
+}
+
+/// One column in one node: how far its values reach, and its best split.
+@derive(Copy)
+priv struct Rated {
+    least: f32
+    most: f32
+    found: Found
+}
+
+/// `search` and `guess` for columns without their zeros.
+fn Grower.search_thin(mut w: Grower, c: Columns, t: Thin, g: Goal, weights: [f64], splitter: Splitter, start: u64, end: u64, known: u64) -> (Option<(u64, Found)>, u64) needs { std.tasks.Tasks } {
+    let n = end - start
+    let l = Lottery { known, found: 0, drawn: 0, visited: 0, end: c.cols }
+    if w.way == .Median {
+        for k in start..end { w.rank[row_of(w.ranking[k])] = (k - start).to_u32() }
+        if splitter == .Random { w.near.fill(g, weights, w.order[start..end]) }
+    }
+    // What the entries of the columns cost to go through, against those of the rows.
+    let visits = std.num.min(w.visits, c.cols - known)
+    let by_column = visits * (c.sorted.len() / c.cols + 1)
+    w.basket.is_filled = false
+    if 4 * n * (c.sorted.len() / c.rows + 1) < by_column { w.basket.fill(t, w.order[start..end]) }
+    let (way, room) = (w.way, w.room)
+    let is_wide = splitter == .Best && way != .Median && w.visits >= c.cols && std.num.min(by_column, n * (c.sorted.len() / c.rows + 1)) >= MANY
+    let ratings: Vec<Rated> = []
+    if is_wide {
+        let is_known: Vec<bool> = Vec.filled(c.cols, false)
+        for j in w.features[..known] { is_known[j] = true }
+        let total = copy_sums(w.total)
+        let nothing = Rated { least: 0.0, most: 0.0, found: Found { score: -std.f64.INFINITY, count: n, threshold: 0.0, missing_left: false, errors: (0.0, 0.0) } }
+        ratings = Vec.filled(c.cols, nothing)
+        std.tasks.par_for_chunks_mut(mut ratings, 64) { index, mut part =>
+            let (bench, list): (Bench, Vec<u64>) = (new_bench(g), Vec.filled(n + 1, 0))
+            for k in 0..part.len() {
+                let j = index * 64 + k
+                if is_known[j] { continue }
+                let size = t.starts[j + 1] - t.starts[j] + 1
+                if list.len() < size { list = Vec.filled(size, 0) }
+                let count = pick_out(c.sorted, t, w.basket, w.place, j, start, end, true, mut list)
+                if count == 0 { continue }
+                let (least, most) = reach(list[..count], n)
+                if most > least + GAP { part[k] = Rated { least, most, found: scan_thin(g, way, weights, total, room, list[..count], n, mut bench) } }
+            }
+        }
+    }
+    let best = Found { score: -std.f64.INFINITY, count: n, threshold: 0.0, missing_left: false, errors: (0.0, 0.0) }
+    let winner: u64 = 0
+    loop {
+        let at = match w.draw(mut l) {
+            .Done => break
+            .Useless => continue
+            .Column(v) => v
+        }
+        let j = w.features[at]
+        let count: u64 = 0
+        if !is_wide { count = pick_out(c.sorted, t, w.basket, w.place, j, start, end, splitter == .Best, mut w.list) }
+        let (least, most) = if is_wide { (ratings[j].least, ratings[j].most) } else if count > 0 { reach(w.list[..count], n) } else { (0.0f32, 0.0f32) }
+        let is_constant = most <= least + GAP
+        w.file(mut l, at, is_constant)
+        if is_constant { continue }
+        let found = if is_wide { ratings[j].found } else if way == .Median {
+            w.rate_in_full(g, weights, j, splitter, start, end, count)
+        } else if splitter == .Best {
+            scan_thin(g, way, weights, w.total, room, w.list[..count], n, mut w.bench)
+        } else {
+            judge_thin(g, weights, w.list[..count], n, w.threshold_between(least, most), w.total, room, mut w.left, mut w.right)
+        }
+        if found.score > best.score {
+            best = found
+            winner = j
+        }
+    }
+    let known_now = w.close(l)
+    if best.count == n { return (.None, known_now) }
+    // Rows that go left stay in front. Both sides keep their order.
+    let count = pick_out(c.sorted, t, w.basket, w.place, winner, start, end, false, mut w.list)
+    let zeros_left: u8 = if 0.0 <= best.threshold { 1 } else { 0 }
+    for k in start..end { w.goes[w.order[k].to_u64()] = zeros_left }
+    for e in w.list[..count] { w.goes[row_of(e)] = if value_of(e).to_f64() <= best.threshold { 1 } else { 0 } }
+    let (to, others) = (start, 0u64)
+    for k in start..end {
+        let row = w.order[k]
+        let step = w.goes[row.to_u64()].to_u64()
+        w.order[to] = row
+        w.spare[others] = row.to_u64()
+        to += step
+        others += 1 - step
+    }
+    for k in 0..others { w.order[to + k] = w.spare[k].to_u32() }
+    for k in start..end { w.place[w.order[k].to_u64()] = k.to_u32() }
+    (.Some((winner, best)), known_now)
+}
+
+/// A random place between two values, drawn like scikit-learn does.
+fn Grower.threshold_between(mut w: Grower, least: f32, most: f32) -> f64 {
+    let (from, to) = (least.to_f64(), most.to_f64())
+    let out = (to - from) * w.r.below(0x8000_0000).to_f64() / 2147483647.0 + from
+    if out == to { from } else { out }
+}
+
+/// Rates column `j`, whose `count` entries are in `list`, with its zeros. Medians need every row.
+fn Grower.rate_in_full(mut w: Grower, g: Goal, weights: [f64], j: u64, splitter: Splitter, start: u64, end: u64, count: u64) -> Found {
+    let n = end - start
+    let (least, most) = reach(w.list[..count], n)
+    let values: Vec<f32> = Vec.filled(n, 0.0)
+    for e in w.list[..count] { values[w.place[row_of(e)].to_u64() - start] = value_of(e) }
+    if splitter == .Random {
+        for k in 0..n { w.values[k] = values[k] }
+        let one = Trial { feature: j, threshold: w.threshold_between(least, most), missing: 0, missing_left: false }
+        return w.attempt(g, weights, one, start, end)
+    }
+    let line = [pack(values[k], w.order[start + k].to_u64()) for k in 0..n]
+    sort_entries(mut line)
+    scan(g, w.way, weights, w.total, w.room, line, w.rank, w.ranking[start..end], mut w.bench)
+}
+
+/// Finds leaves in several trees at once. For sparse tables it only lays out the columns that the trees ask about.
+pub struct Party {
+    walkers: Vec<Walker>
+    /// The place of each column, or `NONE`. Empty when tables are stored in full.
+    to: Vec<u32>
+    cols: u64
+}
+
+pub fn Party.of<X: sanguine.Table>(move walkers: Vec<Walker>, x: X) -> Party {
+    if x.full() { return Party { walkers, to: [], cols: x.width() } }
+    let to: Vec<u32> = Vec.filled(x.width(), NONE)
+    let cols: u32 = 0
+    for w in mut walkers { cols = w.narrow(mut to, cols) }
+    let wide = std.num.max(cols.to_u64(), 1)
+    for w in mut walkers { w.cols = wide }
+    Party { walkers, to, cols: wide }
+}
+
+/// How many rows to look at in one go, given how many would be good for threads.
+pub fn Party.rows(p: Party, block: u64) -> u64 { if p.to.is_empty() { block } else { std.num.min(block, std.num.max(65_536 / p.cols, 8)) } }
+
+/// The leaves of rows `from..from + count`, one tree after the other.
+pub fn Party.walk<X: sanguine.Table>(p: Party, x: X, from: u64, count: u64) -> Vec<u32> {
+    let out: Vec<u32> = Vec.filled(count * p.walkers.len(), 0)
+    let own: Vec<f64> = Vec.filled(if x.full() { 0 } else { count * p.cols }, 0.0)
+    for i in 0..count {
+        if x.places_at(from + i) is .Some(places) {
+            let values = x.values_at(from + i)
+            for k in 0..places.len() {
+                let to = p.to[places[k]]
+                if to != NONE { own[i * p.cols + to.to_u64()] += values[k] }
+            }
+        }
+    }
+    let data: [f64] = if x.full() { x.stored()[from * p.cols..] } else { own }
+    for t in 0..p.walkers.len() { p.walkers[t].walk(data, mut out[t * count..][..count]) }
+    out
+}

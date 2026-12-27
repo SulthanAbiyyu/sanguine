@@ -12,7 +12,8 @@ pub struct KernelPCA {
     /// One vector per column, with an entry for each training row.
     pub vectors: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
     centerer: sanguine.preprocessing.KernelCenterer = sanguine.preprocessing.KernelCenterer {}
-    rows: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// The training rows.
+    known: Option<sanguine.similarity.Reference> = .None
     settled: sanguine.similarity.Kernel = .Linear
     places: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
     dual: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
@@ -31,12 +32,13 @@ priv fn settle(kernel: sanguine.similarity.Kernel, cols: u64) -> sanguine.simila
 }
 
 /// Learns the directions and returns how far each row lies along them.
-pub fn KernelPCA.fit_transform(mut m: KernelPCA, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
-    if x.rows == 0 || x.cols == 0 { fail .Empty }
-    let n = x.rows
+pub fn KernelPCA.fit_transform<X: sanguine.Table>(mut m: KernelPCA, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.height() == 0 || x.width() == 0 { fail .Empty }
+    let n = x.height()
     if m.count is .Some(0) { fail .InvalidParameter { name: "count" } }
-    m.settled = settle(m.kernel, x.cols)
-    let gram = sanguine.metrics.pairwise_kernels(x, x, m.settled)?
+    m.settled = settle(m.kernel, x.width())
+    let known = sanguine.similarity.Reference.new(x, m.settled)?
+    let gram = known.table(x)?
     let sums = [sanguine.kernel.sum(gram.row(i)) / n.to_f64() for i in 0..n]
     m.centerer = sanguine.preprocessing.KernelCenterer { mean: sanguine.kernel.sum(sums) / n.to_f64(), column_means: sums.clone() }
     std.tasks.par_for_chunks_mut(mut gram.data, n * sanguine.parallel.block_rows(n)) { index, mut block =>
@@ -47,7 +49,7 @@ pub fn KernelPCA.fit_transform(mut m: KernelPCA, x: sanguine.Matrix) -> sanguine
         }
     }
     let count = std.num.min(m.count ?? n, n)
-    let parts = if n > 200 && count < 10 { sanguine.linalg.largest_eigen(gram.data, n, count, 1e-13)? } else { sanguine.linalg.symmetric(gram.data, n)? }
+    let parts = if n > 200 && count < 10 { sanguine.linalg.largest_eigen(gram.data, n, count, 1e-12)? } else { sanguine.linalg.symmetric(gram.data, n)? }
     let order = if parts.values.len() == n { [n - 1 - k for k in 0..count] } else { [k for k in 0..count] }
     // Values that are only rounding errors count as 0.
     let top = std.f64.max(parts.values[order[0]], 0.0)
@@ -57,7 +59,7 @@ pub fn KernelPCA.fit_transform(mut m: KernelPCA, x: sanguine.Matrix) -> sanguine
     point(mut lines)
     m.vectors = lines.transpose()
     m.values = values
-    m.rows = x.clone()
+    m.known = .Some(known)
     let roots = [v.sqrt() for v in m.values]
     let k = roots.len()
     let out = sanguine.Matrix { rows: n, cols: k, data: [m.vectors.data[t] * roots[t % k] for t in 0..n * k] }
@@ -67,8 +69,8 @@ pub fn KernelPCA.fit_transform(mut m: KernelPCA, x: sanguine.Matrix) -> sanguine
             let around = sanguine.metrics.pairwise_kernels(out, out, m.settled)?
             for i in 0..n { around.data[i * n + i] += alpha }
             let factor = sanguine.linalg.Cholesky.new(around.data, n)?
-            let lines_back = x.transpose()
-            for j in 0..x.cols { factor.solve(mut lines_back.data[j * n..][..n]) }
+            let lines_back = sanguine.with_zeros(x).transpose()
+            for j in 0..x.width() { factor.solve(mut lines_back.data[j * n..][..n]) }
             m.dual = lines_back.transpose()
         }
         .None => {}
@@ -76,15 +78,17 @@ pub fn KernelPCA.fit_transform(mut m: KernelPCA, x: sanguine.Matrix) -> sanguine
     out
 }
 
-pub fn KernelPCA.transform(m: KernelPCA, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
-    if m.rows.rows == 0 { fail .NotFitted }
-    if x.cols != m.rows.cols { fail .Shape { expected: m.rows.cols, actual: x.cols } }
+pub fn KernelPCA.transform<X: sanguine.Table>(m: KernelPCA, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let k = m.values.len()
-    let gram = m.centerer.transform(sanguine.metrics.pairwise_kernels(x, m.rows, m.settled)?)?
+    let gram = match m.known {
+        .Some(known) => m.centerer.transform(known.table(x)?)?
+        .None => fail .NotFitted
+    }
+    let n = gram.cols
     let scale = [if v > 0.0 { 1.0 / v.sqrt() } else { 0.0 } for v in m.values]
-    let ways = [m.vectors.data[t] * scale[t % k] for t in 0..m.rows.rows * k]
-    let out = sanguine.Matrix.zeros(x.rows, k)
-    if k > 0 { sanguine.linalg.Products.multiply(x.rows, m.rows.rows, k, gram.data, .AsStored, ways, .AsStored, mut out.data) }
+    let ways = [m.vectors.data[t] * scale[t % k] for t in 0..n * k]
+    let out = sanguine.Matrix.zeros(gram.rows, k)
+    if k > 0 { sanguine.linalg.Products.multiply(gram.rows, n, k, gram.data, .AsStored, ways, .AsStored, mut out.data) }
     out
 }
 

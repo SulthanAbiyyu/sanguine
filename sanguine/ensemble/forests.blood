@@ -64,7 +64,7 @@ priv fn rows_to_draw(sample: Sample, rows: u64, weights: [f64]) -> Option<u64> f
 }
 
 /// Grows a forest, and asks the trees about the rows they do not know if `is_scored`.
-priv fn Forest.grow(mut f: Forest, x: sanguine.Matrix, goal: sanguine.tree.Goal, weights: [f64], how: sanguine.tree.Grove, is_scored: bool) needs { std.tasks.Tasks } fails { sanguine.Error } {
+priv fn Forest.grow<X: sanguine.Table>(mut f: Forest, x: X, goal: sanguine.tree.Goal, weights: [f64], how: sanguine.tree.Grove, is_scored: bool) needs { std.tasks.Tasks } fails { sanguine.Error } {
     if is_scored && how.draw is .None { fail .InvalidParameter { name: "scores_unseen" } }
     let (trees, seeds) = how.grow(x, goal, weights)?
     f.trees = trees
@@ -72,7 +72,7 @@ priv fn Forest.grow(mut f: Forest, x: sanguine.Matrix, goal: sanguine.tree.Goal,
     f.unseen = sanguine.Matrix {}
     f.unseen_score = .None
     if is_scored { if how.draw is .Some(count) {
-        let drawn = std.tasks.par_map(f.seeds) { seed => sanguine.tree.drawn_rows(seed, x.rows, count, weights) }
+        let drawn = std.tasks.par_map(f.seeds) { seed => sanguine.tree.drawn_rows(seed, x.height(), count, weights) }
         f.unseen = sanguine.tree.mean_unseen(f.trees, x, drawn)?
     } }
 }
@@ -87,24 +87,24 @@ pub fn Forest.importances(f: Forest) -> Vec<f64> fails { sanguine.Error } {
 }
 
 /// The leaf that each row ends up in, with a column per tree.
-pub fn Forest.apply(f: Forest, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn Forest.apply<X: sanguine.Table>(f: Forest, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     if f.trees.is_empty() { fail .NotFitted }
     f.trees[0].check(x)?
-    let out = sanguine.Matrix.zeros(x.rows, f.trees.len())
+    let out = sanguine.Matrix.zeros(x.height(), f.trees.len())
     for t in 0..f.trees.len() {
         let leaves = f.trees[t].apply(x)
-        for i in 0..x.rows { out.set(i, t, leaves[i].to_f64()) }
+        for i in 0..x.height() { out.set(i, t, leaves[i].to_f64()) }
     }
     out
 }
 
 /// The nodes that each row passes, tree after tree, with a one for each.
-pub fn Forest.decision_path(f: Forest, x: sanguine.Matrix) -> sanguine.Sparse fails { sanguine.Error } {
+pub fn Forest.decision_path<X: sanguine.Table>(f: Forest, x: X) -> sanguine.Sparse fails { sanguine.Error } {
     if f.trees.is_empty() { fail .NotFitted }
     f.trees[0].check(x)?
     let parts = [t.decision_path(x) for t in f.trees]
     let (starts, places): (Vec<u64>, Vec<u64>) = ([0], [])
-    for i in 0..x.rows {
+    for i in 0..x.height() {
         let from: u64 = 0
         for part in parts {
             for at in part.places[part.starts[i]..part.starts[i + 1]] { places.push(from + at) }
@@ -115,7 +115,7 @@ pub fn Forest.decision_path(f: Forest, x: sanguine.Matrix) -> sanguine.Sparse fa
     let cols: u64 = 0
     for part in parts { cols += part.cols }
     let values: Vec<f64> = Vec.filled(places.len(), 1.0)
-    sanguine.Sparse { rows: x.rows, cols, starts, places, values }
+    sanguine.Sparse { rows: x.height(), cols, starts, places, values }
 }
 
 /// The weights of the rows with those of their classes.
@@ -145,25 +145,25 @@ pub struct RandomForestClassifier {
 }
 
 /// `weights` may be empty.
-pub fn RandomForestClassifier.fit(mut m: RandomForestClassifier, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
-    sanguine.check_paired(x.rows, y.len())?
-    if !weights.is_empty() { sanguine.check_paired(x.rows, weights.len())? }
+pub fn RandomForestClassifier.fit<X: sanguine.Table>(mut m: RandomForestClassifier, x: X, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    sanguine.check_paired(x.height(), y.len())?
+    if !weights.is_empty() { sanguine.check_paired(x.height(), weights.len())? }
     let classes = sanguine.labels.distinct(y)?
     let codes = sanguine.labels.Encoder.new(classes.clone()).encode(y)?
     let own = weights_of_classes(m.class_weight, classes, codes, y, weights)?
-    let how = sanguine.tree.Grove { trees: m.count, criterion: m.criterion, limits: limits_for(m.limits, m.breadth, x.cols)?, splitter: .Best, seed: m.seed, draw: rows_to_draw(m.sample, x.rows, own)?, is_balanced: m.balances_trees }
+    let how = sanguine.tree.Grove { trees: m.count, criterion: m.criterion, limits: limits_for(m.limits, m.breadth, x.width())?, splitter: .Best, seed: m.seed, draw: rows_to_draw(m.sample, x.height(), own)?, is_balanced: m.balances_trees }
     m.forest.grow(x, sanguine.tree.Goal { criterion: m.criterion, classes: classes.len(), codes, y: [] }, own, how, m.scores_unseen)?
     if m.scores_unseen { m.forest.unseen_score = .Some(sanguine.metrics.accuracy_score(y, sanguine.scores.leaders(m.forest.unseen, classes), [])?) }
     m.classes = classes
 }
 
 /// The chances of each class.
-pub fn RandomForestClassifier.predict_proba(m: RandomForestClassifier, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.tree.mean_leaves(m.forest.trees, x)? }
+pub fn RandomForestClassifier.predict_proba<X: sanguine.Table>(m: RandomForestClassifier, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.tree.mean_leaves(m.forest.trees, x)? }
 
-pub fn RandomForestClassifier.predict(m: RandomForestClassifier, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.scores.leaders(m.predict_proba(x)?, m.classes) }
+pub fn RandomForestClassifier.predict<X: sanguine.Table>(m: RandomForestClassifier, x: X) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.scores.leaders(m.predict_proba(x)?, m.classes) }
 
 /// The accuracy.
-pub fn RandomForestClassifier.score(m: RandomForestClassifier, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.accuracy_score(y, m.predict(x)?, [])? }
+pub fn RandomForestClassifier.score<X: sanguine.Table>(m: RandomForestClassifier, x: X, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.accuracy_score(y, m.predict(x)?, [])? }
 
 /// Averages trees for numbers that each saw a random part of the rows.
 /// sklearn: ensemble.RandomForestRegressor
@@ -181,16 +181,16 @@ pub struct RandomForestRegressor {
 }
 
 /// `weights` may be empty.
-pub fn RandomForestRegressor.fit(mut m: RandomForestRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
-    let how = sanguine.tree.Grove { trees: m.count, criterion: m.criterion, limits: limits_for(m.limits, m.breadth, x.cols)?, splitter: .Best, seed: m.seed, draw: rows_to_draw(m.sample, x.rows, weights)? }
+pub fn RandomForestRegressor.fit<X: sanguine.Table>(mut m: RandomForestRegressor, x: X, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let how = sanguine.tree.Grove { trees: m.count, criterion: m.criterion, limits: limits_for(m.limits, m.breadth, x.width())?, splitter: .Best, seed: m.seed, draw: rows_to_draw(m.sample, x.height(), weights)? }
     m.forest.grow(x, sanguine.tree.Goal { criterion: m.criterion, classes: 0, codes: [], y: y.to_vec() }, weights, how, m.scores_unseen)?
     if m.scores_unseen { m.forest.unseen_score = .Some(sanguine.metrics.r2_score(y, m.forest.unseen.data, [])?) }
 }
 
-pub fn RandomForestRegressor.predict(m: RandomForestRegressor, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.tree.mean_leaves(m.forest.trees, x)?.data.clone() }
+pub fn RandomForestRegressor.predict<X: sanguine.Table>(m: RandomForestRegressor, x: X) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.tree.mean_leaves(m.forest.trees, x)?.data.clone() }
 
 /// The part of the variance that the forest explains.
-pub fn RandomForestRegressor.score(m: RandomForestRegressor, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.r2_score(y, m.predict(x)?, [])? }
+pub fn RandomForestRegressor.score<X: sanguine.Table>(m: RandomForestRegressor, x: X, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.r2_score(y, m.predict(x)?, [])? }
 
 /// Averages trees that split at random places.
 /// sklearn: ensemble.ExtraTreesClassifier
@@ -212,25 +212,25 @@ pub struct ExtraTreesClassifier {
 }
 
 /// `weights` may be empty.
-pub fn ExtraTreesClassifier.fit(mut m: ExtraTreesClassifier, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
-    sanguine.check_paired(x.rows, y.len())?
-    if !weights.is_empty() { sanguine.check_paired(x.rows, weights.len())? }
+pub fn ExtraTreesClassifier.fit<X: sanguine.Table>(mut m: ExtraTreesClassifier, x: X, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    sanguine.check_paired(x.height(), y.len())?
+    if !weights.is_empty() { sanguine.check_paired(x.height(), weights.len())? }
     let classes = sanguine.labels.distinct(y)?
     let codes = sanguine.labels.Encoder.new(classes.clone()).encode(y)?
     let own = weights_of_classes(m.class_weight, classes, codes, y, weights)?
-    let how = sanguine.tree.Grove { trees: m.count, criterion: m.criterion, limits: limits_for(m.limits, m.breadth, x.cols)?, splitter: .Random, seed: m.seed, draw: rows_to_draw(m.sample, x.rows, own)?, is_balanced: m.balances_trees }
+    let how = sanguine.tree.Grove { trees: m.count, criterion: m.criterion, limits: limits_for(m.limits, m.breadth, x.width())?, splitter: .Random, seed: m.seed, draw: rows_to_draw(m.sample, x.height(), own)?, is_balanced: m.balances_trees }
     m.forest.grow(x, sanguine.tree.Goal { criterion: m.criterion, classes: classes.len(), codes, y: [] }, own, how, m.scores_unseen)?
     if m.scores_unseen { m.forest.unseen_score = .Some(sanguine.metrics.accuracy_score(y, sanguine.scores.leaders(m.forest.unseen, classes), [])?) }
     m.classes = classes
 }
 
 /// The chances of each class.
-pub fn ExtraTreesClassifier.predict_proba(m: ExtraTreesClassifier, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.tree.mean_leaves(m.forest.trees, x)? }
+pub fn ExtraTreesClassifier.predict_proba<X: sanguine.Table>(m: ExtraTreesClassifier, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.tree.mean_leaves(m.forest.trees, x)? }
 
-pub fn ExtraTreesClassifier.predict(m: ExtraTreesClassifier, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.scores.leaders(m.predict_proba(x)?, m.classes) }
+pub fn ExtraTreesClassifier.predict<X: sanguine.Table>(m: ExtraTreesClassifier, x: X) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.scores.leaders(m.predict_proba(x)?, m.classes) }
 
 /// The accuracy.
-pub fn ExtraTreesClassifier.score(m: ExtraTreesClassifier, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.accuracy_score(y, m.predict(x)?, [])? }
+pub fn ExtraTreesClassifier.score<X: sanguine.Table>(m: ExtraTreesClassifier, x: X, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.accuracy_score(y, m.predict(x)?, [])? }
 
 /// Averages trees for numbers that split at random places.
 /// sklearn: ensemble.ExtraTreesRegressor
@@ -248,16 +248,16 @@ pub struct ExtraTreesRegressor {
 }
 
 /// `weights` may be empty.
-pub fn ExtraTreesRegressor.fit(mut m: ExtraTreesRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
-    let how = sanguine.tree.Grove { trees: m.count, criterion: m.criterion, limits: limits_for(m.limits, m.breadth, x.cols)?, splitter: .Random, seed: m.seed, draw: rows_to_draw(m.sample, x.rows, weights)? }
+pub fn ExtraTreesRegressor.fit<X: sanguine.Table>(mut m: ExtraTreesRegressor, x: X, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let how = sanguine.tree.Grove { trees: m.count, criterion: m.criterion, limits: limits_for(m.limits, m.breadth, x.width())?, splitter: .Random, seed: m.seed, draw: rows_to_draw(m.sample, x.height(), weights)? }
     m.forest.grow(x, sanguine.tree.Goal { criterion: m.criterion, classes: 0, codes: [], y: y.to_vec() }, weights, how, m.scores_unseen)?
     if m.scores_unseen { m.forest.unseen_score = .Some(sanguine.metrics.r2_score(y, m.forest.unseen.data, [])?) }
 }
 
-pub fn ExtraTreesRegressor.predict(m: ExtraTreesRegressor, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.tree.mean_leaves(m.forest.trees, x)?.data.clone() }
+pub fn ExtraTreesRegressor.predict<X: sanguine.Table>(m: ExtraTreesRegressor, x: X) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.tree.mean_leaves(m.forest.trees, x)?.data.clone() }
 
 /// The part of the variance that the forest explains.
-pub fn ExtraTreesRegressor.score(m: ExtraTreesRegressor, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.r2_score(y, m.predict(x)?, [])? }
+pub fn ExtraTreesRegressor.score<X: sanguine.Table>(m: ExtraTreesRegressor, x: X, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.r2_score(y, m.predict(x)?, [])? }
 
 /// Turns every row into zeros and ones that tell its leaf in each of many random trees.
 /// sklearn: ensemble.RandomTreesEmbedding
@@ -272,13 +272,13 @@ pub struct RandomTreesEmbedding {
     pub columns: Vec<Vec<u64>> = []
 }
 
-pub fn RandomTreesEmbedding.fit(mut m: RandomTreesEmbedding, x: sanguine.Matrix, weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn RandomTreesEmbedding.fit<X: sanguine.Table>(mut m: RandomTreesEmbedding, x: X, weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
     // The trees learn random numbers, so where they split only depends on the rows.
     let r = sanguine.random.State.seeded(m.seed)
     let l = m.limits
     let limits = sanguine.tree.Limits { max_depth: l.max_depth, min_split: l.min_split, min_leaf: l.min_leaf, min_leaf_share: l.min_leaf_share, max_features: .Some(1), max_leaves: l.max_leaves, min_decrease: l.min_decrease }
     let how = sanguine.tree.Grove { trees: m.count, criterion: .SquaredError, limits, splitter: .Random, seed: m.seed }
-    m.forest.grow(x, sanguine.tree.Goal { criterion: .SquaredError, classes: 0, codes: [], y: r.units(x.rows) }, weights, how, false)?
+    m.forest.grow(x, sanguine.tree.Goal { criterion: .SquaredError, classes: 0, codes: [], y: r.units(x.height()) }, weights, how, false)?
     m.leaves = []
     m.columns = []
     let next: u64 = 0
@@ -296,24 +296,22 @@ pub fn RandomTreesEmbedding.fit(mut m: RandomTreesEmbedding, x: sanguine.Matrix,
     }
 }
 
-pub fn RandomTreesEmbedding.transform(m: RandomTreesEmbedding, x: sanguine.Matrix) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn RandomTreesEmbedding.transform<X: sanguine.Table>(m: RandomTreesEmbedding, x: X) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
     let trees = m.forest.trees.view_of()
     if trees.is_empty() { fail .NotFitted }
     trees[0].check(x)?
     let count = trees.len()
     let cols: u64 = 0
     for own in m.leaves { cols += own.len() }
-    let walkers = std.tasks.par_map(trees) { t => t.walker() }
-    let places: Vec<u64> = Vec.filled(x.rows * count, 0)
-    let block = std.num.max(sanguine.parallel.block_rows(4 * count * (trees[0].depth + 1)), 64)
+    let party = sanguine.tree.Party.of(std.tasks.par_map(trees) { t => t.walker() }, x)
+    let places: Vec<u64> = Vec.filled(x.height() * count, 0)
+    let block = party.rows(std.num.max(sanguine.parallel.block_rows(4 * count * (trees[0].depth + 1)), 64))
     std.tasks.par_for_chunks_mut(mut places, block * count) { index, mut part =>
-        let found: Vec<u32> = Vec.filled(part.len() / count, 0)
-        for t in 0..count {
-            walkers[t].walk(x.data[index * block * x.cols..], mut found)
-            for i in 0..found.len() { part[i * count + t] = m.columns[t][found[i].to_u64()] }
-        }
+        let rows = part.len() / count
+        let found = party.walk(x, index * block, rows)
+        for t in 0..count { for i in 0..rows { part[i * count + t] = m.columns[t][found[t * rows + i].to_u64()] } }
     }
     for at in places { if at == 0xffff_ffff { fail .InvalidTarget } }
     let values: Vec<f64> = Vec.filled(places.len(), 1.0)
-    sanguine.Sparse { rows: x.rows, cols, starts: [i * count for i in 0..x.rows + 1], places, values }
+    sanguine.Sparse { rows: x.height(), cols, starts: [i * count for i in 0..x.height() + 1], places, values }
 }

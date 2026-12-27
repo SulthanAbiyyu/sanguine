@@ -1,0 +1,28 @@
+namespace sanguine.kernel_ridge
+
+/// The same table with and without its zeros, which are two of three values.
+fn both_tables() -> (sanguine.Matrix, sanguine.Sparse) {
+    let r = sanguine.random.State.seeded(3)
+    let (chance, size) = (r.units(70 * 9), r.units(70 * 9))
+    let x = sanguine.Matrix { rows: 70, cols: 9, data: [if chance[k] < 0.35 { 0.1 + 3.0 * size[k] } else { 0.0 } for k in 0u64..70 * 9] }
+    (x, sanguine.Sparse.from_dense(x))
+}
+
+fn all_near(a: [f64], b: [f64]) -> bool {
+    if a.len() != b.len() { return false }
+    for k in 0..a.len() { if !((a[k] - b[k]).abs() <= 1e-9 || (a[k].is_nan() && b[k].is_nan())) { return false } }
+    true
+}
+
+test "KernelRidge learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few) = both_tables()
+        let y = [x.at(i, 0) + 2.0 * x.at(i, 4) for i in 0..70]
+        for kernel in [sanguine.similarity.Kernel.Linear, .Rbf(.Some(0.1)), .Chi2(0.5)] {
+            let (full, thin) = (KernelRidge { kernel }, KernelRidge { kernel })
+            full.fit(x, y, [])?
+            thin.fit(few, y, [])?
+            assert all_near(full.dual_coef, thin.dual_coef) && all_near(full.predict(x)?, thin.predict(few)?)
+        }
+    }
+}

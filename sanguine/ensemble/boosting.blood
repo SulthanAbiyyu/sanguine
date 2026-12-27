@@ -292,10 +292,10 @@ priv fn Boost.parted(b: Boost, y: [f64], is_classes: bool) -> (Vec<u64>, Vec<u64
 }
 
 /// Grows the stages. `y` holds class numbers when the loss is about classes.
-priv fn Boost.grow(b: Boost, x: sanguine.Matrix, y: [f64], weights: [f64], shape: Slope, outputs: u64) -> Stages needs { std.tasks.Tasks } fails { sanguine.Error } {
+priv fn Boost.grow<X: sanguine.Table>(b: Boost, x: X, y: [f64], weights: [f64], shape: Slope, outputs: u64) -> Stages needs { std.tasks.Tasks } fails { sanguine.Error } {
     b.check()?
-    sanguine.check_paired(x.rows, y.len())?
-    b.limits.check(x.rows, weights)?
+    sanguine.check_paired(x.height(), y.len())?
+    b.limits.check(x.height(), weights)?
     if !sanguine.kernel.all_finite(y) { fail .NonFinite }
     let is_classes = shape.shape == .Binomial || shape.shape == .Multinomial || shape.shape == .Exponential
     if b.patience is .Some(_) {
@@ -303,27 +303,27 @@ priv fn Boost.grow(b: Boost, x: sanguine.Matrix, y: [f64], weights: [f64], shape
         if is_classes {
             if sanguine.labels.distinct([y[i] for i in learn])?.len() != sanguine.labels.distinct(y)?.len() { fail .InvalidTarget }
         }
-        return b.climb(x.select_rows(learn), [y[i] for i in learn], picked(weights, learn), shape, outputs, x.select_rows(watch), [y[i] for i in watch], picked(weights, watch))?
+        return b.climb(x.pick_rows(learn), [y[i] for i in learn], picked(weights, learn), shape, outputs, x.pick_rows(watch), [y[i] for i in watch], picked(weights, watch))?
     }
-    b.climb(x, y, weights, shape, outputs, sanguine.Matrix {}, [], [])?
+    b.climb(x, y, weights, shape, outputs, x.pick_rows([]), [], [])?
 }
 
 /// The weights of some rows, or nothing when there are none.
 priv fn picked(weights: [f64], rows: [u64]) -> Vec<f64> { if weights.is_empty() { [] } else { [weights[i] for i in rows] } }
 
-priv fn Boost.climb(b: Boost, x: sanguine.Matrix, y: [f64], weights: [f64], how: Slope, outputs: u64, x_watch: sanguine.Matrix, y_watch: [f64], w_watch: [f64]) -> Stages needs { std.tasks.Tasks } fails { sanguine.Error } {
-    let n = x.rows
+priv fn Boost.climb<X: sanguine.Table>(b: Boost, x: X, y: [f64], weights: [f64], how: Slope, outputs: u64, x_watch: X, y_watch: [f64], w_watch: [f64]) -> Stages needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let n = x.height()
     let slope = Slope { shape: how.shape, level: how.level }
-    let limits = limits_for(b.limits, b.breadth, x.cols)?
+    let limits = limits_for(b.limits, b.breadth, x.width())?
     let out = Stages { outputs, start: if b.start == .Zero { Vec.filled(outputs, 0.0) } else { first_raw(slope, y, weights, outputs)? }, learning_rate: b.learning_rate }
     let columns = sanguine.tree.Columns.new(x)?
     columns.sort()
     let raw = out.begin(n)
-    let watched = out.begin(x_watch.rows)
+    let watched = out.begin(x_watch.height())
     let r = sanguine.random.State.seeded(b.seed)
     let count = std.num.max((b.share * n.to_f64()).to_u64(), 1)
     let everyone: Vec<u64> = [i for i in 0..n]
-    let watchers: Vec<u64> = [i for i in 0..x_watch.rows]
+    let watchers: Vec<u64> = [i for i in 0..x_watch.height()]
     let history: Vec<f64> = Vec.filled(b.patience ?? 0, std.f64.INFINITY)
     for stage in 0..b.count {
         let in_bag: Vec<bool> = []
@@ -386,28 +386,28 @@ priv fn Stages.begin(s: Stages, rows: u64) -> sanguine.Matrix {
 }
 
 /// Adds the answers of one stage.
-priv fn Stages.add(s: Stages, x: sanguine.Matrix, stage: u64, mut raw: sanguine.Matrix) needs { std.tasks.Tasks } {
+priv fn Stages.add<X: sanguine.Table>(s: Stages, x: X, stage: u64, mut raw: sanguine.Matrix) needs { std.tasks.Tasks } {
     for k in 0..s.outputs {
         let t = stage * s.outputs + k
         let leaves = s.trees[t].apply(x)
-        for i in 0..x.rows { raw.data[i * s.outputs + k] += s.learning_rate * s.trees[t].values.data[leaves[i].to_u64()] }
+        for i in 0..x.height() { raw.data[i * s.outputs + k] += s.learning_rate * s.trees[t].values.data[leaves[i].to_u64()] }
     }
 }
 
 /// The sum of the answers of the first `stages` stages, or of all.
-pub fn Stages.raw(s: Stages, x: sanguine.Matrix, stages: Option<u64>) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn Stages.raw<X: sanguine.Table>(s: Stages, x: X, stages: Option<u64>) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     if s.trees.is_empty() { fail .NotFitted }
     s.trees[0].check(x)?
     let count = std.num.min(stages ?? s.trees.len(), s.trees.len() / s.outputs) * s.outputs
-    let out = s.begin(x.rows)
-    let walkers = std.tasks.par_map([i for i in 0..count]) { t => s.trees[t].walker() }
+    let out = s.begin(x.height())
+    let party = sanguine.tree.Party.of(std.tasks.par_map([i for i in 0..count]) { t => s.trees[t].walker() }, x)
     let wide = s.outputs
-    let block = std.num.max(sanguine.parallel.block_rows(4 * (count + 1) * (s.trees[0].depth + 1)), 64)
+    let block = party.rows(std.num.max(sanguine.parallel.block_rows(4 * (count + 1) * (s.trees[0].depth + 1)), 64))
     std.tasks.par_for_chunks_mut(mut out.data, block * wide) { index, mut part =>
         let rows = part.len() / wide
-        let leaves: Vec<u32> = Vec.filled(rows, 0)
+        let every = party.walk(x, index * block, rows)
         for t in 0..count {
-            walkers[t].walk(x.data[index * block * x.cols..], mut leaves)
+            let leaves = every[t * rows..][..rows]
             let values = s.trees[t].values.data.view_of()
             for i in 0..rows { part[i * wide + t % wide] += s.learning_rate * values[leaves[i].to_u64()] }
         }
@@ -431,13 +431,13 @@ pub fn Stages.importances(s: Stages) -> Vec<f64> {
 }
 
 /// The leaf that each row reaches in each tree.
-pub fn Stages.apply(s: Stages, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn Stages.apply<X: sanguine.Table>(s: Stages, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     if s.trees.is_empty() { fail .NotFitted }
     s.trees[0].check(x)?
-    let out = sanguine.Matrix.zeros(x.rows, s.trees.len())
+    let out = sanguine.Matrix.zeros(x.height(), s.trees.len())
     for t in 0..s.trees.len() {
         let leaves = s.trees[t].apply(x)
-        for i in 0..x.rows { out.set(i, t, leaves[i].to_f64()) }
+        for i in 0..x.height() { out.set(i, t, leaves[i].to_f64()) }
     }
     out
 }
@@ -451,14 +451,14 @@ pub struct GradientBoostingRegressor {
 }
 
 /// `weights` may be empty.
-pub fn GradientBoostingRegressor.fit(mut m: GradientBoostingRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn GradientBoostingRegressor.fit<X: sanguine.Table>(mut m: GradientBoostingRegressor, x: X, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
     m.stages = m.boost.grow(x, y, weights, m.loss.slope()?, 1)?
 }
 
-pub fn GradientBoostingRegressor.predict(m: GradientBoostingRegressor, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { m.stages.raw(x, .None)?.data.clone() }
+pub fn GradientBoostingRegressor.predict<X: sanguine.Table>(m: GradientBoostingRegressor, x: X) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } { m.stages.raw(x, .None)?.data.clone() }
 
 /// The part of the variance that the trees explain.
-pub fn GradientBoostingRegressor.score(m: GradientBoostingRegressor, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.r2_score(y, m.predict(x)?, [])? }
+pub fn GradientBoostingRegressor.score<X: sanguine.Table>(m: GradientBoostingRegressor, x: X, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.r2_score(y, m.predict(x)?, [])? }
 
 /// Predicts classes with trees that each correct the ones before.
 /// sklearn: ensemble.GradientBoostingClassifier
@@ -470,9 +470,9 @@ pub struct GradientBoostingClassifier {
 }
 
 /// `weights` may be empty.
-pub fn GradientBoostingClassifier.fit(mut m: GradientBoostingClassifier, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
-    sanguine.check_paired(x.rows, y.len())?
-    if !weights.is_empty() { sanguine.check_paired(x.rows, weights.len())? }
+pub fn GradientBoostingClassifier.fit<X: sanguine.Table>(mut m: GradientBoostingClassifier, x: X, y: [f64], weights: [f64]) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    sanguine.check_paired(x.height(), y.len())?
+    if !weights.is_empty() { sanguine.check_paired(x.height(), weights.len())? }
     let classes = sanguine.labels.distinct(y)?
     let codes = [c.to_f64() for c in sanguine.labels.Encoder.new(classes.clone()).encode(y)?]
     let count = classes.len()
@@ -488,10 +488,10 @@ pub fn GradientBoostingClassifier.fit(mut m: GradientBoostingClassifier, x: sang
 }
 
 /// The raw predictions: one column that is positive for the second of two classes, or one per class.
-pub fn GradientBoostingClassifier.decision_function(m: GradientBoostingClassifier, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.stages.raw(x, .None)? }
+pub fn GradientBoostingClassifier.decision_function<X: sanguine.Table>(m: GradientBoostingClassifier, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.stages.raw(x, .None)? }
 
 /// The chances of each class, after some stages or all.
-pub fn GradientBoostingClassifier.staged_proba(m: GradientBoostingClassifier, x: sanguine.Matrix, stages: Option<u64>) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn GradientBoostingClassifier.staged_proba<X: sanguine.Table>(m: GradientBoostingClassifier, x: X, stages: Option<u64>) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     let raw = m.stages.raw(x, stages)?
     chances_of(raw, if m.loss == .Exponential { 2.0 } else { 1.0 })
 }
@@ -513,13 +513,13 @@ priv fn chances_of(raw: sanguine.Matrix, scale: f64) -> sanguine.Matrix {
 }
 
 /// The chances of each class.
-pub fn GradientBoostingClassifier.predict_proba(m: GradientBoostingClassifier, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.staged_proba(x, .None)? }
+pub fn GradientBoostingClassifier.predict_proba<X: sanguine.Table>(m: GradientBoostingClassifier, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } { m.staged_proba(x, .None)? }
 
-pub fn GradientBoostingClassifier.predict(m: GradientBoostingClassifier, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn GradientBoostingClassifier.predict<X: sanguine.Table>(m: GradientBoostingClassifier, x: X) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
     let raw = m.stages.raw(x, .None)?
     if raw.cols > 1 { return sanguine.scores.leaders(raw, m.classes) }
     [if v >= 0.0 { m.classes[1] } else { m.classes[0] } for v in raw.data]
 }
 
 /// The accuracy.
-pub fn GradientBoostingClassifier.score(m: GradientBoostingClassifier, x: sanguine.Matrix, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.accuracy_score(y, m.predict(x)?, [])? }
+pub fn GradientBoostingClassifier.score<X: sanguine.Table>(m: GradientBoostingClassifier, x: X, y: [f64]) -> f64 needs { std.tasks.Tasks } fails { sanguine.Error } { sanguine.metrics.accuracy_score(y, m.predict(x)?, [])? }

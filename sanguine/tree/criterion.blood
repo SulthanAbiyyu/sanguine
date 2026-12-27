@@ -196,6 +196,8 @@ priv struct Bench {
     /// `left` at each split in the block, one class after another.
     history: Vec<f64>
     distances: Distances
+    /// Weight per class of the rows that are zero.
+    rest: Vec<f64>
 }
 
 priv fn new_bench(g: Goal) -> Bench {
@@ -208,6 +210,7 @@ priv fn new_bench(g: Goal) -> Bench {
         score: lanes,
         left: Vec.filled(classes, 0.0),
         history: Vec.filled(classes * BLOCK, 0.0),
+        rest: Vec.filled(classes, 0.0),
         distances: Distances { from_left: [], from_right: [], left_median: [], right_median: [], heap: Prefix { weight: [], product: [], sum: 0.0, total: 0.0 } },
     }
 }

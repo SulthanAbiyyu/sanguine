@@ -72,7 +72,7 @@ fn fast_logdet(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.
     c.run() { [sanguine.utils.fast_logdet(a)?] }?
 }
 
-fn randomized_range_finder(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+fn randomized_range_finder(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let r = sanguine.random.State.seeded(0)
     let x = sanguine.Matrix { rows: 2_000, cols: 200, data: r.normals(400_000) }
     c.run() { {
@@ -82,7 +82,7 @@ fn randomized_range_finder(mut c: Case) needs { sanguine.linalg.Products } fails
     } }?
 }
 
-fn randomized_svd(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+fn randomized_svd(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let r = sanguine.random.State.seeded(0)
     let x = sanguine.Matrix { rows: 2_000, cols: 200, data: r.normals(400_000) }
     c.run() { sanguine.utils.randomized_svd(x, 10, 0)?.s }?

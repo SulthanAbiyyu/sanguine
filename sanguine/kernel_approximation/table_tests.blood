@@ -1,0 +1,78 @@
+namespace sanguine.kernel_approximation
+
+/// The same table with and without its zeros, which are two of three values.
+fn both_tables() -> (sanguine.Matrix, sanguine.Sparse) {
+    let r = sanguine.random.State.seeded(3)
+    let (chance, size) = (r.units(70 * 9), r.units(70 * 9))
+    let x = sanguine.Matrix { rows: 70, cols: 9, data: [if chance[k] < 0.35 { 0.1 + 3.0 * size[k] } else { 0.0 } for k in 0u64..70 * 9] }
+    (x, sanguine.Sparse.from_dense(x))
+}
+
+fn all_near(a: [f64], b: [f64]) -> bool {
+    if a.len() != b.len() { return false }
+    for k in 0..a.len() { if !((a[k] - b[k]).abs() <= 1e-9 || (a[k].is_nan() && b[k].is_nan())) { return false } }
+    true
+}
+
+test "Nystroem learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few) = both_tables()
+        {
+            let (full, thin) = (Nystroem { count: 12, kernel: .Rbf(.Some(0.1)) }, Nystroem { count: 12, kernel: .Rbf(.Some(0.1)) })
+            full.fit(x)?
+            thin.fit(few)?
+            assert all_near(full.transform(x)?.data, thin.transform(few)?.data) && all_near(full.components.data, thin.components.data)
+        }
+        {
+            let (full, thin) = (Nystroem { count: 5, kernel: .Polynomial { degree: 2, gamma: .None, coef0: 1.0 } }, Nystroem { count: 5, kernel: .Polynomial { degree: 2, gamma: .None, coef0: 1.0 } })
+            full.fit(x)?
+            thin.fit(few)?
+            assert all_near(full.transform(x)?.data, thin.transform(few)?.data) && all_near(full.components.data, thin.components.data)
+        }
+    }
+}
+
+test "RBFSampler learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few) = both_tables()
+        {
+            let (full, thin) = (RBFSampler { count: 20 }, RBFSampler { count: 20 })
+            full.fit(x)?
+            thin.fit(few)?
+            assert all_near(full.transform(x)?.data, thin.transform(few)?.data)
+        }
+        {
+            let (full, thin) = (RBFSampler { count: 7, gamma: .Scale }, RBFSampler { count: 7, gamma: .Scale })
+            full.fit(x)?
+            thin.fit(few)?
+            assert all_near(full.transform(x)?.data, thin.transform(few)?.data)
+        }
+    }
+}
+
+test "AdditiveChi2Sampler learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few) = both_tables()
+        for m in [AdditiveChi2Sampler {}, AdditiveChi2Sampler { steps: 3 }] {
+            assert all_near(m.transform(x)?.data, m.transform_sparse(few)?.to_dense().data) && m.transform_sparse(few)?.cols == 9 * (2 * m.steps - 1)
+        }
+    }
+}
+
+test "PolynomialCountSketch learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few) = both_tables()
+        {
+            let (full, thin) = (PolynomialCountSketch { count: 16 }, PolynomialCountSketch { count: 16 })
+            full.fit(x)?
+            thin.fit(few)?
+            assert all_near(full.transform(x)?.data, thin.transform(few)?.data)
+        }
+        {
+            let (full, thin) = (PolynomialCountSketch { count: 11, degree: 3, coef0: 1.0 }, PolynomialCountSketch { count: 11, degree: 3, coef0: 1.0 })
+            full.fit(x)?
+            thin.fit(few)?
+            assert all_near(full.transform(x)?.data, thin.transform(few)?.data)
+        }
+    }
+}

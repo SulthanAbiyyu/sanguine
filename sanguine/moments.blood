@@ -11,42 +11,43 @@ pub struct Table {
 }
 
 /// The mean of each column.
-pub fn means(x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } {
-    let parts = std.tasks.par_map([b for b in 0..(x.rows + BLOCK - 1) / BLOCK]) { b =>
-        let sum: Vec<f64> = Vec.filled(x.cols, 0.0)
-        for i in b * BLOCK..std.num.min((b + 1) * BLOCK, x.rows) { sanguine.kernel.add_scaled(mut sum, 1.0, x.row(i)) }
+pub fn means<X: sanguine.Table>(x: X) -> Vec<f64> needs { std.tasks.Tasks } {
+    let parts = std.tasks.par_map([b for b in 0..(x.height() + BLOCK - 1) / BLOCK]) { b =>
+        let sum: Vec<f64> = Vec.filled(x.width(), 0.0)
+        for i in b * BLOCK..std.num.min((b + 1) * BLOCK, x.height()) { x.add_row(i, 1.0, mut sum) }
         sum
     }
-    let out: Vec<f64> = Vec.filled(x.cols, 0.0)
-    for part in parts { sanguine.kernel.add_scaled(mut out, 1.0 / x.rows.to_f64(), part) }
+    let out: Vec<f64> = Vec.filled(x.width(), 0.0)
+    for part in parts { sanguine.kernel.add_scaled(mut out, 1.0 / x.height().to_f64(), part) }
     out
 }
 
-/// `x` less `shift` in every row.
-pub fn shifted(x: sanguine.Matrix, shift: [f64]) -> sanguine.Matrix needs { std.tasks.Tasks } requires shift.len() == x.cols {
-    let out = sanguine.Matrix.zeros(x.rows, x.cols)
-    if x.cols == 0 { return out }
-    std.tasks.par_for_chunks_mut(mut out.data, BLOCK * x.cols) { b, mut block =>
-        for i in 0..block.len() / x.cols { sanguine.kernel.shifted(mut block[i * x.cols..][..x.cols], x.row(b * BLOCK + i), shift, 1.0) }
+/// `x` less `shift` in every row, for a table that is stored in full.
+pub fn shifted<X: sanguine.Table>(x: X, shift: [f64]) -> sanguine.Matrix needs { std.tasks.Tasks } requires shift.len() == x.width() && x.full() {
+    let out = sanguine.Matrix.zeros(x.height(), x.width())
+    if out.cols == 0 { return out }
+    std.tasks.par_for_chunks_mut(mut out.data, BLOCK * out.cols) { b, mut block =>
+        for i in 0..block.len() / x.width() { sanguine.kernel.shifted(mut block[i * x.width()..][..x.width()], x.values_at(b * BLOCK + i), shift, 1.0) }
     }
     out
 }
 
-/// Measures all columns, around their means if `centered` and around 0 otherwise.
-pub fn measure(x: sanguine.Matrix, centered: bool) -> Table needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
-    let p = x.cols
+/// Measures all columns of a table that is stored in full, around their means if `centered` and around 0
+/// otherwise.
+pub fn measure<X: sanguine.Table>(x: X, centered: bool) -> Table needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } requires x.full() {
+    let p = x.width()
     let out = Table { mean: if centered { means(x) } else { Vec.filled(p, 0.0) }, products: sanguine.Matrix.zeros(p, p) }
-    sanguine.linalg.Products.multiply(p, x.rows, p, x.data, .Flipped, x.data, .AsStored, mut out.products.data)
+    sanguine.linalg.Products.multiply(p, x.height(), p, x.stored(), .Flipped, x.stored(), .AsStored, mut out.products.data)
     // A NaN or an infinity in the table is still one in the sums, which are fewer to look at.
-    if !sanguine.kernel.all_finite(out.products.data) { x.check_finite()? }
+    if !sanguine.kernel.all_finite(out.products.data) { x.check()? }
     if !centered { return out }
     let before = [out.products.at(j, j) for j in 0..p]
-    for j in 0..p { sanguine.kernel.add_scaled(mut out.products.data[j * p..][..p], -out.mean[j] * x.rows.to_f64(), out.mean) }
+    for j in 0..p { sanguine.kernel.add_scaled(mut out.products.data[j * p..][..p], -out.mean[j] * x.height().to_f64(), out.mean) }
     let is_exact = true
     for j in 0..p { is_exact = is_exact && (out.products.at(j, j) > 0.01 * before[j] || before[j] == 0.0) }
     if is_exact { return out }
     // Means far from 0 took too many digits with them.
     let moved = shifted(x, out.mean)
-    sanguine.linalg.Products.multiply(p, x.rows, p, moved.data, .Flipped, moved.data, .AsStored, mut out.products.data)
+    sanguine.linalg.Products.multiply(p, x.height(), p, moved.data, .Flipped, moved.data, .AsStored, mut out.products.data)
     out
 }

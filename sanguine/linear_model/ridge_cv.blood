@@ -11,17 +11,65 @@ priv struct Weighing {
     errors: Vec<f64>
 }
 
+/// `weigh_penalties` for sparse tables. The pull of a row only needs the few entries of the inverse that its
+/// values meet. Nothing when a penalty is too small for an inverse.
+priv fn weigh_few(x: sanguine.Sparse, y: Vec<Vec<f64>>, weights: [f64], alphas: [f64], intercept: bool) -> Option<Weighing> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    x.check()?
+    let (n, p, targets) = (x.rows, x.cols, y.len())
+    let m = measure(x, y, weights, intercept)?
+    let most: f64 = 0.0
+    for j in 0..p { most = std.f64.max(most, m.gram[j * p + j]) }
+    for a in alphas { if a < 1e-8 * most { return .None } }
+    let total = sanguine.kernel.total_weight(n, weights)
+    let best: Option<Weighing> = .None
+    let errors: Vec<f64> = []
+    for a in 0..alphas.len() {
+        let gram = m.gram.clone()
+        for j in 0..p { gram[j * p + j] += alphas[a] }
+        let factor = sanguine.linalg.Cholesky.new(gram, p)?
+        let coefs = m.products.clone()
+        for coef in mut coefs { factor.solve(mut coef) }
+        let intercepts = [m.y_mean[t] - sanguine.kernel.dot(m.x_mean, coefs[t]) for t in 0..targets]
+        let inverse = factor.inverse()
+        let turned = m.x_mean.clone()
+        factor.solve(mut turned)
+        let base = sanguine.kernel.dot(turned, m.x_mean)
+        let error: f64 = 0.0
+        for i in 0..n {
+            let (values, places) = (x.row_values(i), x.row_places(i))
+            let weight = if weights.is_empty() { 1.0 } else { weights[i] }
+            let pull = base - 2.0 * sanguine.kernel.dot_at(values, places, turned)
+            for k in 0..values.len() { pull += values[k] * sanguine.kernel.dot_at(values, places, inverse[places[k] * p..][..p]) }
+            let left = 1.0 - weight * pull - (if intercept { weight / total } else { 0.0 })
+            for t in 0..targets {
+                let miss = (y[t][i] - intercepts[t] - sanguine.kernel.dot_at(values, places, coefs[t])) / left
+                error += weight * miss * miss
+            }
+        }
+        errors.push(error / (n * targets).to_f64())
+        if !sanguine.kernel.all_finite(errors) { fail .NonFinite }
+        if sanguine.kernel.min_index(errors) == a { best = .Some(Weighing { coefs, intercepts, best: a, errors: [] }) }
+    }
+    if best is .Some(w) { return .Some(Weighing { errors, ..w }) }
+    .None
+}
+
 /// Leaving out a row changes its error by a factor that follows from how much the row pulls the line. So one
 /// fit per penalty is enough, and those share all products with `x`.
-priv fn weigh_penalties(x: sanguine.Matrix, y: Vec<Vec<f64>>, weights: [f64], alphas: [f64], intercept: bool) -> Weighing needs { sanguine.linalg.Products } fails { sanguine.Error } {
+priv fn weigh_penalties<X: sanguine.Table>(x: X, y: Vec<Vec<f64>>, weights: [f64], alphas: [f64], intercept: bool) -> Weighing needs { sanguine.linalg.Products } fails { sanguine.Error } {
     if alphas.is_empty() { fail .InvalidParameter { name: "alphas" } }
     for a in alphas { if !(a > 0.0 && a < std.f64.INFINITY) { fail .InvalidParameter { name: "alphas" } } }
-    if x.cols == 0 { fail .Empty }
+    let (n, p) = (x.height(), x.width())
+    if p == 0 { fail .Empty }
     let (count, targets) = (alphas.len(), y.len())
-    let (sizes, vt, along, x_mean, y_mean): (Vec<f64>, sanguine.Matrix, Vec<Vec<f64>>, Vec<f64>, Vec<f64>) = if x.cols <= x.rows {
+    if x.thinned() is .Some(few) && p <= n && p <= 2000 {
+        let found = weigh_few(few, y, weights, alphas, intercept)?
+        if move found is .Some(w) { return w }
+    }
+    let (sizes, vt, along, x_mean, y_mean): (Vec<f64>, sanguine.Matrix, Vec<Vec<f64>>, Vec<f64>, Vec<f64>) = if p <= n {
         let m = measure(x, y, weights, intercept)?
-        let parts = sanguine.linalg.svd(sanguine.Matrix { rows: x.cols, cols: x.cols, data: m.gram.clone() })?
-        let along = [[sanguine.kernel.dot(parts.vt.row(k), products) for k in 0..x.cols] for products in m.products]
+        let parts = sanguine.linalg.svd(sanguine.Matrix { rows: p, cols: p, data: m.gram.clone() })?
+        let along = [[sanguine.kernel.dot(parts.vt.row(k), products) for k in 0..p] for products in m.products]
         (parts.s.clone(), parts.vt.clone(), along, m.x_mean.clone(), m.y_mean.clone())
     } else {
         let ready = prepare(x, y, weights, intercept)?
@@ -41,21 +89,26 @@ priv fn weigh_penalties(x: sanguine.Matrix, y: Vec<Vec<f64>>, weights: [f64], al
             for k in 0..kinds { lines.push(along[t][k] * shares[a * kinds + k]) }
         }
     }
-    let total = sanguine.kernel.total_weight(x.rows, weights)
+    let total = sanguine.kernel.total_weight(n, weights)
     let errors: Vec<f64> = Vec.filled(count, 0.0)
     let step: u64 = 512
-    let part: Vec<f64> = Vec.filled(step * x.cols, 0.0)
+    let part: Vec<f64> = Vec.filled(step * p, 0.0)
     let turned: Vec<f64> = Vec.filled(step * kinds, 0.0)
     let pulls: Vec<f64> = Vec.filled(step * count, 0.0)
     let guesses: Vec<f64> = Vec.filled(step * count * targets, 0.0)
+    let line: Vec<f64> = Vec.filled(p, 0.0)
     let start: u64 = 0
-    while start < x.rows {
-        let rows = std.num.min(step, x.rows - start)
+    while start < n {
+        let rows = std.num.min(step, n - start)
         for i in 0..rows {
             let root = if weights.is_empty() { 1.0 } else { weights[start + i].sqrt() }
-            sanguine.kernel.shifted(mut part[i * x.cols..][..x.cols], x.row(start + i), x_mean, root)
+            if x.full() { sanguine.kernel.shifted(mut part[i * p..][..p], x.values_at(start + i), x_mean, root) } else {
+                for v in mut line { v = 0.0 }
+                x.add_row(start + i, 1.0, mut line)
+                sanguine.kernel.shifted(mut part[i * p..][..p], line, x_mean, root)
+            }
         }
-        sanguine.linalg.Products.multiply(rows, x.cols, kinds, part[..rows * x.cols], .AsStored, vt.data, .Flipped, mut turned[..rows * kinds])
+        sanguine.linalg.Products.multiply(rows, p, kinds, part[..rows * p], .AsStored, vt.data, .Flipped, mut turned[..rows * kinds])
         sanguine.linalg.Products.multiply(targets * count, kinds, rows, lines, .AsStored, turned[..rows * kinds], .Flipped, mut guesses[..targets * count * rows])
         for v in mut turned { v = v * v }
         sanguine.linalg.Products.multiply(count, kinds, rows, shares, .AsStored, turned[..rows * kinds], .Flipped, mut pulls[..count * rows])
@@ -72,13 +125,13 @@ priv fn weigh_penalties(x: sanguine.Matrix, y: Vec<Vec<f64>>, weights: [f64], al
         }
         start += rows
     }
-    for v in mut errors { v = v / (x.rows * targets).to_f64() }
+    for v in mut errors { v = v / (n * targets).to_f64() }
     if !sanguine.kernel.all_finite(errors) { fail .NonFinite }
     let best = sanguine.kernel.min_index(errors)
     let coefs: Vec<Vec<f64>> = []
     let intercepts: Vec<f64> = []
     for t in 0..targets {
-        let coef: Vec<f64> = Vec.filled(x.cols, 0.0)
+        let coef: Vec<f64> = Vec.filled(p, 0.0)
         for k in 0..kinds { sanguine.kernel.add_scaled(mut coef, lines[(t * count + best) * kinds + k], vt.row(k)) }
         intercepts.push(y_mean[t] - sanguine.kernel.dot(x_mean, coef))
         coefs.push(coef)
@@ -100,7 +153,7 @@ pub struct RidgeCV {
     pub intercept: f64 = 0.0
 }
 
-pub fn RidgeCV.fit(mut m: RidgeCV, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn RidgeCV.fit<X: sanguine.Table>(mut m: RidgeCV, x: X, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let found = weigh_penalties(x, [y.to_vec()], weights, m.alphas, m.fit_intercept)?
     m.alpha = m.alphas[found.best]
     m.errors = found.errors.clone()
@@ -108,7 +161,7 @@ pub fn RidgeCV.fit(mut m: RidgeCV, x: sanguine.Matrix, y: [f64], weights: [f64])
     m.intercept = found.intercepts[0]
 }
 
-pub fn RidgeCV.predict(m: RidgeCV, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
+pub fn RidgeCV.predict<X: sanguine.Table>(m: RidgeCV, x: X) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
 
 /// `RidgeClassifier` with the penalty that predicts best when each row in turn is left out.
 /// sklearn: linear_model.RidgeClassifierCV
@@ -122,10 +175,10 @@ pub struct RidgeClassifierCV {
     pub best: RidgeClassifier = RidgeClassifier {}
 }
 
-pub fn RidgeClassifierCV.fit(mut m: RidgeClassifierCV, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
-    let (classes, targets, share) = class_targets(x.rows, y, weights, m.class_weight)?
+pub fn RidgeClassifierCV.fit<X: sanguine.Table>(mut m: RidgeClassifierCV, x: X, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (classes, targets, share) = class_targets(x.height(), y, weights, m.class_weight)?
     let found = weigh_penalties(x, targets, share, m.alphas, m.fit_intercept)?
-    let coef = sanguine.Matrix { rows: found.coefs.len(), cols: x.cols, data: Vec.with_capacity<f64>(found.coefs.len() * x.cols) }
+    let coef = sanguine.Matrix { rows: found.coefs.len(), cols: x.width(), data: Vec.with_capacity<f64>(found.coefs.len() * x.width()) }
     for part in found.coefs {
         for v in part { coef.data.push(v) }
     }
@@ -133,4 +186,4 @@ pub fn RidgeClassifierCV.fit(mut m: RidgeClassifierCV, x: sanguine.Matrix, y: [f
     m.best = RidgeClassifier { alpha: m.alphas[found.best], fit_intercept: m.fit_intercept, class_weight: m.class_weight.clone(), classes, coef, intercept: found.intercepts.clone() }
 }
 
-pub fn RidgeClassifierCV.predict(m: RidgeClassifierCV, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } { m.best.predict(x)? }
+pub fn RidgeClassifierCV.predict<X: sanguine.Table>(m: RidgeClassifierCV, x: X) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } { m.best.predict(x)? }

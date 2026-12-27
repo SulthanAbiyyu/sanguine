@@ -70,3 +70,27 @@ test "consensus_score matches scikit-learn" {
         assert consensus_score(a, a)? == 1.0
     }
 }
+
+test "silhouette_samples learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks } {
+        let r = sanguine.random.State.seeded(3)
+        let x = sanguine.Matrix { rows: 60, cols: 6, data: [if v.abs() > 0.8 { v } else { 0.0 } for v in r.normals(360)] }
+        let few = sanguine.Sparse.from_dense(x)
+        let labels = [(i % 3).to_f64() for i in 0u64..60]
+        let (full, thin) = (silhouette_samples(x, labels, .Euclidean)?, silhouette_samples(few, labels, .Euclidean)?)
+        assert full.len() == thin.len() && !full.is_empty()
+        for k in 0..full.len() { assert (full[k] - thin[k]).abs() <= 1e-9 }
+    }
+}
+
+test "silhouette_score learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks } {
+        let r = sanguine.random.State.seeded(3)
+        let x = sanguine.Matrix { rows: 60, cols: 6, data: [if v.abs() > 0.8 { v } else { 0.0 } for v in r.normals(360)] }
+        let few = sanguine.Sparse.from_dense(x)
+        let labels = [(i % 3).to_f64() for i in 0u64..60]
+        let (full, thin) = ([silhouette_score(x, labels, .Manhattan)?], [silhouette_score(few, labels, .Manhattan)?])
+        assert full.len() == thin.len() && !full.is_empty()
+        for k in 0..full.len() { assert (full[k] - thin[k]).abs() <= 1e-9 }
+    }
+}

@@ -1,0 +1,50 @@
+namespace sanguine.impute
+
+/// The same table with and without its zeros, which are two of three values.
+fn both_tables() -> (sanguine.Matrix, sanguine.Sparse) {
+    let r = sanguine.random.State.seeded(3)
+    let (chance, size) = (r.units(70 * 9), r.units(70 * 9))
+    let x = sanguine.Matrix { rows: 70, cols: 9, data: [if chance[k] < 0.35 { 0.1 + 3.0 * size[k] } else { 0.0 } for k in 0u64..70 * 9] }
+    (x, sanguine.Sparse.from_dense(x))
+}
+
+fn all_near(a: [f64], b: [f64]) -> bool {
+    if a.len() != b.len() { return false }
+    for k in 0..a.len() { if !((a[k] - b[k]).abs() <= 1e-9 || (a[k].is_nan() && b[k].is_nan())) { return false } }
+    true
+}
+
+test "MissingIndicator learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few) = both_tables()
+        for k in 0..few.values.len() { if k % 4 == 1 { few.values[k] = std.f64.NAN } }
+        for i in 0..70 { for t in few.starts[i]..few.starts[i + 1] { x.set(i, few.places[t], few.values[t]) } }
+        for which in [Which.Missing, .All] {
+            let (full, thin) = (MissingIndicator { which }, MissingIndicator { which })
+            full.fit(x)?
+            thin.fit_sparse(few)?
+            assert full.places == thin.places && all_near(full.transform(x)?.data, thin.transform_sparse(few)?.to_dense().data)
+        }
+        let zero = MissingIndicator { missing: 0.0 }
+        assert (try zero.fit_sparse(few)) is .Err(_)
+    }
+}
+
+test "SimpleImputer learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few) = both_tables()
+        for k in 0..few.values.len() { if k % 4 == 1 { few.values[k] = std.f64.NAN } }
+        for i in 0..70 { for t in few.starts[i]..few.starts[i + 1] { x.set(i, few.places[t], few.values[t]) } }
+        for t in 0..few.places.len() { if few.places[t] == 5 { few.values[t] = std.f64.NAN } }
+        for i in 0..70 { x.set(i, 5, few.to_dense().at(i, 5)) }
+        for filling in [Filling.Mean, .Median, .MostFrequent, .Constant(2.5)] {
+            for marks in [Marks.Leave, .Append] {
+                let (full, thin) = (SimpleImputer { filling, marks }, SimpleImputer { filling, marks })
+                full.fit(x)?
+                thin.fit_sparse(few)?
+                assert all_near(full.values, thin.values) && all_near(full.transform(x)?.data, thin.transform_sparse(few)?.to_dense().data)
+            }
+        }
+        assert middle_with([-3.0, 2.0, 5.0], 1) == 1.0 && middle_with([-3.0, -2.0, 5.0], 2) == 0.0 && commonest_with([-1.0, -1.0], 2) == -1.0 && commonest_with([1.0, 1.0], 2) == 0.0
+    }
+}

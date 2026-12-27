@@ -1,0 +1,422 @@
+namespace sanguine.linear_model
+
+/// Three of four values are zero. The target depends on some of the columns, and every row has a weight.
+fn holey(rows: u64, cols: u64) -> (sanguine.Matrix, Vec<f64>, Vec<f64>) {
+    let r = sanguine.random.State.seeded(3)
+    let (chance, size, noise) = (r.units(rows * cols), r.units(rows * cols), r.units(rows))
+    let x = sanguine.Matrix { rows, cols, data: [if chance[k] < 0.25 { 2.0 * size[k] - 0.5 } else { 0.0 } for k in 0..rows * cols] }
+    let y = [noise[i] + x.at(i, 0) - 2.0 * x.at(i, 2) + 0.5 * x.at(i, 5) for i in 0..rows]
+    (x, y, [0.5 + v for v in r.units(rows)])
+}
+
+fn alike(a: [f64], b: [f64], room: f64) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if !((a[i] - b[i]).abs() <= room) { return false } }
+    true
+}
+
+test "ElasticNet learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            for intercept in [true, false] {
+                let m = ElasticNet { alpha: 0.02, tolerance: 1e-12, max_rounds: 100_000, fit_intercept: intercept }
+                let other = m.clone()
+                m.fit(x, y, w)?
+                other.fit(few, y, w)?
+                assert alike(m.coef, other.coef, 1e-8) && alike(m.predict(x)?, other.predict(few)?, 1e-8)
+            }
+        }
+    }
+}
+
+test "Lasso learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let m = Lasso { alpha: 0.02, tolerance: 1e-12, max_rounds: 100_000 }
+            let other = m.clone()
+            m.fit(x, y, w)?
+            other.fit(few, y, w)?
+            assert alike(m.coef, other.coef, 1e-8) && alike(m.predict(x)?, other.predict(few)?, 1e-8)
+        }
+    }
+}
+
+test "MultiTaskElasticNet learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let both = sanguine.Matrix { rows, cols: 2, data: [if k % 2 == 0 { y[k / 2] } else { x.at(k / 2, 1) - y[k / 2] } for k in 0..2 * rows] }
+            let m = MultiTaskElasticNet { alpha: 0.02, tolerance: 1e-12, max_rounds: 100_000 }
+            let other = m.clone()
+            m.fit(x, both)?
+            other.fit(few, both)?
+            assert alike(m.coef.data, other.coef.data, 1e-8) && alike(m.predict(x)?.data, other.predict(few)?.data, 1e-8)
+        }
+    }
+}
+
+test "MultiTaskLasso learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let both = sanguine.Matrix { rows, cols: 2, data: [if k % 2 == 0 { y[k / 2] } else { x.at(k / 2, 1) - y[k / 2] } for k in 0..2 * rows] }
+            let m = MultiTaskLasso { alpha: 0.02, tolerance: 1e-12, max_rounds: 100_000 }
+            let other = m.clone()
+            m.fit(x, both)?
+            other.fit(few, both)?
+            assert alike(m.coef.data, other.coef.data, 1e-8) && alike(m.predict(x)?.data, other.predict(few)?.data, 1e-8)
+        }
+    }
+}
+
+test "ElasticNetCV learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let plan = sanguine.model_selection.KFold { splits: 3 }.split(rows)?
+            let m = ElasticNetCV { path: PathOptions { count: 5, least: 0.05, tolerance: 1e-12, max_rounds: 100_000 } }
+            let other = m.clone()
+            m.fit(x, y, plan)?
+            other.fit(few, y, plan)?
+            assert alike(m.coef, other.coef, 1e-8) && alike(m.predict(x)?, other.predict(few)?, 1e-8)
+        }
+    }
+}
+
+test "LassoCV learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let plan = sanguine.model_selection.KFold { splits: 3 }.split(rows)?
+            let m = LassoCV { path: PathOptions { count: 5, least: 0.05, tolerance: 1e-12, max_rounds: 100_000 } }
+            let other = m.clone()
+            m.fit(x, y, plan)?
+            other.fit(few, y, plan)?
+            assert alike(m.coef, other.coef, 1e-8) && alike(m.predict(x)?, other.predict(few)?, 1e-8)
+        }
+    }
+}
+
+test "MultiTaskElasticNetCV learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let both = sanguine.Matrix { rows, cols: 2, data: [if k % 2 == 0 { y[k / 2] } else { x.at(k / 2, 1) - y[k / 2] } for k in 0..2 * rows] }
+            let plan = sanguine.model_selection.KFold { splits: 3 }.split(rows)?
+            let m = MultiTaskElasticNetCV { path: PathOptions { count: 5, least: 0.05, tolerance: 1e-12, max_rounds: 100_000 } }
+            let other = m.clone()
+            m.fit(x, both, plan)?
+            other.fit(few, both, plan)?
+            assert alike(m.coef.data, other.coef.data, 1e-8) && alike(m.predict(x)?.data, other.predict(few)?.data, 1e-8)
+        }
+    }
+}
+
+test "MultiTaskLassoCV learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let both = sanguine.Matrix { rows, cols: 2, data: [if k % 2 == 0 { y[k / 2] } else { x.at(k / 2, 1) - y[k / 2] } for k in 0..2 * rows] }
+            let plan = sanguine.model_selection.KFold { splits: 3 }.split(rows)?
+            let m = MultiTaskLassoCV { path: PathOptions { count: 5, least: 0.05, tolerance: 1e-12, max_rounds: 100_000 } }
+            let other = m.clone()
+            m.fit(x, both, plan)?
+            other.fit(few, both, plan)?
+            assert alike(m.coef.data, other.coef.data, 1e-8) && alike(m.predict(x)?.data, other.predict(few)?.data, 1e-8)
+        }
+    }
+}
+
+test "PoissonRegressor learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let y = [v.abs() + 0.1 for v in y]
+            let m = PoissonRegressor { alpha: 0.02, tolerance: 1e-11, max_rounds: 1000 }
+            let other = m.clone()
+            m.fit(x, y, w)?
+            other.fit(few, y, w)?
+            assert alike(m.coef, other.coef, 1e-8) && alike(m.predict(x)?, other.predict(few)?, 1e-8)
+        }
+    }
+}
+
+test "GammaRegressor learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let y = [v.abs() + 0.1 for v in y]
+            let m = GammaRegressor { alpha: 0.02, tolerance: 1e-11, max_rounds: 1000 }
+            let other = m.clone()
+            m.fit(x, y, w)?
+            other.fit(few, y, w)?
+            assert alike(m.coef, other.coef, 1e-8) && alike(m.predict(x)?, other.predict(few)?, 1e-8)
+        }
+    }
+}
+
+test "TweedieRegressor learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let y = [v.abs() + 0.1 for v in y]
+            let m = TweedieRegressor { alpha: 0.02, tolerance: 1e-11, max_rounds: 1000, power: 1.5 }
+            let other = m.clone()
+            m.fit(x, y, w)?
+            other.fit(few, y, w)?
+            assert alike(m.coef, other.coef, 1e-8) && alike(m.predict(x)?, other.predict(few)?, 1e-8)
+        }
+    }
+}
+
+test "LogisticRegression learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let y: Vec<f64> = [if v > 1.0 { 2.0 } else if v > 0.4 { 1.0 } else { 0.0 } for v in y]
+            let m = LogisticRegression { alpha: 0.5, tolerance: 1e-11, max_rounds: 1000 }
+            let other = m.clone()
+            m.fit(x, y, w)?
+            other.fit(few, y, w)?
+            assert alike(m.predict(x)?, other.predict(few)?, 0.0) && alike(m.predict_proba(x)?.data, other.predict_proba(few)?.data, 1e-8)
+        }
+    }
+}
+
+test "LogisticRegressionCV learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let y: Vec<f64> = [if v > 1.0 { 2.0 } else if v > 0.4 { 1.0 } else { 0.0 } for v in y]
+            let plan = sanguine.model_selection.KFold { splits: 3 }.split(rows)?
+            let m = LogisticRegressionCV { alphas: [0.1, 1.0, 10.0], tolerance: 1e-10, max_rounds: 1000 }
+            let other = m.clone()
+            m.fit(x, y, w, plan)?
+            other.fit(few, y, w, plan)?
+            assert alike(m.predict(x)?, other.predict(few)?, 0.0) && alike(m.predict_proba(x)?.data, other.predict_proba(few)?.data, 1e-7)
+        }
+    }
+}
+
+test "LinearRegression learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let m = LinearRegression { tolerance: 1e-13 }
+            let other = m.clone()
+            m.fit(x, y, w)?
+            other.fit(few, y, w)?
+            assert alike(m.predict(x)?, other.predict(few)?, 1e-7) && alike(m.coef, other.coef, 1e-6)
+        }
+    }
+}
+
+test "Ridge learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let m = Ridge { alpha: 0.3, tolerance: 1e-13 }
+            let other = m.clone()
+            m.fit(x, y, w)?
+            other.fit(few, y, w)?
+            assert alike(m.coef, other.coef, 1e-8) && alike(m.predict(x)?, other.predict(few)?, 1e-8)
+        }
+    }
+}
+
+test "RidgeClassifier learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let y: Vec<f64> = [if v > 1.0 { 2.0 } else if v > 0.4 { 1.0 } else { 0.0 } for v in y]
+            let m = RidgeClassifier { alpha: 0.3, tolerance: 1e-13 }
+            let other = m.clone()
+            m.fit(x, y, w)?
+            other.fit(few, y, w)?
+            assert alike(m.predict(x)?, other.predict(few)?, 0.0) && alike(m.coef.data, other.coef.data, 1e-7)
+        }
+    }
+}
+
+test "RidgeCV learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let m = RidgeCV { alphas: [0.1, 1.0, 10.0] }
+            let other = m.clone()
+            m.fit(x, y, w)?
+            other.fit(few, y, w)?
+            assert alike(m.coef, other.coef, 1e-8) && alike(m.errors, other.errors, 1e-8) && m.alpha == other.alpha
+        }
+    }
+}
+
+test "RidgeClassifierCV learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let y: Vec<f64> = [if v > 1.0 { 2.0 } else if v > 0.4 { 1.0 } else { 0.0 } for v in y]
+            let m = RidgeClassifierCV { alphas: [0.1, 1.0, 10.0] }
+            let other = m.clone()
+            m.fit(x, y, w)?
+            other.fit(few, y, w)?
+            assert alike(m.predict(x)?, other.predict(few)?, 0.0) && alike(m.errors, other.errors, 1e-8)
+        }
+    }
+}
+
+test "SGDRegressor learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let m = SGDRegressor { fit_intercept: false }
+            let other = m.clone()
+            m.fit(x, y, w)?
+            other.fit(few, y, w)?
+            assert alike(m.coef, other.coef, 1e-9)
+        }
+    }
+}
+
+test "SGDClassifier learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let y: Vec<f64> = [if v > 1.0 { 2.0 } else if v > 0.4 { 1.0 } else { 0.0 } for v in y]
+            let m = SGDClassifier { fit_intercept: false }
+            let other = m.clone()
+            m.fit(x, y, w)?
+            other.fit(few, y, w)?
+            assert alike(m.predict(x)?, other.predict(few)?, 0.0) && alike(m.coef.data, other.coef.data, 1e-9)
+        }
+    }
+}
+
+test "Perceptron learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let y: Vec<f64> = [if v > 1.0 { 2.0 } else if v > 0.4 { 1.0 } else { 0.0 } for v in y]
+            let m = Perceptron { fit_intercept: false }
+            let other = m.clone()
+            m.fit(x, y, w)?
+            other.fit(few, y, w)?
+            assert alike(m.predict(x)?, other.predict(few)?, 0.0) && alike(m.model.coef.data, other.model.coef.data, 1e-9)
+        }
+    }
+}
+
+test "SGDOneClassSVM learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let m = SGDOneClassSVM { fit_intercept: false }
+            let other = m.clone()
+            m.fit(x, w)?
+            other.fit(few, w)?
+            assert y.len() == x.rows && alike(m.coef, other.coef, 1e-9)
+        }
+    }
+}
+
+test "HuberRegressor learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let m = HuberRegressor { alpha: 20.0, tolerance: 1e-10 }
+            let other = m.clone()
+            m.fit(x, y, w)?
+            other.fit(few, y, w)?
+            assert alike(m.coef, other.coef, 1e-8) && alike(m.predict(x)?, other.predict(few)?, 1e-8)
+        }
+    }
+}
+
+test "QuantileRegressor learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let m = QuantileRegressor { quantile: 0.4, alpha: 0.02 }
+            let other = m.clone()
+            m.fit(x, y, w)?
+            other.fit(few, y, w)?
+            assert alike(m.predict(x)?, other.predict(few)?, 1e-6)
+        }
+    }
+}
+
+test "RANSACRegressor learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let m = RANSACRegressor { sample: 10 }
+            let other = m.clone()
+            m.fit(x, y, [])?
+            other.fit(few, y, [])?
+            assert m.inliers == other.inliers && alike(m.predict(x)?, other.predict(few)?, 1e-5)
+        }
+    }
+}
+
+test "ridge_regression learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let r = sanguine.random.State.seeded(3)
+        let x = sanguine.Matrix { rows: 60, cols: 6, data: [if v.abs() > 0.8 { v } else { 0.0 } for v in r.normals(360)] }
+        let few = sanguine.Sparse.from_dense(x)
+        let y = [2.0 * x.at(i, 0) - x.at(i, 4) + (i % 5).to_f64() for i in 0u64..60]
+        let (full, thin) = (ridge_regression(x, y, 0.5, [])?, ridge_regression(few, y, 0.5, [])?)
+        assert full.len() == thin.len() && !full.is_empty()
+        for k in 0..full.len() { assert (full[k] - thin[k]).abs() <= 1e-9 }
+    }
+}
+
+test "enet_path learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let r = sanguine.random.State.seeded(3)
+        let x = sanguine.Matrix { rows: 60, cols: 6, data: [if v.abs() > 0.8 { v } else { 0.0 } for v in r.normals(360)] }
+        let few = sanguine.Sparse.from_dense(x)
+        let y = [2.0 * x.at(i, 0) - x.at(i, 4) + (i % 5).to_f64() for i in 0u64..60]
+        let (full, thin) = (enet_path(x, y, 0.5, PathOptions { tolerance: 1e-10, max_rounds: 10_000 })?.coefs.data.clone(), enet_path(few, y, 0.5, PathOptions { tolerance: 1e-10, max_rounds: 10_000 })?.coefs.data.clone())
+        assert full.len() == thin.len() && !full.is_empty()
+        for k in 0..full.len() { assert (full[k] - thin[k]).abs() <= 1e-6 }
+    }
+}
+
+test "lasso_path learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let r = sanguine.random.State.seeded(3)
+        let x = sanguine.Matrix { rows: 60, cols: 6, data: [if v.abs() > 0.8 { v } else { 0.0 } for v in r.normals(360)] }
+        let few = sanguine.Sparse.from_dense(x)
+        let y = [2.0 * x.at(i, 0) - x.at(i, 4) + (i % 5).to_f64() for i in 0u64..60]
+        let (full, thin) = (lasso_path(x, y, PathOptions { tolerance: 1e-10, max_rounds: 10_000 })?.coefs.data.clone(), lasso_path(few, y, PathOptions { tolerance: 1e-10, max_rounds: 10_000 })?.coefs.data.clone())
+        assert full.len() == thin.len() && !full.is_empty()
+        for k in 0..full.len() { assert (full[k] - thin[k]).abs() <= 1e-6 }
+    }
+}

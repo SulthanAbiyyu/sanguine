@@ -120,3 +120,12 @@ test "train_test_split matches scikit-learn" {
     let ordered = train_test_split(x, Y, .Rest, .Count(2), .InOrder)?
     assert ordered.x_test.data == [10.0, 11.0] && ordered.x_train.rows == 10
 }
+
+test "train_test_split learns the same from a sparse table" {
+    let r = sanguine.random.State.seeded(3)
+    let x = sanguine.Matrix { rows: 60, cols: 6, data: [if v.abs() > 0.8 { v } else { 0.0 } for v in r.normals(360)] }
+    let few = sanguine.Sparse.from_dense(x)
+    let (full, thin) = ([v for v in train_test_split(x, [0.0f64; 60], .Rest, .Rest, .Shuffled(0))?.x_test.data], [v for v in train_test_split(few, [0.0f64; 60], .Rest, .Rest, .Shuffled(0))?.x_test.to_dense().data])
+    assert full.len() == thin.len() && !full.is_empty()
+    for k in 0..full.len() { assert (full[k] - thin[k]).abs() <= 0.0 }
+}

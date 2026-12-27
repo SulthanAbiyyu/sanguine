@@ -18,44 +18,41 @@ pub struct TruncatedSVD {
 }
 
 /// Learns the vectors and returns how far each row lies along them.
-pub fn TruncatedSVD.fit_transform(mut m: TruncatedSVD, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
-    if x.rows == 0 || x.cols == 0 { fail .Empty }
-    x.check_finite()?
-    if m.count == 0 || m.count > std.num.min(x.rows, x.cols) { fail .InvalidParameter { name: "count" } }
-    let parts = if m.exact { sanguine.linalg.svd_blocked(x)? } else { sanguine.utils.randomized_svd_in(x, m.count, m.rounds, m.seed)? }
+pub fn TruncatedSVD.fit_transform<X: sanguine.Table>(mut m: TruncatedSVD, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if x.height() == 0 || x.width() == 0 { fail .Empty }
+    x.check()?
+    if m.count == 0 || m.count > std.num.min(x.height(), x.width()) { fail .InvalidParameter { name: "count" } }
+    let parts = if m.exact { exact_parts(x, m.count)? } else { sanguine.utils.randomized_svd_in(x, m.count, m.rounds, m.seed)? }
     m.components = parts.vt.select_rows([k for k in 0..m.count])
     point(mut m.components)
     m.singular = parts.s[..m.count].to_vec()
     let out = m.transform(x)?
-    m.variance = spreads(out)
-    let total = sanguine.kernel.sum(spreads(x))
+    m.variance = sanguine.column_moments(out).1.clone()
+    let total = sanguine.kernel.sum(sanguine.column_moments(x).1)
     m.shares = [v / total for v in m.variance]
     out
 }
 
-/// The variance of each column.
-priv fn spreads(x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } {
-    let mean = sanguine.moments.means(x)
-    let size: u64 = 2048
-    let parts = std.tasks.par_map([b for b in 0..(x.rows + size - 1) / size]) { b =>
-        let sum: Vec<f64> = Vec.filled(x.cols, 0.0)
-        for i in b * size..std.num.min((b + 1) * size, x.rows) {
-            let row = x.row(i)
-            for j in 0..x.cols { sum[j] += (row[j] - mean[j]) * (row[j] - mean[j]) }
-        }
-        sum
-    }
-    let out: Vec<f64> = Vec.filled(x.cols, 0.0)
-    for part in parts { sanguine.kernel.add_scaled(mut out, 1.0 / x.rows.to_f64(), part) }
-    out
+/// At least the `count` largest singular values and their right vectors, to the last digits.
+priv fn exact_parts<X: sanguine.Table>(x: X, count: u64) -> sanguine.linalg.Svd needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (n, p) = (x.height(), x.width())
+    if x.full() || std.num.min(n, p) < 64 || 4 * count > std.num.min(n, p) { return sanguine.linalg.svd_blocked(sanguine.with_zeros(x))? }
+    let back = x.flipped(Vec.filled<f64>(n, 1.0))
+    let found = sanguine.linalg.largest_by(p, count, 1e-12) { v =>
+        let (ahead, out): (Vec<f64>, Vec<f64>) = (Vec.filled(n, 0.0), Vec.filled(p, 0.0))
+        sanguine.thin_product(x, v, 1, mut ahead)
+        sanguine.thin_product(back, ahead, 1, mut out)
+        out
+    }?
+    sanguine.linalg.Svd { u: sanguine.Matrix.zeros(0, 0), s: [std.f64.max(v, 0.0).sqrt() for v in found.values], vt: found.vectors.clone() }
 }
 
-pub fn TruncatedSVD.transform(m: TruncatedSVD, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn TruncatedSVD.transform<X: sanguine.Table>(m: TruncatedSVD, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     if m.components.rows == 0 { fail .NotFitted }
-    if x.cols != m.components.cols { fail .Shape { expected: m.components.cols, actual: x.cols } }
-    x.check_finite()?
-    let out = sanguine.Matrix.zeros(x.rows, m.count)
-    sanguine.linalg.Products.multiply(x.rows, x.cols, m.count, x.data, .AsStored, m.components.data, .Flipped, mut out.data)
+    if x.width() != m.components.cols { fail .Shape { expected: m.components.cols, actual: x.width() } }
+    x.check()?
+    let out = sanguine.Matrix.zeros(x.height(), m.count)
+    sanguine.product(x, .None, false, m.components.transpose().data, m.count, mut out.data)
     out
 }
 

@@ -24,12 +24,12 @@ pub struct AffinityPropagation {
 }
 
 /// Uses the negative squared distance as the similarity.
-pub fn AffinityPropagation.fit(mut m: AffinityPropagation, x: sanguine.Matrix) needs { std.tasks.Tasks } fails { sanguine.Error } {
-    if x.rows == 0 || x.cols == 0 { fail .Empty }
+pub fn AffinityPropagation.fit<X: sanguine.Table>(mut m: AffinityPropagation, x: X) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if x.height() == 0 || x.width() == 0 { fail .Empty }
     let s = sanguine.metrics.pairwise_distances(x, x, .SquaredEuclidean)?
     for v in mut s.data { v = -v }
     m.fit_similarities(s)?
-    m.centers = x.select_rows(m.chosen)
+    m.centers = sanguine.with_zeros(x.pick_rows(m.chosen))
 }
 
 /// Rows of messages handled together.
@@ -222,8 +222,8 @@ priv fn AffinityPropagation.choose(mut m: AffinityPropagation, s: [f64], ready: 
 }
 
 /// The cluster of the closest chosen row. Needs `fit`, because similarities say nothing about new rows.
-pub fn AffinityPropagation.predict(m: AffinityPropagation, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
-    if !m.labels.is_empty() && m.chosen.is_empty() { return Vec.filled(x.rows, -1.0) }
+pub fn AffinityPropagation.predict<X: sanguine.Table>(m: AffinityPropagation, x: X) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if !m.labels.is_empty() && m.chosen.is_empty() { return Vec.filled(x.height(), -1.0) }
     closest(x, m.centers)?
 }
 

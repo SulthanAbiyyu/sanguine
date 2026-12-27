@@ -159,25 +159,27 @@ priv fn Birch.split(mut m: Birch, at: u64, cols: u64) -> u64 {
     m.nodes.len() - 1
 }
 
-pub fn Birch.fit(mut m: Birch, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+pub fn Birch.fit<X: sanguine.Table>(mut m: Birch, x: X) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     m.nodes = []
     m.partial_fit(x)?
 }
 
 /// Adds more rows to the tree.
-pub fn Birch.partial_fit(mut m: Birch, x: sanguine.Matrix) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+pub fn Birch.partial_fit<X: sanguine.Table>(mut m: Birch, x: X) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     if !(m.threshold > 0.0) { fail .InvalidParameter { name: "threshold" } }
     if m.width < 2 { fail .InvalidParameter { name: "width" } }
-    if x.rows == 0 || x.cols == 0 { fail .Empty }
-    x.check_finite()?
-    let p = x.cols
+    if x.height() == 0 || x.width() == 0 { fail .Empty }
+    x.check()?
+    let p = x.width()
     if m.nodes.is_empty() {
         m.nodes.push(Knot.new(m.width, p, true))
         m.root = 0
     } else if m.centers.cols != p { fail .Shape { expected: m.centers.cols, actual: p } }
     let far: Vec<f64> = Vec.filled((m.width + 1 + 3) & ~3, 0.0)
-    for i in 0..x.rows {
-        if !m.insert(m.root, x.row(i), sanguine.kernel.dot(x.row(i), x.row(i)), mut far) { continue }
+    for i in 0..x.height() {
+        let own = if x.full() { [] } else { sanguine.whole_row(x, i) }
+        let (row, few) = (if x.full() { x.values_at(i) } else { own[..] }, x.values_at(i))
+        if !m.insert(m.root, row, sanguine.kernel.dot(few, few), mut far) { continue }
         let (left, right) = (m.root, m.split(m.root, p))
         let top = Knot.new(m.width, p, false)
         for side in [left, right] {
@@ -212,10 +214,10 @@ pub fn Birch.regroup(mut m: Birch) needs { std.tasks.Tasks } fails { sanguine.Er
 }
 
 /// The cluster of the closest small one.
-pub fn Birch.predict(m: Birch, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { [m.center_labels[c.to_u64()] for c in closest(x, m.centers)?] }
+pub fn Birch.predict<X: sanguine.Table>(m: Birch, x: X) -> Vec<f64> needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { [m.center_labels[c.to_u64()] for c in closest(x, m.centers)?] }
 
 /// The distance of each row to each small cluster.
-pub fn Birch.transform(m: Birch, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn Birch.transform<X: sanguine.Table>(m: Birch, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     if m.centers.rows == 0 { fail .NotFitted }
     sanguine.metrics.euclidean_distances(x, m.centers)?
 }

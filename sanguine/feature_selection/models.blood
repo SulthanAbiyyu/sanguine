@@ -48,10 +48,10 @@ pub struct SelectFromModel {
 }
 
 /// `fit` trains a model, and `weigh` gives its weights, with a row per output and a column per column of `x`.
-pub fn SelectFromModel.search<M, E>(m: SelectFromModel, x: sanguine.Matrix, y: [f64], fit: (sanguine.Matrix, Vec<f64>) -> M fails E, weigh: M -> sanguine.Matrix) -> Selected<M> fails { sanguine.Error, E } {
-    let model = fit(x.clone(), y.to_vec())?
+pub fn SelectFromModel.search<X: sanguine.Table, M, E>(m: SelectFromModel, x: X, y: [f64], fit: (X, Vec<f64>) -> M fails E, weigh: M -> sanguine.Matrix) -> Selected<M> fails { sanguine.Error, E } {
+    let model = fit(x, y.to_vec())?
     let selection = m.choose(weigh(model))?
-    if selection.kept.len() != x.cols { fail sanguine.Error.Shape { expected: x.cols, actual: selection.kept.len() } }
+    if selection.kept.len() != x.width() { fail sanguine.Error.Shape { expected: x.width(), actual: selection.kept.len() } }
     let ranking = [if k { 1u64 } else { 2 } for k in selection.kept]
     Selected { model, selection, ranking }
 }
@@ -110,13 +110,13 @@ priv fn weed(weights: sanguine.Matrix, places: [u64], count: u64, mut kept: [boo
 }
 
 /// `fit` trains a model, and `weigh` gives its weights, with a row per output and a column per column.
-pub fn RFE.search<M, E>(m: RFE, x: sanguine.Matrix, y: [f64], fit: (sanguine.Matrix, Vec<f64>) -> M fails E, weigh: M -> sanguine.Matrix) -> Selected<M> fails { sanguine.Error, E } {
-    sanguine.check_paired(x.rows, y.len())?
-    let (keep, step) = m.sizes(x.cols)?
-    let (selection, ranking): (SelectorMixin, Vec<u64>) = (SelectorMixin { kept: Vec.filled(x.cols, true) }, Vec.filled(x.cols, 1))
+pub fn RFE.search<X: sanguine.Table, M, E>(m: RFE, x: X, y: [f64], fit: (X, Vec<f64>) -> M fails E, weigh: M -> sanguine.Matrix) -> Selected<M> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.height(), y.len())?
+    let (keep, step) = m.sizes(x.width())?
+    let (selection, ranking): (SelectorMixin, Vec<u64>) = (SelectorMixin { kept: Vec.filled(x.width(), true) }, Vec.filled(x.width(), 1))
     while true {
         let places = selection.places()
-        let model = fit(x.select_columns(places), y.to_vec())?
+        let model = fit(x.pick_columns(places), y.to_vec())?
         if places.len() <= keep { return Selected { model, selection, ranking } }
         weed(weigh(model), places, std.num.min(step, places.len() - keep), mut selection.kept, mut ranking)?
     }
@@ -142,20 +142,20 @@ pub struct Weeded<M> {
 }
 
 /// `score` says how good a model is on rows it has not seen. Higher is better.
-pub fn RFECV.search<M, E>(m: RFECV, x: sanguine.Matrix, y: [f64], plan: sanguine.model_selection.Plan, fit: (sanguine.Matrix, Vec<f64>) -> M fails E, weigh: M -> sanguine.Matrix, score: (M, sanguine.Matrix, Vec<f64>) -> f64 fails E) -> Weeded<M> fails { sanguine.Error, E } {
-    sanguine.check_paired(x.rows, y.len())?
-    let (keep, step) = RFE { keep: .Count(std.num.min(m.least, x.cols)), step: m.step }.sizes(x.cols)?
-    let counts: Vec<u64> = [x.cols]
+pub fn RFECV.search<X: sanguine.Table, M, E>(m: RFECV, x: X, y: [f64], plan: sanguine.model_selection.Plan, fit: (X, Vec<f64>) -> M fails E, weigh: M -> sanguine.Matrix, score: (M, X, Vec<f64>) -> f64 fails E) -> Weeded<M> fails { sanguine.Error, E } {
+    sanguine.check_paired(x.height(), y.len())?
+    let (keep, step) = RFE { keep: .Count(std.num.min(m.least, x.width())), step: m.step }.sizes(x.width())?
+    let counts: Vec<u64> = [x.width()]
     while counts[counts.len() - 1] > keep { counts.push(counts[counts.len() - 1] - std.num.min(step, counts[counts.len() - 1] - keep)) }
     let scores = sanguine.Matrix.zeros(plan.len(), counts.len())
     for k in 0..plan.len() {
         let rows = plan.at(k)
         let (seen, held) = (rows.train.take(x), rows.held.take(x))
-        let (kept, ranking): (Vec<bool>, Vec<u64>) = (Vec.filled(x.cols, true), Vec.filled(x.cols, 1))
+        let (kept, ranking): (Vec<bool>, Vec<u64>) = (Vec.filled(x.width(), true), Vec.filled(x.width(), 1))
         for t in 0..counts.len() {
-            let places = [j for j in 0..x.cols if kept[j]]
-            let model = fit(seen.select_columns(places), rows.train.pick(y))?
-            scores.set(k, counts.len() - 1 - t, score(model, held.select_columns(places), rows.held.pick(y))?)
+            let places = [j for j in 0..x.width() if kept[j]]
+            let model = fit(seen.pick_columns(places), rows.train.pick(y))?
+            scores.set(k, counts.len() - 1 - t, score(model, held.pick_columns(places), rows.held.pick(y))?)
             if t + 1 < counts.len() { weed(weigh(model), places, places.len() - counts[t + 1], mut kept, mut ranking)? }
         }
     }
@@ -163,7 +163,7 @@ pub fn RFECV.search<M, E>(m: RFECV, x: sanguine.Matrix, y: [f64], plan: sanguine
     let best: u64 = 0
     let totals = [sanguine.kernel.sum(scores.column(t)) for t in 0..counts.len()]
     for t in 1..totals.len() { if totals[t] > totals[best] { best = t } }
-    Weeded { best: RFE { keep: .Count(counts[best]), step: m.step }.search<M, E>(x, y, fit, weigh)?, counts, scores }
+    Weeded { best: RFE { keep: .Count(counts[best]), step: m.step }.search<X, M, E>(x, y, fit, weigh)?, counts, scores }
 }
 
 /// Where a sequential search begins.
@@ -191,8 +191,8 @@ pub struct SequentialFeatureSelector {
 }
 
 /// `rate` gives the mean score of a model with only some of the columns, for example from `cross_val_score`.
-pub fn SequentialFeatureSelector.search<E>(m: SequentialFeatureSelector, x: sanguine.Matrix, rate: sanguine.Matrix -> f64 fails E) -> SelectorMixin fails { sanguine.Error, E } {
-    let p = x.cols
+pub fn SequentialFeatureSelector.search<X: sanguine.Table, E>(m: SequentialFeatureSelector, x: X, rate: X -> f64 fails E) -> SelectorMixin fails { sanguine.Error, E } {
+    let p = x.width()
     if p < 2 { fail sanguine.Error.Empty }
     let forward = m.direction == .Forward
     let (steps, gain) = match m.until {
@@ -212,7 +212,7 @@ pub fn SequentialFeatureSelector.search<E>(m: SequentialFeatureSelector, x: sang
         for j in 0..p {
             if kept[j] == forward { continue }
             kept[j] = forward
-            let own = rate(x.select_columns([c for c in 0..p if kept[c]]))?
+            let own = rate(x.pick_columns([c for c in 0..p if kept[c]]))?
             kept[j] = !forward
             if best.is_none() || own > score {
                 best = .Some(j)

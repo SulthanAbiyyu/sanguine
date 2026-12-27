@@ -49,6 +49,33 @@ impl<A: sanguine.Transformer, B: sanguine.Transformer> sanguine.Transformer for 
     }
 }
 
+impl<A: sanguine.SparseTransformer, B: sanguine.SparseTransformer> sanguine.SparseTransformer for ColumnTransformer<A, B> {
+    fn fit_sparse(mut m: Self, x: sanguine.Sparse) fails { sanguine.Error } {
+        for j in m.first_columns {
+            if j >= x.cols { fail .InvalidParameter { name: "first_columns" } }
+        }
+        for j in m.second_columns {
+            if j >= x.cols { fail .InvalidParameter { name: "second_columns" } }
+        }
+        m.first.fit_sparse(x.pick_columns(m.first_columns))?
+        m.second.fit_sparse(x.pick_columns(m.second_columns))?
+        m.width = x.cols
+    }
+
+    fn transform_sparse(m: Self, x: sanguine.Sparse) -> sanguine.Sparse fails { sanguine.Error } {
+        if m.width == 0 { fail .NotFitted }
+        if x.cols != m.width { fail .Shape { expected: m.width, actual: x.cols } }
+        let parts: Vec<sanguine.Sparse> = [m.first.transform_sparse(x.pick_columns(m.first_columns))?, m.second.transform_sparse(x.pick_columns(m.second_columns))?]
+        if m.rest == .Keep {
+            let taken = Vec.filled(x.cols, false)
+            for j in m.first_columns { taken[j] = true }
+            for j in m.second_columns { taken[j] = true }
+            parts.push(x.pick_columns([j for j in 0..x.cols if !taken[j]]))
+        }
+        sanguine.pipeline.beside_sparse(parts)?
+    }
+}
+
 /// sklearn: compose.make_column_transformer
 pub fn ColumnTransformer.new<A: sanguine.Transformer, B: sanguine.Transformer>(move first: A, move first_columns: Vec<u64>, move second: B, move second_columns: Vec<u64>) -> ColumnTransformer<A, B> {
     ColumnTransformer { first, first_columns, second, second_columns }
@@ -63,11 +90,11 @@ pub struct TransformedTargetRegressor<M> {
 }
 
 /// Fits a model to `forward` of every target. `inverse` must undo `forward`.
-pub fn TransformedTargetRegressor.fit<M, E>(forward: fn(f64) -> f64, inverse: fn(f64) -> f64, x: sanguine.Matrix, y: [f64], fit: (sanguine.Matrix, Vec<f64>) -> M fails E) -> TransformedTargetRegressor<M> fails E {
+pub fn TransformedTargetRegressor.fit<X: sanguine.Table, M, E>(forward: fn(f64) -> f64, inverse: fn(f64) -> f64, x: X, y: [f64], fit: (X, Vec<f64>) -> M fails E) -> TransformedTargetRegressor<M> fails E {
     TransformedTargetRegressor { model: fit(x, [forward(v) for v in y])?, inverse }
 }
 
-pub fn TransformedTargetRegressor.predict<M, E>(m: TransformedTargetRegressor<M>, x: sanguine.Matrix, predict: (M, sanguine.Matrix) -> Vec<f64> fails E) -> Vec<f64> fails E {
+pub fn TransformedTargetRegressor.predict<X: sanguine.Table, M, E>(m: TransformedTargetRegressor<M>, x: X, predict: (M, X) -> Vec<f64> fails E) -> Vec<f64> fails E {
     let inverse = m.inverse
     [inverse(v) for v in predict(m.model, x)?]
 }

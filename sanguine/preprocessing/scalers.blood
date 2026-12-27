@@ -1,6 +1,23 @@
 /// Puts columns on comparable scales. NaN means missing: `fit` skips it and `transform` keeps it.
 namespace sanguine.preprocessing
 
+/// `check_table` for sparse tables.
+priv fn check_thin(x: sanguine.Sparse, cols: u64) fails { sanguine.Error } {
+    if x.cols != cols { fail .Shape { expected: cols, actual: x.cols } }
+    let checked = try x.check()
+    if checked is .Ok(_) { return }
+    // Missing values are fine, but the other checks came before the values.
+    if checked is .Err(e) { if !(e is .NonFinite) { fail e.clone() } }
+    for v in x.values { if v.is_infinite() { fail .NonFinite } }
+}
+
+/// Every column divided by its number.
+priv fn divided_thin(x: sanguine.Sparse, by: [f64]) -> sanguine.Sparse {
+    let values = Vec.with_capacity<f64>(x.values.len())
+    for k in 0..x.values.len() { values.push(x.values[k] / by[x.places[k]]) }
+    sanguine.Sparse { rows: x.rows, cols: x.cols, starts: x.starts.clone(), places: x.places.clone(), values }
+}
+
 /// Fails when `x` is empty, holds an infinity, or does not have `cols` columns.
 priv fn check_table(x: sanguine.Matrix, cols: u64) fails { sanguine.Error } {
     if x.rows == 0 || x.cols == 0 { fail .Empty }
@@ -115,6 +132,13 @@ pub fn StandardScaler.partial_fit(mut m: StandardScaler, x: sanguine.Matrix, wei
             }
         }
     }
+    m.absorb(count, mean, spread, drift)
+}
+
+/// Adds what is known about more rows: per column the weight of the values, their mean, and the sums of the
+/// squared gaps to it and of the gaps themselves.
+priv fn StandardScaler.absorb(mut m: StandardScaler, count: [f64], mean: [f64], spread: [f64], drift: [f64]) {
+    let cols = count.len()
     if m.mean.is_empty() {
         m.mean = Vec.filled(cols, 0.0)
         m.variance = Vec.filled(cols, 0.0)
@@ -134,6 +158,58 @@ pub fn StandardScaler.partial_fit(mut m: StandardScaler, x: sanguine.Matrix, wei
         let rounding = total * m.mean[j] * std.f64.EPSILON
         let constant = m.variance[j] <= total * std.f64.EPSILON * m.variance[j] + rounding * rounding
         m.scale[j] = if constant || !m.with_std { 1.0 } else { m.variance[j].sqrt() }
+    }
+}
+
+/// `partial_fit` for sparse tables.
+pub fn StandardScaler.partial_fit_sparse(mut m: StandardScaler, x: sanguine.Sparse, weights: [f64]) fails { sanguine.Error } {
+    if m.with_mean { fail .InvalidParameter { name: "with_mean" } }
+    check_thin(x, if m.mean.is_empty() { x.cols } else { m.mean.len() })?
+    if !weights.is_empty() { sanguine.check_paired(x.rows, weights.len())? }
+    let cols = x.cols
+    let (count, mean): (Vec<f64>, Vec<f64>) = (Vec.filled(cols, sanguine.kernel.total_weight(x.rows, weights)), Vec.filled(cols, 0.0))
+    let stored: Vec<f64> = Vec.filled(cols, 0.0)
+    for i in 0..x.rows {
+        let w = if weights.is_empty() { 1.0 } else { weights[i] }
+        for k in x.starts[i]..x.starts[i + 1] {
+            let (j, v) = (x.places[k], x.values[k])
+            if v.is_nan() {
+                count[j] -= w
+                continue
+            }
+            stored[j] += w
+            mean[j] += w * v
+        }
+    }
+    for j in 0..cols { mean[j] = if count[j] == 0.0 { 0.0 } else { mean[j] / count[j] } }
+    // The zeros all have the same gap.
+    let drift = [-(count[j] - stored[j]) * mean[j] for j in 0..cols]
+    let spread = [(count[j] - stored[j]) * mean[j] * mean[j] for j in 0..cols]
+    for i in 0..x.rows {
+        let w = if weights.is_empty() { 1.0 } else { weights[i] }
+        for k in x.starts[i]..x.starts[i + 1] {
+            let (j, v) = (x.places[k], x.values[k])
+            if v.is_nan() { continue }
+            let gap = v - mean[j]
+            drift[j] += w * gap
+            spread[j] += w * gap * gap
+        }
+    }
+    m.absorb(count, mean, spread, drift)
+}
+
+/// Only without `with_mean`, which would turn zeros into other values.
+impl sanguine.SparseTransformer for StandardScaler {
+    fn fit_sparse(mut m: Self, x: sanguine.Sparse) fails { sanguine.Error } {
+        m.mean = []
+        m.partial_fit_sparse(x, [])?
+    }
+
+    fn transform_sparse(m: Self, x: sanguine.Sparse) -> sanguine.Sparse fails { sanguine.Error } {
+        if m.with_mean { fail .InvalidParameter { name: "with_mean" } }
+        if m.mean.is_empty() { fail .NotFitted }
+        check_thin(x, m.mean.len())?
+        divided_thin(x, m.scale)
     }
 }
 
@@ -302,6 +378,31 @@ impl sanguine.Transformer for MaxAbsScaler {
     }
 }
 
+/// `partial_fit` for sparse tables.
+pub fn MaxAbsScaler.partial_fit_sparse(mut m: MaxAbsScaler, x: sanguine.Sparse) fails { sanguine.Error } {
+    check_thin(x, if m.max_abs.is_empty() { x.cols } else { m.max_abs.len() })?
+    if m.max_abs.is_empty() { m.max_abs = Vec.filled(x.cols, 0.0) }
+    for k in 0..x.values.len() {
+        let (j, v) = (x.places[k], x.values[k].abs())
+        m.max_abs[j] = if v > m.max_abs[j] { v } else { m.max_abs[j] }
+    }
+}
+
+impl sanguine.SparseTransformer for MaxAbsScaler {
+    fn fit_sparse(mut m: Self, x: sanguine.Sparse) fails { sanguine.Error } {
+        m.max_abs = []
+        m.partial_fit_sparse(x)?
+    }
+
+    fn transform_sparse(m: Self, x: sanguine.Sparse) -> sanguine.Sparse fails { sanguine.Error } {
+        if m.max_abs.is_empty() { fail .NotFitted }
+        check_thin(x, m.max_abs.len())?
+        let out = divided_thin(x, [usable(v) for v in m.max_abs])
+        if m.clip { clip(mut out.values, -1.0, 1.0) }
+        out
+    }
+}
+
 /// Undoes `transform`, except for values it clipped.
 pub fn MaxAbsScaler.inverse_transform(m: MaxAbsScaler, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
     if m.max_abs.is_empty() { fail .NotFitted }
@@ -371,6 +472,50 @@ impl sanguine.Transformer for RobustScaler {
     }
 }
 
+/// Value `k` in order, of `sorted` and as many zeros as `zeros`. `below` of the sorted values are negative.
+priv fn with_zeros(sorted: [f64], below: u64, zeros: u64, k: u64) -> f64 { if k < below { sorted[k] } else if k < below + zeros { 0.0 } else { sorted[k - zeros] } }
+
+/// Only without `with_centering`, which would turn zeros into other values.
+impl sanguine.SparseTransformer for RobustScaler {
+    fn fit_sparse(mut m: Self, x: sanguine.Sparse) fails { sanguine.Error } {
+        if !(0.0 <= m.low && m.low <= m.high && m.high <= 1.0) { fail .InvalidParameter { name: "low" } }
+        if m.with_centering { fail .InvalidParameter { name: "with_centering" } }
+        check_thin(x, x.cols)?
+        m.center = Vec.filled(x.cols, 0.0)
+        m.scale = []
+        let turned = x.transpose()
+        for j in 0..x.cols {
+            let sorted = [v for v in turned.row_values(j) if !v.is_nan()]
+            let zeros = x.rows - turned.row_values(j).len()
+            let count = sorted.len() + zeros
+            if count == 0 || !m.with_scaling {
+                m.scale.push(if count == 0 { std.f64.NAN } else { 1.0 })
+                continue
+            }
+            std.slice.sort_f64(mut sorted)
+            let below: u64 = 0
+            for v in sorted { if v < 0.0 { below += 1 } }
+            let ends: Vec<f64> = []
+            for fraction in [m.low, m.high] {
+                let place = fraction * (count - 1).to_f64()
+                let at = std.num.min(place.floor().to_u64(), count - 1)
+                let share = place - at.to_f64()
+                let low = with_zeros(sorted, below, zeros, at)
+                let high = with_zeros(sorted, below, zeros, std.num.min(at + 1, count - 1))
+                ends.push(if share >= 0.5 { high - (high - low) * (1.0 - share) } else { low + (high - low) * share })
+            }
+            m.scale.push(usable(ends[1] - ends[0]))
+        }
+    }
+
+    fn transform_sparse(m: Self, x: sanguine.Sparse) -> sanguine.Sparse fails { sanguine.Error } {
+        if m.with_centering { fail .InvalidParameter { name: "with_centering" } }
+        if m.scale.is_empty() { fail .NotFitted }
+        check_thin(x, m.scale.len())?
+        divided_thin(x, m.scale)
+    }
+}
+
 /// Undoes `transform`.
 pub fn RobustScaler.inverse_transform(m: RobustScaler, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
     if m.scale.is_empty() { fail .NotFitted }
@@ -387,20 +532,17 @@ pub fn robust_scale(x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Erro
 
 /// Divides each row by its length under `norm`. Zero rows stay as they are.
 /// sklearn: preprocessing.normalize
-pub fn normalize(x: sanguine.Matrix, norm: Norm) -> sanguine.Matrix fails { sanguine.Error } {
-    x.check_finite()?
-    let out = Vec.with_capacity<f64>(x.data.len())
-    for i in 0..x.rows {
-        let row = x.row(i)
-        let size: f64 = match norm {
+pub fn normalize<X: sanguine.Table>(x: X, norm: Norm) -> X fails { sanguine.Error } {
+    x.check()?
+    let sizes = [{
+        let row = x.values_at(i)
+        usable(match norm {
             .L1 => sanguine.kernel.sum_pairs(row, row, []) { v, _ => sanguine.kernel.magnitude(v) }
             .L2 => sanguine.kernel.dot(row, row).sqrt()
             .Max => sanguine.kernel.max_pairs(row, row) { v, _ => sanguine.kernel.magnitude(v) }
-        }
-        let divisor = usable(size)
-        for v in row { out.push(v / divisor) }
-    }
-    sanguine.Matrix { rows: x.rows, cols: x.cols, data: out }
+        })
+    } for i in 0..x.height()]
+    x.divided_rows(sizes)
 }
 
 /// How `normalize` measures a row.
@@ -430,11 +572,21 @@ impl sanguine.Transformer for Normalizer {
     }
 }
 
+impl sanguine.SparseTransformer for Normalizer {
+    fn fit_sparse(mut m: Self, x: sanguine.Sparse) fails { sanguine.Error } {
+        x.check()?
+    }
+
+    fn transform_sparse(m: Self, x: sanguine.Sparse) -> sanguine.Sparse fails { sanguine.Error } {
+        normalize(x, m.norm)?
+    }
+}
+
 /// 1 for values above `threshold`, otherwise 0.
 /// sklearn: preprocessing.binarize
-pub fn binarize(x: sanguine.Matrix, threshold: f64) -> sanguine.Matrix fails { sanguine.Error } {
-    x.check_finite()?
-    sanguine.Matrix { rows: x.rows, cols: x.cols, data: [if v > threshold { 1.0 } else { 0.0 } for v in x.data] }
+pub fn binarize<X: sanguine.Table>(x: X, threshold: f64) -> X fails { sanguine.Error } {
+    x.check()?
+    x.above(threshold)?
 }
 
 /// `binarize` as a transformer. It learns nothing.
@@ -449,6 +601,16 @@ impl sanguine.Transformer for Binarizer {
     }
 
     fn transform(m: Self, x: sanguine.Matrix) -> sanguine.Matrix fails { sanguine.Error } {
+        binarize(x, m.threshold)?
+    }
+}
+
+impl sanguine.SparseTransformer for Binarizer {
+    fn fit_sparse(mut m: Self, x: sanguine.Sparse) fails { sanguine.Error } {
+        x.check()?
+    }
+
+    fn transform_sparse(m: Self, x: sanguine.Sparse) -> sanguine.Sparse fails { sanguine.Error } {
         binarize(x, m.threshold)?
     }
 }

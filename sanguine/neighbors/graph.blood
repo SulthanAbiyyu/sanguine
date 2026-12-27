@@ -21,16 +21,16 @@ pub fn Neighbors.to_graph(n: Neighbors, cols: u64, links: Links) -> sanguine.Spa
 
 /// Links each row of `x` to its `k` closest rows, which include itself when `include_self`.
 /// sklearn: neighbors.kneighbors_graph
-pub fn kneighbors_graph(x: sanguine.Matrix, k: u64, metric: sanguine.distance.Metric, links: Links, include_self: bool) -> sanguine.Sparse needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+pub fn kneighbors_graph<X: sanguine.Table>(x: X, k: u64, metric: sanguine.distance.Metric, links: Links, include_self: bool) -> sanguine.Sparse needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let m = NearestNeighbors { metric }
     m.fit(x)?
     let found = if include_self { m.kneighbors(x, k)? } else { m.kneighbors_within(k)? }
-    found.to_graph(x.rows, links)
+    found.to_graph(x.height(), links)
 }
 
 /// Links each row of `x` to all rows at most `radius` away, which include itself when `include_self`.
 /// sklearn: neighbors.radius_neighbors_graph
-pub fn radius_neighbors_graph(x: sanguine.Matrix, radius: f64, metric: sanguine.distance.Metric, links: Links, include_self: bool) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn radius_neighbors_graph<X: sanguine.Table>(x: X, radius: f64, metric: sanguine.distance.Metric, links: Links, include_self: bool) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
     let m = NearestNeighbors { metric }
     m.fit(x)?
     linked(m.radius_neighbors(x, radius)?, links, include_self)
@@ -76,9 +76,9 @@ pub struct KNeighborsTransformer {
     pub finder: NearestNeighbors = NearestNeighbors {}
 }
 
-pub fn KNeighborsTransformer.fit(mut m: KNeighborsTransformer, x: sanguine.Matrix) fails { sanguine.Error } { m.finder.fit(x)? }
+pub fn KNeighborsTransformer.fit<X: sanguine.Table>(mut m: KNeighborsTransformer, x: X) fails { sanguine.Error } { m.finder.fit(x)? }
 
-pub fn KNeighborsTransformer.transform(m: KNeighborsTransformer, x: sanguine.Matrix) -> sanguine.Sparse needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+pub fn KNeighborsTransformer.transform<X: sanguine.Table>(m: KNeighborsTransformer, x: X) -> sanguine.Sparse needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     m.finder.kneighbors(x, m.count + (if m.links is .Distances { 1 } else { 0 }))?.to_graph(m.finder.data.rows, m.links)
 }
 
@@ -90,8 +90,8 @@ pub struct RadiusNeighborsTransformer {
     pub finder: NearestNeighbors = NearestNeighbors {}
 }
 
-pub fn RadiusNeighborsTransformer.fit(mut m: RadiusNeighborsTransformer, x: sanguine.Matrix) fails { sanguine.Error } { m.finder.fit(x)? }
+pub fn RadiusNeighborsTransformer.fit<X: sanguine.Table>(mut m: RadiusNeighborsTransformer, x: X) fails { sanguine.Error } { m.finder.fit(x)? }
 
-pub fn RadiusNeighborsTransformer.transform(m: RadiusNeighborsTransformer, x: sanguine.Matrix) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn RadiusNeighborsTransformer.transform<X: sanguine.Table>(m: RadiusNeighborsTransformer, x: X) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
     linked(m.finder.radius_neighbors(x, m.radius)?, m.links, true)
 }

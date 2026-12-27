@@ -3,8 +3,8 @@
 namespace sanguine.metrics
 
 /// Fills `out` with the distances from the rows of `x`, starting at row `start`.
-priv fn measure_rows(reference: sanguine.distance.Reference, x: sanguine.Matrix, start: u64, mut out: [f64]) needs { std.tasks.Tasks } {
-    let rows = sanguine.parallel.block_rows(x.cols * reference.rows)
+priv fn measure_rows<X: sanguine.Table>(reference: sanguine.distance.Reference, x: X, start: u64, mut out: [f64]) needs { std.tasks.Tasks } {
+    let rows = sanguine.parallel.block_rows(reference.row_work())
     std.tasks.par_for_chunks_mut(mut out, rows * reference.rows) { index, mut block =>
         let first = index * rows
         reference.measure(x, start + first, block.len() / reference.rows, mut block)
@@ -13,29 +13,29 @@ priv fn measure_rows(reference: sanguine.distance.Reference, x: sanguine.Matrix,
 
 /// Row `i`, column `j` holds the distance from row `i` of `x` to row `j` of `y`.
 /// sklearn: metrics.pairwise_distances
-pub fn pairwise_distances(x: sanguine.Matrix, y: sanguine.Matrix, metric: sanguine.distance.Metric) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn pairwise_distances<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y, metric: sanguine.distance.Metric) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     let reference = sanguine.distance.Reference.new(y, metric)?
     reference.check(x)?
-    let out = sanguine.Matrix.zeros(x.rows, y.rows)
+    let out = sanguine.Matrix.zeros(x.height(), y.height())
     measure_rows(reference, x, 0, mut out.data)
     out
 }
 
 /// Euclidean distances. Sums the squared gaps directly, where scikit-learn expands the square and loses digits for close rows.
 /// sklearn: metrics.pairwise.euclidean_distances
-pub fn euclidean_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn euclidean_distances<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     pairwise_distances(x, y, .Euclidean)?
 }
 
 /// Sums of absolute differences.
 /// sklearn: metrics.pairwise.manhattan_distances
-pub fn manhattan_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn manhattan_distances<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     pairwise_distances(x, y, .Manhattan)?
 }
 
 /// 1 minus the cosine of the angle between rows. A zero row is at distance 1 from everything.
 /// sklearn: metrics.pairwise.cosine_distances
-pub fn cosine_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn cosine_distances<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     pairwise_distances(x, y, .Cosine)?
 }
 
@@ -55,15 +55,15 @@ pub fn haversine_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.M
 /// that the whole matrix never has to fit in memory.
 /// sklearn: metrics.pairwise_distances_chunked
 @inline
-pub fn pairwise_distances_chunked(x: sanguine.Matrix, y: sanguine.Matrix, metric: sanguine.distance.Metric, chunk_rows: u64, visit: (u64, sanguine.Matrix) -> ()) needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn pairwise_distances_chunked<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y, metric: sanguine.distance.Metric, chunk_rows: u64, visit: (u64, sanguine.Matrix) -> ()) needs { std.tasks.Tasks } fails { sanguine.Error } {
     if chunk_rows == 0 { fail .InvalidParameter { name: "chunk_rows" } }
     let reference = sanguine.distance.Reference.new(y, metric)?
     reference.check(x)?
-    let chunk = sanguine.Matrix.zeros(std.num.min(chunk_rows, x.rows), y.rows)
+    let chunk = sanguine.Matrix.zeros(std.num.min(chunk_rows, x.height()), y.height())
     let start: u64 = 0
-    while start < x.rows {
-        let count = std.num.min(chunk_rows, x.rows - start)
-        if count < chunk.rows { chunk = sanguine.Matrix.zeros(count, y.rows) }
+    while start < x.height() {
+        let count = std.num.min(chunk_rows, x.height() - start)
+        if count < chunk.rows { chunk = sanguine.Matrix.zeros(count, y.height()) }
         measure_rows(reference, x, start, mut chunk.data)
         visit(start, chunk)
         start += count
@@ -77,23 +77,23 @@ pub struct Nearest {
 
 /// The closest row of `y` to each row of `x`, and how far it is. Ties go to the lower index.
 /// sklearn: metrics.pairwise_distances_argmin_min
-pub fn pairwise_distances_argmin_min(x: sanguine.Matrix, y: sanguine.Matrix, metric: sanguine.distance.Metric) -> Nearest needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn pairwise_distances_argmin_min<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y, metric: sanguine.distance.Metric) -> Nearest needs { std.tasks.Tasks } fails { sanguine.Error } {
     // Squared distances have the same order, so only the smallest needs a square root.
     let is_euclidean = metric == .Euclidean
     let reference = sanguine.distance.Reference.new(y, if is_euclidean { .SquaredEuclidean } else { metric })?
     reference.check(x)?
     // Two values for each row: the index and the distance.
-    let found: Vec<f64> = Vec.filled(2 * x.rows, 0.0)
-    let rows = sanguine.parallel.block_rows(x.cols * y.rows)
+    let found: Vec<f64> = Vec.filled(2 * x.height(), 0.0)
+    let rows = sanguine.parallel.block_rows(reference.row_work())
     std.tasks.par_for_chunks_mut(mut found, rows * 2) { index, mut block =>
         let first = index * rows
-        let distances: Vec<f64> = Vec.filled(2 * y.rows, 0.0)
+        let distances: Vec<f64> = Vec.filled(2 * y.height(), 0.0)
         let done: u64 = 0
         while done < block.len() / 2 {
             let count = std.num.min(2, block.len() / 2 - done)
-            reference.measure(x, first + done, count, mut distances[..count * y.rows])
+            reference.measure(x, first + done, count, mut distances[..count * y.height()])
             for i in 0..count {
-                let row = distances[i * y.rows..][..y.rows]
+                let row = distances[i * y.height()..][..y.height()]
                 let j = sanguine.kernel.min_index(row)
                 block[2 * (done + i)] = j.to_f64()
                 block[2 * (done + i) + 1] = if is_euclidean { row[j].sqrt() } else { row[j] }
@@ -102,46 +102,83 @@ pub fn pairwise_distances_argmin_min(x: sanguine.Matrix, y: sanguine.Matrix, met
         }
     }
     Nearest {
-        indices: [found[2 * i].to_u64() for i in 0..x.rows]
-        distances: [found[2 * i + 1] for i in 0..x.rows]
+        indices: [found[2 * i].to_u64() for i in 0..x.height()]
+        distances: [found[2 * i + 1] for i in 0..x.height()]
     }
 }
 
 /// Index of the closest row of `y` to each row of `x`. Ties go to the lower index.
 /// sklearn: metrics.pairwise_distances_argmin
-pub fn pairwise_distances_argmin(x: sanguine.Matrix, y: sanguine.Matrix, metric: sanguine.distance.Metric) -> Vec<u64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn pairwise_distances_argmin<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y, metric: sanguine.distance.Metric) -> Vec<u64> needs { std.tasks.Tasks } fails { sanguine.Error } {
     pairwise_distances_argmin_min(x, y, metric)?.indices.clone()
+}
+
+/// Distance from row `i` of `x` to row `i` of `y`, when at least one is sparse. `room` holds zeros before
+/// and after.
+priv fn between_thin<X: sanguine.Table, Y: sanguine.Table>(metric: sanguine.distance.Metric, x: X, y: Y, i: u64, mut room: [f64]) -> f64 {
+    if metric is .Euclidean | .SquaredEuclidean | .Manhattan | .Cosine {
+        if x.places_at(i) is .Some(left) {
+            if y.places_at(i) is .Some(right) {
+                x.add_row(i, 1.0, mut room)
+                if metric == .Cosine {
+                    let product = sanguine.kernel.dot_at(y.values_at(i), right, room)
+                    for j in left { room[j] = 0.0 }
+                    let size = sanguine.kernel.dot(x.values_at(i), x.values_at(i)) * sanguine.kernel.dot(y.values_at(i), y.values_at(i))
+                    return if size == 0.0 { 1.0 } else { (1.0 - product / size.sqrt()).clamp(0.0, 2.0) }
+                }
+                y.add_row(i, -1.0, mut room)
+                let sum: f64 = 0.0
+                // A column that both rows have is zero by the time it comes up again.
+                for places in [left, right] {
+                    for j in places {
+                        sum += if metric == .Manhattan { room[j].abs() } else { room[j] * room[j] }
+                        room[j] = 0.0
+                    }
+                }
+                return if metric == .Euclidean { sum.sqrt() } else { sum }
+            }
+        }
+    }
+    metric.between(sanguine.pairs.whole_rows(x, i, 1), sanguine.pairs.whole_rows(y, i, 1))
 }
 
 /// Distance from each row of `x` to the same row of `y`.
 /// sklearn: metrics.pairwise.paired_distances
-pub fn paired_distances(x: sanguine.Matrix, y: sanguine.Matrix, metric: sanguine.distance.Metric) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
-    sanguine.check_paired(x.rows, y.rows)?
+pub fn paired_distances<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y, metric: sanguine.distance.Metric) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    sanguine.check_paired(x.height(), y.height())?
     let reference_metric = metric.checked(x, y)?
-    let out: Vec<f64> = Vec.filled(x.rows, 0.0)
-    let rows = sanguine.parallel.block_rows(4 * x.cols)
+    let out: Vec<f64> = Vec.filled(x.height(), 0.0)
+    let rows = sanguine.parallel.block_rows(4 * x.stored().len() / x.height())
     std.tasks.par_for_chunks_mut(mut out, rows) { index, mut block =>
         let first = index * rows
-        for i in 0..block.len() { block[i] = reference_metric.between(x.row(first + i), y.row(first + i)) }
+        // Zeros before and after every row.
+        let room: Vec<f64> = if x.full() && y.full() { [] } else { Vec.filled(x.width(), 0.0) }
+        for i in 0..block.len() {
+            block[i] = if x.full() && y.full() {
+                reference_metric.between(x.values_at(first + i), y.values_at(first + i))
+            } else {
+                between_thin(reference_metric, x, y, first + i, mut room)
+            }
+        }
     }
     out
 }
 
 /// Euclidean distance from each row of `x` to the same row of `y`.
 /// sklearn: metrics.pairwise.paired_euclidean_distances
-pub fn paired_euclidean_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn paired_euclidean_distances<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
     paired_distances(x, y, .Euclidean)?
 }
 
 /// Sum of absolute differences between each row of `x` and the same row of `y`.
 /// sklearn: metrics.pairwise.paired_manhattan_distances
-pub fn paired_manhattan_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn paired_manhattan_distances<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
     paired_distances(x, y, .Manhattan)?
 }
 
 /// Cosine distance from each row of `x` to the same row of `y`.
 /// sklearn: metrics.pairwise.paired_cosine_distances
-pub fn paired_cosine_distances(x: sanguine.Matrix, y: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn paired_cosine_distances<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
     paired_distances(x, y, .Cosine)?
 }
 
@@ -166,62 +203,57 @@ pub fn distance_metrics() -> Vec<(str, sanguine.distance.Metric)> {
 
 /// Row `i`, column `j` holds the kernel of row `i` of `x` and row `j` of `y`.
 /// sklearn: metrics.pairwise.pairwise_kernels
-pub fn pairwise_kernels(x: sanguine.Matrix, y: sanguine.Matrix, kernel: sanguine.similarity.Kernel) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
-    let reference = sanguine.similarity.Reference.new(y, kernel)?
-    reference.check(x)?
-    let out = sanguine.Matrix.zeros(x.rows, y.rows)
-    let rows = sanguine.parallel.block_rows(x.cols * y.rows)
-    std.tasks.par_for_chunks_mut(mut out.data, rows * y.rows) { index, mut block =>
-        reference.evaluate(x, index * rows, block.len() / y.rows, mut block)
-    }
-    out
+pub fn pairwise_kernels<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y, kernel: sanguine.similarity.Kernel) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    sanguine.similarity.Reference.new(y, kernel)?.table(x)?
 }
 
 /// `x . y` for every pair of rows.
 /// sklearn: metrics.pairwise.linear_kernel
-pub fn linear_kernel(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
-    if x.cols != y.cols { fail .Shape { expected: y.cols, actual: x.cols } }
-    x.check_finite()?
-    y.check_finite()?
-    let out = sanguine.Matrix.zeros(x.rows, y.rows)
-    sanguine.linalg.Products.multiply(x.rows, x.cols, y.rows, x.data, .AsStored, y.data, .Flipped, mut out.data)
+pub fn linear_kernel<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if !x.full() || !y.full() { return pairwise_kernels(x, y, .Linear)? }
+    if x.width() != y.width() { fail .Shape { expected: y.width(), actual: x.width() } }
+    x.check()?
+    y.check()?
+    let out = sanguine.Matrix.zeros(x.height(), y.height())
+    sanguine.linalg.Products.multiply(x.height(), x.width(), y.height(), x.stored(), .AsStored, y.stored(), .Flipped, mut out.data)
     out
 }
 
 /// `(gamma x . y + coef0)^degree`. `gamma` of `.None` means 1 over the number of columns.
 /// sklearn: metrics.pairwise.polynomial_kernel
-pub fn polynomial_kernel(x: sanguine.Matrix, y: sanguine.Matrix, degree: u64, gamma: Option<f64>, coef0: f64) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn polynomial_kernel<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y, degree: u64, gamma: Option<f64>, coef0: f64) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     pairwise_kernels(x, y, .Polynomial { degree, gamma, coef0 })?
 }
 
 /// `exp(-gamma |x - y|^2)`. `gamma` of `.None` means 1 over the number of columns.
 /// sklearn: metrics.pairwise.rbf_kernel
-pub fn rbf_kernel(x: sanguine.Matrix, y: sanguine.Matrix, gamma: Option<f64>) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn rbf_kernel<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y, gamma: Option<f64>) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     pairwise_kernels(x, y, .Rbf(gamma))?
 }
 
 /// `exp(-gamma sum |x - y|)`. `gamma` of `.None` means 1 over the number of columns.
 /// sklearn: metrics.pairwise.laplacian_kernel
-pub fn laplacian_kernel(x: sanguine.Matrix, y: sanguine.Matrix, gamma: Option<f64>) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn laplacian_kernel<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y, gamma: Option<f64>) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     pairwise_kernels(x, y, .Laplacian(gamma))?
 }
 
 /// `tanh(gamma x . y + coef0)`. `gamma` of `.None` means 1 over the number of columns.
 /// sklearn: metrics.pairwise.sigmoid_kernel
-pub fn sigmoid_kernel(x: sanguine.Matrix, y: sanguine.Matrix, gamma: Option<f64>, coef0: f64) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn sigmoid_kernel<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y, gamma: Option<f64>, coef0: f64) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     pairwise_kernels(x, y, .Sigmoid { gamma, coef0 })?
 }
 
 /// Cosine of the angle between rows. Zero for a zero row.
 /// sklearn: metrics.pairwise.cosine_similarity
-pub fn cosine_similarity(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
-    if x.cols != y.cols { fail .Shape { expected: y.cols, actual: x.cols } }
-    x.check_finite()?
-    y.check_finite()?
-    let left = sanguine.distance.unit_rows(x.data, x.cols, false)
-    let right = sanguine.distance.unit_rows(y.data, y.cols, false)
-    let out = sanguine.Matrix.zeros(x.rows, y.rows)
-    sanguine.linalg.Products.multiply(x.rows, x.cols, y.rows, left, .AsStored, right, .Flipped, mut out.data)
+pub fn cosine_similarity<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if !x.full() || !y.full() { return pairwise_kernels(x, y, .Cosine)? }
+    if x.width() != y.width() { fail .Shape { expected: y.width(), actual: x.width() } }
+    x.check()?
+    y.check()?
+    let left = sanguine.distance.unit_rows(x.stored(), x.width(), false)
+    let right = sanguine.distance.unit_rows(y.stored(), y.width(), false)
+    let out = sanguine.Matrix.zeros(x.height(), y.height())
+    sanguine.linalg.Products.multiply(x.height(), x.width(), y.height(), left, .AsStored, right, .Flipped, mut out.data)
     out
 }
 

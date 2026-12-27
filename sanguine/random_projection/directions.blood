@@ -31,17 +31,17 @@ pub enum Width {
     Within(f64)
 }
 
-priv fn Width.of(w: Width, x: sanguine.Matrix) -> u64 needs { std.tasks.Tasks } fails { sanguine.Error } {
-    if x.rows == 0 || x.cols == 0 { fail .Empty }
-    x.check_finite()?
+priv fn Width.of<X: sanguine.Table>(w: Width, x: X) -> u64 needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if x.height() == 0 || x.width() == 0 { fail .Empty }
+    x.check()?
     match w {
         .Columns(count) => {
             if count == 0 { fail .InvalidParameter { name: "width" } }
             count
         }
         .Within(eps) => {
-            let count = johnson_lindenstrauss_min_dim([x.rows], eps)?[0]
-            if count == 0 || count > x.cols { fail .InvalidParameter { name: "width" } }
+            let count = johnson_lindenstrauss_min_dim([x.height()], eps)?[0]
+            if count == 0 || count > x.width() { fail .InvalidParameter { name: "width" } }
             count
         }
     }
@@ -62,13 +62,18 @@ priv fn undoing(directions: sanguine.Matrix) -> sanguine.Matrix needs { sanguine
     out
 }
 
-priv fn undone(x: sanguine.Matrix, directions: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
-    if directions.rows == 0 { fail .NotFitted }
-    if x.cols != directions.rows { fail .Shape { expected: directions.rows, actual: x.cols } }
-    let back = undoing(directions)?
-    let out = sanguine.Matrix.zeros(x.rows, directions.cols)
-    sanguine.linalg.Products.multiply(x.rows, x.cols, directions.cols, x.data, .AsStored, back.data, .Flipped, mut out.data)
+/// Each row of `x` times every row of `by`.
+priv fn along<X: sanguine.Table>(x: X, by: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } {
+    let out = sanguine.Matrix.zeros(x.height(), by.rows)
+    if x.full() { sanguine.linalg.Products.multiply(x.height(), x.width(), by.rows, x.stored(), .AsStored, by.data, .Flipped, mut out.data) }
+    else { sanguine.thin_product(x, by.transpose().data, by.rows, mut out.data) }
     out
+}
+
+priv fn undone<X: sanguine.Table>(x: X, directions: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if directions.rows == 0 { fail .NotFitted }
+    if x.width() != directions.rows { fail .Shape { expected: directions.rows, actual: x.width() } }
+    along(x, undoing(directions)?)
 }
 
 /// Projects onto directions with normal numbers.
@@ -80,25 +85,23 @@ pub struct GaussianRandomProjection {
     pub components: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
 }
 
-pub fn GaussianRandomProjection.fit(mut m: GaussianRandomProjection, x: sanguine.Matrix) needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn GaussianRandomProjection.fit<X: sanguine.Table>(mut m: GaussianRandomProjection, x: X) needs { std.tasks.Tasks } fails { sanguine.Error } {
     let rows = m.width.of(x)?
     let (r, scale) = (sanguine.random.State.seeded(m.seed), 1.0 / rows.to_f64().sqrt())
-    let data = r.normals(rows * x.cols)
+    let data = r.normals(rows * x.width())
     for v in mut data { v *= scale }
-    m.components = sanguine.Matrix { rows, cols: x.cols, data }
+    m.components = sanguine.Matrix { rows, cols: x.width(), data }
 }
 
-pub fn GaussianRandomProjection.transform(m: GaussianRandomProjection, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn GaussianRandomProjection.transform<X: sanguine.Table>(m: GaussianRandomProjection, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let c = m.components
     if c.rows == 0 { fail .NotFitted }
-    if x.cols != c.cols { fail .Shape { expected: c.cols, actual: x.cols } }
-    let out = sanguine.Matrix.zeros(x.rows, c.rows)
-    sanguine.linalg.Products.multiply(x.rows, x.cols, c.rows, x.data, .AsStored, c.data, .Flipped, mut out.data)
-    out
+    if x.width() != c.cols { fail .Shape { expected: c.cols, actual: x.width() } }
+    along(x, c)
 }
 
 /// Rows with the original columns that `transform` takes close to `x`.
-pub fn GaussianRandomProjection.inverse_transform(m: GaussianRandomProjection, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { undone(x, m.components)? }
+pub fn GaussianRandomProjection.inverse_transform<X: sanguine.Table>(m: GaussianRandomProjection, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { undone(x, m.components)? }
 
 /// Projects onto directions that are mostly zero, which is faster. The other numbers are all of one size.
 /// sklearn: random_projection.SparseRandomProjection
@@ -111,8 +114,8 @@ pub struct SparseRandomProjection {
     pub components: sanguine.Sparse = sanguine.Sparse { rows: 0, cols: 0, starts: [0], places: [], values: [] }
 }
 
-pub fn SparseRandomProjection.fit(mut m: SparseRandomProjection, x: sanguine.Matrix) needs { std.tasks.Tasks } fails { sanguine.Error } {
-    let (rows, cols) = (m.width.of(x)?, x.cols)
+pub fn SparseRandomProjection.fit<X: sanguine.Table>(mut m: SparseRandomProjection, x: X) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (rows, cols) = (m.width.of(x)?, x.width())
     let density = if m.density is .Some(d) { d } else { 1.0 / cols.to_f64().sqrt() }
     if !(density > 0.0 && density <= 1.0) { fail .InvalidParameter { name: "density" } }
     let r = sanguine.random.State.seeded(m.seed)
@@ -133,17 +136,28 @@ pub fn SparseRandomProjection.fit(mut m: SparseRandomProjection, x: sanguine.Mat
 /// Rows that go through the directions together, two SIMD vectors.
 const LANES: u64 = 8
 
-pub fn SparseRandomProjection.transform(m: SparseRandomProjection, x: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn SparseRandomProjection.transform<X: sanguine.Table>(m: SparseRandomProjection, x: X) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
     let k = m.components.rows
     if k == 0 { fail .NotFitted }
-    if x.cols != m.components.cols { fail .Shape { expected: m.components.cols, actual: x.cols } }
-    let out = sanguine.Matrix.zeros(x.rows, k)
+    if x.width() != m.components.cols { fail .Shape { expected: m.components.cols, actual: x.width() } }
+    let out = sanguine.Matrix.zeros(x.height(), k)
+    if !x.full() {
+        // Follows each stored value to the new columns that its column has a part in.
+        let by = m.components.transpose()
+        std.tasks.par_for_chunks_mut(mut out.data, 128 * k) { index, mut part =>
+            for i in 0..part.len() / k {
+                let (row, places) = (x.values_at(index * 128 + i), x.places_at(index * 128 + i))
+                if places is .Some(few) { for t in 0..few.len() { by.add_row(few[t], row[t], mut part[i * k..][..k]) } }
+            }
+        }
+        return out
+    }
     std.tasks.par_for_chunks_mut(mut out.data, LANES * k) { index, mut part =>
         let (first, count) = (index * LANES, part.len() / k)
-        let turned: Vec<f64> = Vec.filled(LANES * x.cols, 0.0)
+        let turned: Vec<f64> = Vec.filled(LANES * x.width(), 0.0)
         for i in 0..count {
-            let row = x.row(first + i)
-            for j in 0..x.cols { turned[j * LANES + i] = row[j] }
+            let row = x.values_at(first + i)
+            for j in 0..x.width() { turned[j * LANES + i] = row[j] }
         }
         for t in 0..k {
             let (low, high) = (std.simd.f64x4.splat(0.0), std.simd.f64x4.splat(0.0))
@@ -160,4 +174,4 @@ pub fn SparseRandomProjection.transform(m: SparseRandomProjection, x: sanguine.M
 }
 
 /// Rows with the original columns that `transform` takes close to `x`.
-pub fn SparseRandomProjection.inverse_transform(m: SparseRandomProjection, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { undone(x, m.components.to_dense())? }
+pub fn SparseRandomProjection.inverse_transform<X: sanguine.Table>(m: SparseRandomProjection, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } { undone(x, m.components.to_dense())? }

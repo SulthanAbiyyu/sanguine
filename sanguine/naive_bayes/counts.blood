@@ -11,37 +11,34 @@ pub struct Tally {
 }
 
 /// Prepares for these rows and returns the place of each label. Only the first call looks at `classes`.
-priv fn Tally.open(mut t: Tally, x: sanguine.Matrix, y: [f64], weights: [f64], classes: [f64]) -> Vec<u64> fails { sanguine.Error } {
-    check_rows(x, y, weights)?
+priv fn Tally.open(mut t: Tally, rows: u64, cols: u64, y: [f64], weights: [f64], classes: [f64]) -> Vec<u64> fails { sanguine.Error } {
+    check_paired_rows(rows, y, weights)?
     if t.classes.is_empty() {
         let found = sanguine.labels.distinct(classes)?
         if found.is_empty() { fail .InvalidParameter { name: "classes" } }
         t.mass = Vec.filled(found.len(), 0.0)
-        t.sums = sanguine.Matrix.zeros(found.len(), x.cols)
+        t.sums = sanguine.Matrix.zeros(found.len(), cols)
         t.classes = found
     }
-    if t.sums.cols != x.cols { fail .Shape { expected: t.sums.cols, actual: x.cols } }
+    if t.sums.cols != cols { fail .Shape { expected: t.sums.cols, actual: cols } }
     places(y, t.classes)?
 }
 
 /// Adds these rows to the sums.
-priv fn Tally.count(mut t: Tally, x: sanguine.Matrix, places: [u64], weights: [f64]) {
-    let p = x.cols
-    for i in 0..x.rows {
+priv fn Tally.count<X: sanguine.Table>(mut t: Tally, x: X, places: [u64], weights: [f64]) {
+    let p = x.width()
+    for i in 0..x.height() {
         let (g, w) = (places[i], if weights.is_empty() { 1.0 } else { weights[i] })
         t.mass[g] += w
-        sanguine.kernel.add_scaled(mut t.sums.data[g * p..][..p], w, x.row(i))
+        x.add_row(i, w, mut t.sums.data[g * p..][..p])
     }
 }
 
 /// Fails at a value that is negative, infinite or NaN.
-priv fn check_counts(x: sanguine.Matrix) fails { sanguine.Error } {
-    x.check_finite()?
-    let zeros: Vec<f64> = Vec.filled(x.cols, 0.0)
-    for i in 0..x.rows {
-        let below = sanguine.kernel.max_pairs(x.row(i), zeros) { a, _ => -a }
-        if below > 0.0 { fail .InvalidParameter { name: "x" } }
-    }
+priv fn check_counts<X: sanguine.Table>(x: X) fails { sanguine.Error } {
+    x.check()?
+    let low = sanguine.kernel.sum_pairs(x.stored(), x.stored(), []) { v, _ => std.simd.f64x4.select(v < std.simd.f64x4.splat(0.0), std.simd.f64x4.splat(1.0), std.simd.f64x4.splat(0.0)) }
+    if low > 0.0 { fail .InvalidParameter { name: "x" } }
 }
 
 priv fn check_alpha(alpha: f64) fails { sanguine.Error } {
@@ -49,13 +46,10 @@ priv fn check_alpha(alpha: f64) fails { sanguine.Error } {
 }
 
 /// `x weights^T`, plus `base` in every row.
-priv fn weigh(x: sanguine.Matrix, weights: sanguine.Matrix, base: [f64]) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+priv fn weigh<X: sanguine.Table>(x: X, weights: sanguine.Matrix, base: [f64]) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let out = sanguine.against(x, weights)?
     let k = weights.rows
-    if weights.cols != x.cols { fail .Shape { expected: weights.cols, actual: x.cols } }
-    let out = sanguine.Matrix.zeros(x.rows, k)
-    if x.rows == 0 { return out }
-    sanguine.linalg.Products.multiply(x.rows, x.cols, k, x.data, .AsStored, weights.data, .Flipped, mut out.data)
-    for i in 0..x.rows {
+    for i in 0..out.rows {
         for g in 0..k { out.data[i * k + g] += base[g] }
     }
     out
@@ -71,10 +65,10 @@ pub struct MultinomialNB {
 }
 
 /// Learns from more rows. The first call needs all `classes` that will ever come.
-pub fn MultinomialNB.partial_fit(mut m: MultinomialNB, x: sanguine.Matrix, y: [f64], weights: [f64], classes: [f64]) fails { sanguine.Error } {
+pub fn MultinomialNB.partial_fit<X: sanguine.Table>(mut m: MultinomialNB, x: X, y: [f64], weights: [f64], classes: [f64]) fails { sanguine.Error } {
     check_alpha(m.alpha)?
     check_counts(x)?
-    let places = m.tally.open(x, y, weights, classes)?
+    let places = m.tally.open(x.height(), x.width(), y, weights, classes)?
     m.tally.count(x, places, weights)
 }
 
@@ -90,30 +84,30 @@ pub fn MultinomialNB.feature_log_prob(m: MultinomialNB) -> sanguine.Matrix {
 }
 
 /// Logarithm of the chance of each row together with each class, up to a constant per row.
-pub fn MultinomialNB.predict_joint_log_proba(m: MultinomialNB, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn MultinomialNB.predict_joint_log_proba<X: sanguine.Table>(m: MultinomialNB, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     if m.tally.classes.is_empty() { fail .NotFitted }
-    x.check_finite()?
+    x.check()?
     weigh(x, m.feature_log_prob(), prior_logs(m.priors, m.tally.mass)?)?
 }
 
 /// `weights` may be empty, for equal ones.
-pub fn MultinomialNB.fit(mut m: MultinomialNB, x: sanguine.Matrix, y: [f64], weights: [f64]) fails { sanguine.Error } {
+pub fn MultinomialNB.fit<X: sanguine.Table>(mut m: MultinomialNB, x: X, y: [f64], weights: [f64]) fails { sanguine.Error } {
     m.tally = Tally {}
     m.partial_fit(x, y, weights, y)?
 }
 
-pub fn MultinomialNB.predict(m: MultinomialNB, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn MultinomialNB.predict<X: sanguine.Table>(m: MultinomialNB, x: X) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
     sanguine.scores.leaders(m.predict_joint_log_proba(x)?, m.tally.classes)
 }
 
 /// The chance of each class, with a row per sample.
-pub fn MultinomialNB.predict_proba(m: MultinomialNB, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn MultinomialNB.predict_proba<X: sanguine.Table>(m: MultinomialNB, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let out = m.predict_joint_log_proba(x)?
     sanguine.scores.to_shares(mut out)
     out
 }
 
-pub fn MultinomialNB.predict_log_proba(m: MultinomialNB, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn MultinomialNB.predict_log_proba<X: sanguine.Table>(m: MultinomialNB, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let out = m.predict_joint_log_proba(x)?
     sanguine.scores.to_log_shares(mut out)
     out
@@ -130,10 +124,10 @@ pub struct ComplementNB {
 }
 
 /// Learns from more rows. The first call needs all `classes` that will ever come.
-pub fn ComplementNB.partial_fit(mut m: ComplementNB, x: sanguine.Matrix, y: [f64], weights: [f64], classes: [f64]) fails { sanguine.Error } {
+pub fn ComplementNB.partial_fit<X: sanguine.Table>(mut m: ComplementNB, x: X, y: [f64], weights: [f64], classes: [f64]) fails { sanguine.Error } {
     check_alpha(m.alpha)?
     check_counts(x)?
-    let places = m.tally.open(x, y, weights, classes)?
+    let places = m.tally.open(x.height(), x.width(), y, weights, classes)?
     m.tally.count(x, places, weights)
 }
 
@@ -154,30 +148,30 @@ pub fn ComplementNB.feature_weights(m: ComplementNB) -> sanguine.Matrix {
 }
 
 /// Scores of each row for each class. These are no real chances, as the shares of the classes play no role.
-pub fn ComplementNB.predict_joint_log_proba(m: ComplementNB, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn ComplementNB.predict_joint_log_proba<X: sanguine.Table>(m: ComplementNB, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     if m.tally.classes.is_empty() { fail .NotFitted }
-    x.check_finite()?
+    x.check()?
     weigh(x, m.feature_weights(), Vec.filled<f64>(m.tally.classes.len(), 0.0))?
 }
 
 /// `weights` may be empty, for equal ones.
-pub fn ComplementNB.fit(mut m: ComplementNB, x: sanguine.Matrix, y: [f64], weights: [f64]) fails { sanguine.Error } {
+pub fn ComplementNB.fit<X: sanguine.Table>(mut m: ComplementNB, x: X, y: [f64], weights: [f64]) fails { sanguine.Error } {
     m.tally = Tally {}
     m.partial_fit(x, y, weights, y)?
 }
 
-pub fn ComplementNB.predict(m: ComplementNB, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn ComplementNB.predict<X: sanguine.Table>(m: ComplementNB, x: X) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
     sanguine.scores.leaders(m.predict_joint_log_proba(x)?, m.tally.classes)
 }
 
 /// The chance of each class, with a row per sample.
-pub fn ComplementNB.predict_proba(m: ComplementNB, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn ComplementNB.predict_proba<X: sanguine.Table>(m: ComplementNB, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let out = m.predict_joint_log_proba(x)?
     sanguine.scores.to_shares(mut out)
     out
 }
 
-pub fn ComplementNB.predict_log_proba(m: ComplementNB, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn ComplementNB.predict_log_proba<X: sanguine.Table>(m: ComplementNB, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let out = m.predict_joint_log_proba(x)?
     sanguine.scores.to_log_shares(mut out)
     out
@@ -194,17 +188,11 @@ pub struct BernoulliNB {
 }
 
 /// Learns from more rows. The first call needs all `classes` that will ever come.
-pub fn BernoulliNB.partial_fit(mut m: BernoulliNB, x: sanguine.Matrix, y: [f64], weights: [f64], classes: [f64]) fails { sanguine.Error } {
+pub fn BernoulliNB.partial_fit<X: sanguine.Table>(mut m: BernoulliNB, x: X, y: [f64], weights: [f64], classes: [f64]) fails { sanguine.Error } {
     check_alpha(m.alpha)?
-    x.check_finite()?
-    let places = m.tally.open(x, y, weights, classes)?
-    if m.threshold is .Some(limit) { m.tally.count(switched(x, limit), places, weights) } else { m.tally.count(x, places, weights) }
-}
-
-/// 1 where a value is above the limit, and 0 elsewhere.
-priv fn switched(x: sanguine.Matrix, limit: f64) -> sanguine.Matrix {
-    let data = [if v > limit { 1.0 } else { 0.0 } for v in x.data]
-    sanguine.Matrix { rows: x.rows, cols: x.cols, data }
+    x.check()?
+    let places = m.tally.open(x.height(), x.width(), y, weights, classes)?
+    if m.threshold is .Some(limit) { m.tally.count(x.above(limit)?, places, weights) } else { m.tally.count(x, places, weights) }
 }
 
 /// Logarithm of the chance that each column is on within each class, with a row per class.
@@ -219,9 +207,9 @@ pub fn BernoulliNB.feature_log_prob(m: BernoulliNB) -> sanguine.Matrix {
 }
 
 /// Logarithm of the chance of each row together with each class.
-pub fn BernoulliNB.predict_joint_log_proba(m: BernoulliNB, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn BernoulliNB.predict_joint_log_proba<X: sanguine.Table>(m: BernoulliNB, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     if m.tally.classes.is_empty() { fail .NotFitted }
-    x.check_finite()?
+    x.check()?
     let on = m.feature_log_prob()
     let base = prior_logs(m.priors, m.tally.mass)?
     for g in 0..on.rows {
@@ -231,27 +219,27 @@ pub fn BernoulliNB.predict_joint_log_proba(m: BernoulliNB, x: sanguine.Matrix) -
             on.set(g, j, on.at(g, j) - off)
         }
     }
-    if m.threshold is .Some(limit) { weigh(switched(x, limit), on, base)? } else { weigh(x, on, base)? }
+    if m.threshold is .Some(limit) { weigh(x.above(limit)?, on, base)? } else { weigh(x, on, base)? }
 }
 
 /// `weights` may be empty, for equal ones.
-pub fn BernoulliNB.fit(mut m: BernoulliNB, x: sanguine.Matrix, y: [f64], weights: [f64]) fails { sanguine.Error } {
+pub fn BernoulliNB.fit<X: sanguine.Table>(mut m: BernoulliNB, x: X, y: [f64], weights: [f64]) fails { sanguine.Error } {
     m.tally = Tally {}
     m.partial_fit(x, y, weights, y)?
 }
 
-pub fn BernoulliNB.predict(m: BernoulliNB, x: sanguine.Matrix) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn BernoulliNB.predict<X: sanguine.Table>(m: BernoulliNB, x: X) -> Vec<f64> needs { sanguine.linalg.Products } fails { sanguine.Error } {
     sanguine.scores.leaders(m.predict_joint_log_proba(x)?, m.tally.classes)
 }
 
 /// The chance of each class, with a row per sample.
-pub fn BernoulliNB.predict_proba(m: BernoulliNB, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn BernoulliNB.predict_proba<X: sanguine.Table>(m: BernoulliNB, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let out = m.predict_joint_log_proba(x)?
     sanguine.scores.to_shares(mut out)
     out
 }
 
-pub fn BernoulliNB.predict_log_proba(m: BernoulliNB, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn BernoulliNB.predict_log_proba<X: sanguine.Table>(m: BernoulliNB, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let out = m.predict_joint_log_proba(x)?
     sanguine.scores.to_log_shares(mut out)
     out

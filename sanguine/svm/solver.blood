@@ -26,20 +26,23 @@ pub enum Kernel {
     Precomputed
 }
 
-priv fn Gamma.value(g: Gamma, x: sanguine.Matrix) -> f64 {
+priv fn Gamma.value<X: sanguine.Table>(g: Gamma, x: X) -> f64 {
     match g {
         .Scale => {
-            let middle = std.simd.f64x4.splat(sanguine.kernel.mean(x.data, []))
-            let spread = sanguine.kernel.sum_pairs(x.data, x.data, []) { v, _ => (v - middle) * (v - middle) } / x.data.len().to_f64()
-            if spread != 0.0 { 1.0 / (x.cols.to_f64() * spread) } else { 1.0 }
+            let (values, all) = (x.stored(), (x.height() * x.width()).to_f64())
+            let mean = sanguine.kernel.sum(values) / all
+            let middle = std.simd.f64x4.splat(mean)
+            let zeros = (all - values.len().to_f64()) * mean * mean
+            let spread = (sanguine.kernel.sum_pairs(values, values, []) { v, _ => (v - middle) * (v - middle) } + zeros) / all
+            if spread != 0.0 { 1.0 / (x.width().to_f64() * spread) } else { 1.0 }
         }
-        .Auto => 1.0 / x.cols.to_f64()
+        .Auto => 1.0 / x.width().to_f64()
         .Fixed(v) => v
     }
 }
 
 /// The kernel with its numbers filled in, or nothing when the similarities are given.
-priv fn settled_kernel(k: Kernel, x: sanguine.Matrix) -> Option<sanguine.similarity.Kernel> fails { sanguine.Error } {
+priv fn settled_kernel<X: sanguine.Table>(k: Kernel, x: X) -> Option<sanguine.similarity.Kernel> fails { sanguine.Error } {
     let out: Option<sanguine.similarity.Kernel> = match k {
         .Linear => .Some(.Linear)
         .Polynomial { degree, gamma, coef0 } => .Some(.Polynomial { degree, gamma: .Some(gamma.value(x)), coef0 })
@@ -61,15 +64,15 @@ const NOWHERE: u64 = 0xffff_ffff_ffff_ffff
 const FLAT: f64 = 1e-12
 
 /// Where the similarities of the training rows come from.
-priv enum Source {
-    Worked(sanguine.similarity.Reference, sanguine.Matrix)
-    /// A table for all rows, and the ones that take part.
-    Given(sanguine.Matrix, Vec<u64>)
+priv enum Source<X: sanguine.Table> {
+    Worked(sanguine.similarity.Reference, X)
+    /// The rows that take part, and their columns.
+    Given(X, Vec<u64>)
 }
 
 /// Rows of the table of similarities. They are worked out when asked for and kept while there is room.
-priv struct Shelf {
-    source: Source
+priv struct Shelf<X: sanguine.Table> {
+    source: Source<X>
     size: u64
     kept: Vec<Vec<f64>>
     /// The row in each place of `kept`, and when it was last asked for.
@@ -82,34 +85,33 @@ priv struct Shelf {
 }
 
 /// `rows` of `x` take part, and `room` bytes may be used.
-priv fn shelf_of(x: sanguine.Matrix, rows: [u64], kernel: Option<sanguine.similarity.Kernel>, room: u64) -> Shelf fails { sanguine.Error } {
-    let source: Source = .Given(sanguine.Matrix.zeros(0, 0), [])
-    if kernel is .Some(k) {
-        let own = x.select_rows(rows)
-        source = .Worked(sanguine.similarity.Reference.new(own, k)?, own)
-    } else { source = .Given(x.clone(), rows.to_vec()) }
+priv fn shelf_of<X: sanguine.Table>(x: X, rows: [u64], kernel: Option<sanguine.similarity.Kernel>, room: u64) -> Shelf<X> fails { sanguine.Error } {
+    let source: Source<X> = if kernel is .Some(k) {
+        let own = x.pick_rows(rows)
+        .Worked(sanguine.similarity.Reference.new(own, k)?, own)
+    } else { .Given(x.pick_rows(rows), rows.to_vec()) }
     let size = rows.len()
     let limit = std.num.min(std.num.max(room / (8 * (size + 1)), 4), std.num.max(size, 4))
-    Shelf { source, size, kept: [], owner: [], used: [], place: Vec.filled(size, NOWHERE), limit, clock: 0 }
+    Shelf<X> { source, size, kept: [], owner: [], used: [], place: Vec.filled(size, NOWHERE), limit, clock: 0 }
 }
 
-priv fn Source.fill(s: Source, i: u64, mut out: [f64]) {
+priv fn Source.fill<X: sanguine.Table>(s: Source<X>, i: u64, mut out: [f64]) {
     match s {
         .Worked(reference, x) => reference.evaluate(x, i, 1, mut out)
         .Given(table, rows) => {
-            let row = table.row(rows[i])
+            let row = table.values_at(i)
             for k in 0..out.len() { out[k] = row[rows[k]] }
         }
     }
 }
 
 /// How alike each row is to itself.
-priv fn Source.own(s: Source, size: u64) -> Vec<f64> {
+priv fn Source.own<X: sanguine.Table>(s: Source<X>, size: u64) -> Vec<f64> {
     match s {
-        .Given(table, rows) => [table.at(r, r) for r in rows]
+        .Given(table, rows) => [table.values_at(i)[rows[i]] for i in 0..size]
         .Worked(reference, x) => {
-            let squares = [sanguine.kernel.dot(x.row(i), x.row(i)) for i in 0..size]
-            let even = 1.0 / x.cols.to_f64()
+            let squares = [sanguine.kernel.dot(x.values_at(i), x.values_at(i)) for i in 0..size]
+            let even = 1.0 / x.width().to_f64()
             match reference.kernel {
                 .Linear => squares
                 .Polynomial { degree, gamma, coef0 } => [(gamma.unwrap_or(even) * v + coef0).pow(degree.to_f64()) for v in squares]
@@ -122,7 +124,7 @@ priv fn Source.own(s: Source, size: u64) -> Vec<f64> {
 }
 
 /// The place in `kept` of the similarities to row `i`. The rest of the last eight values are zeros.
-priv fn Shelf.fetch(mut s: Shelf, i: u64) -> u64 {
+priv fn Shelf.fetch<X: sanguine.Table>(mut s: Shelf<X>, i: u64) -> u64 {
     s.clock += 1
     let at = s.place[i]
     if at == NOWHERE {
@@ -297,7 +299,7 @@ priv fn partner(gain: [f64], down: [f64], own: [f64], row: [f64], top: f64, bend
 }
 
 /// The gains of all variables, from scratch.
-priv fn gains(t: Task, mut shelf: Shelf) -> Vec<f64> {
+priv fn gains<X: sanguine.Table>(t: Task, mut shelf: Shelf<X>) -> Vec<f64> {
     let size = shelf.size
     let sum: Vec<f64> = Vec.filled(size, 0.0)
     let spare: Vec<f64> = Vec.filled(size, 0.0)
@@ -362,7 +364,7 @@ priv fn spread(row: [f64], rows: [u64], mut out: [f64]) requires rows.len() == o
 }
 
 /// Sequential minimal optimization with second-order choice of pairs (Fan, Chen and Lin), as in libsvm.
-priv fn solve(move t: Task, mut shelf: Shelf, effort: Effort) -> Answer {
+priv fn solve<X: sanguine.Table>(move t: Task, mut shelf: Shelf<X>, effort: Effort) -> Answer {
     let own = shelf.source.own(shelf.size)
     let count = t.at.len()
     let keeps: Vec<bool> = Vec.filled(count, true)
@@ -522,12 +524,13 @@ priv fn check_effort(tolerance: f64) fails { sanguine.Error } {
 }
 
 /// Fails unless `weights` can go with the rows, and gives the rows that count.
-priv fn counted(x: sanguine.Matrix, weights: [f64], kernel: Kernel) -> Vec<u64> fails { sanguine.Error } {
-    if x.rows == 0 || x.cols == 0 { fail .Empty }
-    x.check_finite()?
-    if kernel == .Precomputed && x.rows != x.cols { fail .Shape { expected: x.rows, actual: x.cols } }
-    sanguine.linear_model.check_weights(x.rows, weights)?
-    [i for i in 0..x.rows if weights.is_empty() || weights[i] > 0.0]
+priv fn counted<X: sanguine.Table>(x: X, weights: [f64], kernel: Kernel) -> Vec<u64> fails { sanguine.Error } {
+    if x.height() == 0 || x.width() == 0 { fail .Empty }
+    x.check()?
+    if kernel == .Precomputed && x.height() != x.width() { fail .Shape { expected: x.height(), actual: x.width() } }
+    if kernel == .Precomputed && !x.full() { fail .InvalidParameter { name: "kernel" } }
+    sanguine.linear_model.check_weights(x.height(), weights)?
+    [i for i in 0..x.height() if weights.is_empty() || weights[i] > 0.0]
 }
 
 /// Training rows that matter, ready to be compared with others.
@@ -536,35 +539,45 @@ pub struct Support {
     pub kernel: Option<sanguine.similarity.Kernel> = .None
     pub rows: Vec<u64> = []
     pub vectors: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// In place of `vectors` after training on a sparse table.
+    pub thin_vectors: Option<sanguine.Sparse> = .None
     /// Columns that new rows must have.
     pub cols: u64 = 0
 }
 
-priv fn support_of(x: sanguine.Matrix, move rows: Vec<u64>, kernel: Option<sanguine.similarity.Kernel>) -> Support {
-    let vectors = if kernel is .Some(_) { x.select_rows(rows) } else { sanguine.Matrix.zeros(0, 0) }
-    Support { kernel, rows, vectors, cols: x.cols }
+priv fn support_of<X: sanguine.Table>(x: X, move rows: Vec<u64>, kernel: Option<sanguine.similarity.Kernel>) -> Support {
+    let none = sanguine.Matrix.zeros(0, 0)
+    if kernel is .None { return Support { kernel, rows, vectors: none, cols: x.width() } }
+    let own = x.pick_rows(rows)
+    if own.thinned() is .Some(few) { return Support { kernel, rows, vectors: none, thin_vectors: .Some(few), cols: x.width() } }
+    Support { kernel, rows, vectors: sanguine.with_zeros(own), cols: x.width() }
 }
 
 /// For every row of `x` and every row of `coef`, the sum of similarities to the support vectors times `coef`.
-priv fn scores_of(s: Support, x: sanguine.Matrix, coef: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
-    if x.cols != s.cols { fail .Shape { expected: s.cols, actual: x.cols } }
-    x.check_finite()?
+priv fn scores_of<X: sanguine.Table>(s: Support, x: X, coef: sanguine.Matrix) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if x.width() != s.cols { fail .Shape { expected: s.cols, actual: x.width() } }
+    x.check()?
     let wide = coef.rows
     let count = s.rows.len()
-    let out = sanguine.Matrix.zeros(x.rows, wide)
-    if count == 0 || x.rows == 0 || wide == 0 { return out }
+    let out = sanguine.Matrix.zeros(x.height(), wide)
+    if count == 0 || x.height() == 0 || wide == 0 { return out }
+    if s.kernel is .None && !x.full() { fail .InvalidParameter { name: "x" } }
     if s.kernel is .Some(.Linear) {
         // One line stands in for all support vectors.
         let lines = lines_of(s, coef)
-        let rows = sanguine.parallel.block_rows(x.cols * wide)
+        let turned = if x.full() { sanguine.Matrix.zeros(0, 0) } else { lines.transpose() }
+        let rows = sanguine.parallel.block_rows(x.width() * wide)
         std.tasks.par_for_chunks_mut(mut out.data, rows * wide) { index, mut block =>
-            for i in 0..block.len() / wide { sanguine.kernel.dot_rows(mut block[i * wide..][..wide], lines.data, x.cols, x.row(index * rows + i)) }
+            for i in 0..block.len() / wide {
+                if x.full() { sanguine.kernel.dot_rows(mut block[i * wide..][..wide], lines.data, lines.cols, x.values_at(index * rows + i)) }
+                else { x.mix(index * rows + i, turned.data, wide, mut block[i * wide..][..wide]) }
+            }
         }
         return out
     }
-    let rows = std.num.min(sanguine.parallel.block_rows((x.cols + wide) * count), 64)
+    let rows = std.num.min(sanguine.parallel.block_rows((x.width() + wide) * count), 64)
     if s.kernel is .Some(k) {
-        let reference = sanguine.similarity.Reference.new(s.vectors, k)?
+        let reference = if s.thin_vectors is .Some(few) { sanguine.similarity.Reference.new(few, k)? } else { sanguine.similarity.Reference.new(s.vectors, k)? }
         reference.check(x)?
         std.tasks.par_for_chunks_mut(mut out.data, rows * wide) { index, mut block =>
             let height = block.len() / wide
@@ -576,7 +589,7 @@ priv fn scores_of(s: Support, x: sanguine.Matrix, coef: sanguine.Matrix) -> sang
     }
     std.tasks.par_for_chunks_mut(mut out.data, rows * wide) { index, mut block =>
         for i in 0..block.len() / wide {
-            let row = x.row(index * rows + i)
+            let row = x.values_at(index * rows + i)
             let near: Vec<f64> = [row[r] for r in s.rows]
             sanguine.kernel.dot_rows(mut block[i * wide..][..wide], coef.data, count, near)
         }
@@ -586,8 +599,11 @@ priv fn scores_of(s: Support, x: sanguine.Matrix, coef: sanguine.Matrix) -> sang
 
 /// The line that a linear kernel amounts to, for every row of `coef`.
 priv fn lines_of(s: Support, coef: sanguine.Matrix) -> sanguine.Matrix {
-    let out = sanguine.Matrix.zeros(coef.rows, s.vectors.cols)
-    let cols = s.vectors.cols
-    for k in 0..coef.rows { if cols > 0 { sanguine.kernel.add_rows(mut out.data[k * cols..][..cols], s.vectors.data, coef.row(k)) } }
+    let cols = s.cols
+    let out = sanguine.Matrix.zeros(coef.rows, cols)
+    for k in 0..coef.rows {
+        if s.thin_vectors is .Some(few) { few.gather(0, coef.row(k), mut out.data[k * cols..][..cols]) }
+        else if !s.vectors.data.is_empty() { sanguine.kernel.add_rows(mut out.data[k * cols..][..cols], s.vectors.data, coef.row(k)) }
+    }
     out
 }
