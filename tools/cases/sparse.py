@@ -25,6 +25,7 @@ from sklearn import multiclass
 from sklearn import multioutput
 from sklearn import compose
 from sklearn import pipeline
+from sklearn import dummy
 
 from cases import case
 
@@ -1122,3 +1123,9 @@ def sparse_FeatureUnion():
 def sparse_ColumnTransformer():
     x, _ = thin(50_000, 5_000, 50, 5)
     return lambda: compose.ColumnTransformer([('a', preprocessing.MaxAbsScaler(), np.arange(2_000)), ('b', preprocessing.Binarizer(), np.arange(2_000, 4_000))], remainder='passthrough').fit_transform(x).tocsr().data
+
+
+@case("20000 rows, 5000 columns, 50 values a row", features=['dummy.DummyClassifier'], tolerance=0)
+def sparse_DummyClassifier():
+    x, y = thin(20_000, 5_000, 50, 5)
+    return lambda: dummy.DummyClassifier(strategy='stratified', random_state=0).fit(x, y).predict_proba(x)

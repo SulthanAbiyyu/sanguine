@@ -46,3 +46,14 @@ test "DummyRegressor predicts one number" {
     assert try { model.fit(rows(4), y, [])? } is .Err(.InvalidParameter { .. })
     assert try { Regressor {}.predict(rows(1))? } is .Err(.NotFitted)
 }
+
+test "DummyClassifier learns the same from a sparse table" {
+    let x = sanguine.Matrix { rows: 6, cols: 2, data: [1.0, 0.0, 0.0, 3.0, 0.0, 0.0, 2.0, 0.0, 0.0, 1.0, 0.0, 5.0] }
+    let few = sanguine.Sparse.from_dense(x)
+    for m in [Classifier {  }, Classifier { strategy: .Stratified }, Classifier { strategy: .Uniform }] {
+        let (full, thin) = (m.clone(), m.clone())
+        full.fit(x, [1.0, 2.0, 2.0, 0.0, 1.0, 2.0], [])?
+        thin.fit(few, [1.0, 2.0, 2.0, 0.0, 1.0, 2.0], [])?
+        assert full.predict_proba(x)?.data == thin.predict_proba(few)?.data && full.predict(x)? == thin.predict(few)?
+    }
+}

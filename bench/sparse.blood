@@ -1249,3 +1249,10 @@ fn sparse_ColumnTransformer(mut c: Case) fails { sanguine.Error } {
  m.fit_sparse(x)?
  m.transform_sparse(x)?.values.clone() }?
 }
+
+fn sparse_DummyClassifier(mut c: Case) fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.dummy.Classifier { strategy: .Stratified }
+ m.fit(x, y, [])?
+ m.predict_proba(x)?.data.clone() }?
+}
