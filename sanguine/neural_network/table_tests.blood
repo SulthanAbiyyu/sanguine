@@ -13,3 +13,15 @@ fn alike(a: [f64], b: [f64]) -> bool {
     for k in 0..a.len() { if !((a[k] - b[k]).abs() <= 1e-7) { return false } }
     true
 }
+
+test "MLPClassifier learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, y) = thin_groups()
+        for training in [Training { hidden: [7, 4], max_rounds: 6, batch: .Some(20) }, Training { hidden: [5], by: .Lbfgs, max_rounds: 15, bend: .Tanh }, Training { hidden: [], max_rounds: 5, batch: .Some(30), holds_out: .Some(0.2) }] {
+            let (full, thin) = (MLPClassifier { training: training.clone() }, MLPClassifier { training: training.clone() })
+            full.fit(x, y, [])?
+            thin.fit(few, y, [])?
+            assert alike(full.network.weights, thin.network.weights) && alike(full.predict(x)?, thin.predict(few)?)
+        }
+    }
+}

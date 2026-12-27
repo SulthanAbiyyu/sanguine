@@ -15,6 +15,7 @@ from sklearn import kernel_ridge
 from sklearn import impute
 from sklearn import semi_supervised
 from sklearn import calibration
+from sklearn import neural_network
 
 from cases import case
 
@@ -745,3 +746,9 @@ def sparse_SelfTrainingClassifier():
 def sparse_CalibratedClassifierCV():
     x, y = thin(20_000, 5_000, 50, 5)
     return lambda: calibration.CalibratedClassifierCV(naive_bayes.MultinomialNB()).fit(x, y).predict_proba(x)
+
+
+@case("5000 rows, 2000 columns, 50 values a row", features=['neural_network.MLPClassifier'], tolerance=1e-06)
+def sparse_MLPClassifier():
+    x, y = thin(5_000, 2_000, 50, 5)
+    return lambda: neural_network.MLPClassifier(hidden_layer_sizes=[50], max_iter=3, random_state=0).fit(x, y).predict_proba(x)
