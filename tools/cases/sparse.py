@@ -146,3 +146,9 @@ def sparse_RidgeClassifier():
 def sparse_RidgeCV():
     x, y = thin_line(10_000, 300, 20)
     return lambda: linear_model.RidgeCV().fit(x, y).predict(x)
+
+
+@case("10000 rows, 300 columns, 20 values a row, 3 penalties, 5 classes", features=['linear_model.RidgeClassifierCV'], tolerance=1e-06)
+def sparse_RidgeClassifierCV():
+    x, y = thin(10_000, 300, 20, 5)
+    return lambda: linear_model.RidgeClassifierCV().fit(x, y).decision_function(x)
