@@ -54,6 +54,7 @@ priv fn grow_numbers<X: sanguine.Table>(x: X, y: [f64], weights: [f64], criterio
     sanguine.check_paired(x.height(), y.len())?
     check_weights(x.height(), weights)?
     check_limits(limits)?
+    check_trends(limits, x.width(), 0)?
     let goal = Goal { criterion, classes: 0, codes: [], y: y.to_vec() }
     check_goal(goal)?
     let columns = Columns.new(x)?
@@ -67,6 +68,7 @@ priv fn grow_classes<X: sanguine.Table>(x: X, y: [f64], weights: [f64], balance:
     check_limits(limits)?
     if criterion != .Gini && criterion != .Entropy { fail .InvalidParameter { name: "criterion" } }
     let classes = sanguine.labels.distinct(y)?
+    check_trends(limits, x.width(), classes.len())?
     let codes = sanguine.labels.Encoder.new(classes.clone()).encode(y)?
     let own = weights.to_vec()
     if balance is .Equal {} else {

@@ -17,6 +17,9 @@ pub struct Limits {
     pub min_decrease: f64 = 0.0
     /// The impurity each leaf has to be worth. Weaker branches are cut off in the end.
     pub pruning: f64 = 0.0
+    /// 1 for columns that may only push the prediction up, -1 for down, and 0 for either. Empty means 0 for all.
+    /// With classes there have to be two, and it is about the chance of the second.
+    pub trends: Vec<i8> = []
 }
 
 /// How a node picks the threshold for a column.
@@ -39,8 +42,19 @@ priv fn check_limits(l: Limits) fails { sanguine.Error } {
     if !(l.pruning >= 0.0) { fail .InvalidParameter { name: "pruning" } }
 }
 
+/// Whether trees can follow the trends.
+priv fn check_trends(l: Limits, cols: u64, classes: u64) fails { sanguine.Error } {
+    if l.trends.is_empty() { return }
+    sanguine.check_paired(cols, l.trends.len())?
+    for t in l.trends { if t > 1 || t < -1 { fail .InvalidParameter { name: "trends" } } }
+    if classes > 2 { fail .InvalidParameter { name: "trends" } }
+}
+
 /// Entries to scan in one node from which on threads pay off.
 const MANY: u64 = 60_000
+
+/// Below all predictions.
+const LOWEST: f64 = -std.f64.INFINITY
 
 /// The best split of one column.
 @derive(Copy)
@@ -52,19 +66,44 @@ struct Found {
     missing_left: bool
     /// The distances from the median on both sides, for `AbsoluteError`.
     errors: (f64, f64)
+    /// Halfway between the medians of both sides, for `AbsoluteError`.
+    middle: f64 = 0.0
 }
 
-/// The fewest rows and the least weight a child may have.
+/// What the children of a node must keep to.
 @derive(Copy)
-priv struct Room {
+struct Room {
+    /// The fewest rows and the least weight.
     rows: u64
     weight: f64
+    /// Which way the column may push the prediction, and how far that may go down and up.
+    trend: i8 = 0
+    floor: f64 = LOWEST
+    roof: f64 = std.f64.INFINITY
+}
+
+/// The same with the trend of column `j`.
+@inline
+fn Room.along(room: Room, trends: [i8], j: u64) -> Room {
+    let out = room
+    if !trends.is_empty() { out.trend = trends[j] }
+    out
+}
+
+/// Whether both sides may predict this. Columns without a trend may do anything.
+@inline
+fn Room.allows(room: Room, sides: (f64, f64)) -> bool {
+    let (left, right) = sides
+    if left < room.floor || right < room.floor || left > room.roof || right > room.roof { return false }
+    if room.trend > 0 { left <= right } else { left >= right }
 }
 
 /// Everything about a tree while it grows.
 struct Grower {
     way: Way
     room: Room
+    /// The trend of each column in terms of what the leaves hold first. Empty when there are none.
+    trends: Vec<i8>
     visits: u64
     whole_weight: f64
     /// Rows by node.
@@ -104,6 +143,9 @@ priv struct Bud {
     impurity: f64
     /// Columns known to be constant.
     known: u64
+    /// How far predictions may go down and up.
+    floor: f64 = LOWEST
+    roof: f64 = std.f64.INFINITY
 }
 
 /// How many entries at the end of a sorted list are missing.
@@ -147,11 +189,15 @@ priv fn scan(g: Goal, way: Way, weights: [f64], total: Sums, room: Room, list: [
                 let is_edge = pass == 0 && missing > 0 && p == edge
                 if !is_edge && !(above > below + GAP) { continue }
                 if bench.weight[k] < room.weight || total.weight - bench.weight[k] < room.weight { continue }
+                if room.trend != 0 && !room.allows(sides_of(g, way, total, bench, k, p)) { continue }
                 best.score = bench.score[k]
                 best.count = p
                 best.missing_left = if missing > 0 { pass == 1 } else { p > n - p }
                 best.threshold = if is_edge { std.f64.INFINITY } else { below.to_f64() / 2.0 + above.to_f64() / 2.0 }
-                if way == .Median { best.errors = (bench.distances.from_left[p - 1], bench.distances.from_right[p]) }
+                if way == .Median {
+                    best.errors = (bench.distances.from_left[p - 1], bench.distances.from_right[p])
+                    best.middle = (bench.distances.left_median[p - 1] + bench.distances.right_median[p]) / 2.0
+                }
             }
             from += count
         }
@@ -208,7 +254,7 @@ priv fn Grower.new(c: Columns, g: Goal, weights: [f64], limits: Limits, splitter
     }
     Grower {
         place, list: Vec.filled(longest + 1, 0), basket: Basket { from: Vec.filled(wide, 0), size: Vec.filled(wide, 0), touched: [], held: [], is_filled: false }
-        way: way_of(g, whole), room: Room { rows: limits.min_leaf, weight: limits.min_leaf_share * weight }, visits: limits.max_features ?? p, whole_weight: weight
+        way: way_of(g, whole), room: Room { rows: limits.min_leaf, weight: limits.min_leaf_share * weight }, trends: [if g.classes > 0 { -t } else { t } for t in limits.trends], visits: limits.max_features ?? p, whole_weight: weight
         order: used, lists, ranking, rank: Vec.filled(n, 0), goes: Vec.filled(n, 0), spare: Vec.filled(n, 0), values: if splitter == .Random { Vec.filled(n, 0.0) } else { [] }
         features: [j for j in 0..p], constant: Vec.filled(p, 0), r: sanguine.random.XorShift.seeded(seed)
         bench: new_bench(g), near: Near { weights: [], y: [], codes: [], tags: [] }, total: empty_sums(g), left: empty_sums(g), right: empty_sums(g)
@@ -305,10 +351,10 @@ priv fn Grower.search(mut w: Grower, c: Columns, g: Goal, weights: [f64], start:
     let (way, room) = (w.way, w.room)
     let (winner, best) = (picked[0], Found { score: -std.f64.INFINITY, count: n, threshold: 0.0, missing_left: false, errors: (0.0, 0.0) })
     if n * picked.len() >= MANY && picked.len() > 1 {
-        let (lists, rank, total) = (w.lists.view_of(), w.rank.view_of(), copy_sums(w.total))
+        let (lists, rank, trends, total) = (w.lists.view_of(), w.rank.view_of(), w.trends.view_of(), copy_sums(w.total))
         let all = std.tasks.par_map(picked) { j =>
             let bench = new_bench(g)
-            scan(g, way, weights, total, room, lists[j * rows + start..][..n], rank, ranking, mut bench)
+            scan(g, way, weights, total, room.along(trends, j), lists[j * rows + start..][..n], rank, ranking, mut bench)
         }
         for t in 0..picked.len() {
             if all[t].score > best.score {
@@ -318,7 +364,7 @@ priv fn Grower.search(mut w: Grower, c: Columns, g: Goal, weights: [f64], start:
         }
     } else {
         for j in picked {
-            let one = scan(g, way, weights, w.total, room, w.lists[j * rows + start..][..n], w.rank, ranking, mut w.bench)
+            let one = scan(g, way, weights, w.total, room.along(w.trends, j), w.lists[j * rows + start..][..n], w.rank, ranking, mut w.bench)
             if one.score > best.score {
                 best = one
                 winner = j
@@ -535,7 +581,7 @@ priv fn Grower.guess(mut w: Grower, c: Columns, g: Goal, weights: [f64], start: 
         let (values, room) = (w.values.view_of(), w.room)
         let all = std.tasks.par_map(trials) { one =>
             let (left, right) = (empty_sums(g), empty_sums(g))
-            judge(g, w.near, values[one.feature * rows..][..n], one, w.total, room, mut left, mut right)
+            judge(g, w.near, values[one.feature * rows..][..n], one, w.total, room.along(w.trends, one.feature), mut left, mut right)
         }
         for t in 0..trials.len() {
             if all[t].score > best.score {
@@ -568,6 +614,7 @@ priv fn judge(g: Goal, near: Near, values: [f32], one: Trial, total: Sums, room:
     let count = tally(g, near, values, round_down(one.threshold), one.missing_left, total, mut left, mut right)
     let out = Found { score: -std.f64.INFINITY, count, threshold: one.threshold, missing_left: if one.missing == 0 { count > n - count } else { one.missing_left }, errors: (0.0, 0.0) }
     if count < room.rows || n - count < room.rows || left.weight < room.weight || right.weight < room.weight { return out }
+    if room.trend != 0 && g.criterion != .AbsoluteError && !room.allows((left.parts[0] / left.weight, right.parts[0] / right.weight)) { return out }
     out.score = score_of(g, total, left, right, out.errors)
     out
 }
@@ -575,7 +622,7 @@ priv fn judge(g: Goal, near: Near, values: [f32], one: Trial, total: Sums, room:
 /// `judge` for the values at hand.
 fn Grower.attempt(mut w: Grower, g: Goal, weights: [f64], one: Trial, start: u64, end: u64) -> Found {
     let n = end - start
-    let out = judge(g, w.near, w.values[..n], one, w.total, w.room, mut w.left, mut w.right)
+    let out = judge(g, w.near, w.values[..n], one, w.total, w.room.along(w.trends, one.feature), mut w.left, mut w.right)
     if w.way != .Median || out.count == 0 || out.count >= n { return out }
     let edge = round_down(one.threshold)
     let line = Vec.with_capacity<u64>(n)
@@ -584,7 +631,11 @@ fn Grower.attempt(mut w: Grower, g: Goal, weights: [f64], one: Trial, start: u64
     }
     measure(mut w.bench.distances, g, weights, line, w.rank, w.ranking[start..end])
     out.errors = (w.bench.distances.from_left[out.count - 1], w.bench.distances.from_right[out.count])
-    if out.score > -std.f64.INFINITY { out.score = score_of(g, w.total, w.left, w.right, out.errors) }
+    let (below, above) = (w.bench.distances.left_median[out.count - 1], w.bench.distances.right_median[out.count])
+    out.middle = (below + above) / 2.0
+    if out.score == -std.f64.INFINITY { return out }
+    let room = w.room.along(w.trends, one.feature)
+    out.score = if room.trend != 0 && !room.allows((below, above)) { -std.f64.INFINITY } else { score_of(g, w.total, w.left, w.right, out.errors) }
     out
 }
 
@@ -598,6 +649,13 @@ priv fn Grower.open(mut w: Grower, c: Columns, g: Goal, weights: [f64], limits: 
     let node = push_node(mut tree, bud.parent, bud.goes_left, bud.impurity, n, w.total.weight)
     tree.depth = std.num.max(tree.depth, bud.depth)
     push_value(g, w.total, mut tree.values.data)
+    if !w.trends.is_empty() {
+        w.room.floor = bud.floor
+        w.room.roof = bud.roof
+        let first = node.to_u64() * std.num.max(g.classes, 1)
+        tree.values.data[first] = tree.values.data[first].max(bud.floor).min(bud.roof)
+        if g.classes == 2 { tree.values.data[first + 1] = 1.0 - tree.values.data[first] }
+    }
     if is_leaf { return (node, .None) }
     let (found, known) = if c.thin is .Some(t) { w.search_thin(c, t, g, weights, splitter, start, end, bud.known) } else if splitter == .Best { w.search(c, g, weights, start, end, bud.known) } else { w.guess(c, g, weights, start, end, bud.known) }
     bud.known = known
@@ -613,6 +671,10 @@ priv fn Grower.open(mut w: Grower, c: Columns, g: Goal, weights: [f64], limits: 
         tree.threshold[at] = best.threshold
         tree.missing_left[at] = best.missing_left
         let split = Split { count: best.count, improvement: gain, left_impurity: a, right_impurity: b }
+        if !w.trends.is_empty() {
+            split.trend = w.trends[feature]
+            split.middle = if w.way == .Median { best.middle } else { w.left.parts[0] / (2.0 * w.left.weight) + w.right.parts[0] / (2.0 * w.right.weight) }
+        }
         // Children that end up as leaves need no sorted columns, but do need their medians.
         let small = std.num.max(limits.min_split, 2 * limits.min_leaf)
         let ends = bud.depth + 1 >= (limits.max_depth ?? 0xffff_ffff) || ((best.count < small || a <= EPSILON) && (n - best.count < small || b <= EPSILON))
@@ -703,8 +765,16 @@ priv fn grow(c: Columns, g: Goal, weights: [f64], limits: Limits, splitter: Spli
 /// Both children of a node.
 priv fn below(bud: Bud, node: u32, s: Split) -> (Bud, Bud) {
     let middle = bud.start + s.count
-    (
-        Bud { start: bud.start, end: middle, depth: bud.depth + 1, parent: node, goes_left: true, impurity: s.left_impurity, known: bud.known },
-        Bud { start: middle, end: bud.end, depth: bud.depth + 1, parent: node, goes_left: false, impurity: s.right_impurity, known: bud.known },
-    )
+    let left = Bud { start: bud.start, end: middle, depth: bud.depth + 1, parent: node, goes_left: true, impurity: s.left_impurity, known: bud.known, floor: bud.floor, roof: bud.roof }
+    let right = Bud { start: middle, end: bud.end, depth: bud.depth + 1, parent: node, goes_left: false, impurity: s.right_impurity, known: bud.known, floor: bud.floor, roof: bud.roof }
+    // Below a trend each side stays on its own side of the middle.
+    if s.trend > 0 {
+        left.roof = s.middle
+        right.floor = s.middle
+    }
+    if s.trend < 0 {
+        left.floor = s.middle
+        right.roof = s.middle
+    }
+    (left, right)
 }

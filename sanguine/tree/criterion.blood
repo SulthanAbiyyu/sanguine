@@ -180,6 +180,20 @@ priv fn score_of(g: Goal, total: Sums, left: Sums, right: Sums, errors: (f64, f6
     }
 }
 
+/// What both sides predict: a number, or the share of the first class.
+@inline
+priv fn sides_of(g: Goal, way: Way, total: Sums, b: Bench, k: u64, at: u64) -> (f64, f64) {
+    if way == .Median { return (b.distances.left_median[at - 1], b.distances.right_median[at]) }
+    let wl = b.weight[k]
+    let left = match way {
+        .Pair => wl - b.a[k]
+        .Spread => b.history[k]
+        .Squares => b.left[0]
+        _ => b.a[k]
+    }
+    (left / wl, (total.parts[0] - left) / (total.weight - wl))
+}
+
 priv fn copy_sums(s: Sums) -> Sums { Sums { weight: s.weight, parts: s.parts.clone(), square: s.square, median: s.median } }
 
 /// Working space for rating splits, reused so that small nodes do not pay for it.

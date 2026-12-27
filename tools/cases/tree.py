@@ -67,3 +67,10 @@ def plot_tree():
     x, y = hills(5_000, 20)
     m = tree.DecisionTreeRegressor(min_samples_leaf=20, random_state=0).fit(x, y)
     return lambda: places(m)
+
+
+@case("20000 rows, 20 columns, one pushing up and one down, at least 5 rows per leaf, fit and predict", features=['tree.DecisionTreeRegressor'], tolerance=1e-6)
+def trends_DecisionTreeRegressor():
+    x, y = hills(20_000, 20)
+    trends = [0, 0, 1, -1] + 16 * [0]
+    return lambda: tree.DecisionTreeRegressor(min_samples_leaf=5, monotonic_cst=trends, random_state=0).fit(x, y).predict(x)

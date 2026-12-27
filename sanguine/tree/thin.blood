@@ -146,7 +146,7 @@ priv fn rate_run(g: Goal, way: Way, weights: [f64], total: Sums, room: Room, n: 
         rate(g, way, total, passed + from + 1, count, mut bench)
         for k in 0..count {
             let above = if from + k + 1 < run.len() { value_of(run[from + k + 1]) } else { next ?? -std.f32.INFINITY }
-            best.offer(bench, k, passed + from + k + 1, n, total, room, value_of(run[from + k]), above)
+            best.offer(g, way, bench, k, passed + from + k + 1, n, total, room, value_of(run[from + k]), above)
         }
         from += count
     }
@@ -154,10 +154,11 @@ priv fn rate_run(g: Goal, way: Way, weights: [f64], total: Sums, room: Room, n: 
 
 /// Takes split `k` of the block, with `p` of `n` rows on the left, if it is allowed and better.
 @inline
-fn Found.offer(mut best: Found, bench: Bench, k: u64, p: u64, n: u64, total: Sums, room: Room, below: f32, above: f32) {
+fn Found.offer(mut best: Found, g: Goal, way: Way, bench: Bench, k: u64, p: u64, n: u64, total: Sums, room: Room, below: f32, above: f32) {
     if !(bench.score[k] > best.score) || !(above > below + GAP) { return }
     if p < room.rows || n - p < room.rows { return }
     if bench.weight[k] < room.weight || total.weight - bench.weight[k] < room.weight { return }
+    if room.trend != 0 && !room.allows(sides_of(g, way, total, bench, k, p)) { return }
     best.score = bench.score[k]
     best.count = p
     best.missing_left = p > n - p
@@ -217,7 +218,7 @@ priv fn scan_thin(g: Goal, way: Way, weights: [f64], total: Sums, room: Room, li
         pass_zeros(g, way, weights, list, total, mut bench, mut running)
         if first is .Some(above) {
             rate(g, way, total, low + zeros, 1, mut bench)
-            best.offer(bench, 0, low + zeros, n, total, room, 0.0, above)
+            best.offer(g, way, bench, 0, low + zeros, n, total, room, 0.0, above)
         }
     }
     rate_run(g, way, weights, total, room, n, low + zeros, list[low..], .None, mut bench, mut running, mut best)
@@ -256,6 +257,7 @@ priv fn judge_thin(g: Goal, weights: [f64], list: [u64], n: u64, threshold: f64,
     let to = if zeros_left { n - count } else { count }
     let out = Found { score: -std.f64.INFINITY, count: to, threshold, missing_left: to > n - to, errors: (0.0, 0.0) }
     if to < room.rows || n - to < room.rows || left.weight < room.weight || right.weight < room.weight { return out }
+    if room.trend != 0 && !room.allows((left.parts[0] / left.weight, right.parts[0] / right.weight)) { return out }
     out.score = score_of(g, total, left, right, out.errors)
     out
 }
@@ -287,7 +289,7 @@ fn Grower.search_thin(mut w: Grower, c: Columns, t: Thin, g: Goal, weights: [f64
     if is_wide {
         let is_known: Vec<bool> = Vec.filled(c.cols, false)
         for j in w.features[..known] { is_known[j] = true }
-        let total = copy_sums(w.total)
+        let (trends, total) = (w.trends.view_of(), copy_sums(w.total))
         let nothing = Rated { least: 0.0, most: 0.0, found: Found { score: -std.f64.INFINITY, count: n, threshold: 0.0, missing_left: false, errors: (0.0, 0.0) } }
         ratings = Vec.filled(c.cols, nothing)
         std.tasks.par_for_chunks_mut(mut ratings, 64) { index, mut part =>
@@ -300,7 +302,7 @@ fn Grower.search_thin(mut w: Grower, c: Columns, t: Thin, g: Goal, weights: [f64
                 let count = pick_out(c.sorted, t, w.basket, w.place, j, start, end, true, mut list)
                 if count == 0 { continue }
                 let (least, most) = reach(list[..count], n)
-                if most > least + GAP { part[k] = Rated { least, most, found: scan_thin(g, way, weights, total, room, list[..count], n, mut bench) } }
+                if most > least + GAP { part[k] = Rated { least, most, found: scan_thin(g, way, weights, total, room.along(trends, j), list[..count], n, mut bench) } }
             }
         }
     }
@@ -322,9 +324,9 @@ fn Grower.search_thin(mut w: Grower, c: Columns, t: Thin, g: Goal, weights: [f64
         let found = if is_wide { ratings[j].found } else if way == .Median {
             w.rate_in_full(g, weights, j, splitter, start, end, count)
         } else if splitter == .Best {
-            scan_thin(g, way, weights, w.total, room, w.list[..count], n, mut w.bench)
+            scan_thin(g, way, weights, w.total, room.along(w.trends, j), w.list[..count], n, mut w.bench)
         } else {
-            judge_thin(g, weights, w.list[..count], n, w.threshold_between(least, most), w.total, room, mut w.left, mut w.right)
+            judge_thin(g, weights, w.list[..count], n, w.threshold_between(least, most), w.total, room.along(w.trends, j), mut w.left, mut w.right)
         }
         if found.score > best.score {
             best = found
@@ -372,7 +374,7 @@ fn Grower.rate_in_full(mut w: Grower, g: Goal, weights: [f64], j: u64, splitter:
     }
     let line = [pack(values[k], w.order[start + k].to_u64()) for k in 0..n]
     sort_entries(mut line)
-    scan(g, w.way, weights, w.total, w.room, line, w.rank, w.ranking[start..end], mut w.bench)
+    scan(g, w.way, weights, w.total, w.room.along(w.trends, j), line, w.rank, w.ranking[start..end], mut w.bench)
 }
 
 /// Finds leaves in several trees at once. For sparse tables it only lays out the columns that the trees ask about.

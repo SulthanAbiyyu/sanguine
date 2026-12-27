@@ -69,3 +69,13 @@ fn plot_tree(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
     c.run() { let p = sanguine.tree.plot_tree(m.nodes, m.criterion, sanguine.tree.NodeStyle {})?
  [b.x for b in p.boxes] }?
 }
+
+fn trends_DecisionTreeRegressor(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = hills(20_000, 20)
+    let trends: Vec<i8> = Vec.filled(20, 0)
+    trends[2] = 1
+    trends[3] = -1
+    c.run() { let m = sanguine.tree.DecisionTreeRegressor { limits: sanguine.tree.Limits { min_leaf: 5, trends: trends.clone() } }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}

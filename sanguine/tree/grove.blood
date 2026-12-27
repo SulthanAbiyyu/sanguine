@@ -26,6 +26,7 @@ pub fn Grove.grow<X: sanguine.Table>(f: Grove, x: X, goal: Goal, weights: [f64])
     sanguine.check_paired(x.height(), std.num.max(goal.y.len(), goal.codes.len()))?
     check_weights(x.height(), weights)?
     check_limits(f.limits)?
+    check_trends(f.limits, x.width(), goal.classes)?
     check_goal(goal)?
     if f.trees == 0 { fail .InvalidParameter { name: "trees" } }
     if f.draw is .Some(count) { if count == 0 { fail .InvalidParameter { name: "draw" } } }
@@ -201,8 +202,9 @@ pub fn usual_depth(n: f64) -> f64 {
 /// columns sorts them only once.
 pub fn Columns.tree(c: Columns, goal: Goal, weights: [f64], limits: Limits, seed: u32) -> Nodes needs { std.tasks.Tasks } { grow(c, goal, weights, limits, .Best, seed) }
 
-/// Fails when no tree can grow from these weights and limits.
+/// Fails when boosting cannot grow trees from these weights and limits. It adds trees up, so they take no trends.
 pub fn Limits.check(l: Limits, rows: u64, weights: [f64]) fails { sanguine.Error } {
     check_weights(rows, weights)?
     check_limits(l)?
+    if !l.trends.is_empty() { fail .InvalidParameter { name: "trends" } }
 }
