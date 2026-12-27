@@ -1043,3 +1043,9 @@ fn sparse_cross_val_predict(mut c: Case) needs { sanguine.linalg.Products } fail
     let plan = sanguine.model_selection.KFold {}.split(10_000)?
     c.run() { sanguine.model_selection.cross_val_predict<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => line_of(1.0, a, b)? }, { m, a => m.predict(a)? })? }?
 }
+
+fn sparse_learning_curve(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(5_000, 500, 20)
+    let plan = sanguine.model_selection.KFold {}.split(5_000)?
+    c.run() { sanguine.model_selection.learning_curve<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, [1_000, 2_000, 4_000], { a, b => line_of(1.0, a, b)? }, { m, a, b => worth(m, a, b)? })?.test_scores.data }?
+}

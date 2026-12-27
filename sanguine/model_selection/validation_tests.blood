@@ -147,3 +147,13 @@ test "cross_val_predict learns the same from a sparse table" {
         assert alike(full, thin)
     }
 }
+
+test "learning_curve learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, y, _) = thin_line()
+        let plan = KFold { splits: 4 }.split(60)?
+        let full = learning_curve<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, [10, 30, 45], { a, b => line_of(1.0, a, b)? }, { m, a, b => worth(m, a, b)? })?.test_scores.data
+        let thin = learning_curve<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(few, y, plan, [10, 30, 45], { a, b => line_of(1.0, a, b)? }, { m, a, b => worth(m, a, b)? })?.test_scores.data
+        assert alike(full, thin)
+    }
+}
