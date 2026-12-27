@@ -11,6 +11,7 @@ from sklearn import decomposition
 from sklearn import manifold
 from sklearn import kernel_approximation
 from sklearn import random_projection
+from sklearn import kernel_ridge
 
 from cases import case
 
@@ -675,3 +676,9 @@ def sparse_GaussianRandomProjection():
 def sparse_SparseRandomProjection():
     x, y = thin(20_000, 5_000, 50, 5)
     return lambda: random_projection.SparseRandomProjection(500, dense_output=True, random_state=0).fit_transform(x)
+
+
+@case("3000 rows, 5000 columns, 50 values a row", features=['kernel_ridge.KernelRidge'], tolerance=1e-08)
+def sparse_KernelRidge():
+    x, y = thin(3_000, 5_000, 50, 5)
+    return lambda: kernel_ridge.KernelRidge(kernel='rbf', gamma=0.001).fit(x, y).predict(x)

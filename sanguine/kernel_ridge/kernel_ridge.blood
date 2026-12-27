@@ -7,39 +7,56 @@ pub struct KernelRidge {
     pub kernel: sanguine.similarity.Kernel = .Linear
     /// How much each training row pulls on a prediction.
     pub dual_coef: Vec<f64> = []
-    pub rows: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
+    /// The training rows.
+    known: Option<sanguine.similarity.Reference> = .None
 }
 
-pub fn KernelRidge.fit(mut m: KernelRidge, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { std.tasks.Tasks, sanguine.linalg.Products } fails { sanguine.Error } {
-    sanguine.check_paired(x.rows, y.len())?
-    sanguine.linear_model.check_weights(x.rows, weights)?
+/// The table of similarities, with the weights and the penalty in it.
+priv fn system<X: sanguine.Table>(m: KernelRidge, known: sanguine.similarity.Reference, x: X, roots: [f64]) -> sanguine.Matrix needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let k = known.table(x)?
+    let n = x.height()
+    if !roots.is_empty() { for i in 0..n { for j in 0..n { k.data[i * n + j] *= roots[i] * roots[j] } } }
+    for i in 0..n { k.data[i * n + i] += m.alpha }
+    k
+}
+
+pub fn KernelRidge.fit<X: sanguine.Table>(mut m: KernelRidge, x: X, y: [f64], weights: [f64]) needs { std.tasks.Tasks, sanguine.linalg.Products } fails { sanguine.Error } {
+    sanguine.check_paired(x.height(), y.len())?
+    sanguine.linear_model.check_weights(x.height(), weights)?
     if !sanguine.kernel.all_finite(y) { fail .NonFinite }
     if !(m.alpha >= 0.0 && m.alpha < std.f64.INFINITY) { fail .InvalidParameter { name: "alpha" } }
-    let k = sanguine.metrics.pairwise_kernels(x, x, m.kernel)?
-    let n = x.rows
+    let known = sanguine.similarity.Reference.new(x, m.kernel)?
+    let n = x.height()
     let roots = [w.sqrt() for w in weights]
     let dual = y.to_vec()
     if !weights.is_empty() {
-        for i in 0..n {
-            dual[i] *= roots[i]
-            for j in 0..n { k.data[i * n + j] *= roots[i] * roots[j] }
-        }
+        for i in 0..n { dual[i] *= roots[i] }
     }
-    for i in 0..n { k.data[i * n + i] += m.alpha }
-    let factor = try sanguine.linalg.Cholesky.new(k.data, n)
+    let sanguine.Matrix { data, .. } = system(m, known, x, roots)?
+    let factor = try sanguine.linalg.Cholesky.of(move data, n)
     if factor is .Ok(c) {
         c.solve(mut dual)
     } else {
         // The kernel matrix is not positive definite, so settle for the closest answer.
-        dual = sanguine.linalg.least_squares(k, dual, std.f64.EPSILON)?
+        dual = sanguine.linalg.least_squares(system(m, known, x, roots)?, dual, std.f64.EPSILON)?
     }
     for i in 0..roots.len() { dual[i] *= roots[i] }
     m.dual_coef = dual
-    m.rows = x.clone()
+    m.known = .Some(known)
 }
 
-pub fn KernelRidge.predict(m: KernelRidge, x: sanguine.Matrix) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
-    if m.dual_coef.is_empty() { fail .NotFitted }
-    let k = sanguine.metrics.pairwise_kernels(x, m.rows, m.kernel)?
-    [sanguine.kernel.dot(k.row(i), m.dual_coef) for i in 0..x.rows]
+pub fn KernelRidge.predict<X: sanguine.Table>(m: KernelRidge, x: X) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    if m.known is .None { fail .NotFitted }
+    let out: Vec<f64> = Vec.filled(x.height(), 0.0)
+    if m.known is .Some(known) {
+        known.check(x)?
+        let count = m.dual_coef.len()
+        let rows = std.num.min(sanguine.parallel.block_rows(known.row_work()), 64)
+        std.tasks.par_for_chunks_mut(mut out, rows) { index, mut block =>
+            let near: Vec<f64> = Vec.filled(block.len() * count, 0.0)
+            known.evaluate(x, index * rows, block.len(), mut near)
+            for i in 0..block.len() { block[i] = sanguine.kernel.dot(near[i * count..][..count], m.dual_coef) }
+        }
+    }
+    out
 }
