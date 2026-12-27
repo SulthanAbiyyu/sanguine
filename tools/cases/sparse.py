@@ -772,3 +772,9 @@ def sparse_BernoulliRBM():
 def sparse_LinearSVC():
     x, y = thin(20_000, 5_000, 50, 5)
     return lambda: svm.LinearSVC(random_state=0).fit(x, y).coef_
+
+
+@case("20000 rows, 5000 columns, 50 values a row", features=['svm.LinearSVR'], tolerance=1e-06)
+def sparse_LinearSVR():
+    x, y = thin(20_000, 5_000, 50, 5)
+    return lambda: svm.LinearSVR(C=0.1, max_iter=50, random_state=0).fit(x, y).coef_

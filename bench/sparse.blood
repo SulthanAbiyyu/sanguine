@@ -857,3 +857,10 @@ fn sparse_LinearSVC(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Erro
  m.fit(x, y, [])?
  m.coef.data.clone() }?
 }
+
+fn sparse_LinearSVR(mut c: Case) fails { sanguine.Error } {
+    let (x, y) = thin(20_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.svm.LinearSVR { c: 0.1, max_rounds: 50 }
+ m.fit(x, y, [])?
+ m.coef.clone() }?
+}
