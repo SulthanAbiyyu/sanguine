@@ -94,3 +94,25 @@ test "pairwise_distances_argmin learns the same from a sparse table" {
         assert pairwise_distances_argmin(x, y, .Euclidean)? == pairwise_distances_argmin(a, b, .Euclidean)?
     }
 }
+
+test "paired_distances learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        let z = gappy(23, 5)
+        let c = sanguine.Sparse.from_dense(z)
+        let whole: Vec<f64> = []
+        whole = paired_distances(x, z, .Euclidean)?
+        assert same(whole, [paired_distances(a, c, .Euclidean)?, paired_distances(a, z, .Euclidean)?, paired_distances(x, c, .Euclidean)?])
+        whole = paired_distances(x, z, .SquaredEuclidean)?
+        assert same(whole, [paired_distances(a, c, .SquaredEuclidean)?, paired_distances(a, z, .SquaredEuclidean)?, paired_distances(x, c, .SquaredEuclidean)?])
+        whole = paired_distances(x, z, .Manhattan)?
+        assert same(whole, [paired_distances(a, c, .Manhattan)?, paired_distances(a, z, .Manhattan)?, paired_distances(x, c, .Manhattan)?])
+        whole = paired_distances(x, z, .Cosine)?
+        assert same(whole, [paired_distances(a, c, .Cosine)?, paired_distances(a, z, .Cosine)?, paired_distances(x, c, .Cosine)?])
+        whole = paired_distances(x, z, .Chebyshev)?
+        assert same(whole, [paired_distances(a, c, .Chebyshev)?, paired_distances(a, z, .Chebyshev)?, paired_distances(x, c, .Chebyshev)?])
+        whole = paired_distances(x, z, .Minkowski(3.0))?
+        assert same(whole, [paired_distances(a, c, .Minkowski(3.0))?, paired_distances(a, z, .Minkowski(3.0))?, paired_distances(x, c, .Minkowski(3.0))?])
+    }
+}

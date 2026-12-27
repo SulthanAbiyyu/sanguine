@@ -113,16 +113,53 @@ pub fn pairwise_distances_argmin<X: sanguine.Table, Y: sanguine.Table>(x: X, y: 
     pairwise_distances_argmin_min(x, y, metric)?.indices.clone()
 }
 
+/// Distance from row `i` of `x` to row `i` of `y`, when at least one is sparse. `room` holds zeros before
+/// and after.
+priv fn between_thin<X: sanguine.Table, Y: sanguine.Table>(metric: sanguine.distance.Metric, x: X, y: Y, i: u64, mut room: [f64]) -> f64 {
+    if metric is .Euclidean | .SquaredEuclidean | .Manhattan | .Cosine {
+        if x.places_at(i) is .Some(left) {
+            if y.places_at(i) is .Some(right) {
+                x.add_row(i, 1.0, mut room)
+                if metric == .Cosine {
+                    let product = sanguine.kernel.dot_at(y.values_at(i), right, room)
+                    for j in left { room[j] = 0.0 }
+                    let size = sanguine.kernel.dot(x.values_at(i), x.values_at(i)) * sanguine.kernel.dot(y.values_at(i), y.values_at(i))
+                    return if size == 0.0 { 1.0 } else { (1.0 - product / size.sqrt()).clamp(0.0, 2.0) }
+                }
+                y.add_row(i, -1.0, mut room)
+                let sum: f64 = 0.0
+                // A column that both rows have is zero by the time it comes up again.
+                for places in [left, right] {
+                    for j in places {
+                        sum += if metric == .Manhattan { room[j].abs() } else { room[j] * room[j] }
+                        room[j] = 0.0
+                    }
+                }
+                return if metric == .Euclidean { sum.sqrt() } else { sum }
+            }
+        }
+    }
+    metric.between(sanguine.pairs.whole_rows(x, i, 1), sanguine.pairs.whole_rows(y, i, 1))
+}
+
 /// Distance from each row of `x` to the same row of `y`.
 /// sklearn: metrics.pairwise.paired_distances
-pub fn paired_distances(x: sanguine.Matrix, y: sanguine.Matrix, metric: sanguine.distance.Metric) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
-    sanguine.check_paired(x.rows, y.rows)?
+pub fn paired_distances<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y, metric: sanguine.distance.Metric) -> Vec<f64> needs { std.tasks.Tasks } fails { sanguine.Error } {
+    sanguine.check_paired(x.height(), y.height())?
     let reference_metric = metric.checked(x, y)?
-    let out: Vec<f64> = Vec.filled(x.rows, 0.0)
-    let rows = sanguine.parallel.block_rows(4 * x.cols)
+    let out: Vec<f64> = Vec.filled(x.height(), 0.0)
+    let rows = sanguine.parallel.block_rows(4 * x.stored().len() / x.height())
     std.tasks.par_for_chunks_mut(mut out, rows) { index, mut block =>
         let first = index * rows
-        for i in 0..block.len() { block[i] = reference_metric.between(x.row(first + i), y.row(first + i)) }
+        // Zeros before and after every row.
+        let room: Vec<f64> = if x.full() && y.full() { [] } else { Vec.filled(x.width(), 0.0) }
+        for i in 0..block.len() {
+            block[i] = if x.full() && y.full() {
+                reference_metric.between(x.values_at(first + i), y.values_at(first + i))
+            } else {
+                between_thin(reference_metric, x, y, first + i, mut room)
+            }
+        }
     }
     out
 }

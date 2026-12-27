@@ -379,3 +379,10 @@ def sparse_pairwise_distances_argmin_min():
 def sparse_pairwise_distances_argmin():
     x, y = thin(4000, 5_000, 50, 5)[0][:2000], thin(4000, 5_000, 50, 5)[0][2000:]
     return lambda: metrics.pairwise_distances_argmin(x, y).astype(float)
+
+
+@case("100000 by 100000 rows, 5000 columns, 50 values a row", features=['metrics.pairwise.paired_distances'], tolerance=1e-09)
+def sparse_paired_distances():
+    x, y = thin(200000, 5_000, 50, 5)[0][:100000], thin(200000, 5_000, 50, 5)[0][100000:]
+    # scikit-learn's own paired_distances refuses sparse tables, but the function behind it takes them.
+    return lambda: metrics.pairwise.paired_manhattan_distances(x, y)

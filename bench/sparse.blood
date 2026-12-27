@@ -420,3 +420,9 @@ fn sparse_pairwise_distances_argmin(mut c: Case) needs { std.tasks.Tasks } fails
     let (x, y) = (all.pick_rows([i for i in 0u64..2000]), all.pick_rows([i for i in 2000u64..4000]))
     c.run() { [v.to_f64() for v in sanguine.metrics.pairwise_distances_argmin(x, y, .Euclidean)?] }?
 }
+
+fn sparse_paired_distances(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (all, _) = thin(200000, 5_000, 50, 5)
+    let (x, y) = (all.pick_rows([i for i in 0u64..100000]), all.pick_rows([i for i in 100000u64..200000]))
+    c.run() { sanguine.metrics.paired_distances(x, y, .Manhattan)? }?
+}
