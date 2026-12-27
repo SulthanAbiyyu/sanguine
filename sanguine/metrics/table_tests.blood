@@ -35,3 +35,12 @@ test "pairwise_distances learns the same from a sparse table" {
         assert (try pairwise_distances(a, gappy(4, 1).columns_only(3), .Minkowski(3.0))).is_err()
     }
 }
+
+test "euclidean_distances learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        assert same(euclidean_distances(x, y)?.data, [euclidean_distances(a, b)?.data, euclidean_distances(a, y)?.data, euclidean_distances(x, b)?.data])
+        assert (try euclidean_distances(a, gappy(4, 1).columns_only(3))).is_err()
+    }
+}

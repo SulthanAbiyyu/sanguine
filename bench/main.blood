@@ -631,6 +631,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_QuantileTransformer" => sparse_QuantileTransformer(mut c)?
             "sparse_PolynomialFeatures" => sparse_PolynomialFeatures(mut c)?
             "sparse_pairwise_distances" => sparse_pairwise_distances(mut c)?
+            "sparse_euclidean_distances" => sparse_euclidean_distances(mut c)?
             "safe_mask" => safe_mask(mut c)
             "safe_indexing" => safe_indexing(mut c)
             "check_random_state" => check_random_state(mut c)
