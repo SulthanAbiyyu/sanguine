@@ -1274,3 +1274,8 @@ fn sparse_resample(mut c: Case) fails { sanguine.Error } {
     let (x, _) = thin(20_000, 5_000, 50, 5)
     c.run() { sanguine.utils.resample(x, 20_000, true, 0)?.values }?
 }
+
+fn sparse_shuffle(mut c: Case) fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 5_000, 50, 5)
+    c.run() { sanguine.utils.shuffle(x, 0)?.values }?
+}

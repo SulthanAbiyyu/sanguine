@@ -1148,3 +1148,9 @@ def sparse_train_test_split():
 def sparse_resample():
     x, _ = thin(20_000, 5_000, 50, 5)
     return lambda: utils.resample(x, random_state=0).data
+
+
+@case("20000 rows, 5000 columns, 50 values a row", features=['utils.shuffle'], tolerance=0)
+def sparse_shuffle():
+    x, _ = thin(20_000, 5_000, 50, 5)
+    return lambda: utils.shuffle(x, random_state=0).data

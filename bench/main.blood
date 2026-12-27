@@ -756,6 +756,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_DummyRegressor" => sparse_DummyRegressor(mut c)?
             "sparse_train_test_split" => sparse_train_test_split(mut c)?
             "sparse_resample" => sparse_resample(mut c)?
+            "sparse_shuffle" => sparse_shuffle(mut c)?
             "safe_mask" => safe_mask(mut c)
             "safe_indexing" => safe_indexing(mut c)
             "check_random_state" => check_random_state(mut c)
