@@ -24,6 +24,7 @@ from sklearn.experimental import enable_halving_search_cv  # noqa: F401
 from sklearn import multiclass
 from sklearn import multioutput
 from sklearn import compose
+from sklearn import pipeline
 
 from cases import case
 
@@ -1103,3 +1104,9 @@ def sparse_StackingRegressor():
 def sparse_TunedThresholdClassifierCV():
     x, y = thin(10_000, 2_000, 40, 2)
     return lambda: (m := model_selection.TunedThresholdClassifierCV(linear_model.LogisticRegression(tol=1e-8, max_iter=1000), response_method='decision_function').fit(x, y)) and [m.best_threshold_, m.best_score_]
+
+
+@case("50000 rows, 5000 columns, 50 values a row, MaxAbsScaler and Normalizer", features=['pipeline.Pipeline'], tolerance=1e-12)
+def sparse_Pipeline():
+    x, _ = thin(50_000, 5_000, 50, 5)
+    return lambda: pipeline.make_pipeline(preprocessing.MaxAbsScaler(), preprocessing.Normalizer()).fit_transform(x).tocsr().data

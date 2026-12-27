@@ -1228,3 +1228,10 @@ fn sparse_TunedThresholdClassifierCV(mut c: Case) needs { sanguine.linalg.Produc
     c.run() { { let got = sanguine.model_selection.TunedThresholdClassifierCV { count: 100 }.search<sanguine.Sparse, sanguine.linear_model.LogisticRegression, sanguine.Error>(x, y, plan, { a, b => sides_of(a, b)? }, { m, a => m.decision_function(a)?.data.clone() }, { t, p => sanguine.metrics.balanced_accuracy_score(t, p, [], false)? })?
  [got.decision.threshold, got.best_score] } }?
 }
+
+fn sparse_Pipeline(mut c: Case) fails { sanguine.Error } {
+    let (x, _) = thin(50_000, 5_000, 50, 5)
+    c.run() { let m = sanguine.pipeline.Pipeline { first: sanguine.preprocessing.MaxAbsScaler {}, second: sanguine.preprocessing.Normalizer {} }
+ m.fit_sparse(x)?
+ m.transform_sparse(x)?.values.clone() }?
+}

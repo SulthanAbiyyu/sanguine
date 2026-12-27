@@ -36,3 +36,15 @@ test "make_union is a FeatureUnion" {
     let both = FeatureUnion.new(sanguine.preprocessing.StandardScaler {}, sanguine.preprocessing.MinMaxScaler {})
     assert close(sanguine.fit_transform(mut both, table())?.data, [-0.9733285267845753, 0.1690308509457033, 0.0, 0.5, -0.6488856845230502, -0.50709255283711, 0.125, 0.25, 0.0, 1.52127765851133, 0.375, 1.0, 1.6222142113076254, -1.1832159566199232, 1.0, 0.0])
 }
+
+test "Pipeline learns the same from a sparse table" {
+    let x = sanguine.Matrix { rows: 5, cols: 3, data: [1.0, 0.0, -2.0, 0.0, 3.0, 0.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 1.0, 1.0] }
+    let few = sanguine.Sparse.from_dense(x)
+    let full = Pipeline { first: sanguine.preprocessing.MaxAbsScaler {}, second: sanguine.preprocessing.Normalizer {} }
+    let thin = Pipeline { first: sanguine.preprocessing.MaxAbsScaler {}, second: sanguine.preprocessing.Normalizer {} }
+    assert try { thin.transform_sparse(few)? } is .Err(.NotFitted)
+    full.fit(x)?
+    thin.fit_sparse(few)?
+    let (a, b) = (full.transform(x)?, thin.transform_sparse(few)?.to_dense())
+    assert a.rows == b.rows && a.cols == b.cols && a.data == b.data
+}
