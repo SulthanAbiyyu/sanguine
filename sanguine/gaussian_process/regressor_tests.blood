@@ -92,3 +92,42 @@ test "GaussianProcessRegressor draws functions that fit" {
         }
     }
 }
+
+test "GaussianProcessRegressor learns several targets like scikit-learn" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let t = waves()
+        let y = sanguine.Matrix.zeros(40, 3)
+        for i in 0u64..40 {
+            y.set(i, 0, t.y[i])
+            y.set(i, 1, ((t.x.at(i, 0) * t.x.at(i, 1) * 3.0 + 2.0) * 1024.0).floor() / 1024.0)
+            y.set(i, 2, t.y[39 - i])
+        }
+        let scaled: Kernel = .Product(Product { parts: [.Constant(ConstantKernel { constant_value: 1.0 }), .Rbf(RBF { length_scale: [1.0] })] })
+        let m = GaussianProcessRegressor { kernel: .Sum(Sum { parts: [scaled.clone(), .White(WhiteKernel { noise_level: 0.1 })] }), normalize_y: true, alpha: 1e-6 }
+        m.fit_targets(t.x, y)?
+        assert near(m.fitted.theta(), [0.1769346337433269, 0.19123169711118496, -0.9824796878583694], 1e-4) && near([m.log_likelihood], [-146.1906930287488], 1e-8)
+        let (mean, spread) = m.predict_std_targets(t.q)?
+        assert near(mean.data, [1.5085030623008784, 0.9671170613700255, 0.8732450633842312, 0.010459204582742873, -0.1806371346902762, 0.3878974560063489, -0.10973797591606968, 1.7022398743406235, -0.18230129914574908, 0.9558396425129115, 0.2725702844054849, 1.0664414733512741, 1.7189347863423308, 1.2683797426336827, 0.9020453648107332, -1.5271961351211407, 2.6232350204748673, 0.4554863128246533], 1e-4) && near(m.predict_targets(t.q)?.data, mean.data, 1e-14)
+        assert near(spread.data, [1.0347082485694428, 1.8710179896308472, 1.034708248569443, 1.0960718969300605, 1.981979210004642, 1.0960718969300607, 0.9062580857540133, 1.6387471386629955, 0.9062580857540135, 1.3540082663776976, 2.448394344979966, 1.3540082663776978, 1.0042213306127663, 1.8158898199035782, 1.0042213306127663, 0.9661421852715255, 1.7470329551190047, 0.9661421852715256], 1e-4)
+        let together = m.predict_cov_targets(t.q)?.1
+        assert together.len() == 3 && near(together[1].data, [3.5007083175222573, 0.6025736842557256, -0.009680112790049804, 1.3554084578003116, 0.9755207272936515, 0.0430632424962812, 0.6025736842557256, 3.9282415888906255, 0.060319087418747606, 1.05123452336905, 0.4133932759886535, 0.035109167197096135, -0.009680112790049804, 0.060319087418747606, 2.6854921844761552, -0.05590424567507341, -0.016320898886341625, -0.05833363339403649, 1.3554084578003116, 1.05123452336905, -0.05590424567507341, 5.994634868529877, 1.09220919794046, 0.0335649977344125, 0.9755207272936515, 0.4133932759886535, -0.016320898886341625, 1.09220919794046, 3.2974558380294496, 0.03347602842548668, 0.0430632424962812, 0.035109167197096135, -0.05833363339403649, 0.0335649977344125, 0.03347602842548668, 3.0521241462718423], 1e-4)
+        let (value, slopes) = m.log_marginal_likelihood([0.27693463374332694, 0.29123169711118496, -0.8824796878583694])?
+        assert near([value], [-146.39995602788753], 1e-7) && near(slopes, [-0.11571619360938046, -0.8893371254014513, -3.122658053975531], 1e-6)
+        assert (try m.predict(t.q)).is_err() && (try m.predict_std(t.q)).is_err() && (try m.sample_y(t.q, 2, 0)).is_err()
+        assert (try m.fit_targets(t.x, sanguine.Matrix.zeros(40, 0))).is_err()
+        // Each target has its own draws around its own mean.
+        let still = GaussianProcessRegressor { kernel: scaled.with_theta([0.6931471805599453, -0.35667494393873245])?, alpha: 0.05, is_tuned: false }
+        still.fit_targets(t.x, y)?
+        let few = t.q.select_rows([0, 1, 2])
+        let (middle, wide) = still.predict_std_targets(few)?
+        assert near(middle.data, [1.4649228902847562, 0.345448900188872, 0.7059430308461193, -0.06016643285184395, -0.4607287615841174, 2.206948978125363, -0.2077362884643179, 1.8121719585133427, -0.868961052201179], 1e-9)
+        let draws = still.sample_targets(few, 4000, 1)?
+        assert draws.len() == 3
+        for j in 0u64..3 { for i in 0u64..3 { assert (sanguine.kernel.mean(draws[j].row(i), []) - middle.at(i, j)).abs() < 0.1 * wide.at(i, j) } }
+        // One target in a column is the same as a list.
+        let (a, b) = (GaussianProcessRegressor { alpha: 0.05 }, GaussianProcessRegressor { alpha: 0.05 })
+        a.fit(t.x, t.y)?
+        b.fit_targets(t.x, sanguine.Matrix { rows: 40, cols: 1, data: t.y.clone() })?
+        assert a.predict(t.q)? == b.predict(t.q)?
+    }
+}

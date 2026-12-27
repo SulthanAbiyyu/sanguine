@@ -34,3 +34,30 @@ test "GaussianProcessClassifier matches scikit-learn" {
         }
     }
 }
+
+test "GaussianProcessClassifier goes on from the last fit, and rates other kernels" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let t = waves()
+        let kernel: Kernel = .Product(Product { parts: [.Constant(ConstantKernel { constant_value: 1.0 }), .Rbf(RBF { length_scale: [1.0] })] })
+        let m = GaussianProcessClassifier { kernel: kernel.clone(), starts_warm: true }
+        assert (try m.log_marginal_likelihood([0.0, 0.0])).is_err()
+        m.fit(t.x, t.b)?
+        let first = m.predict_proba(t.q)?.data
+        let (value, slopes) = m.log_marginal_likelihood([3.0221884769016607, 0.8623413426213744])?
+        assert near([value], [-14.11861964194533], 1e-7)
+        // From finite differences. scikit-learn 1.10 is off here, because its solver mistakes the triangular factor.
+        assert near(slopes, [1.514778071598499, -3.01027561331324], 1e-4)
+        m.fit(t.x, t.b)?
+        assert near(m.predict_proba(t.q)?.data, first, 1e-5)
+        // Another number of classes or rows starts anew.
+        m.fit(t.x, t.c)?
+        assert near([m.log_marginal_likelihood([0.3, 0.2])?.0], [-19.69260789365544], 1e-7)
+        let fresh = GaussianProcessClassifier { kernel: kernel.clone() }
+        fresh.fit(t.x, t.c)?
+        assert m.predict_proba(t.q)?.data == fresh.predict_proba(t.q)?.data
+        let some = [i for i in 0u64..30]
+        m.fit(t.x.select_rows(some), t.c[..30])?
+        fresh.fit(t.x.select_rows(some), t.c[..30])?
+        assert m.predict_proba(t.q)?.data == fresh.predict_proba(t.q)?.data
+    }
+}

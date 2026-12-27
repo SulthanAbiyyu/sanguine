@@ -95,3 +95,9 @@ def GaussianProcessClassifier():
     z = np.floor((np.sin(x[:, 0] * 1.5) + x[:, 1] * x[:, 2] + 0.1 * e) * 1024) / 1024
     y = np.where(z > 0.7, 2.0, np.where(z > -0.3, 1.0, 0.0))
     return lambda: gaussian_process.GaussianProcessClassifier(1.0 * kernels.RBF()).fit(x, y).predict_proba(x)
+
+@case("600 rows, 4 columns, 3 targets, fits 3 numbers of the kernel, then predicts with standard deviations", features=['gaussian_process.GaussianProcessRegressor'], tolerance=1e-4)
+def targets_GaussianProcessRegressor():
+    r = np.random.RandomState(0); x = r.standard_normal((600, 4)); e = r.standard_normal((600, 3))
+    y = np.floor((np.sin(x[:, :3] * 1.5) + x[:, 1:] + 0.1 * e) * 1024) / 1024
+    return lambda: (lambda m: np.ravel(m.fit(x, y).predict(x, return_std=True)))(gaussian_process.GaussianProcessRegressor(1.0 * kernels.RBF() + kernels.WhiteKernel()))

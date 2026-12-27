@@ -544,6 +544,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "PairwiseKernel" => PairwiseKernel(mut c)?
             "CompoundKernel" => CompoundKernel(mut c)?
             "GaussianProcessRegressor" => GaussianProcessRegressor(mut c)?
+            "targets_GaussianProcessRegressor" => targets_GaussianProcessRegressor(mut c)?
             "GaussianProcessClassifier" => GaussianProcessClassifier(mut c)?
             "SVC" => SVC(mut c)?
             "NuSVC" => NuSVC(mut c)?
