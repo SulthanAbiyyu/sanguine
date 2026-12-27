@@ -33,3 +33,11 @@ test "VarianceThreshold learns the same from a sparse table" {
         }
     }
 }
+
+test "chi2 learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y, few) = counts()
+        let (a, b) = (chi2(x, y)?, chi2(few, y)?)
+        assert near(a.scores, b.scores, 1e-9) && near(a.chances, b.chances, 1e-9)
+    }
+}

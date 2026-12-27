@@ -239,3 +239,11 @@ fn sparse_VarianceThreshold(mut c: Case) needs { std.tasks.Tasks } fails { sangu
  out.append_copy(m.transform(x)?.values)
  out }?
 }
+
+fn sparse_chi2(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(50_000, 5_000, 50, 5)
+    c.run() { let r = sanguine.feature_selection.chi2(x, y)?
+ let out = r.scores.clone()
+ out.append_copy(r.chances)
+ out }?
+}

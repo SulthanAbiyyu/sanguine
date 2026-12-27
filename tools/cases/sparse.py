@@ -221,3 +221,9 @@ def sparse_SelectorMixin():
 def sparse_VarianceThreshold():
     x, y = thin(50_000, 5_000, 50, 5)
     return lambda: (lambda m: np.concatenate([m.variances_, m.transform(x).data]))(feature_selection.VarianceThreshold(0.02).fit(x))
+
+
+@case("50000 rows, 5000 columns, 50 values a row", features=['feature_selection.chi2'], tolerance=1e-08)
+def sparse_chi2():
+    x, y = thin(50_000, 5_000, 50, 5)
+    return lambda: np.concatenate(feature_selection.chi2(x, y))

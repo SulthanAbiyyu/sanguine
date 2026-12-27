@@ -82,10 +82,10 @@ pub fn f_oneway(groups: [sanguine.Matrix]) -> Rated needs { std.tasks.Tasks } fa
     compared(totals(all, places, groups.len()))
 }
 
-priv fn check_table(x: sanguine.Matrix, y: [f64]) fails { sanguine.Error } {
-    sanguine.check_paired(x.rows, y.len())?
-    if x.cols == 0 { fail .Empty }
-    x.check_finite()?
+priv fn check_table<X: sanguine.Table>(x: X, y: [f64]) fails { sanguine.Error } {
+    sanguine.check_paired(x.height(), y.len())?
+    if x.width() == 0 { fail .Empty }
+    x.check()?
     if !sanguine.kernel.all_finite(y) { fail .NonFinite }
 }
 
@@ -101,16 +101,16 @@ pub fn f_classif(x: sanguine.Matrix, y: [f64]) -> Rated needs { std.tasks.Tasks 
 
 /// Tests for counts whether they depend on the class. `x` must not have negative values.
 /// sklearn: feature_selection.chi2
-pub fn chi2(x: sanguine.Matrix, y: [f64]) -> Rated needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn chi2<X: sanguine.Table>(x: X, y: [f64]) -> Rated needs { std.tasks.Tasks } fails { sanguine.Error } {
     check_table(x, y)?
-    for v in x.data { if v < 0.0 { fail .InvalidParameter { name: "x" } } }
+    for v in x.stored() { if v < 0.0 { fail .InvalidParameter { name: "x" } } }
     let classes = sanguine.labels.distinct(y)?
     let k = classes.len()
     let places = sanguine.labels.Encoder.new(classes).encode(y)?
-    let p = x.cols
-    let parts = std.tasks.par_map(stretches(x.rows)) { start =>
+    let p = x.width()
+    let parts = std.tasks.par_map(stretches(x.height())) { start =>
         let sums = sanguine.Matrix.zeros(k, p)
-        for i in start..std.num.min(start + STRETCH, x.rows) { sanguine.kernel.add_scaled(mut sums.data[places[i].to_u64() * p..][..p], 1.0, x.row(i)) }
+        for i in start..std.num.min(start + STRETCH, x.height()) { x.add_row(i, 1.0, mut sums.data[places[i].to_u64() * p..][..p]) }
         sums
     }
     let (seen, counts): (sanguine.Matrix, Vec<f64>) = (sanguine.Matrix.zeros(k, p), Vec.filled(k, 0.0))
@@ -121,7 +121,7 @@ pub fn chi2(x: sanguine.Matrix, y: [f64]) -> Rated needs { std.tasks.Tasks } fai
         let (all, sum): (f64, f64) = (0.0, 0.0)
         for c in 0..k { all += seen.at(c, j) }
         for c in 0..k {
-            let expected = counts[c] / x.rows.to_f64() * all
+            let expected = counts[c] / x.height().to_f64() * all
             let gap = seen.at(c, j) - expected
             sum += gap * gap / expected
         }
