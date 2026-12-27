@@ -44,3 +44,10 @@ fn sparse_ElasticNet(mut c: Case) needs { sanguine.linalg.Products } fails { san
  m.fit(x, y, [])?
  m.predict(x)? }?
 }
+
+fn sparse_Lasso(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(10_000, 2_000, 40)
+    c.run() { let m = sanguine.linear_model.Lasso { alpha: 0.05, tolerance: 1e-8 }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}

@@ -285,7 +285,7 @@ pub struct Lasso {
     pub rounds: u64 = 0
 }
 
-pub fn Lasso.fit(mut m: Lasso, x: sanguine.Matrix, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn Lasso.fit<X: sanguine.Table>(mut m: Lasso, x: X, y: [f64], weights: [f64]) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let limits = Limits { tolerance: m.tolerance, rounds: m.max_rounds, positive: m.positive }
     let found = fit_sparse(x, [y.to_vec()], weights, m.alpha, 1.0, m.fit_intercept, limits)?
     m.coef = found.coef.data.clone()
@@ -293,7 +293,7 @@ pub fn Lasso.fit(mut m: Lasso, x: sanguine.Matrix, y: [f64], weights: [f64]) nee
     m.rounds = found.rounds
 }
 
-pub fn Lasso.predict(m: Lasso, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
+pub fn Lasso.predict<X: sanguine.Table>(m: Lasso, x: X) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
 
 /// Coefficients for a series of penalties.
 pub struct Path {

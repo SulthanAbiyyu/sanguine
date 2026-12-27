@@ -43,3 +43,9 @@ def sparse_BernoulliNB():
 def sparse_ElasticNet():
     x, y = thin_line(10_000, 2_000, 40)
     return lambda: linear_model.ElasticNet(alpha=0.05, tol=1e-8).fit(x, y).predict(x)
+
+
+@case("10000 rows, 2000 columns, 40 values a row", features=['linear_model.Lasso'], tolerance=1e-05)
+def sparse_Lasso():
+    x, y = thin_line(10_000, 2_000, 40)
+    return lambda: linear_model.Lasso(alpha=0.05, tol=1e-8).fit(x, y).predict(x)
