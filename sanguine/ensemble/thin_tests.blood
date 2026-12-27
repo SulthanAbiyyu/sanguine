@@ -197,3 +197,19 @@ test "AdaBoostClassifier learns the same from a sparse table" {
         }
     }
 }
+
+test "AdaBoostRegressor learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks } {
+        let (x, few, z) = sparse_grove()
+        let y = [v for v in z]
+        let weights = [(i % 4).to_f64() for i in 0u64..160]
+        for m in [AdaBoostRegressor { count: 4 }, AdaBoostRegressor { count: 3, loss: .Square }] {
+            let full = m.train<sanguine.Matrix, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, y, weights, { a, b, s => count_tree(a, b, [], .Some(3), s)? }, { m, a => m.predict(a)? })?
+            let thin = m.train<sanguine.Sparse, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(few, y, weights, { a, b, s => count_tree(a, b, [], .Some(3), s)? }, { m, a => m.predict(a)? })?
+            let a = full.median<sanguine.Matrix, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(x, .None, { m, a => m.predict(a)? })?
+            let b = thin.median<sanguine.Sparse, sanguine.tree.DecisionTreeRegressor, sanguine.Error>(few, .None, { m, a => m.predict(a)? })?
+            assert full.models.len() == thin.models.len() && a.len() == b.len()
+            for k in 0..a.len() { assert (a[k] - b[k]).abs() < 1e-9 }
+        }
+    }
+}
