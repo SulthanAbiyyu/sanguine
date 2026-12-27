@@ -1154,3 +1154,9 @@ def sparse_resample():
 def sparse_shuffle():
     x, _ = thin(20_000, 5_000, 50, 5)
     return lambda: utils.shuffle(x, random_state=0).data
+
+
+@case("5000 rows, 2000 columns, 40 values a row", features=['metrics.silhouette_samples'], tolerance=1e-08)
+def sparse_silhouette_samples():
+    x, y = thin(5_000, 2_000, 40, 5)
+    return lambda: metrics.silhouette_samples(x, y)

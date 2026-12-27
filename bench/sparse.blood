@@ -1279,3 +1279,8 @@ fn sparse_shuffle(mut c: Case) fails { sanguine.Error } {
     let (x, _) = thin(20_000, 5_000, 50, 5)
     c.run() { sanguine.utils.shuffle(x, 0)?.values }?
 }
+
+fn sparse_silhouette_samples(mut c: Case) needs { std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, y) = thin(5_000, 2_000, 40, 5)
+    c.run() { sanguine.metrics.silhouette_samples(x, y, .Euclidean)? }?
+}
