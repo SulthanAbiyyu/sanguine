@@ -175,3 +175,10 @@ fn sparse_RidgeClassifierCV(mut c: Case) needs { sanguine.linalg.Products } fail
  m.fit(x, y, [])?
  m.best.decision_function(x)?.data.clone() }?
 }
+
+fn sparse_SGDRegressor(mut c: Case) fails { sanguine.Error } {
+    let (x, y) = thin_line(10_000, 2_000, 40)
+    c.run() { let m = sanguine.linear_model.SGDRegressor { alpha: 0.01, steps: sanguine.linear_model.Steps { pace: .Inverse(0.25), start: 0.001, max_rounds: 20, tolerance: -std.f64.INFINITY } }
+ m.fit(x, y, [])?
+ m.predict(x)? }?
+}

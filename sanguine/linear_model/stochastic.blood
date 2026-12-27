@@ -185,11 +185,37 @@ priv fn across(w: [f64], x: [f64]) -> f64 requires x.len() == w.len() {
     out
 }
 
+/// The sum of the sizes of the values of `w` in these places.
+priv fn size_at(w: [f64], places: [u64]) -> f64 {
+    let out: f64 = 0.0
+    for j in places { out += w[j].abs() }
+    out
+}
+
+/// `dot_at` for two rows at once, which wait for memory together.
+priv fn dot_both(a: [f64], a_at: [u64], b: [f64], b_at: [u64], w: [f64]) -> (f64, f64) {
+    let both = std.num.min(a.len(), b.len()) & ~1
+    let (a0, a1, b0, b1) = (0.0f64, 0.0f64, 0.0f64, 0.0f64)
+    let k: u64 = 0
+    while k < both {
+        a0 += a[k] * w[a_at[k]]
+        b0 += b[k] * w[b_at[k]]
+        a1 += a[k + 1] * w[a_at[k + 1]]
+        b1 += b[k + 1] * w[b_at[k + 1]]
+        k += 2
+    }
+    (a0 + a1 + sanguine.kernel.dot_at(a[both..], a_at[both..], w), b0 + b1 + sanguine.kernel.dot_at(b[both..], b_at[both..], w))
+}
+
+/// How much slower the intercept moves with sparse tables, where it would swing too far. The same as in
+/// scikit-learn.
+const SPARSE_BASE: f64 = 0.01
+
 /// Walks through the rows until the objective, or the score on the `held` rows, no longer improves. False
 /// when the numbers grew without bound. The coefficients are `scale` times what is stored, so that
 /// shrinking all of them costs nothing.
-priv fn stroll(x: sanguine.Matrix, y: [f64], weights: [f64], held: [bool], score: ([f64], f64) -> f64, seed: u32, c: Course, max_rounds: u64, mut w: Walk) -> bool requires y.len() == x.rows {
-    let (n, p) = (x.rows, x.cols)
+priv fn stroll<X: sanguine.Table>(x: X, y: [f64], weights: [f64], held: [bool], score: ([f64], f64) -> f64, seed: u32, c: Course, max_rounds: u64, mut w: Walk) -> bool requires y.len() == x.height() {
+    let (n, p, full) = (x.height(), x.width(), x.full())
     let (steps, alpha) = (c.steps.copied(), c.alpha)
     let l1_share = match c.penalty {
         .L1 => 1.0
@@ -213,6 +239,10 @@ priv fn stroll(x: sanguine.Matrix, y: [f64], weights: [f64], held: [bool], score
     let average_from = steps.average_from.to_f64()
     let learned: u64 = 0
     for i in 0..n { if held.is_empty() || !held[i] { learned += 1 } }
+    // Only a tolerance needs the objective, unless rows are held to judge by.
+    let watched = steps.tolerance > -std.f64.INFINITY && held.is_empty()
+    // The squared length of every row, for the objective of sparse tables.
+    let lengths: Vec<f64> = if full || !watched { [] } else { [sanguine.kernel.dot(x.values_at(i), x.values_at(i)) for i in 0..n] }
     let order = [i for i in 0..n]
     let (best, stalled) = (std.f64.INFINITY, 0u64)
     for _ in 0..max_rounds {
@@ -222,11 +252,31 @@ priv fn stroll(x: sanguine.Matrix, y: [f64], weights: [f64], held: [bool], score
             let r = sanguine.random.XorShift.seeded(seed)
             for i in 0..std.num.max(n, 1) - 1 { order.swap(i, i + r.below((n - i).to_u32()).to_u64()) }
         }
-        for i in order {
+        // The product of row `known_at` with the coefficients, worked out along with the one before. That only
+        // pays as long as rows pass without moving the line.
+        let (known, known_at, calm) = (0.0f64, n, false)
+        for t in 0..n {
+            let i = order[t]
             if !held.is_empty() && held[i] { continue }
-            let row = x.row(i)
+            let (row, places) = (x.values_at(i), x.places_at(i))
             let aim = y[i]
-            let guess = across(w.coef, row) * scale + w.base
+            let along = 0.0f64
+            if places is .Some(at) {
+                let next: Option<[u64]> = if calm && t + 1 < n { x.places_at(order[t + 1]) } else { .None }
+                if known_at == t {
+                    along = known
+                } else if next is .Some(next_at) {
+                    let (one, two) = dot_both(row, at, x.values_at(order[t + 1]), next_at, w.coef)
+                    along = one
+                    known = two
+                    known_at = t + 1
+                } else {
+                    along = sanguine.kernel.dot_at(row, at, w.coef)
+                }
+            } else {
+                along = across(w.coef, row)
+            }
+            let guess = along * scale + w.base
             if steps.pace == .Optimal {
                 eta = 1.0 / (alpha * (offset + w.step - 1.0))
             } else if steps.pace is .Inverse(power) {
@@ -256,28 +306,42 @@ priv fn stroll(x: sanguine.Matrix, y: [f64], weights: [f64], held: [bool], score
                 square *= factor * factor
                 size *= factor
                 if scale < 1e-9 {
+                    along *= scale
+                    known *= scale
                     settle_scale(mut w, scale, tilt, share, average_from > 0.0)
                     scale = 1.0
                     tilt = 0.0
                     share = 1.0
                 }
             }
+            calm = update == 0.0 && !clips
+            if !calm { known_at = n }
             if update != 0.0 {
-                let (squares, sizes) = move_by(mut w.coef, update / scale, row)
-                square = squares * scale * scale
-                size = sizes * scale
+                if places is .Some(at) {
+                    let step = update / scale
+                    if watched && clips { size -= size_at(w.coef, at) * scale }
+                    sanguine.kernel.add_at(mut w.coef, step, row, at)
+                    if watched && clips { size += size_at(w.coef, at) * scale }
+                    // The product with `w` was known already, and gives the squares.
+                    if watched { square += step * (2.0 * along + step * lengths[i]) * scale * scale }
+                } else {
+                    let (squares, sizes) = move_by(mut w.coef, update / scale, row)
+                    square = squares * scale * scale
+                    size = sizes * scale
+                }
             }
-            if c.intercept { w.base += update - (if c.pull_base { eta * alpha } else { 0.0 }) }
+            if c.intercept { w.base += (update - (if c.pull_base { eta * alpha } else { 0.0 })) * (if full { 1.0 } else { SPARSE_BASE }) }
             if average_from > 0.0 && average_from <= w.step {
                 let count = w.step - average_from + 1.0
-                sanguine.kernel.add_scaled(mut w.mean_coef, -tilt * update / scale, row)
+                x.add_row(i, -tilt * update / scale, mut w.mean_coef)
                 if count > 1.0 { share = share / (1.0 - 1.0 / count) }
                 tilt += share * scale / count
                 w.mean_base += (w.base - w.mean_base) / count
             }
             if clips {
                 owed += l1_share * eta * alpha
-                for j in 0..p {
+                for k in 0..row.len() {
+                    let j = if places is .Some(at) { at[k] } else { k }
                     let old = w.coef[j]
                     let new = if old > 0.0 { std.f64.max(0.0, old - (owed + paid[j]) / scale) } else if old < 0.0 { std.f64.min(0.0, old + (owed - paid[j]) / scale) } else { old }
                     w.coef[j] = new
@@ -329,12 +393,12 @@ priv fn hold_back(steps: Steps, y: [f64], weights: [f64], seed: u64, classes: bo
     out
 }
 
-priv fn check_rows(x: sanguine.Matrix, y: [f64], weights: [f64]) fails { sanguine.Error } {
-    sanguine.check_paired(x.rows, y.len())?
-    if x.rows == 0 || x.cols == 0 { fail .Empty }
-    x.check_finite()?
+priv fn check_rows<X: sanguine.Table>(x: X, y: [f64], weights: [f64]) fails { sanguine.Error } {
+    sanguine.check_paired(x.height(), y.len())?
+    if x.height() == 0 || x.width() == 0 { fail .Empty }
+    x.check()?
     if !sanguine.kernel.all_finite(y) { fail .NonFinite }
-    check_weights(x.rows, weights)?
+    check_weights(x.height(), weights)?
 }
 
 /// Rows marked in `held`.
@@ -357,20 +421,20 @@ pub struct SGDRegressor {
     pub walk: Vec<Walk> = []
 }
 
-pub fn SGDRegressor.fit(mut m: SGDRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) fails { sanguine.Error } {
+pub fn SGDRegressor.fit<X: sanguine.Table>(mut m: SGDRegressor, x: X, y: [f64], weights: [f64]) fails { sanguine.Error } {
     m.walk = []
     m.advance(x, y, weights, m.steps.max_rounds)?
 }
 
 /// Learns from more rows, once each.
-pub fn SGDRegressor.partial_fit(mut m: SGDRegressor, x: sanguine.Matrix, y: [f64], weights: [f64]) fails { sanguine.Error } { m.advance(x, y, weights, 1)? }
+pub fn SGDRegressor.partial_fit<X: sanguine.Table>(mut m: SGDRegressor, x: X, y: [f64], weights: [f64]) fails { sanguine.Error } { m.advance(x, y, weights, 1)? }
 
-priv fn SGDRegressor.advance(mut m: SGDRegressor, x: sanguine.Matrix, y: [f64], weights: [f64], max_rounds: u64) fails { sanguine.Error } {
+priv fn SGDRegressor.advance<X: sanguine.Table>(mut m: SGDRegressor, x: X, y: [f64], weights: [f64], max_rounds: u64) fails { sanguine.Error } {
     let course = Course { loss: m.loss, penalty: m.penalty, alpha: m.alpha, intercept: m.fit_intercept, steps: m.steps.copied(), up: 1.0, down: 1.0, pull_base: false }
     course.check()?
     check_rows(x, y, weights)?
-    if m.walk.is_empty() { m.walk.push(Walk.new(x.cols, 0.0)) }
-    if m.walk[0].coef.len() != x.cols { fail .Shape { expected: m.walk[0].coef.len(), actual: x.cols } }
+    if m.walk.is_empty() { m.walk.push(Walk.new(x.width(), 0.0)) }
+    if m.walk[0].coef.len() != x.width() { fail .Shape { expected: m.walk[0].coef.len(), actual: x.width() } }
     let held = hold_back(m.steps, y, weights, m.seed, false)?
     let rows = marked(held)
     let (part, part_y, part_weights) = pick_rows(x, y, weights, rows)
@@ -382,16 +446,16 @@ priv fn SGDRegressor.advance(mut m: SGDRegressor, x: sanguine.Matrix, y: [f64], 
     let fine = stroll(x, y, weights, held, { coef, base =>
         // The coefficient of determination.
         let (rest, spread) = (0.0f64, 0.0f64)
-        for i in 0..part.rows {
+        for i in 0..part.height() {
             let weight = if part_weights.is_empty() { 1.0 } else { part_weights[i] }
-            let miss = part_y[i] - base - sanguine.kernel.dot(part.row(i), coef)
+            let miss = part_y[i] - base - sanguine.row_dot(part, i, coef)
             rest += weight * miss * miss
             spread += weight * (part_y[i] - middle) * (part_y[i] - middle)
         }
         if spread > 0.0 { 1.0 - rest / spread } else if rest == 0.0 { 1.0 } else { 0.0 }
     }, seed, course, max_rounds, mut walk)
     if !fine { fail .NonFinite }
-    walk.step = m.walk[0].step + (walk.rounds * x.rows).to_f64()
+    walk.step = m.walk[0].step + (walk.rounds * x.height()).to_f64()
     let (coef, intercept) = walk.result(m.steps)
     m.coef = coef
     m.intercept = intercept
@@ -401,7 +465,7 @@ priv fn SGDRegressor.advance(mut m: SGDRegressor, x: sanguine.Matrix, y: [f64], 
 
 priv fn Walk.clone_walk(w: Walk) -> Walk { Walk { coef: w.coef.clone(), base: w.base, mean_coef: w.mean_coef.clone(), mean_base: w.mean_base, step: w.step, rounds: w.rounds } }
 
-pub fn SGDRegressor.predict(m: SGDRegressor, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
+pub fn SGDRegressor.predict<X: sanguine.Table>(m: SGDRegressor, x: X) -> Vec<f64> fails { sanguine.Error } { line(x, m.coef, m.intercept)? }
 
 /// A linear classifier. More than two classes give one model for each class against the others. Best with
 /// columns of similar size, see `StandardScaler`.
@@ -438,7 +502,7 @@ pub fn SGDClassifier.partial_fit(mut m: SGDClassifier, x: sanguine.Matrix, y: [f
     m.advance(x, y, weights, 1)?
 }
 
-priv fn SGDClassifier.advance(mut m: SGDClassifier, x: sanguine.Matrix, y: [f64], weights: [f64], max_rounds: u64) needs { std.tasks.Tasks } fails { sanguine.Error } {
+priv fn SGDClassifier.advance<X: sanguine.Table>(mut m: SGDClassifier, x: X, y: [f64], weights: [f64], max_rounds: u64) needs { std.tasks.Tasks } fails { sanguine.Error } {
     check_rows(x, y, weights)?
     let count = m.classes.len()
     if count < 2 { fail .InvalidTarget }
@@ -446,9 +510,9 @@ priv fn SGDClassifier.advance(mut m: SGDClassifier, x: sanguine.Matrix, y: [f64]
     for v in y { if encoder.index(v) == sanguine.labels.MISSING { fail .InvalidTarget } }
     let balance = sanguine.utils.compute_class_weight(m.class_weight, m.classes, y, [])?
     let models = if count == 2 { 1 } else { count }
-    if m.walks.is_empty() { m.walks = [Walk.new(x.cols, 0.0) for _ in 0..models] }
+    if m.walks.is_empty() { m.walks = [Walk.new(x.width(), 0.0) for _ in 0..models] }
     let known = m.walks[0].coef.len()
-    if known != x.cols { fail .Shape { expected: known, actual: x.cols } }
+    if known != x.width() { fail .Shape { expected: known, actual: x.width() } }
     let course = Course { loss: m.loss, penalty: m.penalty, alpha: m.alpha, intercept: m.fit_intercept, steps: m.steps.copied(), up: 1.0, down: 1.0, pull_base: false }
     course.check()?
     let held = hold_back(m.steps, y, weights, m.seed, true)?
@@ -457,7 +521,7 @@ priv fn SGDClassifier.advance(mut m: SGDClassifier, x: sanguine.Matrix, y: [f64]
     let r = sanguine.random.State.seeded(m.seed)
     let seeds: Vec<u64> = if models == 1 { [m.seed] } else { r.integers(0x7fff_ffff, models) }
     // Each model writes its walk as plain numbers: the coefficients, their average, then the rest.
-    let (p, before) = (x.cols, m.walks[0].step)
+    let (p, before) = (x.width(), m.walks[0].step)
     let wide = 2 * p + 4
     let found: Vec<f64> = Vec.filled(models * wide, 0.0)
     std.tasks.par_for_chunks_mut(mut found, wide) { k, mut out =>
@@ -473,10 +537,10 @@ priv fn SGDClassifier.advance(mut m: SGDClassifier, x: sanguine.Matrix, y: [f64]
         let own_course = Course { loss: course.loss, penalty: course.penalty, alpha: course.alpha, intercept: course.intercept, steps: course.steps.copied(), up, down, pull_base: false }
         let fine = stroll(x, aims, weights, held, { coef, base =>
             let (right, total) = (0.0f64, 0.0f64)
-            for i in 0..part.rows {
+            for i in 0..part.height() {
                 let weight = if part_weights.is_empty() { 1.0 } else { part_weights[i] }
                 total += weight
-                if (sanguine.kernel.dot(part.row(i), coef) + base > 0.0) == (part_y[i] == class) { right += weight }
+                if (sanguine.row_dot(part, i, coef) + base > 0.0) == (part_y[i] == class) { right += weight }
             }
             right / total
         }, seed, own_course, max_rounds, mut walk)
@@ -499,7 +563,7 @@ priv fn SGDClassifier.advance(mut m: SGDClassifier, x: sanguine.Matrix, y: [f64]
     let walks: Vec<Walk> = []
     for k in 0..models {
         let own = found[k * wide..][..wide]
-        let walk = Walk { coef: own[..p].to_vec(), base: own[2 * p], mean_coef: own[p..2 * p].to_vec(), mean_base: own[2 * p + 1], step: before + (m.rounds * x.rows).to_f64(), rounds: m.rounds }
+        let walk = Walk { coef: own[..p].to_vec(), base: own[2 * p], mean_coef: own[p..2 * p].to_vec(), mean_base: own[2 * p + 1], step: before + (m.rounds * x.height()).to_f64(), rounds: m.rounds }
         let (coef, intercept) = walk.result(m.steps)
         for v in coef { m.coef.data.push(v) }
         m.intercept.push(intercept)
@@ -595,22 +659,22 @@ pub fn SGDOneClassSVM.fit(mut m: SGDOneClassSVM, x: sanguine.Matrix, weights: [f
 /// Learns from more rows, once each.
 pub fn SGDOneClassSVM.partial_fit(mut m: SGDOneClassSVM, x: sanguine.Matrix, weights: [f64]) fails { sanguine.Error } { m.advance(x, weights, 1)? }
 
-priv fn SGDOneClassSVM.advance(mut m: SGDOneClassSVM, x: sanguine.Matrix, weights: [f64], max_rounds: u64) fails { sanguine.Error } {
+priv fn SGDOneClassSVM.advance<X: sanguine.Table>(mut m: SGDOneClassSVM, x: X, weights: [f64], max_rounds: u64) fails { sanguine.Error } {
     if !(m.nu > 0.0 && m.nu <= 1.0) { fail .InvalidParameter { name: "nu" } }
     // There is nothing to score held rows by.
     if m.steps.held != 0.0 { fail .InvalidParameter { name: "held" } }
-    let y: Vec<f64> = Vec.filled(x.rows, 1.0)
+    let y: Vec<f64> = Vec.filled(x.height(), 1.0)
     check_rows(x, y, weights)?
     let course = Course { loss: .Hinge(1.0), penalty: .L2, alpha: m.nu, intercept: m.fit_intercept, steps: m.steps.copied(), up: 1.0, down: 1.0, pull_base: true }
     course.check()?
-    if m.walk.is_empty() { m.walk.push(Walk.new(x.cols, 1.0)) }
-    if m.walk[0].coef.len() != x.cols { fail .Shape { expected: m.walk[0].coef.len(), actual: x.cols } }
+    if m.walk.is_empty() { m.walk.push(Walk.new(x.width(), 1.0)) }
+    if m.walk[0].coef.len() != x.width() { fail .Shape { expected: m.walk[0].coef.len(), actual: x.width() } }
     let r = sanguine.random.State.seeded(m.seed)
     let walk = m.walk[0].clone_walk()
     walk.rounds = 0
     let seed = r.below(0x7fff_ffff).to_u32()
     if !stroll(x, y, weights, [], { _, _ => 0.0 }, seed, course, max_rounds, mut walk) { fail .NonFinite }
-    walk.step = m.walk[0].step + (walk.rounds * x.rows).to_f64()
+    walk.step = m.walk[0].step + (walk.rounds * x.height()).to_f64()
     let (coef, base) = walk.result(m.steps)
     m.coef = coef
     m.offset = 1.0 - base

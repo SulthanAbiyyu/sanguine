@@ -152,3 +152,9 @@ def sparse_RidgeCV():
 def sparse_RidgeClassifierCV():
     x, y = thin(10_000, 300, 20, 5)
     return lambda: linear_model.RidgeClassifierCV().fit(x, y).decision_function(x)
+
+
+@case("10000 rows, 2000 columns, 40 values a row, 20 rounds", features=['linear_model.SGDRegressor'], tolerance=1e-06)
+def sparse_SGDRegressor():
+    x, y = thin_line(10_000, 2_000, 40)
+    return lambda: linear_model.SGDRegressor(alpha=0.01, eta0=0.001, max_iter=20, tol=None, random_state=0).fit(x, y).predict(x)

@@ -513,8 +513,8 @@ priv fn enough(share: f64, size: u64, sure: f64) -> f64 {
 }
 
 /// These rows of all three. `weights` may be empty.
-priv fn pick_rows(x: sanguine.Matrix, y: [f64], weights: [f64], rows: [u64]) -> (sanguine.Matrix, Vec<f64>, Vec<f64>) {
-    (x.select_rows(rows), [y[i] for i in rows], if weights.is_empty() { [] } else { [weights[i] for i in rows] })
+priv fn pick_rows<X: sanguine.Table>(x: X, y: [f64], weights: [f64], rows: [u64]) -> (X, Vec<f64>, Vec<f64>) {
+    (x.pick_rows(rows), [y[i] for i in rows], if weights.is_empty() { [] } else { [weights[i] for i in rows] })
 }
 
 pub fn RANSACRegressor.predict(m: RANSACRegressor, x: sanguine.Matrix) -> Vec<f64> fails { sanguine.Error } { m.best.predict(x)? }

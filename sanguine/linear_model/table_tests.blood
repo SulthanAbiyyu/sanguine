@@ -284,3 +284,17 @@ test "RidgeClassifierCV learns the same from a sparse table" {
         }
     }
 }
+
+test "SGDRegressor learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let m = SGDRegressor { fit_intercept: false }
+            let other = m.clone()
+            m.fit(x, y, w)?
+            other.fit(few, y, w)?
+            assert alike(m.coef, other.coef, 1e-9)
+        }
+    }
+}
