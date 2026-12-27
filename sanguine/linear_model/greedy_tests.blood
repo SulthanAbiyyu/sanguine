@@ -41,16 +41,17 @@ test "lars_path handles wide inputs and copies of a column" {
 
 test "dropping a column leaves the factor of the others" (seed: u64) {
     provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let gone = seed % 8
         let (x, y) = tangled(20)
         let q = describe(x, [y], [], false)?
         let a = no_columns(8)
         let b = no_columns(8)
         for j in 0u64..8 {
             assert take_in(mut a, q, j, 0.0)
-            if j != seed { assert take_in(mut b, q, j, 0.0) }
+            if j != gone { assert take_in(mut b, q, j, 0.0) }
         }
-        leave_out(mut a, seed)
-        assert a.chosen == b.chosen && a.lines == b.lines && !a.used[seed]
+        leave_out(mut a, gone)
+        assert a.chosen == b.chosen && a.lines == b.lines && !a.used[gone]
         for i in 0u64..7 { assert close(a.factor[i], b.factor[i], 1e-9) }
     }
 }
