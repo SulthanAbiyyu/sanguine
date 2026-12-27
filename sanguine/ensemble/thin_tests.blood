@@ -1,0 +1,27 @@
+namespace sanguine.ensemble
+
+/// Rows with many zeros in both forms, and targets that are whole numbers, whose sums have no rounding.
+fn sparse_grove() -> (sanguine.Matrix, sanguine.Sparse, Vec<f64>) {
+    let r = sanguine.random.State.seeded(5)
+    let (chance, size) = (r.units(160 * 12), r.normals(160 * 12))
+    let x = sanguine.Matrix { rows: 160, cols: 12, data: [if chance[k] < 0.3 || k % 12 == 3 { (size[k] * 8.0).round() / 4.0 } else { 0.0 } for k in 0u64..160 * 12] }
+    (x, sanguine.Sparse.from_dense(x), [(2.0 * x.at(i, 1) + x.at(i, 3) - x.at(i, 7) * x.at(i, 3)).round() for i in 0u64..160])
+}
+
+test "RandomForestClassifier learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks } {
+        let (x, few, z) = sparse_grove()
+        let y = [(v.abs() % 3.0) for v in z]
+        let all: Vec<Vec<f64>> = [[], [(i % 4).to_f64() for i in 0u64..160]]
+        for m in [RandomForestClassifier { count: 6 }, RandomForestClassifier { count: 5, scores_unseen: true, sample: .Share(0.6), limits: sanguine.tree.Limits { max_depth: .Some(4) } }] {
+            for w in all {
+                let (full, thin) = (m.clone(), m.clone())
+                full.fit(x, y, w)?
+                thin.fit(few, y, w)?
+                let (a, b) = (full.predict_proba(x)?.data.clone(), thin.predict_proba(few)?.data.clone())
+                assert a.len() == b.len() && !a.is_empty()
+                for k in 0..a.len() { assert (a[k] - b[k]).abs() < 1e-9 }
+            }
+        }
+    }
+}

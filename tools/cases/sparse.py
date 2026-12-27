@@ -18,6 +18,7 @@ from sklearn import calibration
 from sklearn import neural_network
 from sklearn import svm
 from sklearn import tree
+from sklearn import ensemble
 
 from cases import case
 
@@ -839,3 +840,9 @@ def sparse_ExtraTreeRegressor():
 def sparse_ExtraTreeClassifier():
     x, y = thin(20_000, 2_000, 40, 5)
     return lambda: tree.ExtraTreeClassifier(max_depth=12, random_state=0).fit(x, y).predict_proba(x)
+
+
+@case("20000 rows, 2000 columns, 40 values a row", features=['ensemble.RandomForestClassifier'], tolerance=1e-08)
+def sparse_RandomForestClassifier():
+    x, y = thin(20_000, 2_000, 40, 5)
+    return lambda: ensemble.RandomForestClassifier(20, random_state=0).fit(x, y).predict_proba(x)
