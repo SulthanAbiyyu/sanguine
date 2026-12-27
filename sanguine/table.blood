@@ -144,7 +144,7 @@ impl Table for Sparse {
     fn thinned(x: Sparse) -> Option<Sparse> { .Some(x.clone()) }
     fn full(_x: Sparse) -> bool { false }
     fn mix(x: Sparse, i: u64, by: [f64], many: u64, mut out: [f64]) {
-        for k in x.starts[i]..x.starts[i + 1] { kernel.add_scaled(mut out, x.values[k], by[x.places[k] * many..][..many]) }
+        kernel.mix_rows(mut out, x.row_values(i), x.row_places(i), by)
     }
     fn add_lines(x: Sparse, from: u64, coef: [f64], mut out: [f64]) {
         for r in 0..out.len() {

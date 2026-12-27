@@ -206,3 +206,12 @@ test "dot_rows agrees with dot for any shape" {
         for i in 0..rows { assert (out[i] - 1.0 - dot(data[i * stride..][..cols], x)).abs() < 1e-12 }
     }
 }
+
+test "mix_rows adds up scaled rows" {
+    for many in [1u64, 3, 4, 16, 23, 37] {
+        let table = [(k * 7 % 11).to_f64() for k in 0u64..6 * many]
+        let out: Vec<f64> = Vec.filled(many, 1.0)
+        mix_rows(mut out, [2.0, -1.0, 0.5], [4, 0, 5], table)
+        for j in 0..many { assert out[j] == 1.0 + 2.0 * table[4 * many + j] - table[j] + 0.5 * table[5 * many + j] }
+    }
+}

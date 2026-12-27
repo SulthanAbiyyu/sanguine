@@ -323,6 +323,43 @@ pub fn add_at(mut out: [f64], scale: f64, values: [f64], places: [u64]) requires
     for k in 0..values.len() { out[places[k]] += scale * values[k] }
 }
 
+/// Adds `values[k]` times row `places[k]` of `table` to `out`, for every `k`. Rows are as long as `out`.
+pub fn mix_rows(mut out: [f64], values: [f64], places: [u64], table: [f64]) requires places.len() == values.len() {
+    let many = out.len()
+    if many < 16 {
+        for k in 0..values.len() { add_scaled(mut out, values[k], table[places[k] * many..][..many]) }
+        return
+    }
+    let j: u64 = 0
+    // The sums stay in registers while the rows go by.
+    while j + 16 <= many {
+        let (a, b) = (std.simd.f64x4.load_slice(out, j), std.simd.f64x4.load_slice(out, j + 4))
+        let (c, d) = (std.simd.f64x4.load_slice(out, j + 8), std.simd.f64x4.load_slice(out, j + 12))
+        for k in 0..values.len() {
+            let (v, row) = (std.simd.f64x4.splat(values[k]), table[places[k] * many + j..][..16])
+            a = std.simd.f64x4.fma(v, std.simd.f64x4.load_slice(row, 0), a)
+            b = std.simd.f64x4.fma(v, std.simd.f64x4.load_slice(row, 4), b)
+            c = std.simd.f64x4.fma(v, std.simd.f64x4.load_slice(row, 8), c)
+            d = std.simd.f64x4.fma(v, std.simd.f64x4.load_slice(row, 12), d)
+        }
+        std.simd.f64x4.store_slice(a, mut out, j)
+        std.simd.f64x4.store_slice(b, mut out, j + 4)
+        std.simd.f64x4.store_slice(c, mut out, j + 8)
+        std.simd.f64x4.store_slice(d, mut out, j + 12)
+        j += 16
+    }
+    while j + 4 <= many {
+        let a = std.simd.f64x4.load_slice(out, j)
+        for k in 0..values.len() { a = std.simd.f64x4.fma(std.simd.f64x4.splat(values[k]), std.simd.f64x4.load_slice(table, places[k] * many + j), a) }
+        std.simd.f64x4.store_slice(a, mut out, j)
+        j += 4
+    }
+    while j < many {
+        for k in 0..values.len() { out[j] = values[k].fma(table[places[k] * many + j], out[j]) }
+        j += 1
+    }
+}
+
 /// `dot_at` for four columns that lie side by side in `x`.
 @inline
 pub fn dot_at_lanes(values: [f64], places: [u64], x: [f64]) -> simd<f64, 4> requires places.len() == values.len() {
