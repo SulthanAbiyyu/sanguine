@@ -110,7 +110,6 @@ Speed is a goal for every feature, so these are open work, not accepted results.
 | Case | Speed | Why |
 |---|---|---|
 | `fast_logdet`, 200 x 200 | about 0.5x | NumPy calls Apple's LAPACK. Ours is Blood around BLAS products, and the copies, swaps and small triangles around them cost more than the products. No single one stands out |
-| `murmurhash3_32`, 1 MB | about 1.0x | Each word needs the hash of the one before, so both sides wait for the same multiplications |
 | `GammaRegressor` | about 1.0x | Even, not faster |
 | Eigenvectors of a 1000 x 1000 matrix | about 0.9x | Not a feature of its own. Smaller ones are faster than LAPACK |
 | `fetch_file` | about 1.0x | Nearly all of the time is the SHA-256 of the file. It takes 26 times less memory |
