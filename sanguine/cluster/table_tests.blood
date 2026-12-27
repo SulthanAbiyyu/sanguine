@@ -48,3 +48,29 @@ test "k_means learns the same from a sparse table" {
         assert m.labels == thin.labels && near_all(m.centers.data, thin.centers.data)
     }
 }
+
+test "MiniBatchKMeans learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, weights) = sparse_lumps()
+        {
+            let (m, thin) = (MiniBatchKMeans { count: 4, batch: 50 }, MiniBatchKMeans { count: 4, batch: 50 })
+            m.fit(x, weights)?
+            thin.fit(few, weights)?
+            assert m.labels == thin.labels && near_all(m.centers.data, thin.centers.data) && (m.inertia - thin.inertia).abs() < 1e-7 * m.inertia
+            assert m.predict(x)? == thin.predict(few)?
+            m.partial_fit(x, weights)?
+            thin.partial_fit(few, weights)?
+            assert near_all(m.centers.data, thin.centers.data)
+        }
+        {
+            let (m, thin) = (MiniBatchKMeans { count: 4, batch: 30, seeding: .Random, tolerance: 0.001 }, MiniBatchKMeans { count: 4, batch: 30, seeding: .Random, tolerance: 0.001 })
+            m.fit(x, weights)?
+            thin.fit(few, weights)?
+            assert m.labels == thin.labels && near_all(m.centers.data, thin.centers.data) && (m.inertia - thin.inertia).abs() < 1e-7 * m.inertia
+            assert m.predict(x)? == thin.predict(few)?
+            m.partial_fit(x, weights)?
+            thin.partial_fit(few, weights)?
+            assert near_all(m.centers.data, thin.centers.data)
+        }
+    }
+}
