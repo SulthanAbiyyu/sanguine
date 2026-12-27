@@ -858,3 +858,9 @@ def sparse_RandomForestRegressor():
 def sparse_ExtraTreesClassifier():
     x, y = thin(20_000, 2_000, 40, 5)
     return lambda: ensemble.ExtraTreesClassifier(20, random_state=0).fit(x, y).predict_proba(x)
+
+
+@case("5000 rows, 2000 columns, 40 values a row", features=['ensemble.ExtraTreesRegressor'], tolerance=1e-08)
+def sparse_ExtraTreesRegressor():
+    x, y = thin(5_000, 2_000, 40, 5)
+    return lambda: ensemble.ExtraTreesRegressor(10, random_state=0).fit(x, y).predict(x)
