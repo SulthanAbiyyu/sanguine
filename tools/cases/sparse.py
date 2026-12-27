@@ -495,3 +495,9 @@ def sparse_LocalOutlierFactor():
 def sparse_kneighbors_graph():
     x, y = thin_real(6000, 2_000, 20, 5)
     return lambda: neighbors.kneighbors_graph(x, 10, mode='distance').data
+
+
+@case("6000 rows, 2000 columns, 20 values a row", features=['neighbors.radius_neighbors_graph'], tolerance=1e-08)
+def sparse_radius_neighbors_graph():
+    x, y = thin_real(6000, 2_000, 20, 5)
+    return lambda: (lambda g: [g.nnz, g.sum()])(neighbors.radius_neighbors_graph(x, 21.8, mode='distance'))

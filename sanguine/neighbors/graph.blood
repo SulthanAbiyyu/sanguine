@@ -30,7 +30,7 @@ pub fn kneighbors_graph<X: sanguine.Table>(x: X, k: u64, metric: sanguine.distan
 
 /// Links each row of `x` to all rows at most `radius` away, which include itself when `include_self`.
 /// sklearn: neighbors.radius_neighbors_graph
-pub fn radius_neighbors_graph(x: sanguine.Matrix, radius: f64, metric: sanguine.distance.Metric, links: Links, include_self: bool) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
+pub fn radius_neighbors_graph<X: sanguine.Table>(x: X, radius: f64, metric: sanguine.distance.Metric, links: Links, include_self: bool) -> sanguine.Sparse needs { std.tasks.Tasks } fails { sanguine.Error } {
     let m = NearestNeighbors { metric }
     m.fit(x)?
     linked(m.radius_neighbors(x, radius)?, links, include_self)
