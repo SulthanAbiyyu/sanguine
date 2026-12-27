@@ -35,3 +35,15 @@ test "trustworthiness learns the same from a sparse table" {
         assert trustworthiness(x, placed, 5, .By(.Euclidean))? == trustworthiness(few, placed, 5, .By(.Euclidean))?
     }
 }
+
+test "TSNE learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, y) = thin_groups()
+        for push in [Push.EveryPair, .Grouped(0.5)] {
+            let (full, thin) = (TSNE { push, perplexity: 10.0, max_rounds: 250, start: .Random }, TSNE { push, perplexity: 10.0, max_rounds: 250, start: .Random })
+            full.fit(x)?
+            thin.fit(few)?
+            assert (full.divergence - thin.divergence).abs() < 0.05 * full.divergence
+        }
+    }
+}

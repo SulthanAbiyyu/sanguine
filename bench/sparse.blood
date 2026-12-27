@@ -785,3 +785,10 @@ fn sparse_trustworthiness(mut c: Case) needs { sanguine.linalg.Products, std.tas
     let placed = sanguine.Matrix { rows: 2_000, cols: 10, data: r.units(20_000) }
     c.run() { [sanguine.manifold.trustworthiness(x, placed, 5, .By(.Euclidean))?] }?
 }
+
+fn sparse_TSNE(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, _) = thin_lumps(2_000, 1_000, 50, 5)
+    c.run() { let m = sanguine.manifold.TSNE { start: .Random }
+ m.fit(x)?
+ [sanguine.manifold.trustworthiness(x, m.embedding, 5, .By(.Euclidean))?] }?
+}

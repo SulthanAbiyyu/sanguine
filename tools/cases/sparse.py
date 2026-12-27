@@ -710,3 +710,9 @@ def sparse_trustworthiness():
     x, y = thin_real(2_000, 5_000, 50, 5)
     placed = np.random.RandomState(1).uniform(size=(2_000, 10))
     return lambda: [manifold.trustworthiness(x, placed)]
+
+
+@case("2000 rows in 5 groups, 1000 columns, 50 values a row", features=['manifold.TSNE'], tolerance=0.05)
+def sparse_TSNE():
+    x, y = thin_lumps(2_000, 1_000, 50, 5)
+    return lambda: [manifold.trustworthiness(x, manifold.TSNE(init='random', random_state=0).fit_transform(x))]
