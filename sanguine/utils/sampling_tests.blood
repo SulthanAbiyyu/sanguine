@@ -31,3 +31,12 @@ test "gen_even_slices spreads the rest over the first ranges" {
     assert gen_even_slices(10, 4) == [(0, 3), (3, 6), (6, 8), (8, 10)]
     assert gen_even_slices(2, 5) == [(0, 1), (1, 2)]
 }
+
+test "resample learns the same from a sparse table" {
+    let r = sanguine.random.State.seeded(3)
+    let x = sanguine.Matrix { rows: 60, cols: 6, data: [if v.abs() > 0.8 { v } else { 0.0 } for v in r.normals(360)] }
+    let few = sanguine.Sparse.from_dense(x)
+    let (full, thin) = ([v for v in resample(x, 90, true, 1)?.data], [v for v in resample(few, 90, true, 1)?.to_dense().data])
+    assert full.len() == thin.len() && !full.is_empty()
+    for k in 0..full.len() { assert (full[k] - thin[k]).abs() <= 0.0 }
+}

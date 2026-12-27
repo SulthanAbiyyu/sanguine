@@ -1269,3 +1269,8 @@ fn sparse_train_test_split(mut c: Case) fails { sanguine.Error } {
     c.run() { let parts = sanguine.model_selection.train_test_split(x, y, .Rest, .Rest, .Shuffled(0))?
  parts.x_test.values.clone() }?
 }
+
+fn sparse_resample(mut c: Case) fails { sanguine.Error } {
+    let (x, _) = thin(20_000, 5_000, 50, 5)
+    c.run() { sanguine.utils.resample(x, 20_000, true, 0)?.values }?
+}

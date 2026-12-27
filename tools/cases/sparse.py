@@ -26,6 +26,7 @@ from sklearn import multioutput
 from sklearn import compose
 from sklearn import pipeline
 from sklearn import dummy
+from sklearn import utils
 
 from cases import case
 
@@ -1141,3 +1142,9 @@ def sparse_DummyRegressor():
 def sparse_train_test_split():
     x, y = thin(20_000, 5_000, 50, 5)
     return lambda: model_selection.train_test_split(x, y, random_state=0)[1].data
+
+
+@case("20000 rows, 5000 columns, 50 values a row", features=['utils.resample'], tolerance=0)
+def sparse_resample():
+    x, _ = thin(20_000, 5_000, 50, 5)
+    return lambda: utils.resample(x, random_state=0).data
