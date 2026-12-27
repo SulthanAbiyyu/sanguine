@@ -44,3 +44,18 @@ test "Lasso learns the same from a sparse table" {
         }
     }
 }
+
+test "MultiTaskElasticNet learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        for (rows, cols) in [(60u64, 8u64), (30, 50)] {
+            let (x, y, w) = holey(rows, cols)
+            let few = sanguine.Sparse.from_dense(x)
+            let both = sanguine.Matrix { rows, cols: 2, data: [if k % 2 == 0 { y[k / 2] } else { x.at(k / 2, 1) - y[k / 2] } for k in 0..2 * rows] }
+            let m = MultiTaskElasticNet { alpha: 0.02, tolerance: 1e-12, max_rounds: 100_000 }
+            let other = m.clone()
+            m.fit(x, both)?
+            other.fit(few, both)?
+            assert alike(m.coef.data, other.coef.data, 1e-8) && alike(m.predict(x)?.data, other.predict(few)?.data, 1e-8)
+        }
+    }
+}

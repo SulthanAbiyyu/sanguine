@@ -51,3 +51,11 @@ fn sparse_Lasso(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine
  m.fit(x, y, [])?
  m.predict(x)? }?
 }
+
+fn sparse_MultiTaskElasticNet(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(3_000, 1_000, 30)
+    let both = sanguine.Matrix { rows: x.rows, cols: 2, data: [if k % 2 == 0 { y[k / 2] } else { (k / 2 % 5).to_f64() - y[k / 2] } for k in 0..2 * x.rows] }
+    c.run() { let m = sanguine.linear_model.MultiTaskElasticNet { alpha: 0.05, tolerance: 1e-8 }
+ m.fit(x, both)?
+ m.predict(x)?.data.clone() }?
+}

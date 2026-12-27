@@ -382,7 +382,7 @@ pub struct MultiTaskElasticNet {
 }
 
 /// Each column of `y` is a target.
-pub fn MultiTaskElasticNet.fit(mut m: MultiTaskElasticNet, x: sanguine.Matrix, y: sanguine.Matrix) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn MultiTaskElasticNet.fit<X: sanguine.Table>(mut m: MultiTaskElasticNet, x: X, y: sanguine.Matrix) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     if y.cols == 0 { fail .Empty }
     let limits = Limits { tolerance: m.tolerance, rounds: m.max_rounds, positive: false }
     let found = fit_sparse(x, [y.column(t) for t in 0..y.cols], [], m.alpha, m.l1_ratio, m.fit_intercept, limits)?
@@ -392,7 +392,7 @@ pub fn MultiTaskElasticNet.fit(mut m: MultiTaskElasticNet, x: sanguine.Matrix, y
 }
 
 /// A column for every target.
-pub fn MultiTaskElasticNet.predict(m: MultiTaskElasticNet, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn MultiTaskElasticNet.predict<X: sanguine.Table>(m: MultiTaskElasticNet, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     scores(x, m.coef, m.intercept)?
 }
 
