@@ -1037,3 +1037,9 @@ fn sparse_cross_validate(mut c: Case) needs { sanguine.linalg.Products } fails {
     let plan = sanguine.model_selection.KFold {}.split(10_000)?
     c.run() { sanguine.model_selection.cross_validate<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => line_of(1.0, a, b)? }, { m, a, b => worth(m, a, b)? })?.train_scores }?
 }
+
+fn sparse_cross_val_predict(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(10_000, 2_000, 40)
+    let plan = sanguine.model_selection.KFold {}.split(10_000)?
+    c.run() { sanguine.model_selection.cross_val_predict<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => line_of(1.0, a, b)? }, { m, a => m.predict(a)? })? }?
+}
