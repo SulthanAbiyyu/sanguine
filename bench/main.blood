@@ -647,6 +647,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_rbf_kernel" => sparse_rbf_kernel(mut c)?
             "sparse_laplacian_kernel" => sparse_laplacian_kernel(mut c)?
             "sparse_sigmoid_kernel" => sparse_sigmoid_kernel(mut c)?
+            "sparse_cosine_similarity" => sparse_cosine_similarity(mut c)?
             "safe_mask" => safe_mask(mut c)
             "safe_indexing" => safe_indexing(mut c)
             "check_random_state" => check_random_state(mut c)

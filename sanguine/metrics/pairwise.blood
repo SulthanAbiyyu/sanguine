@@ -252,14 +252,15 @@ pub fn sigmoid_kernel<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y, gamma: O
 
 /// Cosine of the angle between rows. Zero for a zero row.
 /// sklearn: metrics.pairwise.cosine_similarity
-pub fn cosine_similarity(x: sanguine.Matrix, y: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
-    if x.cols != y.cols { fail .Shape { expected: y.cols, actual: x.cols } }
-    x.check_finite()?
-    y.check_finite()?
-    let left = sanguine.distance.unit_rows(x.data, x.cols, false)
-    let right = sanguine.distance.unit_rows(y.data, y.cols, false)
-    let out = sanguine.Matrix.zeros(x.rows, y.rows)
-    sanguine.linalg.Products.multiply(x.rows, x.cols, y.rows, left, .AsStored, right, .Flipped, mut out.data)
+pub fn cosine_similarity<X: sanguine.Table, Y: sanguine.Table>(x: X, y: Y) -> sanguine.Matrix needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    if !x.full() || !y.full() { return pairwise_kernels(x, y, .Cosine)? }
+    if x.width() != y.width() { fail .Shape { expected: y.width(), actual: x.width() } }
+    x.check()?
+    y.check()?
+    let left = sanguine.distance.unit_rows(x.stored(), x.width(), false)
+    let right = sanguine.distance.unit_rows(y.stored(), y.width(), false)
+    let out = sanguine.Matrix.zeros(x.height(), y.height())
+    sanguine.linalg.Products.multiply(x.height(), x.width(), y.height(), left, .AsStored, right, .Flipped, mut out.data)
     out
 }
 

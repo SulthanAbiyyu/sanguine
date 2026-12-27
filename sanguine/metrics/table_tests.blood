@@ -216,3 +216,12 @@ test "sigmoid_kernel learns the same from a sparse table" {
         assert (try sigmoid_kernel(a, gappy(4, 1).columns_only(3), .None, 1.0)).is_err()
     }
 }
+
+test "cosine_similarity learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, y) = (gappy(23, 1), gappy(18, 2))
+        let (a, b) = (sanguine.Sparse.from_dense(x), sanguine.Sparse.from_dense(y))
+        assert same(cosine_similarity(x, y)?.data, [cosine_similarity(a, b)?.data, cosine_similarity(a, y)?.data, cosine_similarity(x, b)?.data])
+        assert (try cosine_similarity(a, gappy(4, 1).columns_only(3))).is_err()
+    }
+}
