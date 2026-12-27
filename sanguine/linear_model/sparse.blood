@@ -562,7 +562,7 @@ pub struct MultiTaskLassoCV {
 }
 
 /// Each column of `y` is a target.
-pub fn MultiTaskLassoCV.fit(mut m: MultiTaskLassoCV, x: sanguine.Matrix, y: sanguine.Matrix, plan: sanguine.model_selection.Plan) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn MultiTaskLassoCV.fit<X: sanguine.Table>(mut m: MultiTaskLassoCV, x: X, y: sanguine.Matrix, plan: sanguine.model_selection.Plan) needs { sanguine.linalg.Products } fails { sanguine.Error } {
     let net = MultiTaskElasticNetCV { l1_ratios: [1.0], path: m.path.clone(), fit_intercept: m.fit_intercept }
     net.fit(x, y, plan)?
     m.alpha = net.alpha
@@ -570,7 +570,7 @@ pub fn MultiTaskLassoCV.fit(mut m: MultiTaskLassoCV, x: sanguine.Matrix, y: sang
     m.intercept = net.intercept.clone()
 }
 
-pub fn MultiTaskLassoCV.predict(m: MultiTaskLassoCV, x: sanguine.Matrix) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
+pub fn MultiTaskLassoCV.predict<X: sanguine.Table>(m: MultiTaskLassoCV, x: X) -> sanguine.Matrix needs { sanguine.linalg.Products } fails { sanguine.Error } {
     scores(x, m.coef, m.intercept)?
 }
 
