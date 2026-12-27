@@ -986,3 +986,9 @@ def sparse_SelectFromModel():
 def sparse_RFE():
     x, y = thin_line(2_000, 60, 6)
     return lambda: feature_selection.RFE(linear_model.Ridge(tol=1e-10), n_features_to_select=20, step=5).fit(x, y).ranking_
+
+
+@case("2000 rows, 60 columns, 6 values a row, Ridge, 5 splits", features=['feature_selection.RFECV'], tolerance=1e-05)
+def sparse_RFECV():
+    x, y = thin_line(2_000, 60, 6)
+    return lambda: (m := feature_selection.RFECV(linear_model.Ridge(tol=1e-10), step=10, cv=model_selection.KFold(5)).fit(x, y)) and np.ravel([m.cv_results_[f'split{i}_test_score'] for i in range(5)])

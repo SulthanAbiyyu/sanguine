@@ -128,3 +128,13 @@ test "RFE learns the same from a sparse table" {
         assert full == thin && !full.is_empty()
     }
 }
+
+test "RFECV learns the same from a sparse table" {
+    provide { std.tasks.PoolTasks, sanguine.linalg.Pure } {
+        let (x, few, y, _) = thin_line()
+        let plan = sanguine.model_selection.KFold { splits: 4 }.split(60)?
+        let full = RFECV {}.search<sanguine.Matrix, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => line_of(1.0, a, b)? }, { m => weights_of(m) }, { m, a, b => worth(m, a, b)? })?.scores.data
+        let thin = RFECV {}.search<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(few, y, plan, { a, b => line_of(1.0, a, b)? }, { m => weights_of(m) }, { m, a, b => worth(m, a, b)? })?.scores.data
+        assert alike(full, thin)
+    }
+}

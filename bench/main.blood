@@ -732,6 +732,7 @@ pub fn main() -> u8 fails { sanguine.Error, data.Error, std.Malformed, std.Overf
             "sparse_HalvingRandomSearchCV" => sparse_HalvingRandomSearchCV(mut c)?
             "sparse_SelectFromModel" => sparse_SelectFromModel(mut c)?
             "sparse_RFE" => sparse_RFE(mut c)?
+            "sparse_RFECV" => sparse_RFECV(mut c)?
             "safe_mask" => safe_mask(mut c)
             "safe_indexing" => safe_indexing(mut c)
             "check_random_state" => check_random_state(mut c)

@@ -1096,3 +1096,9 @@ fn sparse_RFE(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.E
     let (x, y) = thin_line(2_000, 60, 6)
     c.run() { [v.to_f64() for v in sanguine.feature_selection.RFE { keep: .Count(20), step: .Count(5) }.search<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, { a, b => line_of(1.0, a, b)? }, { m => weights_of(m) })?.ranking] }?
 }
+
+fn sparse_RFECV(mut c: Case) needs { sanguine.linalg.Products } fails { sanguine.Error } {
+    let (x, y) = thin_line(2_000, 60, 6)
+    let plan = sanguine.model_selection.KFold {}.split(2_000)?
+    c.run() { sanguine.feature_selection.RFECV { step: .Count(10) }.search<sanguine.Sparse, sanguine.linear_model.Ridge, sanguine.Error>(x, y, plan, { a, b => line_of(1.0, a, b)? }, { m => weights_of(m) }, { m, a, b => worth(m, a, b)? })?.scores.data }?
+}
