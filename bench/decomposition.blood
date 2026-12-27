@@ -152,6 +152,15 @@ fn DictionaryLearning(mut c: Case) needs { sanguine.linalg.Products, std.tasks.T
  m.components.data.clone() }?
 }
 
+fn given_DictionaryLearning(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
+    let (x, words) = worded(1_000, 64, 20)
+    let r = sanguine.random.State.seeded(1)
+    let code = sanguine.Matrix { rows: 1_000, cols: 20, data: r.normals(20_000) }
+    c.run() { let m = sanguine.decomposition.DictionaryLearning { count: .Some(20), alpha: 0.1, max_rounds: 10, fit_by: .LassoDescent, first_words: words.clone(), first_code: code.clone() }
+ let _ = m.fit_transform(x)?
+ m.components.data.clone() }?
+}
+
 fn dict_learning(mut c: Case) needs { sanguine.linalg.Products, std.tasks.Tasks } fails { sanguine.Error } {
     let (x, _) = worded(300, 20, 5)
     c.run() { sanguine.decomposition.dict_learning(x, 5, 0.5, .LassoAngles, 0)?.dictionary.data.clone() }?

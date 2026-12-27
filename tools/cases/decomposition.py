@@ -102,6 +102,12 @@ def DictionaryLearning():
     x, _ = worded(1_000, 64, 20)
     return lambda: decomposition.DictionaryLearning(20, alpha=0.1, max_iter=10, random_state=0).fit(x).components_
 
+@case("1000 rows, 64 columns, 20 given words, lasso by descent, 10 rounds", features=['decomposition.DictionaryLearning'], tolerance=1e-6)
+def given_DictionaryLearning():
+    x, words = worded(1_000, 64, 20)
+    code = np.random.RandomState(1).standard_normal((1_000, 20))
+    return lambda: decomposition.DictionaryLearning(20, alpha=0.1, max_iter=10, fit_algorithm="cd", dict_init=words.copy(), code_init=code.copy(), random_state=0).fit(x).components_
+
 @case("300 rows, 20 columns, 5 words, up to 100 rounds", features=['decomposition.dict_learning'], tolerance=1e-4)
 def dict_learning():
     x, _ = worded(300, 20, 5)

@@ -49,6 +49,10 @@ pub struct SparsePCA {
     /// `LassoAngles` or `LassoDescent`.
     pub fit_by: sanguine.linear_model.Coding = .LassoAngles
     pub seed: u64 = 0
+    /// Directions to begin with, one per row. Needs `first_scores` too.
+    pub first_components: sanguine.Matrix = sanguine.Matrix {}
+    /// How far every row goes along each direction to begin with.
+    pub first_scores: sanguine.Matrix = sanguine.Matrix {}
     /// One direction per row.
     pub components: sanguine.Matrix = sanguine.Matrix { rows: 0, cols: 0, data: [] }
     pub mean: Vec<f64> = []
@@ -60,7 +64,7 @@ pub fn SparsePCA.fit(mut m: SparsePCA, x: sanguine.Matrix) needs { sanguine.lina
     if x.rows == 0 || x.cols == 0 { fail .Empty }
     x.check_finite()?
     m.mean = sanguine.moments.means(x)
-    let learner = DictionaryLearning { count: .Some(m.count.unwrap_or(x.cols)), alpha: m.alpha, max_rounds: m.max_rounds, tolerance: m.tolerance, fit_by: m.fit_by, seed: m.seed }
+    let learner = DictionaryLearning { count: .Some(m.count.unwrap_or(x.cols)), alpha: m.alpha, max_rounds: m.max_rounds, tolerance: m.tolerance, fit_by: m.fit_by, seed: m.seed, first_words: m.first_scores.transpose(), first_code: m.first_components.transpose() }
     let code = learner.fit_transform(sanguine.moments.shifted(x, m.mean).transpose())?
     m.errors = learner.errors.clone()
     m.components = directions_of(code)
